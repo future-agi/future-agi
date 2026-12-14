@@ -1621,13 +1621,13 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
             if not actual_cost:
                 error_agent = getattr(localizer, "error_agent", None)
                 error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
