@@ -3493,19 +3493,22 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
-    _prime_span_attributes_gate(spans)
+    _prime_span_attributes_gate(spans, trace=trace)
     if memo is not None:
         memo[memo_key] = spans
     return spans
 
 
-def _prime_span_attributes_gate(spans) -> None:
+def _prime_span_attributes_gate(spans, trace=None) -> None:
     """Hand a trace's spans to the read path's gate before any is read.
 
     Only where a read path set ``_span_attributes_gate`` with a ``prime``
     hook (``span_recordings_withheld``), so it asks once for the trace's
     spans rather than once per span, their metadata columns and trace ids
-    included. Eval tasks set no gate and read nothing more here.
+    included. ``trace``, the trace row the spans were read for, gives the
+    gate the trace's project and the row's own metadata, so it can decide
+    the trace by every stored row of it too. Eval tasks set no gate and read
+    nothing more here.
     """
     gate = _span_attributes_gate.get()
     prime = getattr(gate, "prime", None)
@@ -3525,6 +3528,7 @@ def _prime_span_attributes_gate(spans) -> None:
             recording_resource_marks(getattr(span, "resource_attributes", None))
             for span in spans
         ],
+        trace=trace,
     )
 
 
