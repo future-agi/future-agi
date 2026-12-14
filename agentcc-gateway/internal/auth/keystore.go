@@ -176,6 +176,14 @@ type KeyStore struct {
 	pullSeq        uint64
 	appliedPullSeq uint64
 
+	// revocationSeq increments on every Revoke call. revokedAtSeq and
+	// revokedHashes record the sequence at which an ID or hash was revoked so
+	// a key sync pull started before that revocation cannot reactivate the
+	// key. Guarded by mu.
+	revocationSeq uint64
+	revokedAtSeq  map[string]uint64
+	revokedHashes map[string]uint64
+
 	// newKeyGrace is how long a key added before a pull started is kept
 	// through that pull's complete, empty response.
 	newKeyGrace time.Duration
@@ -195,10 +203,12 @@ type KeyStore struct {
 func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 	start := time.Now()
 	ks := &KeyStore{
-		byHash:      make(map[string]*APIKey),
-		byID:        make(map[string]*APIKey),
-		newKeyGrace: keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
-		monoNow:     func() time.Duration { return time.Since(start) },
+		byHash:        make(map[string]*APIKey),
+		byID:          make(map[string]*APIKey),
+		revokedAtSeq:  make(map[string]uint64),
+		revokedHashes: make(map[string]uint64),
+		newKeyGrace:   keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		monoNow:       func() time.Duration { return time.Since(start) },
 	}
 
 	for _, keyCfg := range cfg.Keys {
@@ -405,9 +415,22 @@ func (ks *KeyStore) Revoke(id string) bool {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
+	ks.revocationSeq++
+	if ks.revokedAtSeq == nil {
+		ks.revokedAtSeq = make(map[string]uint64)
+	}
+	ks.revokedAtSeq[id] = ks.revocationSeq
+
 	key, ok := ks.byID[id]
 	if !ok {
 		return false
+	}
+
+	if ks.revokedHashes == nil {
+		ks.revokedHashes = make(map[string]uint64)
+	}
+	if key.KeyHash != "" {
+		ks.revokedHashes[key.KeyHash] = ks.revocationSeq
 	}
 
 	next := key.clone()
@@ -603,7 +626,9 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	loaded, _ := ks.syncFromHashesLocked(keys, refused)
+	// A direct sync is not a pull that was out while keys were revoked, so
+	// every revocation so far is already reflected in keys.
+	loaded, _ := ks.syncFromHashesLocked(keys, refused, ks.revocationSeq)
 	return loaded
 }
 
@@ -615,6 +640,7 @@ type KeySyncPull struct {
 	seq     uint64        // the pull's place in start order
 	addSeq  uint64        // the store's add sequence when the pull started
 	started time.Duration // the store's monotonic clock when the pull started
+	revSeq  uint64        // the store's revocation sequence when the pull started
 }
 
 // BeginKeySyncPull starts a key sync pull. Call it before the request is
@@ -624,7 +650,7 @@ func (ks *KeyStore) BeginKeySyncPull() KeySyncPull {
 	defer ks.mu.Unlock()
 
 	ks.pullSeq++
-	return KeySyncPull{seq: ks.pullSeq, addSeq: ks.addSeq, started: ks.monoNow()}
+	return KeySyncPull{seq: ks.pullSeq, addSeq: ks.addSeq, started: ks.monoNow(), revSeq: ks.revocationSeq}
 }
 
 // pullSupersededLocked reports whether a pull that started after p has
@@ -646,7 +672,7 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 	if ks.pullSupersededLocked(p) {
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys, refused)
+	loaded, replaced := ks.syncFromHashesLocked(keys, refused, p.revSeq)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
@@ -654,9 +680,11 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 }
 
 // syncFromHashesLocked is SyncFromHashes. refused names the ids that must not
-// load (legacyBalanceRefusals, read before the lock). replaced is false when
+// load (legacyBalanceRefusals, read before the lock). snapshotRevSeq is the
+// revocation sequence when the snapshot was taken: a key revoked after it is
+// left out, so a stale snapshot cannot reactivate it. replaced is false when
 // the guard refused an empty set. The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool) (loaded int, replaced bool) {
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, snapshotRevSeq uint64) (loaded int, replaced bool) {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout. Only a
@@ -676,6 +704,9 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		}
 	}
 
+	presentIDs := make(map[string]struct{}, len(keys))
+	presentHashes := make(map[string]struct{}, len(keys))
+
 	// Load the new set from the control plane.
 	for _, sk := range keys {
 		if sk.KeyHash == "" {
@@ -690,6 +721,18 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		if id == "" {
 			id = newKeyID()
 		}
+		presentIDs[id] = struct{}{}
+		presentHashes[sk.KeyHash] = struct{}{}
+
+		// Explicit revocation precedence: never reactivate a key revoked
+		// after this snapshot was taken.
+		if seq, revoked := ks.revokedAtSeq[id]; revoked && seq > snapshotRevSeq {
+			continue
+		}
+		if seq, revoked := ks.revokedHashes[sk.KeyHash]; revoked && seq > snapshotRevSeq {
+			continue
+		}
+
 		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
 		}
@@ -701,7 +744,28 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		loaded++
 	}
 
+	ks.pruneRevocationsLocked(snapshotRevSeq, presentIDs, presentHashes)
 	return loaded, true
+}
+
+// pruneRevocationsLocked drops revocation tombstones that predate a snapshot
+// taken at snapshotRevSeq and that the snapshot no longer lists. The caller
+// holds ks.mu.
+func (ks *KeyStore) pruneRevocationsLocked(snapshotRevSeq uint64, presentIDs, presentHashes map[string]struct{}) {
+	for id, seq := range ks.revokedAtSeq {
+		if seq <= snapshotRevSeq {
+			if _, stillPresent := presentIDs[id]; !stillPresent {
+				delete(ks.revokedAtSeq, id)
+			}
+		}
+	}
+	for hash, seq := range ks.revokedHashes {
+		if seq <= snapshotRevSeq {
+			if _, stillPresent := presentHashes[hash]; !stillPresent {
+				delete(ks.revokedHashes, hash)
+			}
+		}
+	}
 }
 
 // hasUnrevokedSyncedLocked reports whether a control-plane key that is not
@@ -734,6 +798,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		return 0, 0, false
 	}
 	ks.appliedPullSeq = p.seq
+	ks.pruneRevocationsLocked(p.revSeq, nil, nil)
 
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {

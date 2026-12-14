@@ -190,6 +190,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	}
 	slog.Info("key sync from control plane completed",
 		"keys_received", totalReceived,
+		"keys_rejected", rejected,
 		"keys_synced", loaded,
 	)
 	return nil

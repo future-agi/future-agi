@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils import timezone
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -13,6 +14,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
+from agentcc.services.auth_bridge import revoke_key
 
 
 @admin.register(AgentccProject)
@@ -28,6 +30,26 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
+
+    def _soft_delete_key(self, obj: AgentccAPIKey) -> None:
+        revoke_key(obj)
+        now = timezone.now()
+        update_fields = ["updated_at"]
+        if not obj.deleted:
+            obj.deleted = True
+            update_fields.append("deleted")
+        if obj.deleted_at is None:
+            obj.deleted_at = now
+            update_fields.append("deleted_at")
+        if len(update_fields) > 1:
+            obj.save(update_fields=update_fields)
+
+    def delete_model(self, request, obj):
+        self._soft_delete_key(obj)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            self._soft_delete_key(obj)
 
 
 @admin.register(AgentccRequestLog)
