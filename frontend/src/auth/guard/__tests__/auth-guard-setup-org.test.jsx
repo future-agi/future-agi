@@ -19,6 +19,7 @@ vi.mock("src/routes/hooks", () => ({
 }));
 vi.mock("src/routes/paths", () => ({
   paths: {
+    dashboard: { falconAI: "/dashboard/falcon-ai" },
     auth: {
       jwt: {
         login: "/auth/jwt/login",

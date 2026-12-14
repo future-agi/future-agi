@@ -1,8 +1,7 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Typography, useTheme } from "@mui/material";
 import { statusColors } from "src/utils/runStatus";
-import { isAllowedImageSrc } from "src/utils/safe-markdown";
 
 /**
  * Screenshot with click position overlays.
@@ -27,23 +26,7 @@ const STATUS_ROLE = {
   error: "danger",
 };
 
-function ClickMarker({
-  x,
-  y,
-  step,
-  label,
-  action,
-  status,
-  containerWidth,
-  containerHeight,
-  imageWidth,
-  imageHeight,
-}) {
-  // Scale coordinates if image dimensions are known
-  const scaleX = imageWidth ? containerWidth / imageWidth : 1;
-  const scaleY = imageHeight ? containerHeight / imageHeight : 1;
-  const cx = x * scaleX;
-  const cy = y * scaleY;
+function ClickMarker({ x, y, cx, cy, step, label, action, status }) {
   const theme = useTheme();
   const color = STATUS_ROLE[status]
     ? statusColors(theme, STATUS_ROLE[status]).solid
@@ -121,51 +104,20 @@ function ClickMarker({
 ClickMarker.propTypes = {
   x: PropTypes.number.isRequired,
   y: PropTypes.number.isRequired,
+  cx: PropTypes.number.isRequired,
+  cy: PropTypes.number.isRequired,
   step: PropTypes.number,
   label: PropTypes.string,
   action: PropTypes.string,
   status: PropTypes.string,
-  containerWidth: PropTypes.number,
-  containerHeight: PropTypes.number,
-  imageWidth: PropTypes.number,
-  imageHeight: PropTypes.number,
 };
-
-const WEB_PROTOCOLS = new Set(["http:", "https:"]);
-
-function classifyScreenshotUrl(src) {
-  if (typeof src !== "string") return { kind: "none" };
-  const trimmed = src.trim();
-  if (!trimmed) return { kind: "none" };
-  if (isAllowedImageSrc(trimmed)) {
-    return { kind: "immediate", src: trimmed };
-  }
-  const baseHref =
-    typeof window !== "undefined" && window.location
-      ? window.location.href
-      : undefined;
-  try {
-    const parsed = new URL(trimmed, baseHref);
-    if (WEB_PROTOCOLS.has(parsed.protocol)) {
-      return { kind: "external", src: parsed.href, host: parsed.host };
-    }
-  } catch {
-    return { kind: "blocked" };
-  }
-  return { kind: "blocked" };
-}
 
 export default function WidgetScreenshot({ config }) {
   const { screenshotUrl, clicks = [], imageWidth, imageHeight } = config;
 
   const containerRef = React.useRef(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-  const [approvedExternalSrc, setApprovedExternalSrc] = useState(null);
-  const imageState = classifyScreenshotUrl(screenshotUrl);
-  const externalApproved =
-    imageState.kind === "external" && approvedExternalSrc === imageState.src;
-  const shouldRenderImage =
-    imageState.kind === "immediate" || externalApproved;
+  const [loadedImage, setLoadedImage] = useState(null);
 
   // Track container size for coordinate scaling
   React.useEffect(() => {
@@ -195,6 +147,32 @@ export default function WidgetScreenshot({ config }) {
     );
   }
 
+  // Natural dimensions belong only to the URL that finished loading.
+  const imageDimensions =
+    loadedImage && loadedImage.url === screenshotUrl
+      ? loadedImage
+      : { width: imageWidth, height: imageHeight };
+  const hasImageDimensions =
+    imageDimensions.width > 0 && imageDimensions.height > 0;
+  // Match the image's centered object-fit:contain transform for every overlay.
+  const scale = hasImageDimensions
+    ? Math.min(
+        dimensions.width / imageDimensions.width,
+        dimensions.height / imageDimensions.height,
+      )
+    : 1;
+  const offsetX = hasImageDimensions
+    ? (dimensions.width - imageDimensions.width * scale) / 2
+    : 0;
+  const offsetY = hasImageDimensions
+    ? (dimensions.height - imageDimensions.height * scale) / 2
+    : 0;
+  const positionedClicks = clicks.map((click) => ({
+    ...click,
+    cx: click.x * scale + offsetX,
+    cy: click.y * scale + offsetY,
+  }));
+
   return (
     <Box
       ref={containerRef}
@@ -206,12 +184,21 @@ export default function WidgetScreenshot({ config }) {
       }}
     >
       {/* Screenshot image */}
-      {shouldRenderImage && (
+      {screenshotUrl && (
         <Box
           component="img"
-          src={imageState.src}
+          src={screenshotUrl}
           alt="Agent screenshot"
-          referrerPolicy="no-referrer"
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setLoadedImage({
+                url: screenshotUrl,
+                width: naturalWidth,
+                height: naturalHeight,
+              });
+            }
+          }}
           sx={{
             width: "100%",
             height: "100%",
@@ -219,52 +206,6 @@ export default function WidgetScreenshot({ config }) {
             display: "block",
           }}
         />
-      )}
-      {imageState.kind === "external" && !externalApproved && (
-        <Box
-          sx={{
-            position: "relative",
-            zIndex: 1,
-            height: "100%",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 1.5,
-            px: 2,
-            textAlign: "center",
-          }}
-        >
-          <Typography variant="body2" color="grey.300">
-            Screenshot hosted on {imageState.host}
-          </Typography>
-          <Button
-            type="button"
-            variant="outlined"
-            size="small"
-            color="inherit"
-            sx={{ color: "common.white", borderColor: "grey.600" }}
-            onClick={() => setApprovedExternalSrc(imageState.src)}
-          >
-            Load screenshot
-          </Button>
-        </Box>
-      )}
-      {imageState.kind === "blocked" && (
-        <Box
-          sx={{
-            height: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            px: 2,
-            textAlign: "center",
-          }}
-        >
-          <Typography variant="body2" color="grey.400">
-            Unsupported screenshot URL
-          </Typography>
-        </Box>
       )}
 
       {/* Click overlay */}
@@ -281,18 +222,16 @@ export default function WidgetScreenshot({ config }) {
           viewBox={`0 0 ${dimensions.width} ${dimensions.height}`}
         >
           {/* Connection lines between clicks */}
-          {clicks.length > 1 &&
-            clicks.slice(1).map((click, i) => {
-              const prev = clicks[i];
-              const scaleX = imageWidth ? dimensions.width / imageWidth : 1;
-              const scaleY = imageHeight ? dimensions.height / imageHeight : 1;
+          {positionedClicks.length > 1 &&
+            positionedClicks.slice(1).map((click, i) => {
+              const prev = positionedClicks[i];
               return (
                 <line
                   key={`line-${i}`}
-                  x1={prev.x * scaleX}
-                  y1={prev.y * scaleY}
-                  x2={click.x * scaleX}
-                  y2={click.y * scaleY}
+                  x1={prev.cx}
+                  y1={prev.cy}
+                  x2={click.cx}
+                  y2={click.cy}
                   stroke="rgba(123,86,219,0.3)"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
@@ -301,19 +240,17 @@ export default function WidgetScreenshot({ config }) {
             })}
 
           {/* Click markers */}
-          {clicks.map((click, i) => (
+          {positionedClicks.map((click, i) => (
             <ClickMarker
               key={click.id || i}
               x={click.x}
               y={click.y}
+              cx={click.cx}
+              cy={click.cy}
               step={click.step ?? i + 1}
               label={click.label}
               action={click.action}
               status={click.status}
-              containerWidth={dimensions.width}
-              containerHeight={dimensions.height}
-              imageWidth={imageWidth}
-              imageHeight={imageHeight}
             />
           ))}
         </svg>

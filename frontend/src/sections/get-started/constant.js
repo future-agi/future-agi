@@ -34,11 +34,10 @@ export const featureCardList = [
   {
     title: "Experiment",
     description:
-      "Experiment with Future AGI's comparison tool: evaluate multiple prompts or AI models side-by-side. Spot differences in reasoning, creativity, and accuracy in one interface. Make data-driven decisions to find the AI solution that truly meets your needs. Experiments run on a dataset: choose one, then open its Experiments tab.",
+      "Experiment with Future AGI's comparison tool: evaluate multiple prompts or AI models side-by-side. Spot differences in reasoning, creativity, and accuracy in one interface. Make data-driven decisions to find the AI solution that truly meets your needs",
     image: "/assets/get_started/Experiment.png",
     imageDark: "/assets/get_started/Experiment_dark.png",
-    // Experiments live inside a dataset, so this opens the dataset list; the label says so.
-    buttonTitle: "Choose a dataset",
+    buttonTitle: "Start experiment",
     learnMoreLink: docLinks.experimentOverview,
     actionLink: navigationLinks.experiment,
   },
