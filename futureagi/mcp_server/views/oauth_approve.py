@@ -269,6 +269,7 @@ class MCPOAuthApproveView(APIView):
             user_id=str(user.id),
             organization_id=str(organization.id),
             workspace_id=str(resolved_workspace.id),
+            session_hash=user.get_session_auth_hash(),
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,
