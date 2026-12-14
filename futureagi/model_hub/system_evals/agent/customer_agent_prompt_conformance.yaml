@@ -1,5 +1,6 @@
 eval_id: 124
 name: customer_agent_prompt_conformance
+display_name: "Customer Agent Prompt Conformance"
 description: Measures how well the bot adheres to system prompt constraints across the conversation, including persona consistency,
   language requirements, and conversation guidelines.
 criteria: "You are evaluating whether the agent follows its system prompt instructions consistently throughout the conversation.\n\

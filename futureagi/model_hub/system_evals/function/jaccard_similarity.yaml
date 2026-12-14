@@ -1,5 +1,6 @@
 eval_id: 144
 name: jaccard_similarity
+display_name: "Jaccard Similarity"
 description: Computes Jaccard similarity (intersection over union) between token sets of two texts. Useful for measuring set-level
   overlap regardless of frequency or order.
 criteria: Measures the ratio of shared tokens to total unique tokens between output and expected text.

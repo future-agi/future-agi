@@ -1,5 +1,6 @@
 eval_id: 183
 name: rmse
+display_name: "Rmse"
 description: Computes Root Mean Squared Error between predicted and actual values. Returns 1/(1+RMSE) as score (higher=better).
 eval_tags:
 - NLP Metrics

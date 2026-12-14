@@ -1,5 +1,6 @@
 eval_id: 191
 name: word_info_preserved
+display_name: "Word Info Preserved"
 description: "Computes Word Information Preserved (WIP) for speech. WIP = (hits/ref) * (hits/hyp). Higher = better."
 eval_tags:
 - NLP Metrics

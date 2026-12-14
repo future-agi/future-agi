@@ -1,5 +1,6 @@
 eval_id: 41
 name: length_greater_than
+display_name: "Length Greater Than"
 description: Checks if the text length is greater than a specified value
 eval_tags:
 - Output Validation

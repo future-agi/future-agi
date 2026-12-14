@@ -1,5 +1,6 @@
 eval_id: 150
 name: is_url
+display_name: "Is URL"
 description: Validates if text is a properly formatted URL with a valid scheme and network location.
 eval_tags:
 - Output Format

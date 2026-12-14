@@ -119,6 +119,7 @@ def _record_side_effects(monkeypatch):
     """Record usage charges, queued jobs and synthetic task state changes."""
     usage_calls = _patch_usage(monkeypatch, CREATE_VIEWS)
     task_manager = Mock()
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     monkeypatch.setattr(f"{CREATE_VIEWS}.SyntheticTaskManager", task_manager)
     queued = []
 

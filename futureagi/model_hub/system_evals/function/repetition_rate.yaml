@@ -1,5 +1,6 @@
 eval_id: 196
 name: repetition_rate
+display_name: "Repetition Rate"
 description: Measures repeated n-gram rate in text. Returns 1-rate as score (higher = less repetitive = better). Useful for detecting degenerate/looping LLM outputs.
 eval_tags:
 - NLP Metrics

@@ -3475,7 +3475,7 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3508,14 +3508,54 @@ class GetDatasetTableView(APIView):
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
-                response_data["synthetic_dataset_percentage"] = (
-                    task_manager.get_progress(dataset_id=dataset.id, request_uuid=None)
-                )
+                task_info = task_manager.get_task_info(str(dataset.id))
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
+                    )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
-                        op="get", dataset_id=dataset.id
+                        op="get", dataset_id=str(dataset.id)
                     )
                 )
+                if dataset.synthetic_dataset_config:
+                    task_failed = (
+                        isinstance(task_info, dict)
+                        and task_info.get("status") == "failed"
+                    )
+                    config_failed = (
+                        dataset_config.get("synthetic_generation_status") == "failed"
+                    )
+                    dataset_failed = (
+                        getattr(dataset, "status", None) == StatusType.FAILED.value
+                    )
+                    if task_failed or config_failed or dataset_failed:
+                        response_data["synthetic_dataset_status"] = "failed"
+                        response_data["synthetic_dataset_error"] = (
+                            (
+                                task_info.get("error")
+                                if isinstance(task_info, dict)
+                                else None
+                            )
+                            or dataset_config.get("synthetic_generation_error")
+                            or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
+                        )
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
+                        response_data["synthetic_dataset_status"] = "completed"
+                        response_data["synthetic_dataset_error"] = None
+                    else:
+                        response_data["synthetic_dataset_status"] = "running"
+                        response_data["synthetic_dataset_error"] = None
 
             exact_checkpoint()
             if snapshot_bound:

@@ -1,5 +1,6 @@
 eval_id: 180
 name: pearson_correlation
+display_name: "Pearson Correlation"
 description: Computes Pearson correlation coefficient between two sets of numeric values. Measures linear relationship strength (-1 to 1, normalized to 0-1).
 eval_tags:
 - NLP Metrics

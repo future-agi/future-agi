@@ -1,5 +1,6 @@
 eval_id: 213
 name: persona_consistency
+display_name: "Persona Consistency"
 description: Checks that the agent keeps a stable identity (name, company), register, and behavioural pattern within the conversation,
   judged against the persona it establishes in its opening turns. Honest disclosure of being a virtual assistant is not a
   break.

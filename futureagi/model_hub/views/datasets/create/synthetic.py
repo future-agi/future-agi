@@ -101,6 +101,53 @@ def _knowledge_base_refusal(gm, request, validated_data):
     return None
 
 
+def _synthetic_credentials_refusal(request, organization):
+    """Return a structured 400 response when no synthetic LLM provider is configured.
+
+    Runs before usage deductions, dataset creation, or task enqueue so callers
+    receive an immediate actionable 4xx instead of an empty dataset that fails
+    asynchronously with SyntheticDataCredentialsError.
+    """
+    try:
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            SyntheticDataCredentialsError,
+            resolve_synthetic_llm_config,
+        )
+        from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+            DEFAULT_SDA_MODEL_CONFIG,
+        )
+    except ImportError:
+        return None
+
+    workspace = getattr(request, "workspace", None)
+    try:
+        resolve_synthetic_llm_config(
+            model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+            provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+            temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
+            max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
+            organization_id=str(organization.id) if organization else None,
+            workspace_id=str(workspace.id) if workspace else None,
+        )
+    except SyntheticDataCredentialsError as exc:
+        from rest_framework import status as drf_status
+        from rest_framework.response import Response
+
+        return Response(
+            {
+                "status": False,
+                "code": "SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+                "message": str(exc),
+                "error": {
+                    "code": "SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+                    "message": str(exc),
+                },
+            },
+            status=drf_status.HTTP_400_BAD_REQUEST,
+        )
+    return None
+
+
 class CreateSyntheticDataset(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -164,6 +211,10 @@ class CreateSyntheticDataset(APIView):
             kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
             if kb_refusal is not None:
                 return kb_refusal
+
+            cred_refusal = _synthetic_credentials_refusal(request, organization)
+            if cred_refusal is not None:
+                return cred_refusal
 
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
@@ -373,6 +424,12 @@ class UpdateSyntheticDatasetConfigView(APIView):
             kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
             if kb_refusal is not None:
                 return kb_refusal
+
+            cred_refusal = _synthetic_credentials_refusal(
+                request, _request_organization(request)
+            )
+            if cred_refusal is not None:
+                return cred_refusal
 
             task_manager = SyntheticTaskManager()
 

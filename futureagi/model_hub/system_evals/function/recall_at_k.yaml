@@ -1,5 +1,6 @@
 eval_id: 131
 name: recall_at_k
+display_name: "Recall@K"
 description: 'Recall@K: Out of all truly relevant chunks, what fraction appears in the top K retrieved results.'
 criteria: 'Retrieval Recall@K: low recall means missing critical context.'
 eval_tags:

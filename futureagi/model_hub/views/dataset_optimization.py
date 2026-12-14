@@ -103,11 +103,23 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def initial(self, request, *args, **kwargs):
         """Dataset optimization is EE-only in OSS pricing."""
-        from tfc.ee_gating import EEFeature, check_ee_feature
+        from tfc.capabilities.errors import CapabilityDenied
+        from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+        from tfc.licensing.types import DenialReason
 
         super().initial(request, *args, **kwargs)
         org = getattr(request, "organization", None) or request.user.organization
-        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        try:
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        except (CapabilityDenied, FeatureUnavailable) as exc:
+            reason = getattr(exc, "reason_code", None) or getattr(exc, "code", None)
+            if reason == DenialReason.EE_CODE_UNAVAILABLE.value:
+                raise FeatureUnavailable(
+                    EEFeature.OPTIMIZATION,
+                    detail="Dataset optimization requires Enterprise Edition (EE).",
+                    code=DenialReason.EE_CODE_UNAVAILABLE.value,
+                ) from exc
+            raise
 
     def get_queryset(self):
         user_organization = (

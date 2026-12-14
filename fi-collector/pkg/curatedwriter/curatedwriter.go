@@ -42,6 +42,7 @@ package curatedwriter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -54,7 +55,7 @@ import (
 const (
 	tableEndUsers      = "end_users"
 	tableTraceSessions = "trace_sessions"
-	tableTraces = "traces"
+	tableTraces        = "traces"
 )
 
 // COLUMN CONTRACT. JSONEachRow maps by NAME, so the row maps built in
@@ -99,7 +100,6 @@ type Session struct {
 	ExternalSessionID string
 }
 
-
 type Trace struct {
 	ID               string
 	ProjectID        string
@@ -108,6 +108,7 @@ type Trace struct {
 	Input            string
 	Output           string
 	SessionID        string
+	Tags             string // JSON array text (e.g. `["prod"]`), empty/"[]" means unset
 	CreatedAt        string
 	Version          uint64
 }
@@ -136,9 +137,9 @@ type Batch struct {
 	endUsers []EndUser
 	sessions []Session
 	traces   []Trace
-	euSeen   map[string]struct{}   // dedup set keyed by EndUserID
-	sessSeen map[string]struct{}   // dedup set keyed by TraceSessionID
-	trcSeen  map[traceKey]struct{} // dedup set keyed by (ProjectID, trace ID)
+	euSeen   map[string]struct{} // dedup set keyed by EndUserID
+	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
+	trcIdx   map[traceKey]int    // dedup index keyed by (ProjectID, trace ID)
 }
 
 // NewBatch returns an empty Batch ready to collect identities.
@@ -146,7 +147,7 @@ func NewBatch() *Batch {
 	return &Batch{
 		euSeen:   make(map[string]struct{}),
 		sessSeen: make(map[string]struct{}),
-		trcSeen:  make(map[traceKey]struct{}),
+		trcIdx:   make(map[traceKey]int),
 	}
 }
 
@@ -187,11 +188,71 @@ func (b *Batch) AddTrace(t Trace) {
 		return
 	}
 	k := traceKey{projectID: t.ProjectID, id: t.ID}
-	if _, dup := b.trcSeen[k]; dup {
+	if idx, dup := b.trcIdx[k]; dup {
+		if t.Tags != "" && t.Tags != "[]" {
+			b.traces[idx].Tags = mergeTagsJSON(b.traces[idx].Tags, t.Tags)
+		}
 		return
 	}
-	b.trcSeen[k] = struct{}{}
+	b.trcIdx[k] = len(b.traces)
 	b.traces = append(b.traces, t)
+}
+
+// AddTraceTags merges SDK tag.tags JSON onto an already-collected trace in this
+// batch (order-preserving, deduplicated). No-op when the trace is absent or
+// tagsJSON is empty/"[]".
+func (b *Batch) AddTraceTags(projectID, id, tagsJSON string) {
+	if id == "" || tagsJSON == "" || tagsJSON == "[]" {
+		return
+	}
+	k := traceKey{projectID: projectID, id: id}
+	if idx, ok := b.trcIdx[k]; ok {
+		b.traces[idx].Tags = mergeTagsJSON(b.traces[idx].Tags, tagsJSON)
+	}
+}
+
+func mergeTagsJSON(existing, incoming string) string {
+	if incoming == "" || incoming == "[]" {
+		return existing
+	}
+	if existing == "" || existing == "[]" {
+		return incoming
+	}
+	var a, b []string
+	if err := json.Unmarshal([]byte(existing), &a); err != nil {
+		return incoming
+	}
+	if err := json.Unmarshal([]byte(incoming), &b); err != nil {
+		return existing
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	merged := make([]string, 0, len(a)+len(b))
+	for _, tag := range a {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
+			merged = append(merged, tag)
+		}
+	}
+	for _, tag := range b {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
+			merged = append(merged, tag)
+		}
+	}
+	if len(merged) == 0 {
+		return "[]"
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return existing
+	}
+	return string(out)
 }
 
 // Merge folds another batch's distinct identities into this one, deduping
@@ -368,6 +429,9 @@ func traceRow(t Trace, now time.Time) map[string]any {
 	}
 	if t.ProjectVersionID != "" {
 		row["project_version_id"] = t.ProjectVersionID
+	}
+	if t.Tags != "" && t.Tags != "[]" {
+		row["tags"] = t.Tags
 	}
 	return row
 }

@@ -1,11 +1,9 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
@@ -15,15 +13,17 @@ import PropTypes from "prop-types";
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
-import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
 import VersionStyle from "./VersionStyle";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
+import { usePromptWorkbenchContext } from "../WorkbenchContext";
 
 const SaveAndCommit = ({ open, onClose, data, promptName }) => {
   const { id } = useParams();
+  const { ensurePromptDraft } = usePromptWorkbenchContext();
   const queryClient = useQueryClient();
   const [messageType, setMessageType] = useState(null);
 
@@ -66,9 +66,10 @@ const SaveAndCommit = ({ open, onClose, data, promptName }) => {
   };
 
   const { mutate, isPending } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
+      const resolvedId = await ensurePromptDraft();
       return axios.post(
-        `${endpoints.develop.runPrompt.commitSavePrompt(id)}`,
+        `${endpoints.develop.runPrompt.commitSavePrompt(resolvedId)}`,
         data,
       );
     },
@@ -96,12 +97,12 @@ const SaveAndCommit = ({ open, onClose, data, promptName }) => {
   });
 
   return (
-    <Dialog
+    <ClosableDialog
       fullWidth
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       open={open}
-      onClose={handleOnClose}
+      onClose={isPending ? undefined : handleOnClose}
     >
       <DialogTitle sx={{ pb: "0" }}>
         <Stack
@@ -116,17 +117,7 @@ const SaveAndCommit = ({ open, onClose, data, promptName }) => {
           >
             Commit changes to prompt
           </Typography>
-          <IconButton
-            disabled={isPending}
-            sx={{
-              color: "text.primary",
-              padding: 0,
-              margin: 0,
-            }}
-            onClick={handleOnClose}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
+
         </Stack>
       </DialogTitle>
       <Box component={"form"} onSubmit={handleSubmit(onSubmit)}>
@@ -195,7 +186,7 @@ const SaveAndCommit = ({ open, onClose, data, promptName }) => {
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

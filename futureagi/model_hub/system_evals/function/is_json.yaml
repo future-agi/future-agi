@@ -1,5 +1,6 @@
 eval_id: 23
 name: is_json
+display_name: "Is JSON"
 description: Validates if content is proper JSON format
 eval_tags:
 - Output Format

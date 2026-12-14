@@ -1,5 +1,6 @@
 eval_id: 167
 name: code_bleu
+display_name: "Code BLEU"
 description: Computes CodeBLEU - a code-aware BLEU variant that combines standard n-gram BLEU with keyword matching for code-specific
   tokens (def, class, return, if, for, etc). Better than standard BLEU for evaluating code generation.
 criteria: Measures code generation quality using n-gram overlap weighted with code keyword matching.

@@ -103,18 +103,41 @@ class SyntheticDataAgent:
         request_uuid=None,
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
+        organization_id=None,
+        workspace_id=None,
+        api_key=None,
     ):
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            resolve_synthetic_llm_config,
+        )
+
         embedding_manager = EmbeddingManager()
 
         self.embedding_model = embedding_manager.get_syn_embedding()
-        logger.info(
-            f"Initializing SyntheticDataAgent with model: {model_name}, temperature: {temperature}, max_tokens: {max_tokens}, provider: {provider}"
-        )
-        self.llm = LLM(
+        resolved = resolve_synthetic_llm_config(
             model_name=model_name,
+            provider=provider,
             temperature=temperature,
             max_tokens=max_tokens,
-            provider=provider,
+            api_key=api_key,
+            organization_id=str(organization_id) if organization_id else None,
+            workspace_id=str(workspace_id) if workspace_id else None,
+        )
+        self._resolved_llm_config = resolved
+        logger.info(
+            "synthetic_data_agent_initialized",
+            model=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            source=resolved.source,
+        )
+        self.llm = LLM(
+            model_name=resolved.model_name,
+            temperature=resolved.temperature,
+            max_tokens=resolved.max_tokens,
+            provider=resolved.provider,
+            api_key=resolved.api_key,
         )
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()

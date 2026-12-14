@@ -1,5 +1,6 @@
 eval_id: 189
 name: match_error_rate
+display_name: "Match Error Rate"
 description: "Computes Match Error Rate (MER) for speech recognition. MER = edits / (hits + edits). Returns 1-MER as score."
 eval_tags:
 - NLP Metrics

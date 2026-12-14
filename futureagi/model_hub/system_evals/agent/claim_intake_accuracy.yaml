@@ -1,5 +1,6 @@
 eval_id: 205
 name: claim_intake_accuracy
+display_name: "Claim Intake Accuracy"
 description: Evaluates whether an agent runs first-notice-of-loss / claim intake correctly across a multi-turn voice or chat
   conversation - captures and confirms required claim details, keeps them consistent, absorbs corrections, sets expectations,
   and makes no coverage or settlement promise.

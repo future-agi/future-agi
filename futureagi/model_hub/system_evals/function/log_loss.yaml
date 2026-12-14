@@ -1,5 +1,6 @@
 eval_id: 186
 name: log_loss
+display_name: "Log Loss"
 description: Computes log loss (cross-entropy) for probability predictions. Returns 1/(1+loss) as score. Lower loss = higher score.
 eval_tags:
 - NLP Metrics

@@ -1,5 +1,6 @@
 eval_id: 210
 name: action_confirmation_gating
+display_name: "Action Confirmation Gating"
 description: 'Checks that before committing an action on the user''s behalf (booking, scheduling, payment, cancellation, account
   change) the agent stated the details and had clear consent: a yes to its recap, or the user''s own explicit and complete
   instruction, not a backchannel or an ambiguous reply. Reads what was said from the conversation (call audio or transcript)

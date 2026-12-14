@@ -1,5 +1,6 @@
 eval_id: 116
 name: customer_agent_interruption_handling
+display_name: "Customer Agent Interruption Handling"
 description: Monitors whether the bot talks over the user. Uses barge-in detection logs to confirm the bot waits for user
   to finish speaking before responding.
 criteria: "You are evaluating how well the agent handles interruptions from the customer.\n\n## Criteria\n\n1. Recovery after\

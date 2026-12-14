@@ -1,5 +1,6 @@
 eval_id: 97
 name: is_informal_tone
+display_name: "Is Informal Tone"
 description: Detects whether the tone is informal or casual (e.g., use of slang, contractions, emoji).
 criteria: "You are evaluating whether the output uses an informal or casual tone.\n\n## Criteria\n\n1. Contractions: Check\
   \ for \"you're,\" \"don't,\" \"can't,\" \"it's,\" \"we'll\" which signal informal writing.\n   - Pass: \"You're gonna love\

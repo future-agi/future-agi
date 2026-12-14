@@ -1,5 +1,6 @@
 eval_id: 163
 name: word_error_rate
+display_name: "Word Error Rate"
 description: Computes Word Error Rate (WER) for ASR/STT evaluation. WER measures the edit distance at the word level between
   reference and hypothesis transcriptions. Returns 1-WER as score (higher=better).
 criteria: Measures speech recognition accuracy by counting word-level insertions, deletions, and substitutions.
