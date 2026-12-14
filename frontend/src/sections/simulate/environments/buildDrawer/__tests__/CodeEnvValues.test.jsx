@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import CodeEnvValues from "../forms/CodeEnvValues";
-import { envValuesNote } from "../../panels/preflightCopy";
+import { envValuesNote, livekitValuesNote } from "../../panels/preflightCopy";
 
 const mockUploadSecretFile = vi.fn();
 
@@ -308,5 +308,22 @@ describe("CodeEnvValues", () => {
     expect(screen.getByTestId("env-scan-note")).toHaveTextContent(
       "We didn't find any keys in your agent's code. If your agent needs keys to run, add them with Paste .env, Upload .env or Add a value.",
     );
+  });
+
+  it("explains the LiveKit values when the agent's code reads them", () => {
+    renderEnv({
+      names: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+      requiredNames: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+    });
+
+    const note = screen.getByTestId("env-livekit-note");
+    expect(note).toHaveTextContent(livekitValuesNote);
+    expect(note).toHaveTextContent("not where the agent is hosted");
+  });
+
+  it("shows no LiveKit note for an agent that reads no LIVEKIT value", () => {
+    renderEnv();
+
+    expect(screen.queryByTestId("env-livekit-note")).toBeNull();
   });
 });
