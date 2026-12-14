@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.template.response import TemplateResponse
 from django.urls import path
@@ -363,8 +364,42 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
         return queryset
 
 
+RETENTION_FEATURE_PREFIX = "retention_"
+RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
+RETENTION_UNENFORCED_MESSAGE = (
+    "Retention windows are not enforced in this build: automatic retention "
+    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
+    "delete any data."
+)
+
+
+def retention_enforcement_available() -> bool:
+    """Whether this build ships the worker that deletes data past retention."""
+    from tfc.ee_loader import has_ee
+
+    return has_ee(RETENTION_ENFORCEMENT_MODULE)
+
+
+class PlanEntitlementAdminForm(forms.ModelForm):
+    class Meta:
+        model = PlanEntitlement
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        feature = (cleaned.get("feature") or "").strip()
+        if (
+            feature.startswith(RETENTION_FEATURE_PREFIX)
+            and not retention_enforcement_available()
+        ):
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
 @admin.register(PlanEntitlement)
 class PlanEntitlementAdmin(admin.ModelAdmin):
+    form = PlanEntitlementAdminForm
     list_display = (
         "feature",
         "plan",

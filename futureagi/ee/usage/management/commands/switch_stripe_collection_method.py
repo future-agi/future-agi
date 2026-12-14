@@ -6,6 +6,8 @@ has no default payment method are skipped and keep send_invoice."""
 import stripe
 from django.core.management.base import BaseCommand
 
+from ee.usage.management.cloud_only import import_stripe_service
+
 
 class Command(BaseCommand):
     help = (
@@ -18,7 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        from ee.cloud.billing.stripe_service import StripeService
+        StripeService = import_stripe_service("switch_stripe_collection_method")
         from ee.usage.models.usage import OrganizationSubscription
 
         qs = (
