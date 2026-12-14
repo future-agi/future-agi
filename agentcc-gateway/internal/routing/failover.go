@@ -23,7 +23,7 @@ type Failover struct {
 	codes             map[int]bool
 	useCircuitBreaker func(string) bool
 	independentHealth func(string) bool
-	admit             func(context.Context, string) (*ProbeLease, error)
+	admit             func(context.Context, string, string) (*ProbeLease, error)
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
 	orgBreakers  *ScopedCircuitBreakerRegistry
@@ -134,6 +134,18 @@ func (f *Failover) WithIndependentHealth(independent func(string) bool) *Failove
 // WithAdmission resolves the selected candidate and acquires its lease once,
 // before the retry group. Only an explicit local refusal skips the attempt.
 func (f *Failover) WithAdmission(admit func(context.Context, string) (*ProbeLease, error)) *Failover {
+	if admit == nil {
+		return f.WithTargetAdmission(nil)
+	}
+	return f.WithTargetAdmission(func(ctx context.Context, id, _ string) (*ProbeLease, error) {
+		return admit(ctx, id)
+	})
+}
+
+// WithTargetAdmission is WithAdmission with the selected target's model
+// override, so admission can distinguish targets that serve a model override
+// from targets that inherit the request's current model.
+func (f *Failover) WithTargetAdmission(admit func(context.Context, string, string) (*ProbeLease, error)) *Failover {
 	scoped := *f
 	scoped.admit = admit
 	return &scoped
@@ -251,7 +263,7 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 		var lease *ProbeLease
 		var admissionErr error
 		if f.admit != nil {
-			lease, admissionErr = f.admit(ctx, result.Target.ProviderID)
+			lease, admissionErr = f.admit(ctx, result.Target.ProviderID, result.Target.ModelOverride)
 		} else {
 			cb := f.circuitBreakerFor(result.Target.ProviderID)
 			if ctx.Err() != nil {
