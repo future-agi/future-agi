@@ -61196,6 +61196,7 @@ export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
   [];
 export const simulateAgentsScanReadResponseAgentsItemRequiredEnvChoicesDefault =
   [];
+export const simulateAgentsScanReadResponseAgentsItemInstrumentationDefault = `none`;
 
 export const SimulateAgentsScanReadResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -61252,6 +61253,11 @@ export const SimulateAgentsScanReadResponse = zod.object({
             prompt_files: zod.number().optional(),
           })
           .optional(),
+        instrumentation: zod
+          .enum(["traceai", "opentelemetry", "none"])
+          .default(
+            simulateAgentsScanReadResponseAgentsItemInstrumentationDefault,
+          ),
         connected_agent_id: zod.string().uuid().optional(),
       }),
     )
