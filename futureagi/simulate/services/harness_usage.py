@@ -6,7 +6,7 @@ import functools
 import json
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -2784,6 +2784,57 @@ def _epoch_default_limits() -> EpochOrgLimits:
     )
 
 
+# Epoch monthly spend cap, in $1.00 credits under both keys (ee's billing.yaml
+# states the same dollar caps in each: free 15, -1 unlimited). The newer key wins
+# when both hold a value at the same level.
+EPOCH_MONTHLY_SPEND_KEYS = ("epoch_monthly_spend_usd", "epoch_monthly_spend_credits")
+
+
+def _epoch_monthly_spend_org_override(org_id: str) -> int | None:
+    """The org's own monthly spend cap row on either key, or None.
+
+    Read from the table rather than ``Entitlements.get_entitlement`` because its
+    answer (and cache) does not say whether a value is the org's own or the
+    plan default, and an org's own cap must beat any plan default. An explicit
+    row beats a grandfathered one; at the same level the newer key wins.
+    """
+    from ee.usage.models.usage import PlanEntitlement
+    from ee.usage.services.entitlements import GRANDFATHERED_PLAN
+
+    try:
+        UUID(str(org_id))
+    except ValueError:
+        return None  # not an organization id, so it has no rows
+    found: dict[tuple[bool, str], int] = {}
+    for feature, plan, value in PlanEntitlement.objects.filter(
+        feature__in=EPOCH_MONTHLY_SPEND_KEYS,
+        organization_id=org_id,
+        deleted=False,
+        value_int__isnull=False,
+    ).values_list("feature", "plan", "value_int"):
+        if value is not None:
+            found.setdefault((plan == GRANDFATHERED_PLAN, feature), value)
+    for grandfathered in (False, True):
+        for feature in EPOCH_MONTHLY_SPEND_KEYS:
+            if (grandfathered, feature) in found:
+                return found[(grandfathered, feature)]
+    return None
+
+
+def _epoch_monthly_spend_usd(
+    org_id: str, entitlement_int: Callable[[str], int | None], fallback: int
+) -> int:
+    """Org override on either key, then the plan default, newer key first."""
+    override = _epoch_monthly_spend_org_override(org_id)
+    if override is not None:
+        return override
+    for feature in EPOCH_MONTHLY_SPEND_KEYS:
+        value = entitlement_int(feature)
+        if value is not None:
+            return value
+    return fallback
+
+
 def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
     """Resolve per-org Epoch quotas from Cloud entitlements with settings fallbacks.
 
@@ -2797,18 +2848,22 @@ def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
 
     org_id = str(organization_id)
 
-    def _resolve(feature: str, fallback: int) -> int:
+    def _entitlement_int(feature: str) -> int | None:
         val = Entitlements.get_entitlement(org_id, feature)
         if isinstance(val, int) and not isinstance(val, bool):
             return val
-        return fallback
+        return None
+
+    def _resolve(feature: str, fallback: int) -> int:
+        val = _entitlement_int(feature)
+        return fallback if val is None else val
 
     return EpochOrgLimits(
         max_running=_resolve("epoch_max_running", defaults.max_running),
         max_queued=_resolve("epoch_max_queued", defaults.max_queued),
         monthly_runs=_resolve("epoch_monthly_runs", defaults.monthly_runs),
-        monthly_spend_credits=_resolve(
-            "epoch_monthly_spend_credits", defaults.monthly_spend_credits
+        monthly_spend_credits=_epoch_monthly_spend_usd(
+            org_id, _entitlement_int, defaults.monthly_spend_credits
         ),
         start_rate_per_hour=_resolve(
             "epoch_start_rate_per_hour", defaults.start_rate_per_hour

@@ -168,6 +168,7 @@ def test_epoch_org_limits_respects_oss_self_hosted_and_cloud_fallback(
         "epoch_max_running": -1,
         "epoch_max_queued": 0,
         "epoch_monthly_runs": None,
+        "epoch_monthly_spend_usd": None,
         "epoch_monthly_spend_credits": 1500,
         "epoch_start_rate_per_hour": True,  # bool must not pass as int
     }

@@ -78,3 +78,11 @@ def test_open_app_view_answers_what_ee_cloud_does_not_serve():
     assert match.func.view_class is SandboxEntitlementView
     match = _resolve_on_cloud("/usage/ledger/v1/balance/", [])
     assert match.func.view_class is BalanceView
+
+
+def test_cloud_view_wins_for_every_route_both_apps_serve():
+    for route in ("custom-billing/", "v2/sandbox-entitlement/", "ledger/v1/events/"):
+        match = _resolve_on_cloud(
+            f"/usage/{route}", [path(route, cloud_sandbox_entitlement)]
+        )
+        assert match.func is cloud_sandbox_entitlement, route
