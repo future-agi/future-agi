@@ -15,6 +15,7 @@ from simulate.services.agent_code_compare import (
     AUTO_LOAD_LINES,
     DIFF_BUDGET_SECONDS,
     MAX_COMPARE_FILES,
+    MAX_DIFF_BYTES,
     MAX_DIFF_LINES,
     MAX_PATCH_BATCH,
 )
@@ -346,6 +347,152 @@ def test_a_file_past_the_line_cap_is_too_large_without_being_diffed(
         [row] = _compare(auth_client, agent, newer, older)["files"]
         [one] = _patches(
             auth_client, agent, newer, older, ["agents/support/huge.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == (
+        "too_large",
+        None,
+        None,
+    )
+    assert (one["kind"], one["hunks"]) == ("too_large", [])
+    matcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sep",
+    [
+        pytest.param("\r", id="cr"),
+        pytest.param("\x0b", id="vt"),
+        pytest.param("\x0c", id="ff"),
+        pytest.param("\x1c", id="fs"),
+        pytest.param("\x1d", id="gs"),
+        pytest.param("\x1e", id="rs"),
+        pytest.param("\x85", id="nel"),
+        pytest.param("\u2028", id="line_sep"),
+        pytest.param("\u2029", id="para_sep"),
+    ],
+)
+def test_non_lf_line_breaks_past_the_line_cap_are_too_large_without_being_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    sep,
+):
+    body = "".join(f"line-{n}{sep}" for n in range(MAX_DIFF_LINES + 1))
+    after = body + f"extra{sep}"
+    assert len(after.encode("utf-8")) <= MAX_DIFF_BYTES
+    older, newer = _pair(
+        agent,
+        {"agents/support/breaks.py": body},
+        {"agents/support/breaks.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/breaks.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == (
+        "too_large",
+        None,
+        None,
+    )
+    assert (one["kind"], one["hunks"]) == ("too_large", [])
+    matcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("tag", "sep"),
+    [
+        pytest.param("lf", "\n", id="lf"),
+        pytest.param("cr", "\r", id="cr"),
+        pytest.param("crlf", "\r\n", id="crlf"),
+    ],
+)
+def test_a_file_at_the_exact_line_cap_is_still_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    tag,
+    sep,
+):
+    lines = [f"cap-{tag}-{n}" for n in range(MAX_DIFF_LINES)]
+    before = sep.join(lines) + sep
+    after = sep.join([f"cap-{tag}-edited", *lines[1:]]) + sep
+    assert len(before.splitlines()) == MAX_DIFF_LINES
+    assert len(after.splitlines()) == MAX_DIFF_LINES
+    assert len(after.encode("utf-8")) <= MAX_DIFF_BYTES
+    older, newer = _pair(
+        agent,
+        {"agents/support/at_cap.py": before},
+        {"agents/support/at_cap.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/at_cap.py"]
+        ).json()["files"]
+
+    assert (row["kind"], row["additions"], row["deletions"]) == ("text", 1, 1)
+    assert one["kind"] == "text" and len(one["hunks"]) == 1
+    assert matcher.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(
+            "".join(f"before-{n}\r" for n in range(MAX_DIFF_LINES)) + "before-last",
+            "small\r",
+            id="before_over_without_trailing_cr",
+        ),
+        pytest.param(
+            "",
+            "".join(f"after-{n}\r" for n in range(MAX_DIFF_LINES + 1)),
+            id="after_over_from_empty",
+        ),
+        pytest.param(
+            "".join(f"crlf-{n}\r\n" for n in range(MAX_DIFF_LINES)),
+            "".join(f"crlf-{n}\r\n" for n in range(MAX_DIFF_LINES)) + "crlf-last",
+            id="after_over_crlf_without_trailing_break",
+        ),
+    ],
+)
+def test_one_line_past_the_cap_on_either_side_is_too_large_without_being_diffed(
+    auth_client,
+    storage,
+    agent,  # noqa: F811
+    before,
+    after,
+):
+    assert max(len(before.splitlines()), len(after.splitlines())) == MAX_DIFF_LINES + 1
+    assert (
+        max(len(before.encode("utf-8")), len(after.encode("utf-8"))) <= MAX_DIFF_BYTES
+    )
+    older, newer = _pair(
+        agent,
+        {"agents/support/boundary.py": before},
+        {"agents/support/boundary.py": after},
+    )
+
+    with patch.object(
+        agent_code_compare.difflib,
+        "SequenceMatcher",
+        wraps=agent_code_compare.difflib.SequenceMatcher,
+    ) as matcher:
+        [row] = _compare(auth_client, agent, newer, older)["files"]
+        [one] = _patches(
+            auth_client, agent, newer, older, ["agents/support/boundary.py"]
         ).json()["files"]
 
     assert (row["kind"], row["additions"], row["deletions"]) == (
