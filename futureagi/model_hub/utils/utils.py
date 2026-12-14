@@ -35,6 +35,7 @@ from model_hub.utils.custom_model_credentials import (
     service_account_info,
     vertex_location,
     vertex_sign_in_failed,
+    vertex_token_exchange_error,
 )
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
@@ -507,6 +508,9 @@ def validate_model_working(model_name, api_key, provider):
             return response.choices[0].message.content
 
     except Exception as e:
+        token_exchange_error = vertex_token_exchange_error(e)
+        if token_exchange_error:
+            return Exception(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the

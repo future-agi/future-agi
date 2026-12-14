@@ -98,6 +98,13 @@ LITELLM_EXCEPTION_ERROR_CODES = {
 }
 
 
+def _vertex_token_exchange_error(exception: BaseException) -> str | None:
+    # Imported here: model_hub.utils loads Django models on import.
+    from model_hub.utils.custom_model_credentials import vertex_token_exchange_error
+
+    return vertex_token_exchange_error(exception)
+
+
 @contextmanager
 def litellm_try_except(
     on_error: Optional[Callable] = None,
@@ -110,6 +117,12 @@ def litellm_try_except(
     try:
         yield
     except tuple(LITELLM_EXCEPTION_ERROR_CODES.keys()) as exc:
+        token_exchange_error = _vertex_token_exchange_error(exc)
+        if token_exchange_error:
+            _logger.error("Vertex token exchange failed: %s", exc.__class__.__name__)
+            if on_error:
+                on_error(token_exchange_error)
+            raise Exception(token_exchange_error) from exc
         root_exc = _find_root_api_error(exc)
         sign_in_message = _vertex_sign_in_message(exc)
         if sign_in_message:
@@ -123,6 +136,12 @@ def litellm_try_except(
             on_error(error_message)
         raise Exception(error_message) from root_exc
     except Exception as exc:
+        token_exchange_error = _vertex_token_exchange_error(exc)
+        if token_exchange_error:
+            _logger.error("Vertex token exchange failed: %s", exc.__class__.__name__)
+            if default:
+                default()
+            raise Exception(token_exchange_error) from exc
         root_exc = _find_root_api_error(exc)
         sign_in_message = _vertex_sign_in_message(exc)
         if sign_in_message:
@@ -592,11 +611,20 @@ def handle_api_error(
     """
     context = _as_context_dict(context)
 
-    # A failed Vertex AI service account sign-in gets one fixed message; the
-    # token endpoint's reply is not shown to the user.
+    # A failed Vertex AI service account sign-in or token exchange gets one
+    # fixed message; the token endpoint's reply is not shown to the user.
     sign_in_message = _vertex_sign_in_message(exception)
     if sign_in_message:
         return sign_in_message
+    token_exchange_error = _vertex_token_exchange_error(exception)
+    if token_exchange_error:
+        logger.warning(
+            "Vertex token exchange failed",
+            error_type=exception.__class__.__name__,
+            model=context.get("model"),
+            organization_id=context.get("organization_id"),
+        )
+        return token_exchange_error
 
     # Recover the real API error if the exception was masked by an
     # instrumentation bug (e.g. traceai_litellm __exit__ arg-order issue).

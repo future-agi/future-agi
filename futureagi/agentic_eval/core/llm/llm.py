@@ -55,6 +55,7 @@ from model_hub.utils.custom_model_credentials import (
     service_account_info,
     vertex_location,
     vertex_sign_in_failed,
+    vertex_token_exchange_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -2656,4 +2657,7 @@ class LLM:
                 error_type=type(current).__name__,
                 exc_info=True,
             )
-            raise ValueError(f"LLM call failed ({self.model_name}): {root_msg}") from e
+            # A failed Vertex token exchange never shows the token
+            # endpoint's response body.
+            user_msg = vertex_token_exchange_error(e) or root_msg
+            raise ValueError(f"LLM call failed ({self.model_name}): {user_msg}") from e
