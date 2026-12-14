@@ -73,6 +73,7 @@ from model_hub.utils.api_column_request import (
     redirect_message,
     resolve_secret_value,
     response_text,
+    sanitize_operation_metadata,
     scoped_secrets,
     send_api_request,
     vector_db_config_error,
@@ -1976,22 +1977,6 @@ def _resolve_scoped_vector_db_secret(dataset, secret_ref):
     return scoped_secrets(dataset).filter(id=secret_ref).first()
 
 
-def _sanitize_operation_metadata(operation_column: Column):
-    """Omit secret/credential keys from operation-config responses."""
-    metadata = operation_column.metadata
-    if operation_column.source == SourceChoices.VECTOR_DB.value and isinstance(
-        metadata, dict
-    ):
-        sanitized = {k: v for k, v in metadata.items() if k != "api_key"}
-        nested = sanitized.get("vector_db_config")
-        if isinstance(nested, dict) and "api_key" in nested:
-            sanitized["vector_db_config"] = {
-                k: v for k, v in nested.items() if k != "api_key"
-            }
-        return sanitized
-    return metadata
-
-
 class GetOperationConfigView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2019,7 +2004,7 @@ class GetOperationConfigView(APIView):
             return self._gm.success_response(
                 {
                     "column_id": str(operation_column.id),
-                    "metadata": _sanitize_operation_metadata(operation_column),
+                    "metadata": sanitize_operation_metadata(operation_column),
                 }
             )
 

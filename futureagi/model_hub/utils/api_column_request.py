@@ -22,6 +22,7 @@ from django.db.models import Q
 from requests.utils import requote_uri
 
 from model_hub.models.api_key import SecretModel
+from model_hub.models.choices import SourceChoices
 from tfc.utils.ssrf_guard import (
     METADATA_HOSTNAMES,
     HostNotResolved,
@@ -276,6 +277,23 @@ def api_config_error(config, dataset):
                 except ApiColumnError as exc:
                     return str(exc)
     return None
+
+
+def sanitize_operation_metadata(column):
+    """A column's metadata without its vector-DB ``api_key``, for responses.
+
+    Applies to VECTOR_DB columns, top level and the nested
+    ``vector_db_config``; other columns' metadata is returned unchanged."""
+    metadata = column.metadata
+    if column.source != SourceChoices.VECTOR_DB.value or not isinstance(metadata, dict):
+        return metadata
+    sanitized = {k: v for k, v in metadata.items() if k != "api_key"}
+    nested = sanitized.get("vector_db_config")
+    if isinstance(nested, dict) and "api_key" in nested:
+        sanitized["vector_db_config"] = {
+            k: v for k, v in nested.items() if k != "api_key"
+        }
+    return sanitized
 
 
 def vector_db_config_error(config):
