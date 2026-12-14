@@ -20,10 +20,10 @@ interface PromptRow { id: string; name: string; type: string }
 interface ListPage { count: number; total_pages: number; results: PromptRow[] }
 interface DraftEnvelope { result: { root_template: string; name: string } }
 
-test('PROMPT-E2E-006: renaming and deleting a prompt from its row', {
+test('PROMPT-E2E-007: renaming and deleting a prompt from its row', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'PROMPT-E2E-006', area: 'prompts',
+    id: 'PROMPT-E2E-007', area: 'prompts',
     userGoal: 'A user renames a prompt from its row and deletes one they no longer want, and the list reflects both',
     steps: ['seed two prompts',
             'open All Prompts',
