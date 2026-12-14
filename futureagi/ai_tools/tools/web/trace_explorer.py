@@ -14,6 +14,7 @@ The agent can:
 """
 
 import json
+from typing import Any
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -787,21 +788,47 @@ class TraceExplorerTool(BaseTool):
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
                     ]
-            spans = [
-                {
-                    "id": s.id,
-                    "name": s.name,
-                    "observation_type": s.observation_type,
-                    "status": s.status,
-                    "status_message": s.status_message,
-                    "latency_ms": s.latency_ms,
-                    "model": s.model,
-                    "total_tokens": s.total_tokens,
-                    "cost": s.cost,
-                    "parent_span_id": s.parent_span_id,
-                }
-                for s in ch_spans_raw[: limit * 10]
-            ]
+            selected = ch_spans_raw[: limit * 10]
+            spans: list[dict[str, Any]] = []
+            if selected:
+                from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+                entries: list[Any] = []
+                raw_spans: list[tuple[dict[str, Any], Any]] = []
+                for s in selected:
+                    full = CHSpanReader.to_django_dict(s)
+                    attrs = full["span_attributes"]
+                    entries.append(
+                        (
+                            s.project_id,
+                            s.trace_id,
+                            attrs,
+                            full["metadata"],
+                            s.resource_attrs,
+                        )
+                    )
+                    raw_spans.append(
+                        (
+                            {
+                                "id": s.id,
+                                "name": s.name,
+                                "observation_type": s.observation_type,
+                                "status": s.status,
+                                "status_message": s.status_message,
+                                "latency_ms": s.latency_ms,
+                                "model": s.model,
+                                "total_tokens": s.total_tokens,
+                                "cost": s.cost,
+                                "parent_span_id": s.parent_span_id,
+                            },
+                            attrs,
+                        )
+                    )
+                gate, keys = _explorer_trace_recording_gate(org, entries)
+                spans = [
+                    gate.payload(span_dict, attrs, key)
+                    for (span_dict, attrs), key in zip(raw_spans, keys, strict=True)
+                ]
             if not spans:
                 return ToolResult(
                     content=f"No spans found for trace `{trace_id}`.",
@@ -1095,6 +1122,128 @@ def _scoped_projects_queryset(org, context: ToolContext | None = None):
     return Project.objects.filter(organization=org)
 
 
+_EXPLORER_PG_SPAN_CAP = 5000
+_ZERO_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = None):
+    """Build a trace recording gate across every stored row of each span's trace.
+
+    Evaluates ClickHouse trace evidence unconditionally (covering latest,
+    superseded, deleted, and sibling span rows), PostgreSQL trace metadata,
+    and bounded PostgreSQL sibling spans (at most ``_EXPLORER_PG_SPAN_CAP``
+    rows, read under the recording lookup statement timeout). Fails closed
+    when any trace key is missing, when the PostgreSQL sibling row bound is
+    exceeded, or when an evidence read or a lookup fails or times out.
+    """
+    import uuid
+
+    from django.db.utils import ProgrammingError
+
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from simulate.utils.recording_visibility import _bounded_lookup
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    if memo is None:
+        memo = {}
+
+    keys: list[Any] = []
+    unique_pairs: dict[Any, tuple[str, str]] = {}
+    gate_attrs: list[dict[str, Any]] = []
+    gate_keys: list[Any] = []
+    gate_meta: list[Any] = []
+    gate_resources: list[dict[str, Any] | None] = []
+
+    for project_id, trace_id, attributes, metadata, resource_attrs in span_entries:
+        if (
+            not project_id
+            or not trace_id
+            or str(project_id) == _ZERO_UUID
+            or str(trace_id) == _ZERO_UUID
+        ):
+            raise recordings.TraceEvidenceUnavailable("explorer_trace_key_missing")
+        key = recordings.trace_evidence_key(project_id, trace_id)
+        if key is None:
+            raise recordings.TraceEvidenceUnavailable("explorer_trace_key_missing")
+        keys.append(key)
+        unique_pairs.setdefault(key, (str(project_id), str(trace_id)))
+        gate_attrs.append(attributes if isinstance(attributes, dict) else {})
+        gate_keys.append(key)
+        gate_meta.append(metadata)
+        gate_resources.append(recordings.recording_resource_marks(resource_attrs))
+
+    unique_keys = list(unique_pairs.keys())
+    for key, (proj_id, tr_id) in unique_pairs.items():
+        gate_attrs.append({})
+        gate_keys.append(key)
+        gate_meta.append(recordings.trace_row_metadata(tr_id, proj_id))
+        gate_resources.append(None)
+
+    project_uuids: list[uuid.UUID] = []
+    trace_uuids: list[uuid.UUID] = []
+    for proj_id, tr_id in unique_pairs.values():
+        try:
+            project_uuids.append(uuid.UUID(proj_id))
+            trace_uuids.append(uuid.UUID(tr_id))
+        except (TypeError, ValueError):
+            continue
+
+    pg_rows: list[Any] = []
+    if project_uuids and trace_uuids:
+        row_cap = _EXPLORER_PG_SPAN_CAP
+        # Bounded as every recording lookup is: read-only, in a transaction
+        # (or savepoint) of its own, under its own statement timeout.
+        with recordings.recording_lookups():
+            try:
+                with _bounded_lookup():
+                    pg_rows = list(
+                        ObservationSpan.no_workspace_objects.filter(
+                            project_id__in=project_uuids,
+                            trace_id__in=trace_uuids,
+                        ).values_list(
+                            "project_id",
+                            "trace_id",
+                            "span_attributes",
+                            "metadata",
+                            "resource_attributes",
+                        )[: row_cap + 1]
+                    )
+            except ProgrammingError:
+                pg_rows = []
+        if len(pg_rows) > row_cap:
+            raise recordings.TraceEvidenceUnavailable("explorer_pg_span_cap_exceeded")
+
+    for pg_proj_id, pg_trace_id, pg_attrs, pg_meta, pg_res in pg_rows:
+        pg_key = recordings.trace_evidence_key(pg_proj_id, pg_trace_id)
+        if pg_key not in unique_pairs:
+            continue
+        gate_attrs.append(dict(pg_attrs) if isinstance(pg_attrs, dict) else {})
+        gate_keys.append(pg_key)
+        gate_meta.append(pg_meta)
+        gate_resources.append(recordings.recording_resource_marks(pg_res))
+
+    evidence = recordings.read_trace_evidence(
+        unique_keys,
+        execute=recordings.evidence_execute,
+        deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+        memo=memo,
+    )
+    gate = recordings.TracePageRecordingGate(
+        org,
+        gate_attrs,
+        gate_keys,
+        span_metadata=gate_meta,
+        span_resources=gate_resources,
+        evidence=evidence,
+        memo=memo,
+    )
+    return gate, keys
+
+
 def _fetch_full_span(
     span_id: str,
     *,
@@ -1112,22 +1261,14 @@ def _fetch_full_span(
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
 
-    The span is served as its whole trace is: the trace is decided by every
-    physical row of it, with one evidence read of its key, where the span
-    names a call or a simulation mark (its resource attributes included) or
-    the organization has any simulation call, or else where one bounded probe
-    of its key finds a row of it with a resource mark path, as the lists
-    start the read; a withheld trace serves the span with no URL at all. A
-    probe, read or lookup that fails serves no span: ``None``, or, with
-    ``raise_unavailable``, ``SpanReadUnavailable``, so that a caller can tell
-    it from a span that is not there.
+    The span is served as its whole trace is: every stored row of the trace
+    (ClickHouse evidence, PostgreSQL trace metadata, and bounded sibling
+    spans) is checked unconditionally; a withheld trace serves the span with
+    no URL at all. A read or lookup that fails serves no span: None, or,
+    with raise_unavailable, SpanReadUnavailable, so that a caller can
+    tell it from a span that is not there.
     """
     try:
-        from model_hub.utils.eval_playground_span_context import (
-            TRACE_SPAN_EVIDENCE_WALL_MS,
-        )
-        from tracer.services import simulation_recordings as recordings
-        from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2 import get_reader
 
         org = _resolve_scope_org(context)
@@ -1160,43 +1301,18 @@ def _fetch_full_span(
         # to_django_dict() already does that mapping; we read out the
         # subset this function exposes.
         full = CHSpanReader.to_django_dict(span)
-        # The recording gate of the span's trace, before any field is read
-        # out: the span's own links, and every physical row of its trace.
-        key = recordings.trace_evidence_key(span.project_id, span.trace_id)
         attributes = full["span_attributes"]
-        metadata = full["metadata"]
-        memo: dict = {}
-        evidence: recordings.TraceEvidence | None = None
-        starts = recordings.spans_may_link_a_call(
+        gate, [key] = _explorer_trace_recording_gate(
             org,
             [
                 (
+                    span.project_id,
+                    span.trace_id,
                     attributes,
-                    metadata,
-                    recordings.recording_resource_marks(span.resource_attrs),
+                    full["metadata"],
+                    span.resource_attrs,
                 )
             ],
-            memo,
-        )
-        # One wall for the probe and the read, started after the lookup above.
-        deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
-        if starts or key in recordings.read_resource_marked_traces(
-            [key], execute=recordings.evidence_execute, deadline=deadline
-        ):
-            evidence = recordings.read_trace_evidence(
-                [key],
-                execute=recordings.evidence_execute,
-                deadline=deadline,
-                memo=memo,
-            )
-        gate = recordings.TracePageRecordingGate(
-            org,
-            [attributes],
-            [key],
-            span_metadata=[metadata],
-            span_resources=[span.resource_attrs],
-            evidence=evidence,
-            memo=memo,
         )
         full = gate.payload(full, attributes, key)
         result = {
