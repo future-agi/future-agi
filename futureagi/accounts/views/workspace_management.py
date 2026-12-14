@@ -92,6 +92,7 @@ from accounts.utils import (
     resolve_org_role,
     workspace_invite_has_deactivated_account,
 )
+from accounts.views.workspace import enforce_workspace_plan_limit
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -102,6 +103,7 @@ from analytics.utils import (
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
+from tfc.ee_gating import FeatureUnavailable
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
@@ -2477,22 +2479,27 @@ class ManageTeamView(APIView):
                         workspace.description = workspace_description
                         workspace.save()
                     except Workspace.DoesNotExist:
-                        # Create new workspace
-                        workspace = Workspace.objects.create(
-                            name=workspace_name,
-                            display_name=workspace_display_name,
-                            description=workspace_description,
-                            organization=organization,
-                            created_by=user,
-                        )
+                        with transaction.atomic():
+                            # Refuse past the plan / contract workspace
+                            # limit (Cloud only); holds the org row lock.
+                            enforce_workspace_plan_limit(organization)
 
-                        # Add organization owner to workspace with admin role
-                        create_workspace_membership(
-                            workspace=workspace,
-                            user=user,
-                            role=OrganizationRoles.WORKSPACE_ADMIN,
-                            invited_by=user,
-                        )
+                            # Create new workspace
+                            workspace = Workspace.objects.create(
+                                name=workspace_name,
+                                display_name=workspace_display_name,
+                                description=workspace_description,
+                                organization=organization,
+                                created_by=user,
+                            )
+
+                            # Add organization owner to workspace with admin role
+                            create_workspace_membership(
+                                workspace=workspace,
+                                user=user,
+                                role=OrganizationRoles.WORKSPACE_ADMIN,
+                                invited_by=user,
+                            )
 
             # If no specific workspace, use default workspace
             if not workspace:
@@ -2776,6 +2783,9 @@ class ManageTeamView(APIView):
                 return self._gm.bad_request(response_data)
 
             return self._gm.create_response(response_data)
+        except FeatureUnavailable:
+            # Plan / contract limit refusal: surface the 402 with its upgrade CTA.
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.exception(f"Error in managing users: {str(e)}")

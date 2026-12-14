@@ -3571,6 +3571,24 @@ class AddExperimentEvalView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
+            # V2 experiments use snapshot_dataset for eval execution. Refuse
+            # mapped column ids outside it before anything (including a
+            # save-as-template copy) is written, so a rejected request leaves
+            # no template behind to block a retry with the same name.
+            eval_dataset = experiment.snapshot_dataset or experiment.dataset
+            raw_config = validated_data.get("config") or {}
+            raw_mapping = (
+                raw_config.get("mapping") if isinstance(raw_config, dict) else None
+            )
+            try:
+                _validate_experiment_eval_mapping_columns(
+                    raw_mapping,
+                    eval_dataset,
+                    is_snapshot=bool(experiment.snapshot_dataset_id),
+                )
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+
             if save_as_template:
                 if (
                     EvalTemplate.objects.filter(
@@ -3620,18 +3638,11 @@ class AddExperimentEvalView(APIView):
 
             logger.info(f"CONFIG: {validated_data.get('config')}")
             selected_template = template
-            # V2 experiments use snapshot_dataset for eval execution
-            eval_dataset = experiment.snapshot_dataset or experiment.dataset
             try:
                 normalized_config = normalize_eval_runtime_config(
                     selected_template.config, validated_data.get("config", {})
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
-                _validate_experiment_eval_mapping_columns(
-                    normalized_config.get("mapping", {}),
-                    eval_dataset,
-                    is_snapshot=bool(experiment.snapshot_dataset_id),
-                )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
             normalized_config = _with_default_reason_column(normalized_config)

@@ -4614,3 +4614,36 @@ def test_an_invite_refuses_an_account_with_only_an_inactive_seat_here(tool_conte
     assert result.data["errors"] == [
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
     ]
+
+
+def test_create_workspace_tool_refuses_past_the_workspace_plan_limit(
+    tool_context, monkeypatch
+):
+    import sys
+
+    from accounts.models.workspace import Workspace
+    from ee.usage import deployment
+    from ee.usage.services import entitlements
+
+    monkeypatch.setattr(
+        deployment.DeploymentMode, "is_cloud", staticmethod(lambda: True)
+    )
+    monkeypatch.setattr(
+        entitlements.Entitlements,
+        "get_entitlement",
+        staticmethod(lambda org_id, feature, use_cache=True: 1),
+    )
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
+    org = tool_context.organization
+    before = Workspace.objects.filter(organization=org).count()
+
+    result = run_tool("create_workspace", {"name": "over-the-limit"}, tool_context)
+
+    assert result.is_error, result.content
+    assert result.error_code == "ENTITLEMENT_LIMIT", result.content
+    assert "Upgrade your plan" in result.content
+    assert result.data["limit"] == 1
+    assert Workspace.objects.filter(organization=org).count() == before
+    assert not Workspace.objects.filter(
+        organization=org, name="over-the-limit"
+    ).exists()

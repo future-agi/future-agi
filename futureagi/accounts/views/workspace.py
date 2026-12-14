@@ -54,6 +54,7 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.ee_gating import FeatureUnavailable
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
     _is_workspace_bound_key,
@@ -82,92 +83,108 @@ INVITE_FAILED_MESSAGE = "Could not send the invitation."
 ADD_FAILED_MESSAGE = "Could not add this user."
 
 
-def _check_workspace_plan_limit(organization) -> dict | None:
-    """Return a 402 error payload if creating another workspace would exceed the
-    organization's plan or active contract workspace limit, or None if allowed."""
+WORKSPACE_LIMIT_RESOURCE = "workspaces"
+PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
+
+
+def _workspace_plan_limit(organization, current_count: int) -> tuple[int | None, bool]:
+    """Return ``(limit, refused)`` for the org's next workspace.
+
+    ``limit`` is the effective workspace limit, or None when uncapped.
+    ``refused`` is True when the Pricing V2 reader refused outright; the
+    limit it reported is returned as-is so the refusal names the real
+    contract limit.
+
+    Pricing V2 state (plan ladder plus any active contract override) is the
+    authority when the cloud reader is installed; otherwise the plan
+    entitlement is used. -1 and an unconfigured entitlement mean uncapped.
+    """
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+    except ImportError:
+        ev2 = None
+    if ev2 is not None:
+        try:
+            result = ev2.check_v2_limit(
+                organization,
+                WORKSPACE_LIMIT_RESOURCE,
+                current_or_requested=current_count,
+                increment=1,
+            )
+        except Exception:
+            logger.warning(
+                "workspace_v2_limit_check_failed",
+                org_id=str(organization.id),
+                exc_info=True,
+            )
+        else:
+            if isinstance(result, dict):
+                limit = result.get("limit")
+                if result.get("allowed") is True:
+                    return None, False
+                # A V2 refusal always refuses, whatever limit it reports.
+                if isinstance(limit, int) and not isinstance(limit, bool):
+                    return limit, True
+                return current_count, True
+
+    from ee.usage.services.entitlements import Entitlements
+
+    limit = Entitlements.get_entitlement(
+        str(organization.id), WORKSPACE_LIMIT_RESOURCE, use_cache=False
+    )
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        return None, False
+    return limit, False
+
+
+def enforce_workspace_plan_limit(organization) -> None:
+    """Refuse a new workspace once the org is at its plan or contract limit.
+
+    Workspace counts are a cloud-plan concept, so self-hosted deployments are
+    uncapped. The caller must hold a transaction: the organization row is
+    locked so concurrent creates cannot both pass the count.
+    """
     try:
         from ee.usage.deployment import DeploymentMode
-
-        # Count limits are a cloud-plan concept (see Entitlements.can_create):
-        # OSS and self-hosted EE deployments are uncapped.
-        if not DeploymentMode.is_cloud():
-            return None
     except ImportError:
-        return None
+        return
+    if not DeploymentMode.is_cloud():
+        return
 
-    org_id = str(organization.id)
+    Organization.objects.select_for_update(no_key=True).filter(
+        pk=organization.pk
+    ).first()
     current_count = Workspace.objects.filter(
         organization=organization, is_active=True
     ).count()
-
-    # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
-    #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
     try:
-        from ee.cloud.billing import entitlements_v2 as ev2
-
-        result = ev2.check_v2_limit(
-            organization,
-            "workspaces",
-            current_or_requested=current_count,
-            increment=1,
-        )
-        if isinstance(result, dict) and not result.get("allowed", True):
-            limit_val = result.get("limit")
-            upgrade_plan = result.get("upgrade_plan") or "team"
-            return {
-                "status": False,
-                "error_code": result.get("error_code") or "PLAN_LIMIT_EXCEEDED",
-                "message": (
-                    result.get("reason")
-                    or f"Workspace limit reached ({current_count}/{limit_val}). "
-                    f"Upgrade your plan to create more workspaces."
-                ),
-                "resource": "workspaces",
-                "current": current_count,
-                "limit": limit_val,
-                "upgrade_plan": upgrade_plan,
-                "upgrade_url": result.get("upgrade_url")
-                or "/dashboard/settings/pricing",
-            }
-        if isinstance(result, dict) and result.get("allowed", False):
-            return None
+        limit, refused = _workspace_plan_limit(organization, current_count)
     except Exception:
-        logger.debug(
-            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
-        )
+        logger.exception("workspace_limit_check_failed", org_id=str(organization.id))
+        raise FeatureUnavailable(
+            WORKSPACE_LIMIT_RESOURCE,
+            detail="Feature entitlement service is unavailable.",
+            metadata={"resource": WORKSPACE_LIMIT_RESOURCE},
+        ) from None
+    if not refused and (limit is None or current_count < limit):
+        return
 
-    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
-    try:
-        from ee.usage.services.entitlements import Entitlements
-
-        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
-        if (
-            not isinstance(limit_val, bool)
-            and isinstance(limit_val, int)
-            and limit_val >= 0
-            and current_count >= limit_val
-        ):
-            return {
-                "status": False,
-                "error_code": "PLAN_LIMIT_EXCEEDED",
-                "message": (
-                    f"Workspace limit reached ({current_count}/{limit_val}). "
-                    "Upgrade your plan to create more workspaces."
-                ),
-                "resource": "workspaces",
-                "current": current_count,
-                "limit": limit_val,
-                "upgrade_plan": "team",
-                "upgrade_url": "/dashboard/settings/pricing",
-            }
-    except Exception:
-        logger.debug(
-            "workspace_entitlement_limit_check_unavailable",
-            org_id=org_id,
-            exc_info=True,
-        )
-
-    return None
+    noun = "workspace" if limit == 1 else "workspaces"
+    raise FeatureUnavailable(
+        WORKSPACE_LIMIT_RESOURCE,
+        detail=(
+            f"Your plan allows {limit} {noun} and this organization has "
+            f"{current_count}. Upgrade your plan to create more workspaces."
+        ),
+        code="ENTITLEMENT_LIMIT",
+        upgrade_cta={"text": "View plans", "url": PLANS_UPGRADE_URL},
+        metadata={
+            "resource": WORKSPACE_LIMIT_RESOURCE,
+            "current_usage": current_count,
+            "limit": limit,
+            "upgrade_url": PLANS_UPGRADE_URL,
+        },
+    )
 
 
 def _deliver_workspace_emails(
@@ -339,10 +356,8 @@ class WorkspaceManagementView(APIView):
         ).exists():
             return self._gm.bad_request("Workspace with this name already exists")
 
-        # Enforce plan / custom contract workspace limit on Cloud billing orgs.
-        limit_denial = _check_workspace_plan_limit(organization)
-        if limit_denial is not None:
-            return Response(limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED)
+        # Refuse past the plan / contract workspace limit (Cloud only).
+        enforce_workspace_plan_limit(organization)
 
         # Validate emails and role
         emails = request.validated_data.get("emails", [])
@@ -411,11 +426,7 @@ class WorkspaceManagementView(APIView):
                     return self._gm.bad_request(
                         "Workspace with this name already exists"
                     )
-                limit_denial = _check_workspace_plan_limit(organization)
-                if limit_denial is not None:
-                    return Response(
-                        limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED
-                    )
+                enforce_workspace_plan_limit(organization)
                 workspace = Workspace.objects.create(
                     name=workspace_name,
                     display_name=request.validated_data.get(
