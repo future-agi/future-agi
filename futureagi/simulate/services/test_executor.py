@@ -3751,14 +3751,34 @@ class TestExecutor:
                         )
                         # Continue without metrics if calculation fails
 
-                # Store metadata if available
+                # Store metadata if available, stripping backend-owned control keys
                 if call_data.metadata:
-                    # Merge with existing metadata
-                    existing_metadata = call_execution.call_metadata or {}
-                    existing_metadata |= call_data.metadata.get(provider_key, {})
-                    call_execution.call_metadata = (
-                        existing_metadata | call_data.metadata
+                    from simulate.services.alk_simulate_ingestion import (
+                        _RESERVED_CALL_METADATA_KEYS,
                     )
+
+                    existing_metadata = dict(call_execution.call_metadata or {})
+                    provider_meta = call_data.metadata.get(provider_key, {})
+                    filtered_provider_meta = (
+                        {
+                            k: v
+                            for k, v in provider_meta.items()
+                            if k not in _RESERVED_CALL_METADATA_KEYS
+                        }
+                        if isinstance(provider_meta, dict)
+                        else None
+                    )
+                    if filtered_provider_meta:
+                        existing_metadata |= filtered_provider_meta
+                    top_level = {}
+                    for k, v in call_data.metadata.items():
+                        if k in _RESERVED_CALL_METADATA_KEYS:
+                            continue
+                        if k == provider_key and filtered_provider_meta is not None:
+                            top_level[k] = filtered_provider_meta
+                        else:
+                            top_level[k] = v
+                    call_execution.call_metadata = existing_metadata | top_level
 
                 call_execution.transcript_available = call_data.transcript_available
                 call_execution.duration_seconds = int(call_data.duration_seconds)

@@ -132,7 +132,12 @@ def _assert_tool_output_withheld(tool_outputs):
 
 
 def _voice_run(
-    organization, workspace, calls=1, provider_call_data=None, tool_outputs=None
+    organization,
+    workspace,
+    calls=1,
+    provider_call_data=None,
+    tool_outputs=None,
+    call_status=CallExecution.CallStatus.COMPLETED,
 ):
     if provider_call_data is None:
         provider_call_data = _provider_call_data()
@@ -187,7 +192,7 @@ def _voice_run(
             test_execution=test_execution,
             scenario=scenario,
             phone_number="+15551234567",
-            status=CallExecution.CallStatus.COMPLETED,
+            status=call_status,
             simulation_call_type=CallExecution.SimulationCallType.VOICE,
             duration_seconds=42,
             recording_url=RECORDING_URL,
@@ -360,9 +365,13 @@ def _mark_failed(auth_client, call):
 def test_status_update_response_withholds_recordings_and_leaves_the_call_stored(
     auth_client, organization, workspace, level
 ):
-    withheld_run, _, (withheld,) = _voice_run(organization, workspace)
+    withheld_run, _, (withheld,) = _voice_run(
+        organization, workspace, call_status=CallExecution.CallStatus.ONGOING
+    )
     _own(withheld_run, level, organization, workspace)
-    _, _, (kept,) = _voice_run(organization, workspace)
+    _, _, (kept,) = _voice_run(
+        organization, workspace, call_status=CallExecution.CallStatus.ONGOING
+    )
 
     response = _mark_failed(auth_client, withheld)
     kept_response = _mark_failed(auth_client, kept)
@@ -389,7 +398,9 @@ def test_status_update_response_withholds_recordings_and_leaves_the_call_stored(
 def test_status_update_applies_but_is_not_served_where_the_level_cannot_be_read(
     auth_client, organization, workspace, monkeypatch, failure
 ):
-    _, _, (call,) = _voice_run(organization, workspace)
+    _, _, (call,) = _voice_run(
+        organization, workspace, call_status=CallExecution.CallStatus.ONGOING
+    )
     _level_lookups_fail(monkeypatch, failure)
 
     response = _mark_failed(auth_client, call)
