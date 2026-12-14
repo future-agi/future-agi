@@ -1295,8 +1295,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             organization = _get_request_organization(request)
             project_manager = getattr(Project, "no_workspace_objects", Project.objects)
             run_scope = None
+            run_denied = False
             if any(query.get(key) is not None for key in RUN_SCOPE_KEYS):
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -1306,11 +1308,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     test_execution_id=query.get("test_execution_id"),
                     call_execution_id=query.get("call_execution_id"),
                 )
+                # A run the caller may not read opens no project at all.
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=query.get("test_execution_id"),
+                    call_execution_id=query.get("call_execution_id"),
+                )
             if physical_reference:
                 # Explicit identity is authority-scoped before a CH service is
                 # constructed. Never widen a denied selector to bare-ID lookup.
                 # With a run, the only project that opens is the run's hidden one.
-                if run_scope is not None:
+                if run_denied:
+                    allowed = False
+                elif run_scope is not None:
                     allowed = str(physical_reference["project_id"]) == str(run_scope.id)
                 else:
                     allowed = project_manager.filter(
@@ -1328,7 +1338,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     authorized_project_ids=[str(physical_reference["project_id"])],
                     physical_reference=physical_reference,
                 )
-            if run_scope is not None:
+            if run_denied:
+                authorized_project_ids = []
+            elif run_scope is not None:
                 authorized_project_ids = run_scope_project_ids(
                     run_scope, pinned_project_id
                 )

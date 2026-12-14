@@ -889,7 +889,7 @@ services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: on
 Standalone, empty uses the release tag pinned in `docker-compose.yml` (kept in
 sync by release automation so a checkout never pulls a mismatched floating
 `:latest` image); on Distributed, empty means `latest`. Setting a release such
-as `v1.65.0` pins it explicitly, and `local` uses images built from the
+as `v1.66.0` pins it explicitly, and `local` uses images built from the
 checkout by `./bin/install --from-source` (recommended on an unreleased
 checkout before the pinned tag is published). After changing `.env`, run
 `docker compose up -d`: it recreates the containers whose settings changed and

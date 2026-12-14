@@ -201,11 +201,21 @@ def _trusted_self_hosted_https_fallback() -> str:
     return ""
 
 
-def _public_base_url(request, *, status_code: int = 400) -> str:
+def _public_base_url(
+    request: object = None,
+    *,
+    status_code: int = 400,
+    raw: str | None = None,
+) -> str:
+    """The public HTTPS base URL the hosted guest calls back on: the
+    configured ``HARNESS_PUBLIC_BASE_URL`` (or ``raw`` in its place), else on a
+    self-hosted deployment the trusted server-side HTTPS API URL. Never read
+    from the request."""
     configured = (
-        str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw
     )
-    value = configured or _trusted_self_hosted_https_fallback()
+    configured = str(configured or "").strip().rstrip("/")
+    value = configured or (_trusted_self_hosted_https_fallback() if raw is None else "")
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
@@ -238,7 +248,15 @@ def _hostname(url: str) -> str:
         return ""
 
 
-public_base_url = _public_base_url
+def public_base_url(
+    request: object = None,
+    *,
+    error_status: int = 500,
+    raw: str | None = None,
+) -> str:
+    """``_public_base_url`` for callers outside a request's own answer: a
+    missing or invalid URL answers ``error_status``."""
+    return _public_base_url(request, status_code=error_status, raw=raw)
 
 
 def create_ingress_proxy_url(

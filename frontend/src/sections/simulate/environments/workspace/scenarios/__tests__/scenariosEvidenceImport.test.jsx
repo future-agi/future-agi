@@ -362,6 +362,9 @@ describe("ScenariosStep — Add scenarios panel", () => {
 describe("hard rule: dataset and upload", () => {
   const DATASETS_URL = "/model-hub/develops/get-datasets/";
   const TABLE_URL = "/model-hub/develops/d1/get-dataset-table/";
+  // The rows of the dataset this environment already added or drafted: none.
+  const IMPORTED_URL = `/simulate/api/harness-environments/${TEST_ENV.id}/evidence-sources/imported/`;
+  const NONE_HELD = { data: { statuses: {}, truncated: false, limit: 2000 } };
   const TABLE = {
     table: [
       { row_id: "r1", c1: { cell_value: "Refund my order" } },
@@ -392,8 +395,16 @@ describe("hard rule: dataset and upload", () => {
           },
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
+
+  // Continue waits for the read of the rows already added or drafted.
+  const clickContinue = async () => {
+    const next = screen.getByRole("button", { name: /^Continue with \d/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+  };
 
   const stayedInDrawer = () => {
     expect(router.navigate).not.toHaveBeenCalled();
@@ -425,7 +436,7 @@ describe("hard rule: dataset and upload", () => {
     ).toHaveTextContent("Caller's request");
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     expect(
       await screen.findByText("1 row from Support tickets"),
     ).toBeInTheDocument();
@@ -490,6 +501,7 @@ describe("hard rule: dataset and upload", () => {
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
       if (url === DATASETS_URL) return { data: { result: { datasets: [] } } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
     const post = vi
@@ -528,7 +540,7 @@ describe("hard rule: dataset and upload", () => {
     ).toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 2 drafts" }),
     );
@@ -573,7 +585,7 @@ describe("hard rule: dataset and upload", () => {
     ).not.toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 1 draft" }),
     );
