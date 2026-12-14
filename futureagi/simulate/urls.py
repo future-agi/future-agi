@@ -176,6 +176,10 @@ from .views.agent_versions import (
     AgentVersionValuesView,
     RemovedAgentVersionDeleteView,
 )
+from .views.agent_version_diff import (
+    AgentVersionChangelogView,
+    AgentVersionDiffView,
+)
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
@@ -746,6 +750,21 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
         AgentVersionPreflightLogsView.as_view(),
         name="agent-version-preflight-logs",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/diff/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/diff/<uuid:target_version_id>/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff-direct",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/changelog/",
+        AgentVersionChangelogView.as_view(),
+        name="agent-versions-changelog",
     ),
     # Simulator Agent API endpoints
     path(
