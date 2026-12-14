@@ -424,9 +424,9 @@ def update_node(
                     or "ports" in data
                     or (node.type == NodeType.SUBGRAPH and "input_mappings" in data)
                 ):
-                    node = Node.no_workspace_objects.select_for_update(
-                        no_key=True
-                    ).get(pk=node.pk)
+                    node = Node.no_workspace_objects.select_for_update(no_key=True).get(
+                        pk=node.pk
+                    )
                     ptn = PromptTemplateNode.no_workspace_objects.filter(
                         node=node
                     ).first()

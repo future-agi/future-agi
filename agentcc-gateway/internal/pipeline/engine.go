@@ -295,12 +295,16 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 	return nil
 }
 
-// HasModelAdmission reports whether any registered plugin implements ModelAdmission.
+// HasModelAdmission reports whether the RBAC plugin implementing ModelAdmission
+// is registered on the engine.
 func (e *Engine) HasModelAdmission() bool {
 	if e == nil {
 		return false
 	}
 	for _, p := range e.plugins {
+		if p.Name() != "rbac" {
+			continue
+		}
 		if _, ok := p.(ModelAdmission); ok {
 			return true
 		}

@@ -91,6 +91,29 @@ func newAssistantsACLGateway(t *testing.T, upstreamURL string, keys []config.Aut
 	return ts.URL
 }
 
+func assistantsCall(t *testing.T, gateway, method, path, key, body string, headers map[string]string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, gateway+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the response: %v", err)
+	}
+	return resp.StatusCode, string(out)
+}
+
 func TestCreateAssistant_RefusesDisallowedKeyModel(t *testing.T) {
 	up, rec := newAssistantsACLUpstream(t, nil)
 	gw := newAssistantsACLGateway(t, up.URL, []config.AuthKeyConfig{

@@ -96,8 +96,8 @@ func TestAssistantsStoredModelLookupFailsClosed(t *testing.T) {
 		t.Run("runs create "+body, func(t *testing.T) {
 			g := newAsstGateway(t, key, false)
 			g.up.lookup.Store(storedModel("gpt-4o", http.StatusOK))
-			if w := g.do("POST", "/v1/threads/th_1/runs", body, ""); w.Code != http.StatusForbidden || g.up.calls.Load() != 0 || g.up.lookups.Load() != 0 {
-				t.Fatalf("status %d, upstream calls %d, lookups %d; want 403, none and none: %s", w.Code, g.up.calls.Load(), g.up.lookups.Load(), w.Body)
+			if w := g.do("POST", "/v1/threads/th_1/runs", body, ""); (w.Code != http.StatusForbidden && w.Code != http.StatusBadRequest) || g.up.calls.Load() != 0 || g.up.lookups.Load() != 0 {
+				t.Fatalf("status %d, upstream calls %d, lookups %d; want 400 or 403, none and none: %s", w.Code, g.up.calls.Load(), g.up.lookups.Load(), w.Body)
 			}
 		})
 	}

@@ -212,12 +212,12 @@ func defaultPatterns() map[string]string {
 func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		// Each message's text and its tool calls' arguments
-		// (guardrails.MessageText).
+		// Each message's text, structured fields, and tool call arguments.
 		for i := range input.Request.Messages {
 			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
+			appendMessageText(&parts, input.Request.Messages[i])
 		}
 		for _, t := range input.Request.Tools {
 			if t.Function.Name != "" {

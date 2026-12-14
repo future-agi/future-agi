@@ -886,6 +886,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, err)
 		return
 	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
+		return
+	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -1136,6 +1140,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
 		return
 	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
