@@ -31,6 +31,8 @@ type accountQuotaState struct {
 	cacheWriteTokens         int64
 	totalPromptTokens        int64
 	estimatedCacheSavingsUSD float64
+	reservedTokens           int64   // outstanding pre-dispatch reservations (local store only)
+	reservedUSD              float64 // outstanding pre-dispatch reservations (local store only)
 	cooldownUntil            time.Time
 	cooldownReason           string
 	consecutiveFailures      int
@@ -43,10 +45,12 @@ type accountQuotaState struct {
 // QuotaTracker tracks real-time upstream rate limits, daily/monthly soft caps,
 // and automatic timed cooldowns across pooled accounts.
 type QuotaTracker struct {
-	mu     sync.RWMutex
-	states map[string]*accountQuotaState
-	store  QuotaStore
-	now    func() time.Time
+	mu           sync.RWMutex
+	states       map[string]*accountQuotaState
+	store        QuotaStore
+	now          func() time.Time
+	reservations map[string]*quotaReservation
+	resvTTL      time.Duration
 }
 
 // SetStore attaches a durable/shared QuotaStore so daily token and monthly USD
@@ -60,8 +64,9 @@ func (q *QuotaTracker) SetStore(store QuotaStore) {
 // NewQuotaTracker constructs a QuotaTracker using time.Now.
 func NewQuotaTracker() *QuotaTracker {
 	return &QuotaTracker{
-		states: make(map[string]*accountQuotaState),
-		now:    time.Now,
+		states:       make(map[string]*accountQuotaState),
+		now:          time.Now,
+		reservations: make(map[string]*quotaReservation),
 	}
 }
 

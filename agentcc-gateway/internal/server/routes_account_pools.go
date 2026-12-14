@@ -25,6 +25,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 type trustedAccountPoolAdminContextKey struct{}
@@ -525,6 +526,9 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
 	}
+	selReq.EstimatedTokens, selReq.EstimatedUSD = h.estimateAccountPoolReservation(rc, model)
+	// A failover re-selection replaces the previous account: drop its reservation first.
+	h.releaseAccountPoolReservation(rc)
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
@@ -540,6 +544,13 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		}
 		return nil, "", false, nil
 	}
+	reserved := true
+	defer func() {
+		// Any path below that does not hand the account to the request releases its reservation.
+		if reserved {
+			h.accountPoolMgr.Quota().Release(sel.ReservationID)
+		}
+	}()
 	secret := sel.Credentials.ActiveSecret()
 	if secret == "" {
 		return nil, "", false, nil
@@ -592,6 +603,10 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		rc.Metadata["account_pool_id"] = sel.Account.ID
 		rc.Metadata["account_pool_scope"] = string(sel.Account.Scope)
 		rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
+		if sel.ReservationID != "" {
+			rc.Metadata[accountPoolReservationKey] = sel.ReservationID
+			reserved = false
+		}
 		if rc.Request != nil {
 			rc.Request.Model = upstreamModel
 		}
@@ -602,6 +617,44 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 // extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
 // prompt, tool names, opening user messages) so ManagedPromptCaching sticky
 // account affinity operates on real production inference traffic (Truth F3).
+// accountPoolReservationKey holds the request's connected-account quota reservation id (OME-1512).
+const accountPoolReservationKey = "account_pool_reservation_id"
+
+// estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
+// caps: counted prompt tokens plus max_completion_tokens / max_tokens, priced with the same model
+// pricing the settle step uses. Requests with no estimate (for example native GenAI bodies) reserve
+// 0, which still goes through the atomic cap check.
+func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
+	if rc == nil || rc.Request == nil {
+		return 0, 0
+	}
+	prompt := tokenizer.EstimateTokens(rc.Request.Messages)
+	output := 0
+	if m := rc.Request.MaxCompletionTokens; m != nil && *m > 0 {
+		output = *m
+	} else if m := rc.Request.MaxTokens; m != nil && *m > 0 {
+		output = *m
+	}
+	usd := 0.0
+	if db := h.ModelDB(); db != nil {
+		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 {
+			usd = calc
+		}
+	}
+	return int64(prompt + output), usd
+}
+
+// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
+func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
+	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
+		return
+	}
+	if id := rc.Metadata[accountPoolReservationKey]; id != "" {
+		delete(rc.Metadata, accountPoolReservationKey)
+		h.accountPoolMgr.Quota().Release(id)
+	}
+}
+
 func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemPrompt string, tools []string, opening []string) {
 	if req == nil {
 		return "", nil, nil
@@ -709,6 +762,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
+	// The reservation is settled below by recording the actual usage; it is released on every path
+	// (success after the usage is recorded, error, cache hit, dry run).
+	defer h.releaseAccountPoolReservation(rc)
 	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
 		return
 	}
