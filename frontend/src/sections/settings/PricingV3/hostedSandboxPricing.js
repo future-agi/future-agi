@@ -1,5 +1,5 @@
 /**
- * Unified Master Pricing V2 — Single Source of Truth across Future AGI & Omega 2.0.
+ * Unified Master Pricing V2 — Single Source of Truth across Future AGI & Omega.
  *
  * - Single 4-plan $0/seat ladder: Developer ($0), Team ($29/mo min, $26/mo yr),
  *   Business ($150/mo min, $135/mo yr, optional $250/mo Security Pack),
@@ -620,7 +620,7 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
 export const COMPETITOR_PRICING_BENCHMARKS = Object.freeze({
   checkedAt: "2026-12-08",
   omega: Object.freeze({
-    name: "Omega 2.0 (Future AGI)",
+    name: "Omega (Future AGI)",
     cpuUsdPerVcpuHour: 0.048,
     ramUsdPerGibHour: 0.015,
     referenceContainerHourUsd: 0.156,
@@ -685,7 +685,7 @@ export const WHY_OMEGA_PILLARS = Object.freeze([
 export const HOSTED_SANDBOX_COPY = Object.freeze({
   sectionTitle: "Active-Only Sandboxes, GPUs & Full-Stack Platform Rates",
   sectionDescription:
-    "One unified credit wallet (1 credit = $1 USD) across Future AGI & Omega 2.0 surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; AI Gateway 0%-markup model credits sit outside the minimum.",
+    "One unified credit wallet (1 credit = $1 USD) across Future AGI & Omega surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; AI Gateway 0%-markup model credits sit outside the minimum.",
   plansHeading: "Unified platform plans",
   ratesHeading: "Active-only sandbox & storage rates",
   gpuHeading: "On-demand GPU rates (9 tiers · T4 to B200)",

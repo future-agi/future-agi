@@ -4,6 +4,11 @@ import {
   formatCatalogUnitPrice,
   resolveMatrixPlans,
 } from "../PricingPage";
+import {
+  annualPlanSavings,
+  annualSavingsLabel,
+  securityPackFeatureLabels,
+} from "../pricingV2Catalog";
 import { PLATFORM_RATE_CARD_ROWS } from "../constants";
 import {
   formatInvoiceLineDescription,
@@ -97,6 +102,99 @@ describe("Billing & Pricing customer-facing safety", () => {
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
+  });
+
+  it("never rounds sub-micro catalog rates to $0.00 or up a digit", () => {
+    // billing.yaml per-unit rates: deployment edge requests, memory dreaming,
+    // memory extraction and KV commands.
+    expect(formatCatalogUnitPrice(0.0000004)).toBe("$0.0000004");
+    expect(formatCatalogUnitPrice(0.0000005)).toBe("$0.0000005");
+    expect(formatCatalogUnitPrice(0.0000015)).toBe("$0.0000015");
+    expect(formatCatalogUnitPrice(0.00001333)).toBe("$0.00001333");
+    expect(formatCatalogUnitPrice(0.1)).toBe("$0.10");
+
+    const rows = buildCatalogUsageRateRows({
+      deployment_edge_requests: {
+        display_name: "Deployment Edge Requests",
+        display_unit: "request",
+        free_allowance: 100000,
+        tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+      },
+      memory_extraction_tokens: {
+        display_name: "Memory Extraction Tokens",
+        display_unit: "token",
+        tiers: [{ up_to: null, price_per_unit: 0.0000015 }],
+      },
+      mcp_byo_calls: {
+        display_name: "BYO MCP Calls",
+        display_unit: "call",
+        tiers: [{ up_to: null, price_per_unit: 0.00024 }],
+      },
+    });
+    const rate = (key) => rows.find((r) => r.key === `catalog-${key}`).rate;
+    expect(rate("deployment_edge_requests")).toBe(
+      "$0.0000004 / request ($0.40 per 1M)",
+    );
+    expect(rate("memory_extraction_tokens")).toBe(
+      "$0.0000015 / token ($1.50 per 1M)",
+    );
+    // Rates of $0.0001 and up keep the plain per-unit label.
+    expect(rate("mcp_byo_calls")).toBe("$0.00024 / call");
+  });
+
+  it("derives the annual saving from the catalog's own monthly and annual plan prices", () => {
+    const plans = [
+      { key: "developer", rank: 0, self_serve: true, monthly_usd: 0, annual_usd: 0 },
+      { key: "team", display_name: "Team", rank: 1, self_serve: true, monthly_usd: 29, annual_usd: 312 },
+      { key: "business", display_name: "Business", rank: 2, self_serve: true, monthly_usd: 150, annual_usd: 1620 },
+      { key: "enterprise", rank: 3, self_serve: false, monthly_usd: null, annual_usd: null },
+    ];
+    const savings = annualPlanSavings({ plans });
+    expect(savings.map((s) => s.key)).toEqual(["team", "business"]);
+    expect(savings[0].percent).toBeCloseTo(10.34, 2);
+    expect(savings[1].percent).toBeCloseTo(10, 5);
+    expect(annualSavingsLabel(savings)).toBe("Save ~10%");
+
+    // A keyed object (older replies) reads the same.
+    const keyed = Object.fromEntries(plans.map((p) => [p.key, p]));
+    expect(annualSavingsLabel(annualPlanSavings({ plans: keyed }))).toBe(
+      "Save ~10%",
+    );
+    // Different savings show the range; no catalog shows nothing.
+    expect(
+      annualSavingsLabel([
+        { percent: 10.3 },
+        { percent: 15.2 },
+      ]),
+    ).toBe("Save 10\u201315%");
+    expect(annualSavingsLabel(annualPlanSavings(undefined))).toBeNull();
+    expect(annualSavingsLabel(annualPlanSavings({ plans: [] }))).toBeNull();
+  });
+
+  it("lists the Security Pack contents from the add-on, the catalog, then billing.yaml", () => {
+    const all = [
+      "SAML SSO",
+      "HIPAA BAA",
+      "audit-log export",
+      "PII masking",
+      "custom roles",
+      "IP allow-listing",
+      "ZDR attestation",
+      "SIEM/data-lake export",
+    ];
+    expect(securityPackFeatureLabels(undefined, undefined)).toEqual(all);
+    expect(
+      securityPackFeatureLabels(
+        { features: { included_features: ["saml_sso", "hipaa_baa"] } },
+        undefined,
+      ),
+    ).toEqual(["SAML SSO", "HIPAA BAA"]);
+    expect(
+      securityPackFeatureLabels(
+        { features: { purchase_enabled: true } },
+        { addons: [{ key: "security_pack", features: ["zdr_attestation", "byo_kms"] }] },
+      ),
+    ).toEqual(["ZDR attestation", "byo kms"]);
   });
 
   it("keeps all legacy columns in resolveMatrixPlans when enterprise is present without V2 keys", () => {

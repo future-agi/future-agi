@@ -257,18 +257,18 @@ describe("PricingPage", () => {
     expect(screen.getByText("Data Retention")).toBeInTheDocument();
   });
 
-  it("toggles annual billing and shows save badge", async () => {
+  it("shows no annual saving or annual switch when the reply carries no catalog annual prices", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
-    await waitFor(() => screen.getByText("Save 20%"));
-
-    // Toggle should exist
-    const toggle = screen.getByRole("checkbox");
-    expect(toggle).not.toBeChecked();
-
-    fireEvent.click(toggle);
-    expect(toggle).toBeChecked();
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    // No hard-coded discount: without pricing_v2 annual prices there is
+    // nothing to state, so neither the switch nor a "Save" chip renders.
+    expect(screen.queryByTestId("annual-billing-toggle")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Save \d+%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
+    // Add-on cards keep their monthly price.
+    expect(screen.getByTestId("addon-card-boost")).toHaveTextContent("$250.00");
   });
 
   it("renders usage-based pricing tiers from API", async () => {
@@ -697,9 +697,11 @@ describe("PricingPage", () => {
       allAddonItems.some((item) => item.toLowerCase().includes("scim")),
     ).toBe(false);
 
-    const allMatrixFeatures = getFeatureGroups((v) => String(v)).flatMap(
-      (g) => g.features,
-    );
+    const { getV2FeatureGroups } = await import("../constants");
+    const allMatrixFeatures = [
+      ...getFeatureGroups((v) => String(v)),
+      ...getV2FeatureGroups(),
+    ].flatMap((g) => g.features);
     expect(allMatrixFeatures.some((f) => f.key === "has_scim")).toBe(false);
     expect(
       allMatrixFeatures.some((f) =>
