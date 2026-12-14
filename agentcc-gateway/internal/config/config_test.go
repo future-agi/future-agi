@@ -439,6 +439,69 @@ func TestEmptyCurrentAdminTokenClearsConfiguredToken(t *testing.T) {
 	}
 }
 
+func TestAdminListenAddrConfig(t *testing.T) {
+	const name = "AGENTCC_ADMIN_LISTEN_ADDR"
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("")
+	if err != nil || cfg.Admin.ListenAddr != "" {
+		t.Fatalf("default admin.listen_addr = %q (err=%v), want empty", cfg.Admin.ListenAddr, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  listen_addr: 127.0.0.1:8081\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != "127.0.0.1:8081" {
+		t.Fatalf("yaml admin.listen_addr = %q (err=%v), want 127.0.0.1:8081", cfg.Admin.ListenAddr, err)
+	}
+
+	t.Setenv(name, " :9091 ")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != ":9091" {
+		t.Fatalf("env override admin.listen_addr = %q (err=%v), want :9091", cfg.Admin.ListenAddr, err)
+	}
+
+	t.Setenv(name, "")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != "" {
+		t.Fatalf("empty env admin.listen_addr = %q (err=%v), want empty", cfg.Admin.ListenAddr, err)
+	}
+}
+
+func TestAdminListenAddrValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		addr      string
+		wantError bool
+	}{
+		{name: "empty", addr: "", wantError: false},
+		{name: "loopback_port", addr: "127.0.0.1:8081", wantError: false},
+		{name: "wildcard_port", addr: ":8081", wantError: false},
+		{name: "ephemeral_port", addr: "127.0.0.1:0", wantError: false},
+		{name: "missing_port", addr: "127.0.0.1", wantError: true},
+		{name: "non_numeric_port", addr: "127.0.0.1:http", wantError: true},
+		{name: "out_of_range_port", addr: "127.0.0.1:70000", wantError: true},
+		{name: "collides_with_http_port", addr: "127.0.0.1:8080", wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Admin.ListenAddr = tc.addr
+			err := cfg.Validate()
+			if tc.wantError && err == nil {
+				t.Fatalf("Validate() succeeded for %q, want error", tc.addr)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("Validate() returned unexpected error for %q: %v", tc.addr, err)
+			}
+		})
+	}
+}
+
 func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("AGENTCC_PORT", "3000")
 	t.Setenv("AGENTCC_LOG_LEVEL", "warn")
