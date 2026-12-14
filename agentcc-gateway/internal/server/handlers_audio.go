@@ -554,12 +554,14 @@ func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestCont
 	w.Write(resp.Body)
 }
 
+// setAudioSecondsMetadata prices on the duration the provider reports, and
+// otherwise on what recordAudioSeconds can measure of the upload.
 func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64, fileData []byte) {
 	if providerSeconds > 0 && !math.IsInf(providerSeconds, 0) {
 		rc.SetMetadata("audio_seconds", formatAudioSeconds(providerSeconds))
-	} else if secs, ok := wavDurationSeconds(fileData); ok {
-		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+		return
 	}
+	recordAudioSeconds(rc, fileData)
 }
 
 func formatAudioSeconds(seconds float64) string {
