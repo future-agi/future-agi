@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,6 +89,12 @@ type Server struct {
 	shadowFlusher        *routing.ShadowFlusher
 	realtimeTracker      *realtime.SessionTracker
 	earlyHTTP            *EarlyHTTPListener
+	scheduler            *scheduled.Scheduler
+	closeMCP             func()
+	onCloseStep          func(name string) // tests: called after each close step of Shutdown
+	adminRouter          *Router
+	adminServer          *http.Server
+	internalInspections  []RouteInspection
 	ready                atomic.Bool
 	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
@@ -850,17 +857,23 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.Handle("GET", "/readyz", s.readyHandler)
 	router.Handle("GET", "/livez", s.healthHandler)
 
+	adminAddr := strings.TrimSpace(cfg.Admin.ListenAddr)
+	adminRouter := router
+	if adminAddr != "" {
+		adminRouter = NewRouter()
+	}
+
 	// Admin endpoints (core).
-	router.Handle("POST", "/-/reload", s.reloadHandler)
-	router.Handle("POST", "/-/modeldb/refresh", s.modelDBRefreshHandler)
-	router.Handle("GET", "/-/config", s.configHandler)
-	router.Handle("GET", "/-/model-catalogue/source", s.catalogueSourceHandler)
-	router.Handle("GET", "/-/health/providers", s.providerHealthHandler)
-	router.Handle("GET", "/-/health/providers/{org_id}", s.orgProviderHealthHandler)
+	adminRouter.Handle("POST", "/-/reload", s.reloadHandler)
+	adminRouter.Handle("POST", "/-/modeldb/refresh", s.modelDBRefreshHandler)
+	adminRouter.Handle("GET", "/-/config", s.configHandler)
+	adminRouter.Handle("GET", "/-/model-catalogue/source", s.catalogueSourceHandler)
+	adminRouter.Handle("GET", "/-/health/providers", s.providerHealthHandler)
+	adminRouter.Handle("GET", "/-/health/providers/{org_id}", s.orgProviderHealthHandler)
 
 	// Prometheus metrics endpoint, at prometheus.path (default /-/metrics).
 	if metricsRegistry != nil {
-		router.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
+		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
 
 	// A cluster node, named by its id to the other replicas.
@@ -875,11 +888,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// cluster node with Redis keeps its batches there.
 	s.batchProcessor = s.newBatchProcessor(redisClient)
 	s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
-	router.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
-	router.Handle("POST", "/-/batches", s.submitBatchHandler)
-	router.Handle("GET", "/-/batches", s.listBatchesHandler)
-	router.Handle("GET", "/-/batches/{batch_id}", s.getBatchHandler)
-	router.Handle("POST", "/-/batches/{batch_id}/cancel", s.cancelBatchHandler)
+	adminRouter.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
+	adminRouter.Handle("POST", "/-/batches", s.submitBatchHandler)
+	adminRouter.Handle("GET", "/-/batches", s.listBatchesHandler)
+	adminRouter.Handle("GET", "/-/batches/{batch_id}", s.getBatchHandler)
+	adminRouter.Handle("POST", "/-/batches/{batch_id}/cancel", s.cancelBatchHandler)
 	s.registerCallerBatchRoutes(router)
 
 	// Warn at startup if admin token is not configured.
@@ -891,13 +904,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if keyStore != nil {
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
-		router.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
-		router.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
-		router.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
-		router.Handle("GET", "/-/keys/{key_id}", s.keyHandlers.GetKey)
-		router.Handle("DELETE", "/-/keys/{key_id}", s.keyHandlers.RevokeKey)
-		router.Handle("PUT", "/-/keys/{key_id}", s.keyHandlers.UpdateKey)
-		router.Handle("POST", "/-/keys/{key_id}/credits", s.keyHandlers.AddCredits)
+		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
+		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
+		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
+		adminRouter.Handle("GET", "/-/keys/{key_id}", s.keyHandlers.GetKey)
+		adminRouter.Handle("DELETE", "/-/keys/{key_id}", s.keyHandlers.RevokeKey)
+		adminRouter.Handle("PUT", "/-/keys/{key_id}", s.keyHandlers.UpdateKey)
+		adminRouter.Handle("POST", "/-/keys/{key_id}/credits", s.keyHandlers.AddCredits)
 	}
 
 	// Per-org config admin endpoints (multi-tenant).
@@ -909,16 +922,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if onOrgConfigChange != nil {
 			orgHandlers.SetOnConfigChange(onOrgConfigChange)
 		}
-		router.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
-		router.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
+		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
-		router.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
-		router.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
-		router.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/resume", "run_id", runGuards.handle(runGuardResume))
-		router.Handle("GET", "/-/orgs/{org_id}/decisions/models", s.adminDecisionModels)
-		router.Handle("DELETE", "/-/orgs/{org_id}/config", orgHandlers.DeleteOrgConfig)
-		router.Handle("GET", "/-/orgs/configs", orgHandlers.ListOrgConfigs)
-		router.Handle("POST", "/-/orgs/configs/bulk", orgHandlers.BulkLoadOrgConfigs)
+		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
+		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
+		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/resume", "run_id", runGuards.handle(runGuardResume))
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/decisions/models", s.adminDecisionModels)
+		adminRouter.Handle("DELETE", "/-/orgs/{org_id}/config", orgHandlers.DeleteOrgConfig)
+		adminRouter.Handle("GET", "/-/orgs/configs", orgHandlers.ListOrgConfigs)
+		adminRouter.Handle("POST", "/-/orgs/configs/bulk", orgHandlers.BulkLoadOrgConfigs)
 	}
 
 	// Per-concern routes, each in its own routes_<concern>.go file.
@@ -936,30 +949,30 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		s.rotation = newRotationManager(cfg, registry)
 		rotHandlers := NewRotationHandlers(s.rotation, cfg.Admin.Token)
 		rotHandlers.SetAdminAuth(s.matchAdminBearer)
-		router.Handle("POST", "/-/admin/providers/{id}/rotate", rotHandlers.StartRotation)
-		router.Handle("GET", "/-/admin/providers/{id}/rotation", rotHandlers.GetRotationStatus)
-		router.Handle("POST", "/-/admin/providers/{id}/rotate/promote", rotHandlers.PromoteRotation)
-		router.Handle("POST", "/-/admin/providers/{id}/rotate/rollback", rotHandlers.RollbackRotation)
+		adminRouter.Handle("POST", "/-/admin/providers/{id}/rotate", rotHandlers.StartRotation)
+		adminRouter.Handle("GET", "/-/admin/providers/{id}/rotation", rotHandlers.GetRotationStatus)
+		adminRouter.Handle("POST", "/-/admin/providers/{id}/rotate/promote", rotHandlers.PromoteRotation)
+		adminRouter.Handle("POST", "/-/admin/providers/{id}/rotate/rollback", rotHandlers.RollbackRotation)
 	}
 
 	// Video administration uses the existing admin token and /-/admin prefix.
-	router.Handle("GET", "/-/admin/video/capabilities", s.adminVideoCapabilities)
-	router.Handle("POST", "/-/admin/video/killswitch", s.adminVideoKillSwitch)
-	router.Handle("POST", "/-/admin/video/jobs/{id}/attach", s.adminVideoAttach)
-	router.Handle("GET", "/-/admin/video/unsettled", s.adminVideoUnsettled)
+	adminRouter.Handle("GET", "/-/admin/video/capabilities", s.adminVideoCapabilities)
+	adminRouter.Handle("POST", "/-/admin/video/killswitch", s.adminVideoKillSwitch)
+	adminRouter.Handle("POST", "/-/admin/video/jobs/{id}/attach", s.adminVideoAttach)
+	adminRouter.Handle("GET", "/-/admin/video/unsettled", s.adminVideoUnsettled)
 	// The operator's re-seed of the start-up spend seed (budget_seed_hold.go).
-	router.Handle("POST", "/-/admin/budgets/reseed", s.adminBudgetReseed)
+	adminRouter.Handle("POST", "/-/admin/budgets/reseed", s.adminBudgetReseed)
 	// Cluster admin endpoint.
 	if s.clusterMgr != nil {
 		clusterHandlers := NewClusterHandlers(s.clusterMgr, cfg.Admin.Token)
 		clusterHandlers.SetAdminAuth(s.matchAdminBearer)
-		router.Handle("GET", "/-/cluster/nodes", clusterHandlers.ListNodes)
+		adminRouter.Handle("GET", "/-/cluster/nodes", clusterHandlers.ListNodes)
 	}
 
 	// Edge config endpoint — generates CF Worker script.
 	if cfg.Edge.Enabled {
 		edgeCfg := cfg.Edge
-		router.Handle("GET", "/-/admin/edge/config", func(w http.ResponseWriter, r *http.Request) {
+		adminRouter.Handle("GET", "/-/admin/edge/config", func(w http.ResponseWriter, r *http.Request) {
 			if !s.checkAdminAuth(w, r) {
 				return
 			}
@@ -1075,7 +1088,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Shadow testing admin endpoints.
-	router.Handle("GET", "/-/shadow/stats", func(w http.ResponseWriter, r *http.Request) {
+	adminRouter.Handle("GET", "/-/shadow/stats", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -1108,6 +1121,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = capAdmissionGuard(tenantStore, cfg.Server.MaxRequestBodySize, router)
+	s.router = router
+	s.adminRouter = adminRouter
 	if handlers.scheduledStore != nil {
 		s.scheduler = scheduled.NewCredentialScheduler(
 			handlers.scheduledStore, s.executeScheduled,
@@ -1196,8 +1211,106 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 	}
 	s.configureInternalListener(handler)
+	if adminAddr != "" {
+		var adminHandler http.Handler = adminRouter
+		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
+		adminHandler = middleware.RequestID(adminHandler)
+		adminHandler = middleware.Recovery(adminHandler)
+		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)
+		s.adminServer = &http.Server{
+			Addr:              adminAddr,
+			Handler:           adminHandler,
+			ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
+			ReadTimeout:       cfg.Server.ReadTimeout,
+			WriteTimeout:      cfg.Server.WriteTimeout,
+			IdleTimeout:       cfg.Server.IdleTimeout,
+			MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
+		}
+	}
 
 	return s
+}
+
+// AdminHandler returns the HTTP handler serving admin endpoints (/-/*).
+// When admin.listen_addr is set, this is the dedicated admin listener's
+// handler; otherwise it is the main gateway handler.
+func (s *Server) AdminHandler() http.Handler {
+	if s.adminServer != nil {
+		return s.adminServer.Handler
+	}
+	return s.httpServer.Handler
+}
+
+// tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
+// exchange with an AEAD cipher only. TLS 1.3 suites are Go's own and not
+// configurable.
+var tls12CipherSuites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+}
+
+func serverTLSConfig(minVersion uint16, getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config {
+	return &tls.Config{
+		MinVersion:     minVersion,
+		CipherSuites:   tls12CipherSuites,
+		GetCertificate: getCertificate,
+	}
+}
+
+// gatewayListener is one open listener and how to serve it.
+type gatewayListener struct {
+	name  string
+	ln    net.Listener
+	serve func(net.Listener) error
+}
+
+// listen loads the TLS certificate and opens every enabled listener, so a
+// bad certificate or a taken port fails startup before anything is served.
+func (s *Server) listen() ([]gatewayListener, error) {
+	if s.certs != nil {
+		if err := s.certs.Load(); err != nil {
+			return nil, err
+		}
+	}
+	var lns []gatewayListener
+	closeAll := func() {
+		for _, l := range lns {
+			l.ln.Close()
+		}
+	}
+	if s.cfg.Server.HTTPOn() {
+		ln, err := net.Listen("tcp", s.httpServer.Addr)
+		if err != nil {
+			return nil, fmt.Errorf("server: listening on %s: %w", s.httpServer.Addr, err)
+		}
+		lns = append(lns, gatewayListener{"http", ln, s.httpServer.Serve})
+	}
+	if s.httpsServer != nil {
+		ln, err := net.Listen("tcp", s.httpsServer.Addr)
+		if err != nil {
+			closeAll()
+			return nil, fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
+		}
+		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
+			return s.httpsServer.ServeTLS(ln, "", "")
+		}})
+	}
+	if s.adminServer != nil {
+		ln, err := net.Listen("tcp", s.adminServer.Addr)
+		if err != nil {
+			closeAll()
+			return nil, fmt.Errorf("admin: listening on %s: %w", s.adminServer.Addr, err)
+		}
+		lns = append(lns, gatewayListener{"admin", ln, s.adminServer.Serve})
+	}
+	if len(lns) == 0 {
+		return nil, fmt.Errorf("server: no listener is on")
+	}
+	return lns, nil
 }
 
 // Start begins listening for HTTP requests. Blocks until the server stops.
@@ -1389,6 +1502,53 @@ func (s *Server) closeSteps() []closeStep {
 			}
 		}},
 	}
+}
+
+// servingInfo describes the listeners for /-/config: port and scheme are the
+// active listener's (the HTTP one while it is on, as before), with both
+// listeners' own settings beside them.
+func servingInfo(cfg *config.Config) map[string]interface{} {
+	info := map[string]interface{}{
+		"port":         cfg.Server.Port,
+		"scheme":       "http",
+		"host":         cfg.Server.Host,
+		"http_enabled": cfg.Server.HTTPOn(),
+		"http_port":    cfg.Server.Port,
+		"tls_enabled":  cfg.Server.TLS.Enabled,
+	}
+	if cfg.Server.TLS.Enabled {
+		info["tls_port"] = cfg.Server.TLS.Port
+		if !cfg.Server.HTTPOn() {
+			info["port"] = cfg.Server.TLS.Port
+			info["scheme"] = "https"
+		}
+	}
+	if addr := strings.TrimSpace(cfg.Admin.ListenAddr); addr != "" {
+		info["admin_listen_addr"] = addr
+	}
+	return info
+}
+
+// shutdownListeners shuts down all active listeners at once, within ctx.
+func (s *Server) shutdownListeners(ctx context.Context) error {
+	servers := []*http.Server{s.httpServer}
+	if s.httpsServer != nil {
+		servers = append(servers, s.httpsServer)
+	}
+	if s.adminServer != nil {
+		servers = append(servers, s.adminServer)
+	}
+	errs := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() { errs <- srv.Shutdown(ctx) }()
+	}
+	var first error
+	for range servers {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // Health/ready handlers.

@@ -699,6 +699,7 @@ EMAIL_BACKEND = os.getenv(
         else "django.core.mail.backends.console.EmailBackend"
     ),
 )
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL"
 )  # if you don't already have this in settings
@@ -1124,6 +1125,8 @@ FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Optional verify-only previous internal service secret during rotation.
+INTERNAL_API_SECRET_PREVIOUS = os.getenv("INTERNAL_API_SECRET_PREVIOUS", "")
 
 
 def _voice_switch(name: str, raw: str) -> bool:
@@ -1154,6 +1157,15 @@ def _not_the_shared_secret(
 
     if value.strip() and value.strip() == shared.strip():
         raise ImproperlyConfigured(f"{name} must differ from {forbidden_name}")
+    if (
+        forbidden_name == "INTERNAL_API_SECRET"
+        and value.strip()
+        and INTERNAL_API_SECRET_PREVIOUS.strip()
+        and value.strip() == INTERNAL_API_SECRET_PREVIOUS.strip()
+    ):
+        raise ImproperlyConfigured(
+            f"{name} must differ from INTERNAL_API_SECRET_PREVIOUS"
+        )
     return value
 
 

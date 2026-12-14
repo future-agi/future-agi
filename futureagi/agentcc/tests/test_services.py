@@ -27,6 +27,7 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     _note_missing_admin_token,
     get_gateway_client,
+    resolve_gateway_admin_url,
     resolve_gateway_internal_url,
 )
 from agentcc.services.log_ingestion import ingest_request_logs
@@ -102,6 +103,63 @@ class TestGatewayClient:
         monkeypatch.setenv("AGENTCC_GATEWAY_URL", "http://localhost:8090")
 
         assert resolve_gateway_internal_url() == "http://localhost:8090"
+
+    def test_admin_url_prefers_dedicated_env_and_falls_back(self, monkeypatch):
+        monkeypatch.setenv(
+            "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
+        )
+        monkeypatch.setenv("AGENTCC_ADMIN_URL", "http://agentcc-gateway:8081")
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8081"
+
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8080"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_admin_paths_route_to_admin_base_url(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"status":"ok"}'
+        mock_resp.json.return_value = {"status": "ok"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        client = GatewayClient(
+            "http://agentcc-gateway:8080",
+            "token",
+            admin_base_url="http://agentcc-gateway:8081/",
+        )
+        client.get_config()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8081/-/config",
+        )
+
+        client.health_check()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8080/healthz",
+        )
+
+    def test_get_gateway_client_respects_patched_internal_url_when_admin_url_unset(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        with (
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_ADMIN_URL",
+                "",
+            ),
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
+                "http://patched-gateway:8080",
+            ),
+        ):
+            client = get_gateway_client()
+            assert client.base_url == "http://patched-gateway:8080"
+            assert client.admin_base_url == "http://patched-gateway:8080"
 
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_health_check(self, mock_client_cls):

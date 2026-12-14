@@ -699,6 +699,7 @@ def _create_evaluation(
     *,
     workspace=None,
     on_created=None,
+    workspace_unpinned: bool = False,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
@@ -712,6 +713,11 @@ def _create_evaluation(
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
+    trace_data: dict[str, Any] | None = None
+    if trace_eval:
+        trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
     # The request's organization and workspace, as the async path stores: the
     # span check, result lookup and inline eval all use them.
@@ -732,11 +738,7 @@ def _create_evaluation(
         value=result.get("value"),
         status=status,
         error_localizer_enabled=error_localizer_enabled,
-        trace_data=(
-            {"span_id": span_id, "custom_eval_name": custom_eval_name}
-            if trace_eval
-            else None
-        ),
+        trace_data=trace_data,
     )
     if on_created is not None:
         on_created(evaluation)
@@ -777,6 +779,7 @@ def _run_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     result = _run_eval(
         eval_template,
@@ -806,6 +809,7 @@ def _run_standalone_eval(
             span_id,
             workspace=workspace,
             on_created=on_evaluation_created,
+            workspace_unpinned=workspace_unpinned,
         )
     except Exception:
         logger.exception(
@@ -875,6 +879,7 @@ def _run_batched_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -884,7 +889,7 @@ def _run_batched_standalone_eval(
     num_items = len(inputs[keys[0]])
     # Only passed when set, so callers without an Idempotency-Key see the
     # same call as before.
-    hook = {
+    hook: dict[str, Any] = {
         name: callback
         for name, callback in (
             ("on_evaluation_created", on_evaluation_created),
@@ -892,6 +897,8 @@ def _run_batched_standalone_eval(
         )
         if callback is not None
     }
+    if workspace_unpinned:
+        hook["workspace_unpinned"] = True
 
     for i in range(num_items):
         try:

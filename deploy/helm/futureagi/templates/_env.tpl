@@ -218,6 +218,9 @@ the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.enterprisePlain" $root | fromYaml) (include "futureagi.env.platform" (dict "root" $root "kind" "python") | fromYaml) -}}
 {{- $plain = mergeOverwrite $plain $v.config.extraEnv (.component | default dict) (.overrides | default dict) -}}
+{{- if or (not $v.config.telemetry) (eq (toString $v.global.airgap) "true") -}}
+{{- $_ := set $plain "FUTURE_AGI_TELEMETRY_DISABLED" "true" -}}
+{{- end -}}
 {{- $_ := unset $plain "REDIS_PASSWORD" -}}
 {{- $_ := unset $plain "POD_IP" -}}
 {{- range $name := keys $plain | sortAlpha }}

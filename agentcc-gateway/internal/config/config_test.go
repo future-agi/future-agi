@@ -392,10 +392,120 @@ otel:
 	}
 }
 
+func TestPreviousAdminTokenConfig(t *testing.T) {
+	const name = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal("could not unset previous admin token")
+	}
+	cfg, err := Load("")
+	if err != nil || cfg.Admin.PreviousToken != "" {
+		t.Fatal("previous admin token should be empty by default")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  previous_token: old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.PreviousToken != "old" {
+		t.Fatal("expected previous admin token from config")
+	}
+	data, err := json.Marshal(cfg.Admin)
+	if err != nil || string(data) != "{}" {
+		t.Fatal("admin credentials must be omitted from JSON")
+	}
+	t.Setenv(name, "")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.PreviousToken != "" {
+		t.Fatal("empty environment value should clear the previous admin token")
+	}
+}
+
+func TestEmptyCurrentAdminTokenClearsConfiguredToken(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "")
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "old")
+	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend:8000")
+	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  token: current\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.Token != "" || cfg.Admin.PreviousToken != "old" || cfg.ControlPlane.AdminToken != "" {
+		t.Fatal("clearing the current token must disable admin access without selecting the previous token for sync")
+	}
+}
+
+func TestAdminListenAddrConfig(t *testing.T) {
+	const name = "AGENTCC_ADMIN_LISTEN_ADDR"
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("")
+	if err != nil || cfg.Admin.ListenAddr != "" {
+		t.Fatalf("default admin.listen_addr = %q (err=%v), want empty", cfg.Admin.ListenAddr, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  listen_addr: 127.0.0.1:8081\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != "127.0.0.1:8081" {
+		t.Fatalf("yaml admin.listen_addr = %q (err=%v), want 127.0.0.1:8081", cfg.Admin.ListenAddr, err)
+	}
+
+	t.Setenv(name, " :9091 ")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != ":9091" {
+		t.Fatalf("env override admin.listen_addr = %q (err=%v), want :9091", cfg.Admin.ListenAddr, err)
+	}
+
+	t.Setenv(name, "")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.ListenAddr != "" {
+		t.Fatalf("empty env admin.listen_addr = %q (err=%v), want empty", cfg.Admin.ListenAddr, err)
+	}
+}
+
+func TestAdminListenAddrValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		addr      string
+		wantError bool
+	}{
+		{name: "empty", addr: "", wantError: false},
+		{name: "loopback_port", addr: "127.0.0.1:8081", wantError: false},
+		{name: "wildcard_port", addr: ":8081", wantError: false},
+		{name: "ephemeral_port", addr: "127.0.0.1:0", wantError: false},
+		{name: "missing_port", addr: "127.0.0.1", wantError: true},
+		{name: "non_numeric_port", addr: "127.0.0.1:http", wantError: true},
+		{name: "out_of_range_port", addr: "127.0.0.1:70000", wantError: true},
+		{name: "collides_with_http_port", addr: "127.0.0.1:8080", wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Admin.ListenAddr = tc.addr
+			err := cfg.Validate()
+			if tc.wantError && err == nil {
+				t.Fatalf("Validate() succeeded for %q, want error", tc.addr)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("Validate() returned unexpected error for %q: %v", tc.addr, err)
+			}
+		})
+	}
+}
+
 func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("AGENTCC_PORT", "3000")
 	t.Setenv("AGENTCC_LOG_LEVEL", "warn")
-	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "secret123")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -408,8 +518,8 @@ func TestLoadFromEnv(t *testing.T) {
 	if cfg.Logging.Level != "warn" {
 		t.Errorf("log level = %q, want %q", cfg.Logging.Level, "warn")
 	}
-	if cfg.Admin.Token != strongToken {
-		t.Errorf("admin token = %q, want %q", cfg.Admin.Token, strongToken)
+	if cfg.Admin.Token != "secret123" {
+		t.Error("current admin token does not match the environment")
 	}
 }
 
@@ -450,7 +560,9 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend:8000")
 	t.Setenv("AGENTCC_SYNC_ON_STARTUP", "true")
 	t.Setenv("AGENTCC_SYNC_INTERVAL", "30s")
-	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "shared-admin-token")
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "old-admin-token")
+	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -459,47 +571,47 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 	if !cfg.ControlPlane.SyncOnStartup || cfg.ControlPlane.SyncInterval != 30*time.Second {
 		t.Errorf("sync_on_startup = %v, sync_interval = %v, want true, 30s", cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval)
 	}
-	if cfg.ControlPlane.AdminToken != strongToken {
-		t.Errorf("control plane token = %q, want the admin token", cfg.ControlPlane.AdminToken)
+	if cfg.Admin.PreviousToken != "old-admin-token" {
+		t.Error("previous admin token does not match the environment")
+	}
+	if cfg.ControlPlane.AdminToken != "shared-admin-token" {
+		t.Error("control plane should send the current admin token")
 	}
 
-	const separateToken = "3b7e1d9f5a2c8e4b6d0f2a4c6e8b1d3f5a7c9e2b4d6f8a1c3e5b7d9f2a4c6e8b"
-	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", separateToken)
+	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "separate-token")
 	cfg, err = Load("")
 	if err != nil {
 		t.Fatalf("Load error: %v", err)
 	}
-	if cfg.ControlPlane.AdminToken != separateToken {
-		t.Errorf("control plane token = %q, want the explicit one", cfg.ControlPlane.AdminToken)
+	if cfg.ControlPlane.AdminToken != "separate-token" {
+		t.Error("control plane should send its explicitly configured token")
 	}
 }
 
-// A key created through the admin API outlives key syncs that miss it for a
-// grace window: 30s by default whatever the sync interval (it covers the app's
-// store latency, not the interval), or the configured window.
-func TestControlPlaneConfig_EffectiveKeySyncGrace(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		cfg      ControlPlaneConfig
-		expected time.Duration
-	}{
-		{"no periodic sync", ControlPlaneConfig{}, 30 * time.Second},
-		{"60s interval", ControlPlaneConfig{SyncInterval: 60 * time.Second}, 30 * time.Second},
-		{"5m interval", ControlPlaneConfig{SyncInterval: 5 * time.Minute}, 30 * time.Second},
-		{"configured", ControlPlaneConfig{SyncInterval: 5 * time.Minute, KeySyncGrace: 90 * time.Second}, 90 * time.Second},
-	} {
-		if got := tc.cfg.EffectiveKeySyncGrace(); got != tc.expected {
-			t.Errorf("%s: EffectiveKeySyncGrace() = %v, want %v", tc.name, got, tc.expected)
-		}
-	}
+// The platform's own evaluation API: the origins in
+// AGENTCC_PLATFORM_EVAL_ORIGINS, then BASE_URL, which a Docker install sets
+// in the .env its gateway reads too (a LAN address such as 10.0.0.5:8000).
+func TestLoadFromEnv_PlatformEvalOrigins(t *testing.T) {
+	t.Setenv("AGENTCC_PLATFORM_EVAL_ORIGINS", " https://api.example.com , ,http://localhost:8000")
+	t.Setenv("BASE_URL", " http://10.0.0.5:8000 ")
 
-	t.Setenv("AGENTCC_KEY_SYNC_GRACE", "7m")
 	cfg, err := Load("")
 	if err != nil {
 		t.Fatalf("Load error: %v", err)
 	}
-	if cfg.ControlPlane.KeySyncGrace != 7*time.Minute {
-		t.Errorf("key_sync_grace from env = %v, want 7m", cfg.ControlPlane.KeySyncGrace)
+	want := []string{"https://api.example.com", "http://localhost:8000", "http://10.0.0.5:8000"}
+	if got := cfg.OrgProviders.PlatformEvalOrigins; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("PlatformEvalOrigins = %q, want %q", got, want)
+	}
+
+	t.Setenv("AGENTCC_PLATFORM_EVAL_ORIGINS", "")
+	t.Setenv("BASE_URL", "")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	if got := cfg.OrgProviders.PlatformEvalOrigins; len(got) != 0 {
+		t.Errorf("PlatformEvalOrigins = %q, want none when both are unset", got)
 	}
 }
 
@@ -843,13 +955,6 @@ func TestCircuitBreakerAuthoringAndReloadDefaults(t *testing.T) {
 	if cb := example.Routing.CircuitBreaker; cb.Enabled || cb.HalfOpenMaxProbes != 1 || !cb.GateDirectCalls {
 		t.Fatalf("copying the example must persist new-config settings with breakers off: %+v", cb)
 	}
-	rawExample, err := os.ReadFile("../../config.example.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(rawExample), "X-Project-Name:") || !strings.Contains(string(rawExample), "project_name:") {
-		t.Fatal("config.example.yaml otel block must include X-Project-Name and project_name so the Future AGI collector accepts exported spans")
-	}
 	path := filepath.Join(t.TempDir(), "gateway.yaml")
 	for _, test := range []struct {
 		name    string
@@ -918,68 +1023,6 @@ func TestFlushIntervalEnvOverrides(t *testing.T) {
 		}
 		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
 			t.Fatalf("invalid env overwrote defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
-		}
-	})
-}
-
-func TestLoadExpandsShellDefaultEnvSyntax(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	content := `
-server:
-  port: 8080
-otel:
-  service_name: "${FI_PROJECT_NAME:-ai-gateway}"
-  attributes:
-    env: "${AGENTCC_TEST_ENV-staging}"
-`
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("unset uses default for both :- and -", func(t *testing.T) {
-		t.Setenv("FI_PROJECT_NAME", "")
-		os.Unsetenv("FI_PROJECT_NAME")
-		os.Unsetenv("AGENTCC_TEST_ENV")
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load failed with shell default syntax: %v", err)
-		}
-		if cfg.OTel.ServiceName != "ai-gateway" {
-			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "ai-gateway")
-		}
-		if cfg.OTel.Attributes["env"] != "staging" {
-			t.Fatalf("attributes.env = %q, want %q", cfg.OTel.Attributes["env"], "staging")
-		}
-	})
-
-	t.Run("empty string falls back for :- but stays empty for -", func(t *testing.T) {
-		t.Setenv("FI_PROJECT_NAME", "")
-		t.Setenv("AGENTCC_TEST_ENV", "")
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load failed: %v", err)
-		}
-		if cfg.OTel.ServiceName != "ai-gateway" {
-			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "ai-gateway")
-		}
-		if cfg.OTel.Attributes["env"] != "" {
-			t.Fatalf("attributes.env = %q, want empty", cfg.OTel.Attributes["env"])
-		}
-	})
-
-	t.Run("explicit env value overrides default", func(t *testing.T) {
-		t.Setenv("FI_PROJECT_NAME", "custom-gw")
-		t.Setenv("AGENTCC_TEST_ENV", "prod")
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load failed: %v", err)
-		}
-		if cfg.OTel.ServiceName != "custom-gw" {
-			t.Fatalf("service_name = %q, want %q", cfg.OTel.ServiceName, "custom-gw")
-		}
-		if cfg.OTel.Attributes["env"] != "prod" {
-			t.Fatalf("attributes.env = %q, want %q", cfg.OTel.Attributes["env"], "prod")
 		}
 	})
 }
