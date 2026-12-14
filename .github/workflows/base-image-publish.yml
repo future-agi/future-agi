@@ -53,6 +53,7 @@ jobs:
     outputs:
       dockerfile: ${{ steps.map.outputs.dockerfile }}
       context: ${{ steps.map.outputs.context }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - name: Validate version format
         env:
@@ -89,6 +90,27 @@ jobs:
             echo "dockerfile=${dockerfile}"
             echo "context=${context}"
           } >> "$GITHUB_OUTPUT"
+      # Resolve the requested ref to one commit here, once. Each build leg
+      # checks out this SHA, so a push to a branch-name ref between the amd64
+      # and arm64 legs cannot produce one multi-arch tag built from two commits.
+      - uses: actions/checkout@v4
+        with:
+          # An empty ref means checkout's default: the dispatching ref.
+          ref: ${{ inputs.ref }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Resolve ref to a commit SHA
+        id: sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected revision '$sha'"
+            exit 1
+          fi
+          echo "::notice::building ${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       # Authenticated before the probe: an anonymous read burns the shared
       # Docker Hub rate limit, and a 429 is exactly the failure the guard
       # below must not misread as "tag is free".
@@ -157,8 +179,8 @@ jobs:
           swap-storage: false
       - uses: actions/checkout@v4
         with:
-          # An empty ref means checkout's default: the dispatching ref.
-          ref: ${{ inputs.ref }}
+          # The commit resolved once in the resolve job, identical for every leg.
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
