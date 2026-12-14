@@ -2085,7 +2085,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 column = self._api_column(dataset, name=f"API {index}")
                 cells = self._run_cells(dataset, column, self._config(target))
 
-                assert resolve.called
+                if "metadata.google.internal" in target:
+                    resolve.assert_not_called()
+                else:
+                    assert resolve.called
                 open_pool.assert_not_called()
                 assert [cell.value for cell in cells] == [None] * len(rows)
                 assert [cell.status for cell in cells] == [
