@@ -13,6 +13,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import (
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 
+from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
+
 logger = structlog.get_logger(__name__)
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.utils.error_codes import get_error_message
@@ -78,6 +80,7 @@ class ObservationSpanService(generics.GenericService, TraceServiceServicer):
                         grpc.StatusCode.RESOURCE_EXHAUSTED, rl_result.reason
                     )
 
+            sanitize_otlp_proto(request)
             request_bytes = request.SerializeToString()
 
             payload_key = payload_storage.store(request_bytes, ttl=PAYLOAD_DEFAULT_TTL)

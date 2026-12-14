@@ -186,6 +186,24 @@ export const CHOOSE_PROJECT = (what) => `Choose a project for ${what}`;
 export const VIEWING_ROW = "Viewing";
 export const PRODUCTION_ROW = "production now";
 
+// Files read: per-file load evidence for one version. File names come from the
+// published version only; anything else the app reported is shown as a count.
+export const FILES_READ = "Files read";
+export const FILES_READ_COPY = Object.freeze({
+  file: "File",
+  loads: "Loads",
+  lead: (version) => `Files of ${versionName(version)} read by agents, by published file name.`,
+  // A read of a file that is not part of the published version has no name.
+  unmanaged: (count) => `${plural(count, "read")} of unmanaged files (outside the published version)`,
+  // An app lists a capped number of files per load and only counts the rest.
+  dropped: (count) => `${plural(count, "read")} counted but not listed by the app`,
+  unmatched: (count) => `${plural(count, "read")} didn't match the published files`,
+  malformed: (count) => `${plural(count, "load")} reported files in a form that couldn't be read`,
+  more: "Showing the files read in the most traces.",
+  loading: "Loading files read",
+  error: "Couldn't load the files read.",
+});
+
 // About this data (§7.3 item 7).
 export const ABOUT_THIS_DATA = "About this data";
 export const ABOUT_LINES = Object.freeze([

@@ -1,0 +1,310 @@
+"""Only bounded integer ordinals and counts may leave the file-read namespace."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, TypeGuard
+
+PREFIX = "fi.skill.files_read."
+ORDINAL_KEY = PREFIX + "ordinal"
+UNMANAGED_COUNT_KEY = PREFIX + "unmanaged_count"
+DROPPED_COUNT_KEY = PREFIX + "dropped_count"
+MAX_ENTRIES = 32
+MAX_ORDINAL = 999_999
+MAX_COUNT = 2**31 - 1
+
+
+def valid_ordinals(values: Any) -> TypeGuard[list[int] | tuple[int, ...]]:
+    return (
+        isinstance(values, list | tuple)
+        and len(values) <= MAX_ENTRIES
+        and all(type(value) is int and 0 <= value <= MAX_ORDINAL for value in values)
+    )
+
+
+def reserved(key):
+    if not isinstance(key, str):
+        return False
+    # COPY drops NUL characters from jsonb keys: match a key as it is stored.
+    key = key.replace("\x00", "")
+    return key == "fi.skill.files_read" or key.startswith(PREFIX)
+
+
+def _without_file_evidence(attributes, prefix=""):
+    """Remove the reserved subtree, whether keys are dotted or expanded by CH."""
+    result = attributes
+    for key, value in attributes.items():
+        # As stored: a container key split by NUL characters is still one.
+        path = f"{prefix}{key}".replace("\x00", "")
+        if path in ("fi", "fi.skill") and isinstance(value, dict):
+            cleaned = _without_file_evidence(value, f"{path}.")
+            if cleaned is value:
+                continue
+        elif reserved(path):
+            cleaned = None
+        else:
+            continue
+        if result is attributes:
+            result = attributes.copy()
+        if cleaned:
+            result[key] = cleaned
+        else:
+            del result[key]
+    return result
+
+
+def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
+    """Drop unknown keys and malformed values without retaining any emitter text."""
+
+    result: dict[str, Any] = _without_file_evidence(attributes)
+    if result is attributes:
+        return attributes
+    ordinals = attributes.get(ORDINAL_KEY)
+    if valid_ordinals(ordinals):
+        result[ORDINAL_KEY] = list(ordinals)
+    for key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+        value = attributes.get(key)
+        if type(value) is int and 0 <= value <= MAX_COUNT:
+            result[key] = value
+    return result
+
+
+def _json_value(value, default):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return default
+    return value
+
+
+def _loads_flagged(text):
+    """*text* parsed as JSON, and whether any object in it repeats a key.
+    Parsing keeps the last value of a repeated key, so the text can hold values
+    the parsed object does not."""
+    repeated = False
+
+    def to_dict(pairs):
+        nonlocal repeated
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            repeated = True
+        return result
+
+    return json.loads(text, object_pairs_hook=to_dict), repeated
+
+
+def _read_flagged(value):
+    """``_read_object``, and whether the text it read repeats a key."""
+    repeated = False
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        text = value.strip()
+        if not text:
+            return None, repeated
+        try:
+            value, again = _loads_flagged(text)
+        except (ValueError, RecursionError):
+            return None, repeated
+        repeated = repeated or again
+    return (value if isinstance(value, dict) else None), repeated
+
+
+def _read_object(value):
+    """``value`` as a dict, read as the call-link resolver reads a container: a
+    dict as it is, JSON text decoded, and decoded once more when it held quoted
+    JSON text (a ``String`` column read through ``toJSONString``). None when it
+    does not read as one."""
+    return _read_flagged(value)[0]
+
+
+def _json_object(value):
+    """``_read_object``, or ``{}`` for a value that does not read as a dict."""
+    value = _read_object(value)
+    return {} if value is None else value
+
+
+def nonspan_attributes(value):
+    return _without_file_evidence(_json_object(value))
+
+
+def stored_events(value):
+    events = _json_value(value, [])
+    if not isinstance(events, list):
+        return []
+    return [
+        {**event, "attributes": nonspan_attributes(event["attributes"])}
+        if isinstance(event, dict) and "attributes" in event
+        else event
+        for event in events
+    ]
+
+
+def stored_file_attributes(value, *, ch_numbers=False):
+    """Check historical JSON (including text JSON) at each copy/read boundary.
+
+    Every level is decoded as the call-link resolver decodes a container, so a
+    call link held as quoted JSON text stays a link after the file evidence is
+    taken out."""
+    value = _json_object(value)
+    if ch_numbers:
+        # Numeric maps in ClickHouse represent even integer counts as Float64.
+        for key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+            count = value.get(key)
+            if type(count) is float and count.is_integer() and 0 <= count <= MAX_COUNT:
+                value = {**value, key: int(count)}
+    result = sanitize_skill_files_read(value)
+    if "eval_attributes" in result:
+        result = {
+            **result,
+            "eval_attributes": stored_file_attributes(result["eval_attributes"]),
+        }
+    return result
+
+
+# The checks below take file evidence out of a value as the ones above do, but
+# return the value itself when it holds none, and keep text as text when it
+# does, so a later step reads the value in the form it was sent. Text that
+# repeats a key is written again from what it reads as, so no earlier copy of
+# a value stays. A value that does not read as its container is kept as sent
+# unless it names the namespace, with JSON escapes resolved; then it is stored
+# empty, as the checks above read it.
+
+# The dotted and the expanded form of a file-read key both hold this.
+_NAMESPACE_MARK = "files_read"
+# One JSON string escape: ``\uXXXX``, or a backslash before any one character.
+# A left-to-right pass resolves one layer of encoding, so an escaped backslash
+# leaves the next layer's escape whole.
+_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(.))", re.DOTALL)
+_MAX_UNESCAPES = 16
+# Text with escapes is resolved only up to this length, so the check stays
+# bounded; longer text counts as naming the namespace.
+_MAX_ESCAPED_LENGTH = 1 << 20
+
+
+def _unescape(match):
+    code, char = match.groups()
+    return char if code is None else chr(int(code, 16))
+
+
+def _text_names_namespace(text):
+    """Whether *text* holds the mark, as written or with its JSON escapes
+    resolved one layer per pass, at every encoding depth. An escaped character
+    other than ``\\uXXXX`` reads as itself, which can only find the mark more
+    often. Text with escapes that is too long to resolve, or that still holds
+    escapes after many passes, counts as one that does. NUL characters, written
+    or escaped, are removed at every depth: COPY drops them from jsonb keys."""
+    text = text.replace("\x00", "")
+    if _NAMESPACE_MARK in text:
+        return True
+    if "\\" not in text:
+        return False
+    if len(text) > _MAX_ESCAPED_LENGTH:
+        return True
+    for _ in range(_MAX_UNESCAPES):
+        resolved = _JSON_ESCAPE.sub(_unescape, text).replace("\x00", "")
+        if _NAMESPACE_MARK in resolved:
+            return True
+        if "\\" not in resolved or resolved == text:
+            return False
+        text = resolved
+    return True
+
+
+def _names_namespace(value):
+    """Whether *value*, as text or written as JSON text, holds the namespace's
+    last key segment. A value that cannot be written as JSON counts as one
+    that does."""
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, default=str)
+        except (TypeError, ValueError, RecursionError):
+            return True
+    return _text_names_namespace(value)
+
+
+def _unread(value, empty):
+    """*value*, which does not read as its container, as sent, or *empty* when
+    it names the namespace."""
+    return empty if _names_namespace(value) else value
+
+
+def _read_list(value):
+    """*value* as a list, with JSON text decoded once as ``stored_events``
+    reads it, and whether the text repeats a key. None when it does not read
+    as a list."""
+    repeated = False
+    if isinstance(value, str):
+        try:
+            value, repeated = _loads_flagged(value)
+        except (ValueError, RecursionError):
+            return None, False
+    return (value if isinstance(value, list) else None), repeated
+
+
+def _json_text(value):
+    """*value* as JSON text with non-ASCII characters kept as they are, or
+    escaped when one cannot be encoded as UTF-8 (a lone surrogate)."""
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value)
+    return text
+
+
+def _as_sent(cleaned, sent):
+    return _json_text(cleaned) if isinstance(sent, str) else cleaned
+
+
+def _checked(value, read, cleaned, repeated):
+    """*value* itself when its check took nothing out of *read*, the value it
+    reads as, and its text repeats no key. Text that repeats a key is written
+    again from *cleaned* even then: an earlier copy can hold what its reading
+    does not show."""
+    if cleaned is read and not repeated:
+        return value
+    return _as_sent(cleaned, value)
+
+
+def nonspan_attributes_as_sent(value):
+    """``nonspan_attributes``, or *value* itself when it holds no file evidence."""
+    attributes, repeated = _read_flagged(value)
+    if attributes is None:
+        return _unread(value, {})
+    cleaned = _without_file_evidence(attributes)
+    return _checked(value, attributes, cleaned, repeated)
+
+
+def events_as_sent(value):
+    """``stored_events``, or *value* itself when no event holds file evidence.
+    An event left with none keeps its attributes as sent."""
+    events, repeated = _read_list(value)
+    if events is None:
+        return _unread(value, [])
+    cleaned = events
+    for i, event in enumerate(events):
+        if not isinstance(event, dict) or "attributes" not in event:
+            continue
+        attributes = nonspan_attributes_as_sent(event["attributes"])
+        if attributes is not event["attributes"]:
+            if cleaned is events:
+                cleaned = list(events)
+            cleaned[i] = {**event, "attributes": attributes}
+    return _checked(value, events, cleaned, repeated)
+
+
+def file_attributes_as_sent(value):
+    """``stored_file_attributes``, or *value* itself when it holds no file
+    evidence. A nested ``eval_attributes`` is checked the same way."""
+    attributes, repeated = _read_flagged(value)
+    if attributes is None:
+        return _unread(value, {})
+    cleaned = sanitize_skill_files_read(attributes)
+    if "eval_attributes" in cleaned:
+        legacy = file_attributes_as_sent(cleaned["eval_attributes"])
+        if legacy is not cleaned["eval_attributes"]:
+            cleaned = {**cleaned, "eval_attributes": legacy}
+    return _checked(value, attributes, cleaned, repeated)

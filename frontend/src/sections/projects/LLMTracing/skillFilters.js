@@ -50,6 +50,7 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     "skill.context_id": "Context",
     "skill.context_version_id": "Context version",
     "skill.binding_id": "Connected app",
+    "skill.file": "File read",
     "skill.evidence": "Evidence",
     "skill.load_result": "Load result",
     "skill.digest": "Contents",
@@ -77,6 +78,17 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     productionVersion == null
       ? name
       : `${name} · ${labelNow("production")}: ${versionName(productionVersion)}`,
+  // One published file of one version, e.g. "refund-policy v3 · references/api.md".
+  fileOption: (name, version, path) => {
+    const number = Number.isInteger(version) ? version : null;
+    return `${name || "Skill"} ${versionName(number)} · ${path}`;
+  },
+  chooseSkillForFiles: "Choose a skill to list the files it read.",
+  // The Skills pickers read 30 days at most: a longer range lists its last 30.
+  pickerRangeClipped: "Showing values from the last 30 days of this range.",
+  // A File read value with no picker label names the file by its place in
+  // the version (the ordinal counts from 0).
+  fileValue: (version, ordinal) => `file ${ordinal + 1} of version ${version}`,
   moreChips: (count) => `+${count}`,
   skillsUnavailable: "Skills unavailable",
   loadingSkills: "Loading skills",
@@ -159,6 +171,7 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     skill: "Skill",
     skillVersion: "Skill version",
     skillAgent: "Skill agent",
+    skillFile: "Skill file read",
     versionAttributeWarning:
       "fi.skill.version_id is recorded on skill.load spans only, so this breakdown counts those spans, not whole requests. Use the Skill version breakdown to measure requests.",
   }),
@@ -187,6 +200,8 @@ export const SKILL_COLUMNS = Object.freeze({
   "skill.context_id": { type: TEXT, ops: ["equals", "in"], failedGroup: true },
   "skill.context_version_id": { type: TEXT, ops: ["equals", "in"], failedGroup: true },
   "skill.binding_id": { type: TEXT, ops: ["equals", "in"], failedGroup: false },
+  // A file a loaded version published, as "<version id>:<ordinal>". Never a path.
+  "skill.file": { type: TEXT, ops: ["equals", "in"], failedGroup: false },
   "skill.in_scope": { type: TEXT, ops: ["equals", "in"], failedGroup: false, spanOnly: true },
   "skill.load_result": { type: TEXT, ops: ["equals"], failedGroup: true },
   "skill.root_status": { type: TEXT, ops: ["equals"], failedGroup: true },
@@ -227,6 +242,80 @@ const CONFIG_KEYS = new Set(["col_type", "filter_type", "filter_op", "filter_val
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (value) => typeof value === "string" && UUID_RE.test(value);
+// A skill.file value as the server accepts it: a lowercase version id, a
+// colon, and an ordinal of at most six digits with no leading zero.
+const SKILL_FILE_VALUE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:0|[1-9]\d{0,5})$/;
+export const isSkillFileValue = (value) => typeof value === "string" && SKILL_FILE_VALUE_RE.test(value);
+
+// ---------------------------------------------------------------------------
+// Time ranges for the Skills reads Observe makes.
+
+/**
+ * An Observe date filter (`{ dateFilter: [start, end] }`) as ISO
+ * `{ from, to }`, or null when either end is missing or is not a date.
+ */
+export const observeRange = (dateFilter) => {
+  const [start, end] = dateFilter?.dateFilter || [];
+  if (!start || !end) return null;
+  const from = new Date(start);
+  const to = new Date(end);
+  if ([from, to].some((date) => Number.isNaN(date.getTime()))) return null;
+  return { from: from.toISOString(), to: to.toISOString() };
+};
+
+/**
+ * The date filter of the list the filter panel is editing. As with the
+ * toolbar's date button, every tab but Traces uses the spans range; a panel
+ * opened for the compare graph uses that graph's range.
+ */
+export const filterPanelDateFilter = ({
+  tab,
+  target,
+  primaryTrace,
+  primarySpans,
+  compareTrace,
+  compareSpans,
+}) => {
+  const compare = target === "compare";
+  if (tab === "trace") return compare ? compareTrace : primaryTrace;
+  return compare ? compareSpans : primarySpans;
+};
+
+// The filter-values read behind the Skills pickers (§6.6 endpoint 5) takes a
+// window of 30 days at most that ends no later than the server's clock.
+export const SKILL_PICKER_MAX_DAYS = 30;
+const MINUTE_MS = 60 * 1000;
+const PICKER_SPAN_MS = SKILL_PICKER_MAX_DAYS * 24 * 60 * MINUTE_MS;
+// "Past 30D" starts on the hour before 30 days ago and a daylight-saving
+// change can add an hour, so trimming up to two hours is not reported.
+const CLIPPED_AFTER_MS = 2 * 60 * MINUTE_MS;
+
+/**
+ * The part of an Observe range a Skills picker can read, as
+ * `{ from, to, clipped }`, or null when the range can't be read or none of it
+ * has happened yet.
+ *
+ * Observe ranges end at the next midnight and can run for 12 months. The end
+ * is cut back to the last whole minute at least one minute before `now`
+ * (room for clock skew; whole minutes also keep the read's cache key the same
+ * when a picker is opened again), and only the last 30 days are kept.
+ * `clipped` is true when a real part of the range was left out.
+ */
+export const skillPickerBounds = (range, now = Date.now()) => {
+  const start = Date.parse(range?.from);
+  const stop = Date.parse(range?.to);
+  if (!Number.isFinite(start) || !Number.isFinite(stop)) return null;
+  const latest = Math.floor(now / MINUTE_MS) * MINUTE_MS - MINUTE_MS;
+  const end = Math.min(stop, latest);
+  if (end <= start) return null;
+  const from = Math.max(start, end - PICKER_SPAN_MS);
+  return {
+    from: new Date(from).toISOString(),
+    to: new Date(end).toISOString(),
+    clipped: from - start > CLIPPED_AFTER_MS,
+  };
+};
 
 const configOf = (item) => item?.filter_config || item?.filterConfig || {};
 const colTypeOf = (item) => configOf(item).col_type || configOf(item).colType || "";
@@ -275,6 +364,10 @@ export function skillItemError(item) {
   }
   const allowed = ENUM_VALUES[columnId];
   if (allowed && values.some((member) => !allowed.includes(member))) return "bad_choice";
+  // A file is named by version and ordinal only; a typed path is refused.
+  if (columnId === "skill.file" && values.some((member) => !isSkillFileValue(member))) {
+    return "bad_choice";
+  }
   return null;
 }
 
@@ -581,6 +674,14 @@ const valueText = (item, labels = {}) => {
       if (item.column_id === "skill.evidence") return ownName(EVIDENCE, key, key);
       if (item.column_id === "skill.version") return versionName(entry);
       if (item.column_id === "skill.requested_label") return key;
+      if (item.column_id === "skill.file" && isSkillFileValue(key)) {
+        // The chip has no path to show, only the file's place in its version.
+        const separator = key.indexOf(":");
+        return OBSERVE_SKILL_COPY.fileValue(
+          OBSERVE_SKILL_COPY.shortId(key.slice(0, separator)),
+          Number(key.slice(separator + 1)),
+        );
+      }
       return isUuid(key) ? OBSERVE_SKILL_COPY.shortId(key) : key;
     })
     .join(", ");

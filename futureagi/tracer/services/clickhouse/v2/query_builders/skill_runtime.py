@@ -17,6 +17,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.query_builders.filters import (
     SKILL_REPLAY_BATCH_SIZE,
+    SKILL_VALID_BATCH_SQL,
     SKILL_VERSION_IDS_SQL,
     SkillEvidenceWindow,
 )
@@ -83,7 +84,13 @@ def _array_batches(values):
 
 
 def iter_runtime_load_replays(
-    compiler, read_keys, *, skill_window, failed=False, max_keys=SKILL_REPLAY_BATCH_SIZE
+    compiler,
+    read_keys,
+    *,
+    skill_window,
+    failed=False,
+    max_keys=SKILL_REPLAY_BATCH_SIZE,
+    files_read=False,
 ):
     """Bound both the number of discovered keys and their native SQL bytes."""
     for source, binds in compiler.iter_skill_load_replays(
@@ -91,6 +98,8 @@ def iter_runtime_load_replays(
         skill_window=skill_window,
         failed=failed,
         batch_size=min(max_keys, SKILL_REPLAY_BATCH_SIZE),
+        # Only the file breakdown requests the batch columns in the result.
+        **({"files_read": True} if files_read else {}),
     ):
         for keys in _array_batches(binds["skill_replay_keys"]):
             yield source, {**binds, "skill_replay_keys": keys}
@@ -121,7 +130,12 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
 
     def _live_source(
-        self, *, failed=False, skill_window=None, verified_identities_param=None
+        self,
+        *,
+        failed=False,
+        skill_window=None,
+        verified_identities_param=None,
+        files_read=False,
     ):
         method = getattr(self.compiler, "skill_live_rows_sql", None)
         if method is None:
@@ -132,6 +146,8 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             failed=failed,
             skill_window=skill_window,
             verified_identities_param=verified_identities_param,
+            # Only the file breakdown requests the batch columns in the result.
+            **({"files_read": True} if files_read else {}),
         )
 
     def build_filter_values(
@@ -216,6 +232,20 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             params,
         )
 
+    def build_observed_files(self, *, verified_identities, limit):
+        source = self._live_source(
+            verified_identities_param="verified_identities", files_read=True
+        )
+        return (
+            "SELECT DISTINCT skill_version_id AS value, arrayJoin(files_read_ordinals) AS ordinal "
+            f"FROM ({source}) WHERE {SKILL_VALID_BATCH_SQL} LIMIT %(pair_limit)s",
+            {
+                **self.params,
+                "verified_identities": list(verified_identities),
+                "pair_limit": limit + 1,
+            },
+        )
+
     def build_usage_loads(
         self,
         *,
@@ -226,8 +256,15 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         agent=None,
         failed=False,
         mismatch=False,
+        files_read=False,
     ):
-        """Bounded facts for exact overlapping cohorts; never return a prefix."""
+        """Bounded facts for exact overlapping cohorts; never return a prefix.
+
+        ``files_read`` adds each successful load's per-file read evidence:
+        ordinals and counts, never a path.
+        """
+        if failed and files_read:
+            raise ValueError("Failed loads have no file read evidence")
         params = {
             **self.params,
             "identities": tuple(identities),
@@ -292,13 +329,18 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                 return read_keys(catalogue + sql, {**params, **binds})
 
             for source, binds in iter_runtime_load_replays(
-                self.compiler, nominate, skill_window=window, failed=failed
+                self.compiler,
+                nominate,
+                skill_window=window,
+                failed=failed,
+                files_read=files_read,
             ):
                 yield _append_v2_settings(facts(source)), {**params, **binds}
 
-        return facts(self._live_source(failed=failed, skill_window=window)), _FactPages(
-            params, statements
+        source = self._live_source(
+            failed=failed, skill_window=window, files_read=files_read
         )
+        return facts(source), _FactPages(params, statements)
 
     def build_context_members(self, *, resource_id, identities):
         """Context cohorts include stamped spans even without a leaf skill load.
@@ -445,7 +487,8 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
         return (
             f"""
-            SELECT count() AS loads, uniqExact(tuple(project_id, trace_id)) AS traces
+            SELECT uniqExact(tuple(project_id, trace_id, skill_version_id, evidence)) AS loads,
+                   uniqExact(tuple(project_id, trace_id)) AS traces
             FROM ({self._live_source()})
             WHERE skill_id = %(skill_id)s AND status != 'ERROR' AND {predicate}
         """,
@@ -472,7 +515,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             "skill_name, error_type, requested_label, requested_version, context_id, context_version_id"
             if failed
             else "skill_id, skill_version_id, skill_digest, requested_label, requested_version, "
-            "evidence, cached, context_id, context_version_id, via_context_version_id, binding_id"
+            "evidence, cached, root_file, context_id, context_version_id, via_context_version_id, binding_id"
         )
         params = {**self.params, "trace_ids": trace_ids}
         compiler = ClickHouseFilterBuilderV2(
@@ -630,10 +673,14 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                        sum(scope_cost) AS scope_cost_total,
                        countIf(stamped) / nullIf(count(), 0) AS scope_coverage
                 FROM per_trace
+            ), logical_loads AS (
+                SELECT argMin(cached, tuple(start_time, span_id)) AS first_cached,
+                       min(start_time) AS first_at, max(start_time) AS last_at
+                FROM loads GROUP BY project_id, trace_id, skill_version_id, evidence
             ), load_metrics AS (
-                SELECT count() AS loads, avg(cached) AS cached_share,
-                       minOrNull(start_time) AS first_seen, maxOrNull(start_time) AS last_seen
-                FROM loads
+                SELECT count() AS loads, avg(first_cached) AS cached_share,
+                       minOrNull(first_at) AS first_seen, maxOrNull(last_at) AS last_seen
+                FROM logical_loads
             ), overhead AS (
                 SELECT if(count() = 0, NULL, quantileExact(0.5)(latency_ms)) AS load_overhead_ms_p50
                 FROM live_spans

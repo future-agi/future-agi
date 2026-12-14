@@ -217,9 +217,11 @@ import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import {
   OBSERVE_SKILL_COPY,
+  filterPanelDateFilter,
   filtersSignature,
   hasSkillFilter,
   hydrateFiltersWithSkills,
+  observeRange,
   parseLinkSort,
   parseSkillSource,
   reconcileSkillItems,
@@ -3629,6 +3631,26 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     return { from: from.toISOString(), to: to.toISOString() };
   }, [primaryTraceDateFilter]);
+  // The filter panel's Skills pickers (File read among them) list values for
+  // the range of the list the panel is editing, not a fixed last 7 days.
+  const skillValueRange = useMemo(() => {
+    const panelDates = filterPanelDateFilter({
+      tab: selectedTab,
+      target: filterTarget,
+      primaryTrace: primaryTraceDateFilter,
+      primarySpans: primarySpanDateFilter,
+      compareTrace: compareTraceDateFilter,
+      compareSpans: compareSpansDateFilter,
+    });
+    return observeRange(panelDates);
+  }, [
+    selectedTab,
+    filterTarget,
+    primaryTraceDateFilter,
+    primarySpanDateFilter,
+    compareTraceDateFilter,
+    compareSpansDateFilter,
+  ]);
   const extraFiltersSignature = useMemo(
     () => filtersSignature(toBackendFilters(extraFilters)),
     [extraFilters],
@@ -4649,6 +4671,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   ? setPrimaryTraceDateFilter
                   : setPrimarySpanDateFilter
               }
+              skillPickerWindow={skillValueRange}
               hasActiveFilter={hasActiveFilter}
               canSaveView={canSaveViewDeferred}
               onSaveView={handleSaveView}

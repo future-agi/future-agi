@@ -153,6 +153,11 @@ class TestObservationSpanServiceUnit:
 
             service = ObservationSpanService()
             request = create_test_otlp_request()
+            span = request.resource_spans[0].scope_spans[0].spans[0]
+            span.attributes.add(
+                key="fi.skill.files_read.path",
+                value=AnyValue(string_value="private-path"),
+            )
 
             with (
                 patch(
@@ -162,10 +167,11 @@ class TestObservationSpanServiceUnit:
                 patch(
                     "tracer.services.grpc.payload_storage.store",
                     return_value="payload-key",
-                ),
+                ) as store,
             ):
                 await service.Export(request, mock_context)
 
+            assert b"private-path" not in store.call_args.args[0]
             call_args = mock_task.apply_async.call_args
             task_args = call_args.kwargs["args"]
             assert task_args[0] == "payload-key"
