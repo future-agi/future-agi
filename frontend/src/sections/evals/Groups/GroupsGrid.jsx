@@ -10,6 +10,7 @@ import {
 import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import React, { useState, useEffect } from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "../../../utils/axios";
 import GroupCard from "./GroupCard";
@@ -148,11 +149,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
         }}
       >
         {!isFirstRun && (
-          <Stack
-            justifyContent={"space-between"}
-            direction={"row"}
-            alignItems={"center"}
-          >
+          <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
             <FormSearchField
               size="small"
               placeholder="Search"
@@ -161,6 +158,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
               onChange={(e) => setSearchQuery(e.target.value)}
               disabled={isLoading && !searchQuery}
             />
+            <Box sx={{ flex: 1 }} />
             <Button
               onClick={handleCreate}
               color="primary"
@@ -179,7 +177,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
             >
               Create Groups
             </Button>
-          </Stack>
+          </ListToolbar>
         )}
 
         <Stack gap={1} sx={{ flex: 1, overflow: "hidden" }}>

@@ -5,7 +5,7 @@ import { paths } from "src/routes/paths";
 import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
 import useFalconStore from "../store/useFalconStore";
-import { useFeatureAllowed } from "src/hooks/useCapabilities";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 
 export { FalconIcon };
 
@@ -17,7 +17,7 @@ export { FalconIcon };
 // eslint-disable-next-line react-refresh/only-export-components -- the hook belongs with the button it mirrors
 export function useOpenFalconAI() {
   const navigate = useNavigate();
-  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
+  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
   const toggleSidebar = useFalconStore((s) => s.toggleSidebar);
   return useCallback(() => {
     if (!falconAllowed) {
@@ -31,6 +31,7 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
+  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
@@ -38,6 +39,8 @@ export default function FalconAIFab() {
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
+    if (!falconAllowed) return undefined;
+
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -48,7 +51,10 @@ export default function FalconAIFab() {
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [openFalconAI]);
+  }, [falconAllowed, openFalconAI]);
+
+  // Hide floating launcher when Ask AI is not entitled (matches nav visibility)
+  if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
   if (pathname.startsWith("/dashboard/falcon-ai")) return null;

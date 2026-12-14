@@ -30,6 +30,12 @@ export const CLOUD_ONLY_PROVIDERS = [
   "databricks",
 ];
 
+// Retired providers hidden from UI provider pickers while kept in backend choices.py.
+export const HIDDEN_PROVIDERS = new Set(["palm"]);
+
+export const isVisibleProvider = (provider) =>
+  !HIDDEN_PROVIDERS.has(String(provider?.provider || "").toLowerCase());
+
 export const safeParseJson = (value) => {
   try {
     return typeof value === "string" ? JSON.parse(value) : value;
@@ -96,6 +102,7 @@ export const filterAndSortProviders = (
   const searchTerm = search.toLowerCase();
 
   const filtered = providers.filter((p) => {
+    if (!isVisibleProvider(p)) return false;
     const matchesSearch = p.display_name?.toLowerCase().includes(searchTerm);
 
     if (type === "json") {
