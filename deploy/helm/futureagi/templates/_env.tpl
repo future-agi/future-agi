@@ -177,11 +177,19 @@ while the API is only port-forwarded. */ -}}
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty allows the UI's origin (its public URL, else the port-forwarded
-http://localhost:3000) and extraCsrfOrigins, never every origin by default. */ -}}
+origin); empty allows the UI's origin and extraCsrfOrigins, never every origin
+by default. The UI's origin is its public URL, else the port-forwarded
+localhost:3000: http, plus https when the frontend serves TLS (an HTTPS-only
+frontend is forwarded from its https port, see NOTES.txt). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
 {{- if not $cors -}}
-{{- $origins := list (include "futureagi.urlOrigin" ($appUrl | default "http://localhost:3000")) -}}
+{{- $origins := list -}}
+{{- if $appUrl -}}
+{{- $origins = append $origins (include "futureagi.urlOrigin" $appUrl) -}}
+{{- else -}}
+{{- $origins = append $origins "http://localhost:3000" -}}
+{{- if $v.frontend.tls.enabled }}{{ $origins = append $origins "https://localhost:3000" }}{{ end -}}
+{{- end -}}
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}

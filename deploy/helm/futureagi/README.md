@@ -706,7 +706,8 @@ point there), the CSRF origins, the UI's API URL and
 `ALLOWED_HOSTS` is the API host plus localhost, the in-cluster names and the
 pod's own IP (which load balancers that health-check pods directly send as
 the Host: an AWS ALB with `target-type: ip`, GKE), and `CORS_ALLOWED_ORIGINS`
-the UI's origin (`http://localhost:3000` while it is port-forwarded): never
+the UI's origin (`http://localhost:3000` while it is port-forwarded, and
+`https://localhost:3000` with `frontend.tls.enabled`): never
 `*` by default. Only an install without public URLs may set
 `config.allowedHosts` or `config.corsAllowedOrigins` to `"*"` for the old
 allow-all behaviour; with a public URL the chart refuses it. A production
@@ -1188,7 +1189,8 @@ Releases from this one on change three defaults. Check them before upgrading:
   Host (a LoadBalancer IP with no `urls.api`, say) gets `400 Bad Request`:
   set `urls.api` or list the names in `config.allowedHosts`.
 - **`CORS_ALLOWED_ORIGINS` is never every origin by default.** Without a
-  public UI URL it is `http://localhost:3000` plus `config.extraCsrfOrigins`.
+  public UI URL it is `http://localhost:3000` (and `https://localhost:3000`
+  with `frontend.tls.enabled`) plus `config.extraCsrfOrigins`.
 
 A production install on an external PostgreSQL without public URLs, or one
 with public URLs and `*` in `config.allowedHosts` or
@@ -1494,7 +1496,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.envType` | `"production"` | [ENV_TYPE] `production`: JSON logs, DEBUG off, refuses published default secrets. `local`: colored console logs. |
 | `config.logLevel` | `"INFO"` | [LOG_LEVEL] of the backend, workers and bootstrap job. |
 | `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
-| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`) plus `extraCsrfOrigins`, never every origin. |
+| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
 | `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |

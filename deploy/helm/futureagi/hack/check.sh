@@ -191,6 +191,19 @@ grep -q -- '- name: CORS_ALLOWED_ORIGINS$' "$out/opt-out.txt" && fail "config.co
 rm -f "$out/opt-out.txt"
 echo "ok   allowedHosts=* corsAllowedOrigins=* networkPolicy.enabled=false"
 
+echo "== an HTTPS-only frontend without urls.app: the API accepts its origin"
+# NOTES.txt forwards its https port to local port 3000: https://localhost:3000.
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true \
+  --set frontend.tls.existingSecret=fe --set frontend.tls.httpEnabled=false >"$out/cors-tls.txt" 2>&1 || {
+  cat "$out/cors-tls.txt" >&2
+  fail "an HTTPS-only frontend without urls.app did not render"
+}
+cors_tls=$(grep -A1 -- '- name: CORS_ALLOWED_ORIGINS$' "$out/cors-tls.txt" | sed -n 's/^ *value: //p' | tr -d '"' | sort -u)
+[[ $cors_tls == 'http://localhost:3000,https://localhost:3000' ]] ||
+  fail "CORS_ALLOWED_ORIGINS of an HTTPS-only frontend without urls.app is $cors_tls, not http and https localhost:3000"
+rm -f "$out/cors-tls.txt"
+echo "ok   http://localhost:3000,https://localhost:3000"
+
 echo "== gateway reload intervals the gateway accepts render"
 for interval in 30s 1.5s 0.5s 500ms 500us 1m 1m0s 0.5m 59.999s 1m0ms; do
   "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set agentccGateway.tls.enabled=true \
