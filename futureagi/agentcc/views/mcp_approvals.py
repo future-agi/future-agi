@@ -89,23 +89,53 @@ class ApprovalView(APIView):
         # Say why first, so the router's 404 never reads as a missing approval.
         for kind, message in APPROVALS_UNAVAILABLE_MESSAGES.items():
             if isinstance(exc, kind):
-                return Response({"message": message}, status=exc.status_code)
+                return Response(
+                    {
+                        "type": "error",
+                        "code": "approvals_unavailable",
+                        "detail": message,
+                        "message": message,
+                    },
+                    status=exc.status_code,
+                )
         if isinstance(exc, MCPApprovalRefused):
+            msg = GATEWAY_APPROVE_REFUSALS.get(exc.reason, NOT_SHOWN)
             return Response(
-                {"message": GATEWAY_APPROVE_REFUSALS.get(exc.reason, NOT_SHOWN)},
+                {
+                    "type": "error",
+                    "code": "approval_refused",
+                    "detail": msg,
+                    "message": msg,
+                },
                 status=409,
             )
         code = exc.status_code if isinstance(exc, GatewayClientError) else None
         if code == 404:
-            return Response({"message": "Approval not found."}, status=404)
-        if code == 409:
+            msg = "Approval not found."
             return Response(
-                {"message": "This approval is no longer pending. Refresh the list."},
+                {"type": "error", "code": "not_found", "detail": msg, "message": msg},
+                status=404,
+            )
+        if code == 409:
+            msg = "This approval is no longer pending. Refresh the list."
+            return Response(
+                {
+                    "type": "error",
+                    "code": "approval_conflict",
+                    "detail": msg,
+                    "message": msg,
+                },
                 status=409,
             )
+        msg = (
+            "Approval state could not be confirmed. Refresh before retrying a decision."
+        )
         return Response(
             {
-                "message": "Approval state could not be confirmed. Refresh before retrying a decision."
+                "type": "error",
+                "code": "approvals_unavailable",
+                "detail": msg,
+                "message": msg,
             },
             status=503,
         )
@@ -126,7 +156,15 @@ class MCPApprovalListView(ApprovalView):
     def get(self, request):
         status = request.query_params.get("status", "")
         if status not in {"", "pending", "approved", "denied", "used", "expired"}:
-            return Response({"message": "Invalid approval status."}, status=400)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "invalid_approval_status",
+                    "detail": "Invalid approval status.",
+                    "message": "Invalid approval status.",
+                },
+                status=400,
+            )
         try:
             rows = reconcile_organization(request.organization, MCPApprovalClient())
         except (GatewayClientError, ValueError, DatabaseError) as exc:
@@ -194,7 +232,15 @@ class MCPApprovalDecisionView(ApprovalView):
             except DatabaseError as exc:
                 return self.unavailable(exc)
             if refusal:
-                return Response({"message": refusal}, status=409)
+                return Response(
+                    {
+                        "type": "error",
+                        "code": "approval_refused",
+                        "detail": refusal,
+                        "message": refusal,
+                    },
+                    status=409,
+                )
         try:
             row = MCPApprovalClient().decide(
                 request.organization,

@@ -12,7 +12,7 @@
 # already downloaded, see Dockerfile.base) built from this pin; a base with an
 # older Go stops at go.mod's `go` line. The runtime is `scratch`, which has no
 # tag or digest to pin; its CA bundle comes from GO_IMAGE whatever the builder.
-ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+ARG GO_IMAGE=golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba
 ARG BUILDER_IMAGE=${GO_IMAGE}
 
 # Cross-compile on the build host ($BUILDPLATFORM) instead of running the Go
@@ -32,7 +32,7 @@ RUN go mod download
 
 COPY . .
 
-# go.mod's toolchain (go1.26.12) compiles the gateway, not the builder image's
+# go.mod's toolchain (go1.26.10) compiles the gateway, not the builder image's
 # own Go (go1.26.8 in the pinned base, which sets GOTOOLCHAIN=local): the
 # release binaries (scripts/release/build-reproducible.sh) and the release's
 # tests use go.mod's, so the image ships the toolchain they were tested with.
@@ -40,12 +40,12 @@ COPY . .
 # sum.golang.org, as the release workflow's binaries job does, so this step
 # needs both. Move it with go.mod (cmd/agentcc
 # TestImageBuildsTheGatewayWithGoModToolchain fails until it matches).
-RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
 
 # The connectors runtime (hosted REST connectors, :8790 inside the cluster) ships in the same image, built by the same
 # toolchain; the chart runs it as /app/agentcc-connectors with its own --addr.
-RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
 
 # HEALTHCHECK probe: scratch has no shell, curl or wget. Standard library

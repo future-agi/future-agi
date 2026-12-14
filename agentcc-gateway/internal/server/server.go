@@ -1442,15 +1442,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"reason": "account_pool_vault_unavailable",
 			"detail": s.accountPoolInitErr.Error(),
 		})
+		return
 	case s.hosted && !s.hostedDependenciesReady(r.Context()):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))
+		return
 	case s.delegated != nil && s.cfg.Admin.Token != "" && !s.delegated.Ready(time.Now()):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"delegated nonce epoch warming"}`))
+		return
 	case s.waitForKeyList && !s.keyStore.KeyListLoaded() && !s.keyStore.AppHasNoKeyTable():
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
+		return
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
 			"status":               "ready",
@@ -1465,6 +1469,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			body["state_store"] = dur
 		}
 		json.NewEncoder(w).Encode(body)
+		return
 	default:
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
@@ -1497,12 +1502,6 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(body)
 		return
 	}
-	body := map[string]any{"status": "not_ready"}
-	if report := s.stateStoreDurability.Load(); report != nil {
-		body["state_store"] = report
-	}
-	w.WriteHeader(http.StatusServiceUnavailable)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 // OnConfigReload registers fn to run with the new config after a reload is

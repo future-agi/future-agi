@@ -362,6 +362,7 @@ class TestAgentccAPIKeyWorkspaceScope:
         detail_url = f"{API_KEYS_URL}{key.id}/"
         mock_bridge.update_key.return_value = key
         mock_bridge.revoke_key.return_value = (key, False)
+        mock_bridge.retire_key.side_effect = lambda k: k.delete()
 
         patch_resp = _call(
             "patch",
@@ -653,6 +654,7 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         own_url = f"{API_KEYS_URL}{own_key.id}/"
         mock_bridge.update_key.return_value = own_key
         mock_bridge.revoke_key.return_value = (own_key, False)
+        mock_bridge.retire_key.side_effect = lambda k: k.delete()
 
         patch_resp = client.patch(own_url, {"name": "updated_name"}, format="json")
         put_resp = client.put(own_url, {"name": "put_updated_name"}, format="json")

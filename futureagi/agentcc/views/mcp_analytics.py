@@ -44,7 +44,12 @@ _ERROR_OUTCOMES = frozenset({"error", "is_error", "timeout", "cancelled"})
 
 def _error_response(http_status, code, message):
     resp = Response(
-        {"error": {"code": code, "message": message}},
+        {
+            "type": "error",
+            "code": code,
+            "detail": message,
+            "error": {"code": code, "message": message},
+        },
         status=http_status,
     )
     resp["Cache-Control"] = "no-store"

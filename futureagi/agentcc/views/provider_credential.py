@@ -653,7 +653,6 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
-            authoritative = False
             if cred is not None and isinstance(models, list) and models:
                 discovered_ids = [
                     m["id"].strip()
@@ -680,15 +679,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                         cred.save(
                             update_fields=["models_list", "extra_config", "updated_at"]
                         )
-                        authoritative = True
                     except Exception:  # noqa: BLE001
                         logger.warning(
                             "fetch_models_persist_authoritative_failed",
                             provider_name=provider_name,
                         )
-            return self._gm.success_response(
-                {"models": models, "models_catalog_authoritative": authoritative}
-            )
+            return self._gm.success_response({"models": models})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and

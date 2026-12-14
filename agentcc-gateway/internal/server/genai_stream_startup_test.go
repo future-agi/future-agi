@@ -173,7 +173,8 @@ func TestChatStreamQueuedStartupErrorFailsOverBeforeHeaders(t *testing.T) {
 	}}
 	second := &reconciliationProvider{id: "second", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 		chunks := make(chan models.StreamChunk, 1)
-		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o"}
+		backupText := "backup-ok"
+		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &backupText}}}}
 		close(chunks)
 		return chunks, nil
 	}}

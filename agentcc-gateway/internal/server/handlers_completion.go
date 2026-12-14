@@ -628,29 +628,35 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	failUpstream := func(err error) {
 		lease.Complete(ctx, err)
 		h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-		apiErr, isAPI := err.(*models.APIError)
-		if !isAPI {
-			apiErr = models.ErrInternal(err.Error())
+		outcome := streamOutcome{err: err, fromProvider: true}
+		apiErr := outcome.apiError(ctx)
+		if apiErr != nil {
+			// Recorded before the post-plugins run, so the request log sees the
+			// upstream's failure rather than a 200.
+			rc.AddError(apiErr)
 		}
-		// Recorded before the post-plugins run, so the request log sees the
-		// upstream's failure rather than a 200.
-		rc.AddError(apiErr)
 		if held != nil {
 			usage := finalizeStream(false)
 			if refuseHeld() {
 				return
 			}
 			writeHeld(usage)
-			sseWriter.WriteError(apiErr)
+			if apiErr != nil {
+				sseWriter.WriteError(apiErr)
+			}
 			return
 		}
 		if !hold.pending() {
-			sseWriter.WriteError(apiErr)
+			if apiErr != nil {
+				sseWriter.WriteError(apiErr)
+			}
 			finalizeStream(false)
 			return
 		}
 		writeHeld(finalizeStream(false))
-		sseWriter.WriteError(apiErr)
+		if apiErr != nil {
+			sseWriter.WriteError(apiErr)
+		}
 	}
 
 	// endCut ends a stream whose request context ended (the client
@@ -750,6 +756,26 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						observeTTFT(chunk, time.Now())
+						if writeErr := consumeChunk(chunk); writeErr != nil {
+							slog.Warn("error writing completion stream chunk",
+								"request_id", rc.RequestID,
+								"error", writeErr,
+							)
+							finalizeStream(false)
+							return
+						}
+					default:
+						break drainChunks
+					}
+				}
 				failUpstream(err)
 				return
 			}

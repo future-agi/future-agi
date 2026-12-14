@@ -1317,9 +1317,13 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		}
 		upstreamErr = apiErr
 		terminalEvidence = apiErr.BillingEvidence
-		wireErr := *apiErr
-		wireErr.Message = models.RedactForCaller(wireErr.Message)
-		providerErr = &wireErr
+		if redacted := models.RedactForCaller(apiErr.Message); redacted != apiErr.Message {
+			wireErr := *apiErr
+			wireErr.Message = redacted
+			providerErr = &wireErr
+		} else {
+			providerErr = apiErr
+		}
 		streamFailure = providerErr
 	}
 	drainReadyProviderErrors := func() {

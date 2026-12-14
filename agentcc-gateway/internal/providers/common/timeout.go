@@ -98,6 +98,10 @@ func TransportCause(err error) string {
 	if errors.As(err, &dnsErr) {
 		return "DNS lookup failed"
 	}
+	var addrErr *net.AddrError
+	if errors.As(err, &addrErr) {
+		return RelayInvalidAddress
+	}
 	var unknownAuth x509.UnknownAuthorityError
 	var hostErr x509.HostnameError
 	var certInvalid x509.CertificateInvalidError

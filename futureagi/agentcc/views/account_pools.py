@@ -927,9 +927,25 @@ def account_pools_internal_state(request):
     mirrored OAuth accounts so a store wipe never reverts fallback_to_byok or
     drops OAuth accounts)."""
     if request.method != "GET":
-        return JsonResponse({"error": "method_not_allowed"}, status=405)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "method_not_allowed",
+                "detail": "Method not allowed",
+                "error": "method_not_allowed",
+            },
+            status=405,
+        )
     if not _verify_internal_admin_token(request):
-        return JsonResponse({"error": "unauthorized"}, status=401)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "unauthorized",
+                "detail": "Unauthorized",
+                "error": "unauthorized",
+            },
+            status=401,
+        )
     return JsonResponse(export_internal_rehydration_state(), status=200)
 
 
@@ -939,19 +955,59 @@ def account_pools_internal_mirror(request):
     import json
 
     if request.method != "POST":
-        return JsonResponse({"error": "method_not_allowed"}, status=405)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "method_not_allowed",
+                "detail": "Method not allowed",
+                "error": "method_not_allowed",
+            },
+            status=405,
+        )
     if not _verify_internal_admin_token(request):
-        return JsonResponse({"error": "unauthorized"}, status=401)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "unauthorized",
+                "detail": "Unauthorized",
+                "error": "unauthorized",
+            },
+            status=401,
+        )
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except (ValueError, UnicodeDecodeError):
-        return JsonResponse({"error": "invalid_json"}, status=400)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "invalid_json",
+                "detail": "Invalid JSON",
+                "error": "invalid_json",
+            },
+            status=400,
+        )
     if not isinstance(payload, dict):
-        return JsonResponse({"error": "invalid_payload"}, status=400)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "invalid_payload",
+                "detail": "Invalid payload",
+                "error": "invalid_payload",
+            },
+            status=400,
+        )
     ws_raw = str(payload.get("workspace_id") or "").strip()
     acc_id = str(payload.get("account_id") or "").strip()
     creds = payload.get("credentials")
     if not ws_raw or not acc_id or not isinstance(creds, dict) or not creds:
-        return JsonResponse({"error": "missing_fields"}, status=400)
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "missing_fields",
+                "detail": "Missing required fields",
+                "error": "missing_fields",
+            },
+            status=400,
+        )
     updated = update_persisted_account(ws_raw, acc_id, {"credentials": creds})
     return JsonResponse({"mirrored": updated is not None}, status=200)

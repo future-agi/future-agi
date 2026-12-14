@@ -38,7 +38,12 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 const maxStreamPrefixChunks = 128
 const maxStreamPrefixBytes = 64 * 1024
 
-func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, _ bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
+func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, failOnQueuedErr bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
+	chunk, prefixes, _, err := waitForManagedStreamStartWithErrCh(ctx, chunks, errs, failOnQueuedErr, admitted...)
+	return chunk, prefixes, err
+}
+
+func waitForManagedStreamStartWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, failOnQueuedErr bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, <-chan error, error) {
 	var pending models.StreamChunk
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
@@ -69,9 +74,9 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 				}
 				if !queued {
 					if outcome := closedStreamOutcome(ctx, errs); outcome.err != nil {
-						return &pending, nil, outcome.err
+						return &pending, nil, errs, outcome.err
 					}
-					return &pending, nil, ctx.Err()
+					return &pending, nil, errs, ctx.Err()
 				}
 			}
 		}
@@ -80,16 +85,16 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			// adapter stops on it): answer it exactly as the ctx.Done case
 			// does, whichever of the two the select above saw first.
 			if ctx.Err() != nil {
-				return &pending, nil, closedStreamOutcome(ctx, errs).err
+				return &pending, nil, errs, closedStreamOutcome(ctx, errs).err
 			}
 			select {
 			case err := <-errs:
 				if err != nil {
-					return &pending, nil, err
+					return &pending, nil, errs, err
 				}
 			default:
 			}
-			return &pending, nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before model output")
+			return &pending, nil, errs, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before model output")
 		}
 		if chunk.Usage != nil {
 			pending.Usage = models.MergeUsage(pending.Usage, chunk.Usage)
@@ -143,7 +148,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			encoded, err := json.Marshal(chunk)
 			if hasTools || hasContinuation {
 				if err != nil || requiredChunks >= maxStreamPrefixChunks || len(encoded) > maxStreamPrefixBytes-requiredBytes {
-					return &pending, nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream required prefix exceeds stream limit")
+					return &pending, nil, errs, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream required prefix exceeds stream limit")
 				}
 				requiredChunks++
 				requiredBytes += len(encoded)
@@ -169,6 +174,15 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		if chunk.UpstreamProvider == "" {
 			chunk.UpstreamProvider = pending.UpstreamProvider
 		}
-		return &chunk, prefixes, nil
+		if queued := pendingStreamOutcome(errs); queued != nil {
+			if failOnQueuedErr {
+				return &pending, nil, errs, queued
+			}
+			saved := make(chan error, 1)
+			saved <- queued
+			close(saved)
+			return &chunk, prefixes, saved, nil
+		}
+		return &chunk, prefixes, errs, nil
 	}
 }

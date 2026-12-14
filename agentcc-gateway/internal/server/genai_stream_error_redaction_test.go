@@ -137,16 +137,17 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 	kindOnly := "genai stream could not be read: " + common.RelayResponseIncomplete
 	// readFailure marks the case whose error chunk names the kind of failure
 	// only.
+	translatedKindOnly := "stream read: " + common.TransportCause(failure)
 	for _, tc := range []struct {
-		name        string
-		model       string
-		midStream   bool
-		readFailure bool
+		name      string
+		model     string
+		midStream bool
+		kindMsg   string
 	}{
-		{"translated/open", redactionTranslatedModel, false, false},
-		{"translated/mid-stream", redactionTranslatedModel, true, false},
-		{"native/open", redactionGenAINativeModel, false, false},
-		{"native/mid-stream", redactionGenAINativeModel, true, true},
+		{"translated/open", redactionTranslatedModel, false, ""},
+		{"translated/mid-stream", redactionTranslatedModel, true, translatedKindOnly},
+		{"native/open", redactionGenAINativeModel, false, ""},
+		{"native/mid-stream", redactionGenAINativeModel, true, kindOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newGenAIStreamFailureServer(t, failure, tc.midStream)
@@ -154,12 +155,12 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 				`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, nil)
 			raw := w.Body.String()
 			t.Logf("status=%d content-type=%q body=%s", w.Code, w.Header().Get("Content-Type"), raw)
-			if tc.readFailure {
+			if tc.kindMsg != "" {
 				if strings.Contains(raw, redactionTestKey) {
 					t.Errorf("error chunk holds the provider's API key: %s", raw)
 				}
-				if !strings.Contains(raw, `"message":"`+kindOnly+`"`) {
-					t.Errorf("stream = %s, want an error chunk with the message %q", raw, kindOnly)
+				if !strings.Contains(raw, `"message":"`+tc.kindMsg+`"`) {
+					t.Errorf("stream = %s, want an error chunk with the message %q", raw, tc.kindMsg)
 				}
 				if strings.Contains(raw, redactionUpstreamHost) {
 					t.Errorf("error chunk names the upstream host %q, want the kind of failure only: %s", redactionUpstreamHost, raw)

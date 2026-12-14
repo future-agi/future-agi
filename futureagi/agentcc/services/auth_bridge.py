@@ -68,8 +68,10 @@ BULK_KEY_VALUE_FIELDS = (
     "allowed_models",
     "allowed_providers",
     "metadata",
+    "metadata_enforcement",
     "expires_at",
     "organization_id",
+    "user_id",
 )
 
 
@@ -148,6 +150,7 @@ def provision_key(
     allowed_ips=None,
     metadata=None,
     organization=None,
+    workspace=None,
     metadata_enforcement="off",
 ):
     """
@@ -207,7 +210,7 @@ def provision_key(
                 "project": project,
                 "user": user,
                 "organization": org,
-                "workspace": None,
+                "workspace": workspace,
                 "key_prefix": result.get("key_prefix", ""),
                 "key_hash": computed_hash,
                 "name": name,

@@ -82,7 +82,15 @@ class VendorBindingsView(VendorView):
             config.get("mode") != "vendor_end_user"
             or config.get("vendor") != data["vendor"]
         ):
-            return Response({"error": "vendor_server_required"}, status=409)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "vendor_server_required",
+                    "detail": "Vendor server is required.",
+                    "error": "vendor_server_required",
+                },
+                status=409,
+            )
         try:
             lifecycle.require_microsoft_binding_enabled(
                 request.organization.pk,
@@ -92,7 +100,14 @@ class VendorBindingsView(VendorView):
             )
         except connect.ConnectRefused as error:
             return Response(
-                {"error": error.code, "message": str(error)}, status=error.status
+                {
+                    "type": "error",
+                    "code": error.code,
+                    "detail": str(error),
+                    "error": error.code,
+                    "message": str(error),
+                },
+                status=error.status,
             )
         credential = AgentccMCPCredential.objects.filter(
             pk=data.pop("credential_id"),
@@ -109,7 +124,15 @@ class VendorBindingsView(VendorView):
                     organization=request.organization, credential=credential, **data
                 )
         except (ValidationError, IntegrityError):
-            return Response({"error": "binding_conflict"}, status=409)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "binding_conflict",
+                    "detail": "Binding conflict.",
+                    "error": "binding_conflict",
+                },
+                status=409,
+            )
         return Response(
             {
                 "id": str(row.pk),
@@ -137,14 +160,28 @@ class VendorBindingDetailView(VendorView):
         responses={200: VendorBindingDisabledResponse},
         reject_unknown_fields=True,
         validation_error_response=lambda errors: Response(
-            {"error": "disable_only"}, status=400
+            {
+                "type": "error",
+                "code": "disable_only",
+                "detail": "Bindings can only be disabled.",
+                "error": "disable_only",
+            },
+            status=400,
         ),
     )
     def patch(self, request, binding_id):
         row = self.row(request, binding_id)
         # Configuration is immutable; replace a cleaned-up binding to change it.
         if request.data != {"enabled": False}:
-            return Response({"error": "disable_only"}, status=400)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "disable_only",
+                    "detail": "Bindings can only be disabled.",
+                    "error": "disable_only",
+                },
+                status=400,
+            )
         lifecycle.disable_binding(row.pk)
         return Response({"id": str(row.pk), "enabled": False})
 
@@ -153,7 +190,15 @@ class VendorBindingDetailView(VendorView):
         try:
             lifecycle.disable_binding(row.pk, delete=True)
         except lifecycle.ConnectionRefused as error:
-            return Response({"error": error.code}, status=error.status)
+            return Response(
+                {
+                    "type": "error",
+                    "code": error.code,
+                    "detail": str(error) or error.code,
+                    "error": error.code,
+                },
+                status=error.status,
+            )
         return Response(status=204)
 
 
@@ -190,7 +235,15 @@ class VendorConnectionsView(VendorView):
         if not request.query_params.get("server_id") and not request.query_params.get(
             "connection_id"
         ):
-            return Response({"error": "connection_selector_required"}, status=400)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "connection_selector_required",
+                    "detail": "A connection selector is required.",
+                    "error": "connection_selector_required",
+                },
+                status=400,
+            )
         rows = [lifecycle.disconnect(row.pk) for row in self.rows(request)]
         return Response({"connections": VendorConnectionResponse(rows, many=True).data})
 
@@ -223,7 +276,14 @@ class VendorConnectView(VendorView):
             )
         except connect.ConnectRefused as error:
             return Response(
-                {"error": error.code, "message": str(error)}, status=error.status
+                {
+                    "type": "error",
+                    "code": error.code,
+                    "detail": str(error),
+                    "error": error.code,
+                    "message": str(error),
+                },
+                status=error.status,
             )
         if data.get("binding"):
             opened = connect.open_binding(data["binding"])
@@ -239,12 +299,35 @@ class VendorConnectView(VendorView):
             url = lifecycle.start(binding.pk, identity)
         except connect.ConnectRefused as error:
             return Response(
-                {"error": error.code, "message": str(error)}, status=error.status
+                {
+                    "type": "error",
+                    "code": error.code,
+                    "detail": str(error),
+                    "error": error.code,
+                    "message": str(error),
+                },
+                status=error.status,
             )
         except lifecycle.ConnectionRefused as error:
-            return Response({"error": error.code}, status=error.status)
+            return Response(
+                {
+                    "type": "error",
+                    "code": error.code,
+                    "detail": str(error) or error.code,
+                    "error": error.code,
+                },
+                status=error.status,
+            )
         except VendorUnavailable:
-            return Response({"error": "vendor_unavailable"}, status=503)
+            return Response(
+                {
+                    "type": "error",
+                    "code": "vendor_unavailable",
+                    "detail": "Vendor service is unavailable.",
+                    "error": "vendor_unavailable",
+                },
+                status=503,
+            )
         return Response({"connect_url": url})
 
 

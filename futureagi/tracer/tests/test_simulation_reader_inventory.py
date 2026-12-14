@@ -4218,6 +4218,10 @@ SOFT_PROJECT_COLUMNS = {
     "model_hub.Score.tracer_project_id": (
         "the project of a trace or span a user scores; written by the score views"
     ),
+    "prism.AgentccMCPVendorBinding.project_id": (
+        "optional gateway project scope on an MCP vendor binding; configured by "
+        "MCP vendor control-plane views, never written by a simulated run"
+    ),
     "tracer.MetricPgResponseRevision.project_id": (
         "pg_response_save/queryset hooks bump old/new project scopes when enabled; "
         "the enabled no-hidden-row case must prove simulation exclusion"

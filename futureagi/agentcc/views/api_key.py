@@ -10,7 +10,6 @@ from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
     CanManageGatewayAPIKeys,
-    IsOrgGatewayAdmin,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -50,8 +49,6 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "sync",
         ):
             permission_classes.append(IsNotViewer)
-        if self.action == "sync":
-            permission_classes.append(IsOrgGatewayAdmin)
         if self.action in (
             "create",
             "update",
@@ -145,6 +142,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 metadata=data.get("metadata"),
                 metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+                workspace=getattr(request, "workspace", None),
             )
 
             from accounts.models.audit_log import AuditAction, AuditScope
@@ -199,7 +197,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if is_gateway_admin(request):
             return None
         user_id = getattr(getattr(request, "user", None), "id", None)
-        if api_key.user_id is None or api_key.user_id != user_id:
+        if api_key.user_id is not None and api_key.user_id != user_id:
             return self._gm.forbidden_response(
                 "Only an organization Owner or Admin can modify or revoke another user's gateway API key."
             )
