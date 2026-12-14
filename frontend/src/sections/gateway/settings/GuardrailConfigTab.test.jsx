@@ -307,3 +307,71 @@ describe("GuardrailConfigTab timeout", () => {
     expect(saved.checks["pii-detection"]).not.toHaveProperty("threshold");
   });
 });
+
+// OME-2646: the gateway contract refuses a top-level `provider` on a check
+// ("Extra inputs are not permitted"), so nothing the tab builds may carry one.
+describe("GuardrailConfigTab checks carry no top-level provider", () => {
+  const lastChecks = (onChange) => onChange.mock.lastCall[0].checks;
+
+  it.each(["Tool Permissions", "MCP Security", "Lakera Guard"])(
+    "turns %s on without a provider key",
+    (label) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+      );
+
+      fireEvent.click(within(cardFor(label)).getByRole("checkbox"));
+
+      const [check] = Object.values(lastChecks(onChange));
+      expect(check).toEqual({
+        action: "block",
+        confidence_threshold: 0.8,
+        enabled: true,
+      });
+    },
+  );
+
+  it("saves a configured partner check without a provider key", async () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    editCard("Lakera Guard");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/API Key/), {
+      target: { value: "test-key" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const check = lastChecks(onChange)["lakera-guard"];
+    expect(check).not.toHaveProperty("provider");
+    expect(check.enabled).toBe(true);
+    expect(check.config.api_key).toBe("test-key");
+  });
+
+  it("drops a provider key an older draft saved when the check is toggled", () => {
+    const onChange = vi.fn();
+    const stored = {
+      enabled: true,
+      action: "warn",
+      confidence_threshold: 0.7,
+      provider: "mcp_security",
+    };
+    render(
+      <GuardrailConfigTab
+        guardrails={{ checks: { "mcp-security": stored } }}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(within(cardFor("MCP Security")).getByRole("checkbox"));
+
+    expect(lastChecks(onChange)["mcp-security"]).toEqual({
+      enabled: false,
+      action: "warn",
+      confidence_threshold: 0.7,
+    });
+  });
+});
