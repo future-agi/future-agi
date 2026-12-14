@@ -877,9 +877,9 @@ class LivekitService(VoiceServiceBlueprint):
         result = RecordingUrls()
         call_id_str = str(call_execution_id)
 
-        call = await CallExecution.objects.select_related("run_test").aget(
-            id=call_execution_id
-        )
+        call = await CallExecution.objects.select_related(
+            "test_execution__run_test"
+        ).aget(id=call_execution_id)
         provider_data = (
             call.provider_call_data.get(PROVIDER_KEY, {})
             if call.provider_call_data
@@ -942,7 +942,11 @@ class LivekitService(VoiceServiceBlueprint):
         object_key = egress_info.file_results[0].filename
         loop = asyncio.get_running_loop()
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        org_id = getattr(getattr(call, "run_test", None), "organization_id", None)
+        test_execution = getattr(call, "test_execution", None)
+        run_test = getattr(test_execution, "run_test", None) or getattr(
+            call, "run_test", None
+        )
+        org_id = getattr(run_test, "organization_id", None)
         org_segment = f"{org_id}/" if org_id else ""
         s3_prefix = f"call-recordings/{org_segment}{call_id_str}/{ts}"
 
