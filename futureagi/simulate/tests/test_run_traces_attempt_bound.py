@@ -230,3 +230,38 @@ def test_another_run_s_reset_does_not_bound_this_run(execution, scenario):
     assert run_traces_v3.call_resets(execution) == {}
     assert run_traces_v3.call_resets(other) != {}
     assert str(own.id) not in run_traces_v3.call_resets(other)
+
+
+def test_run_traces_sql_prefilters_by_call_mark_before_grouping():
+    sql = run_traces_v3.run_traces_sql()
+    before_group, after_group = sql.split("GROUP BY trace_id", maxsplit=1)
+
+    assert "AND trace_id IN (SELECT DISTINCT trace_id FROM spans WHERE " in before_group
+    subquery = before_group.split("AND trace_id IN (", maxsplit=1)[1]
+    assert "FINAL" not in subquery
+    assert "['fi.simulator.call_execution_id'] = %(call_execution_id)s" in subquery
+    assert "AND start_time > %(attempt_since)s" in subquery
+    assert "HAVING call_execution_id = %(call_execution_id)s" in after_group
+    assert "AND min(start_time) > %(attempt_since)s" in after_group
+
+
+def test_read_run_traces_binds_every_placeholder_in_prefiltered_sql(clickhouse):
+    import re
+
+    source = RunTracesSource(
+        job=SimpleNamespace(
+            id=JOB, created_at=START, terminal_at=START + timedelta(hours=1)
+        ),
+        project_id=PROJECT,
+    )
+    run_traces_v3.read_run_traces(
+        source,
+        call_execution_id="call-42",
+        since=START + timedelta(minutes=10),
+    )
+
+    (read,) = clickhouse.calls
+    placeholders = set(re.findall(r"%\(([^)]+)\)s", read.query))
+    assert placeholders <= set(read.params)
+    assert read.params["call_execution_id"] == "call-42"
+    assert read.params["attempt_since"] == START + timedelta(minutes=10)
