@@ -493,8 +493,16 @@ const mergeAddResult = (aggregate, response) => {
     index += 1
   ) {
     const error = pageErrors[index];
-    if (typeof error === "string") {
-      errorSamples.push(error.slice(0, MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS));
+    // add-items reports each skip as {error, source_type, source_id?, code};
+    // older backends sent plain strings.
+    const text =
+      typeof error === "string"
+        ? error
+        : typeof error?.error === "string"
+          ? error.error
+          : null;
+    if (text) {
+      errorSamples.push(text.slice(0, MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS));
     }
   }
   return {
