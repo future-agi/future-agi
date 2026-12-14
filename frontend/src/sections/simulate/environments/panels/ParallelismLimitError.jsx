@@ -14,6 +14,8 @@ export default function ParallelismLimitError() {
         <Link
           component={RouterLink}
           to={paths.dashboard.settings.billing}
+          target="_blank"
+          rel="noopener noreferrer"
           color="inherit"
           underline="always"
         >
