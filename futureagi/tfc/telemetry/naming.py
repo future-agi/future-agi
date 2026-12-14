@@ -16,6 +16,8 @@ Usage:
 import re
 from typing import TYPE_CHECKING, Optional
 
+from django.core.exceptions import SuspiciousOperation
+
 from tfc.utils.path_redaction import redact_token_path
 
 from .middleware import recorded_path
@@ -30,6 +32,20 @@ if TYPE_CHECKING:
 # =============================================================================
 
 
+def _recorded_url(request: "HttpRequest", path: str) -> str:
+    """Return the redacted absolute URL for ``path``, falling back to ``path``.
+
+    Falls back to ``path`` when Django cannot derive a host (for example
+    ``DisallowedHost``) so ``http.url`` and ``url.full`` are still overwritten
+    before an early error response exports the span.
+    """
+    try:
+        raw_url: object = request.build_absolute_uri(path)
+    except (SuspiciousOperation, ValueError, AttributeError, TypeError):
+        return path
+    return redact_token_path(raw_url) if isinstance(raw_url, str) else path
+
+
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
     """
     Hook called at the start of each Django request.
@@ -41,9 +57,16 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        # Add request path as attribute (useful for filtering). A link token in
-        # the path is shown as "[token]".
-        span.set_attribute("http.target", redact_token_path(recorded_path(request)))
+        # Overwrite request path and URL attributes set by OTel's Django
+        # middleware before any middleware can answer early (for example CORS
+        # preflight or schema-readiness 503). A link token in the path is
+        # shown as "[token]".
+        path = redact_token_path(recorded_path(request))
+        url = _recorded_url(request, path)
+        span.set_attribute("http.target", path)
+        span.set_attribute("http.url", url)
+        span.set_attribute("url.path", path)
+        span.set_attribute("url.full", url)
 
         # Add query string if present (masked)
         if request.GET:
