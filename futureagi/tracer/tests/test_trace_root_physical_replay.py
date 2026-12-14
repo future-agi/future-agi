@@ -598,15 +598,29 @@ def test_legacy_keeps_four_part_contract(cls):
     assert "_root_service_name" not in sql
 
 
+class ManualClock:
+    def __init__(self, start: float = 0.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 class InlineAnalytics:
-    def __init__(self, engine, builder, rows, *, drift=False):
+    def __init__(self, engine, builder, rows, *, drift=False, on_query=None):
         self.engine, self.builder, self.rows, self.drift = engine, builder, rows, drift
+        self.on_query = on_query
         self.calls = []
 
     def execute_ch_query(self, query, params, **kwargs):
         from tracer.services.clickhouse.query_service import QueryResult
 
         self.calls.append((query, params))
+        if self.on_query is not None:
+            self.on_query(query, params)
         rows = self.rows
         if self.drift and params.get("page_hydration_physical_keys"):
             rows = [*rows, {**rows[0], "_version": rows[0]["_version"] + 1}]
@@ -615,9 +629,14 @@ class InlineAnalytics:
 
 
 @pytest.mark.parametrize("days", [7, 30, 365])
-def test_actual_selector_cursor_pages_replay_full_key_without_skips(engine, days):
+def test_actual_selector_cursor_pages_replay_full_key_without_skips(
+    engine, monkeypatch, days
+):
     from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 
+    # Decouple full-key replay paging from runner wall-clock speed; deadline
+    # enforcement is exercised deterministically with a controlled clock below.
+    monkeypatch.setattr("tracer.selectors.trace_filter_reads.monotonic", ManualClock())
     builder = make_builder(days=days, page_size=2)
     rows = [
         physical_row(
@@ -654,9 +673,12 @@ def test_actual_selector_cursor_pages_replay_full_key_without_skips(engine, days
     )
 
 
-def test_actual_selector_version_drift_rolls_back_unpublished_cursor(engine):
+def test_actual_selector_version_drift_rolls_back_unpublished_cursor(
+    engine, monkeypatch
+):
     from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 
+    monkeypatch.setattr("tracer.selectors.trace_filter_reads.monotonic", ManualClock())
     builder = make_builder(page_size=2)
     rows = [
         physical_row(
@@ -680,6 +702,49 @@ def test_actual_selector_version_drift_rolls_back_unpublished_cursor(engine):
     assert not page.complete and page.error_code == "classification_drift"
     assert not page.rows and not page.has_more
     assert page.continuation_before_id is None and page.continuation_slice_end is None
+    retry = read_bounded_filter_page(
+        analytics=InlineAnalytics(engine, builder, rows), **kwargs
+    )
+    assert retry.complete
+    assert [row["trace_id"] for row in retry.rows] == ["trace-0", "trace-1"]
+
+
+def test_actual_selector_deadline_exceeded_uses_controlled_clock(engine, monkeypatch):
+    from tracer.selectors.trace_filter_reads import read_bounded_filter_page
+
+    clock = ManualClock()
+    monkeypatch.setattr("tracer.selectors.trace_filter_reads.monotonic", clock)
+    builder = make_builder(days=365, page_size=2)
+    rows = [
+        physical_row(
+            trace_id=f"trace-{index}", start_time=NOW - timedelta(seconds=index + 1)
+        )
+        for index in range(7)
+    ]
+    kwargs = {
+        "builder": builder,
+        "filters": builder.filters,
+        "key_field": "trace_id",
+        "page_size": 2,
+        "page_number": 0,
+        "deadline_ms": 5_000,
+        "bounded_continuation": True,
+        "include_incomplete_rows": True,
+    }
+    slow_analytics = InlineAnalytics(
+        engine,
+        builder,
+        rows,
+        on_query=lambda _query, _params: clock.advance(6.0),
+    )
+    page = read_bounded_filter_page(analytics=slow_analytics, **kwargs)
+    assert not page.complete and page.status == "degraded"
+    assert page.error_code == "deadline_exceeded"
+    assert not page.rows and not page.has_more
+    assert page.continuation_before_id is None and page.continuation_slice_end is None
+    assert len(slow_analytics.calls) == 1
+
+    monkeypatch.setattr("tracer.selectors.trace_filter_reads.monotonic", ManualClock())
     retry = read_bounded_filter_page(
         analytics=InlineAnalytics(engine, builder, rows), **kwargs
     )

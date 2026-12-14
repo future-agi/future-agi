@@ -131,6 +131,7 @@ x-backend-env: &backend-env
   # exported host-facing :8090 URL to override this service-to-service route.
   AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
   AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
   AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
   # Provider base URLs on private networks (a local Ollama or vLLM); the
@@ -357,6 +358,12 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -632,6 +639,11 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      # Serve admin endpoints (/-/*) on an internal-only port (not published to
+      # the host) so only services on the Compose network can reach them. Set
+      # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
+      # in .env to opt in to serving admin endpoints on the published port.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-:8081}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
@@ -1344,6 +1356,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+
 
 volumes:
   telemetry-data:

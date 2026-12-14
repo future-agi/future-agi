@@ -112,6 +112,7 @@ def test_legacy_grant_survives_cache_clear_and_disable_still_revokes_after_cache
         workspace_id=str(workspace.id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
         connection_id=conn.pk,
         connection_generation=gen,
         db_backed=True,
@@ -121,6 +122,7 @@ def test_legacy_grant_survives_cache_clear_and_disable_still_revokes_after_cache
         org_id=str(user.organization_id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
         connection_id=conn.pk,
         connection_generation=gen,
     )
@@ -197,12 +199,14 @@ def test_pre_upgrade_unbound_legacy_tokens_authenticate_and_refresh(user, worksp
         workspace_id=str(workspace.id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     old_refresh = generate_refresh_token(
         user_id=str(user.id),
         org_id=str(user.organization_id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     old_payload = decrypt_oauth_token(old_access)
     assert old_payload is not None
@@ -298,12 +302,14 @@ def test_migration_0007_scrubs_pre_existing_disabled_and_deleted_rows_idempotent
         workspace_id=str(workspace.id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     old_refresh = generate_refresh_token(
         user_id=str(user.id),
         org_id=str(user.organization_id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     # Bypass save() to simulate a row disabled before #9038 landed.
     MCPConnection.no_workspace_objects.filter(pk=disabled_conn.pk).update(
@@ -390,6 +396,7 @@ def test_migration_0007_backfills_null_workspace_and_handles_collisions(
         org_id=str(user.organization_id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     MCPConnection.no_workspace_objects.filter(pk=null_conn.pk).update(
         oauth_refresh_token_encrypted=backfilled_refresh,
@@ -408,6 +415,7 @@ def test_migration_0007_backfills_null_workspace_and_handles_collisions(
         org_id=str(user.organization_id),
         client_id=client.client_id,
         scope=["evaluations"],
+        session_hash=user.get_session_auth_hash(),
     )
     second_null_conn = MCPConnection(
         user=user,

@@ -85,9 +85,49 @@ def _without_aliases(value):
     return {key: item for key, item in value.items() if key not in _ALIASES}
 
 
+def _hoist_check_provider(entry):
+    """Move legacy top-level ``provider`` into ``config.provider``.
+
+    The gateway contract ``GuardrailCheck`` forbids extra top-level keys and
+    reads ``provider`` from ``config`` instead.
+    """
+    if not isinstance(entry, dict) or "provider" not in entry:
+        return entry
+    cleaned = dict(entry)
+    top_provider = cleaned.pop("provider", None)
+    if isinstance(top_provider, str) and top_provider.strip():
+        inner = (
+            dict(cleaned.get("config") or {})
+            if isinstance(cleaned.get("config"), dict) or cleaned.get("config") is None
+            else cleaned.get("config")
+        )
+        if isinstance(inner, dict):
+            inner.setdefault("provider", top_provider.strip())
+            cleaned["config"] = inner
+    return cleaned
+
+
+def _normalize_check_entries(value):
+    result = dict(value)
+    checks = result.get("checks")
+    if isinstance(checks, dict):
+        result["checks"] = {
+            name: _hoist_check_provider(entry) for name, entry in checks.items()
+        }
+    elif isinstance(checks, list):
+        result["checks"] = [_hoist_check_provider(entry) for entry in checks]
+    rules = result.get("rules")
+    if isinstance(rules, list):
+        result["rules"] = [_hoist_check_provider(entry) for entry in rules]
+    return result
+
+
 def normalize_guardrail_settings(value):
     """Preserve check definitions and return one canonical setting per policy."""
-    return {**_without_aliases(value), **pipeline_settings(value)}
+    return {
+        **_normalize_check_entries(_without_aliases(value)),
+        **pipeline_settings(value),
+    }
 
 
 def normalize_saved_guardrail_settings(value):
