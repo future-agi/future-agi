@@ -12,6 +12,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from tfc.routers import uses_db
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
@@ -20,7 +21,10 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
 from tracer.serializers.custom_eval_config import (
+    CustomEvalConfigCheckExistsRequestSerializer,
+    CustomEvalConfigCheckExistsResponseSerializer,
     CustomEvalConfigListQuerySerializer,
+    CustomEvalConfigListResponseSerializer,
     CustomEvalConfigSerializer,
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
@@ -188,12 +192,17 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in updating custom eval config: {str(e)}"
             )
 
+    @validated_request(
+        request_serializer=CustomEvalConfigCheckExistsRequestSerializer,
+        responses={200: CustomEvalConfigCheckExistsResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def check_exists(self, request, *args, **kwargs):
         try:
-            project_name = request.data.get("project_name")
-            project_type = request.data.get("project_type", "experiment")
-            eval_tags = request.data.get("eval_tags")
+            request_data = request.validated_data
+            project_name = request_data.get("project_name")
+            project_type = request_data.get("project_type", "experiment")
+            eval_tags = request_data.get("eval_tags")
 
             if not project_name or not eval_tags:
                 return self._gm.bad_request(
@@ -266,7 +275,11 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in checking custom eval config existence: {str(e)}"
             )
 
-    @action(detail=False, methods=["get"])
+    @validated_request(
+        query_serializer=CustomEvalConfigListQuerySerializer,
+        responses={200: CustomEvalConfigListResponseSerializer},
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
     @uses_db(
         DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST,
         feature_key="feature:custom_eval_config_list",
@@ -276,12 +289,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
         List CustomEvalConfigs filtered by canonical query parameters.
         """
         try:
-            query_serializer = CustomEvalConfigListQuerySerializer(
-                data=request.query_params
-            )
-            if not query_serializer.is_valid():
-                return self._gm.bad_request(query_serializer.errors)
-            query_data = query_serializer.validated_data
+            query_data = request.validated_query_data
             task_id = query_data.get("task_id")
 
             # Pure-routing change: only the alias is different from the

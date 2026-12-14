@@ -14,6 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import GraphVersionStatus, PortDirection
+from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.utils.graph import get_exposed_ports_for_versions
@@ -21,6 +22,7 @@ from agent_playground.utils.graph_validation import validate_version_for_activat
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.services.lifecycle import bulk_restore
+from tfc.routers import force_primary
 from tfc.temporal.agent_playground.client import start_graph_execution
 
 logger = structlog.get_logger(__name__)
@@ -163,6 +165,62 @@ def commit_draft_prompt_versions(version: GraphVersion) -> int:
     ).update(is_draft=False)
 
 
+def sync_dataset_columns_after_activation(graph, version: GraphVersion) -> None:
+    """Best-effort dataset column sync after version activation commits."""
+    try:
+        with transaction.atomic():
+            sync_dataset_columns(
+                graph=graph,
+                version=version,
+            )
+    except Exception:
+        logger.exception(
+            "Failed to sync dataset columns on version activation",
+            graph_id=str(graph.id),
+            version_id=str(version.id),
+        )
+
+
+def activate_version_locked(
+    graph, version: GraphVersion, commit_message: str | None = None
+) -> GraphVersion:
+    """Lock the owner graph and version rows, validate, and promote to active.
+
+    Acquires the owner ``Graph`` row lock before ``GraphVersion`` so activation
+    serializes with granular node writes and graph deletion without deadlocking.
+    """
+    with force_primary(), transaction.atomic():
+        locked_graph = (
+            Graph.no_workspace_objects.using("default")
+            .select_for_update()
+            .get(pk=graph.pk)
+        )
+        locked_version = (
+            GraphVersion.no_workspace_objects.using("default")
+            .select_for_update()
+            .get(pk=version.pk, graph_id=locked_graph.pk)
+        )
+        validate_version_for_activation(locked_version)
+
+        old_active_qs = GraphVersion.no_workspace_objects.using("default").filter(
+            graph=locked_graph, status=GraphVersionStatus.ACTIVE
+        )
+        old_active_qs.update(status=GraphVersionStatus.INACTIVE)
+
+        locked_version.status = GraphVersionStatus.ACTIVE
+        if commit_message:
+            locked_version.commit_message = commit_message
+        locked_version.save()
+
+        # Commit draft prompt versions linked to this graph version's nodes (TH-3780)
+        commit_draft_prompt_versions(locked_version)
+
+    version.status = locked_version.status
+    if commit_message:
+        version.commit_message = locked_version.commit_message
+    return locked_version
+
+
 def activate_version_and_sync(
     graph, version: GraphVersion, commit_message: str | None = None
 ) -> None:
@@ -170,38 +228,13 @@ def activate_version_and_sync(
     Promote a version to active and sync dataset columns.
 
     Handles the full activation flow:
-    1. Deactivate current active version
-    2. Set the given version to active
-    3. Sync dataset columns with new version's input ports
+    1. Lock owner graph and version rows and validate for activation
+    2. Deactivate current active version
+    3. Set the given version to active
+    4. Sync dataset columns with new version's input ports
     """
-
-    validate_version_for_activation(version)
-
-    with transaction.atomic():
-        old_active_qs = GraphVersion.no_workspace_objects.filter(
-            graph=graph, status=GraphVersionStatus.ACTIVE
-        )
-        old_active_qs.update(status=GraphVersionStatus.INACTIVE)
-
-        version.status = GraphVersionStatus.ACTIVE
-        if commit_message:
-            version.commit_message = commit_message
-        version.save()
-
-        # Commit draft prompt versions linked to this graph version's nodes (TH-3780)
-        commit_draft_prompt_versions(version)
-
-    try:
-        sync_dataset_columns(
-            graph=graph,
-            version=version,
-        )
-    except Exception:
-        logger.exception(
-            "Failed to sync dataset columns on version activation",
-            graph_id=str(graph.id),
-            version_id=str(version.id),
-        )
+    activate_version_locked(graph, version, commit_message)
+    sync_dataset_columns_after_activation(graph, version)
 
 
 def build_input_payload(graph_version: GraphVersion, row: Row) -> dict[str, Any]:

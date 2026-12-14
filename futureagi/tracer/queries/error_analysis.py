@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from model_hub.models.score import Score
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace, TraceErrorAnalysisStatus
 from tracer.models.trace_error_analysis import (
@@ -1078,28 +1079,49 @@ class TraceErrorAnalysisDB:
     # ============= Falcon Tool Methods =============
 
     def get_cluster_with_access_check(
-        self, cluster_id: str, organization_id: str
+        self,
+        cluster_id: str | None,
+        organization_id: str | uuid.UUID | None,
+        workspace_id: str | uuid.UUID | None = None,
     ) -> TraceErrorGroup | None:
         """
-        Get a TraceErrorGroup by cluster_id with organization-level access check.
-        Returns None if not found or access denied.
+        Get a TraceErrorGroup by cluster_id within the caller's organization
+        and workspace. Returns None if not found or outside the caller's scope.
         """
+        if not cluster_id or not organization_id:
+            return None
+        if not workspace_id and withholds_workspace_rows():
+            return None
         try:
-            cluster = TraceErrorGroup.objects.filter(
+            queryset = TraceErrorGroup.objects.filter(
                 cluster_id=cluster_id,
                 deleted=False,
                 target_type="error_feed",
-            ).first()
+                project__deleted=False,
+                project__simulation_agent__isnull=True,
+                project__organization_id=organization_id,
+            )
+            if workspace_id:
+                workspace = Workspace.no_workspace_objects.filter(
+                    id=workspace_id,
+                    organization_id=organization_id,
+                    deleted=False,
+                    is_active=True,
+                ).first()
+                if workspace is None:
+                    return None
+                if workspace.is_default:
+                    workspace_filter = Q(project__workspace_id=workspace.id)
+                    workspace_filter |= Q(
+                        project__workspace__is_default=True,
+                        project__workspace__organization_id=organization_id,
+                    )
+                    workspace_filter |= Q(project__workspace_id__isnull=True)
+                    queryset = queryset.filter(workspace_filter)
+                else:
+                    queryset = queryset.filter(project__workspace_id=workspace.id)
 
-            if not cluster:
-                return None
-
-            if not Project.objects.filter(
-                id=cluster.project_id, organization_id=organization_id
-            ).exists():
-                return None
-
-            return cluster
+            return queryset.first()
         except Exception as e:
             logger.exception(f"Error in get_cluster_with_access_check: {str(e)}")
             return None

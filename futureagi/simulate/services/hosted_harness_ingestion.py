@@ -359,6 +359,25 @@ def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> boo
     )
 
 
+def _receipt_needs_recovered_media(
+    allocation: Any, recovered_artifact_ids: list[str] | None
+) -> bool:
+    """Offline replay recovered files this call's projection has not linked yet."""
+    if not recovered_artifact_ids:
+        return False
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    recorded = (call.call_metadata or {}).get(
+        "hosted_harness_recovered_artifact_ids"
+    ) or []
+    recorded_ids = {str(item).removeprefix("sha256:") for item in recorded}
+    return any(
+        str(item).removeprefix("sha256:") not in recorded_ids
+        for item in recovered_artifact_ids
+    )
+
+
 def ingest_result_receipt(
     attempt: HostedHarnessAttempt,
     body: dict[str, Any],
@@ -441,9 +460,16 @@ def ingest_result_receipt(
         if existing:
             if existing.digest == supplied_digest:
                 # Same-digest receipt delivery is a cheap no-op unless repair is
-                # requested or a late authoring output changed the resolved
-                # contract modality after the initial projection was stored.
-                if repair_existing or _receipt_needs_modality_repair(allocation, body):
+                # requested, a late authoring output changed the resolved
+                # contract modality after the initial projection was stored, or
+                # offline replay recovered media the call has not linked yet.
+                if (
+                    repair_existing
+                    or _receipt_needs_modality_repair(allocation, body)
+                    or _receipt_needs_recovered_media(
+                        allocation, recovered_artifact_ids
+                    )
+                ):
                     _apply_receipt_to_call(
                         allocation, body, recovered_artifact_ids=recovered_artifact_ids
                     )

@@ -25,6 +25,7 @@ from tracer.services.feed_alerts.rules import (
     test_rule,
     update_rule,
 )
+from tracer.validators import validate_slack_webhook_url
 
 
 def _scope(request):
@@ -155,7 +156,10 @@ class AlertWriteRequestSerializer(serializers.Serializer):
     alert_frequency = serializers.IntegerField(required=False)
     auto_threshold_time_window = serializers.IntegerField(required=False)
     slack_webhook_url = serializers.URLField(
-        required=False, allow_null=True, allow_blank=True
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[validate_slack_webhook_url],
     )
     slack_notes = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
