@@ -65,7 +65,10 @@ class AWSMarketplaceService:
 
             return (customer_identifier, customer_aws_account_id, product_code)
         except Exception as e:
-            logger.error(f"Failed to resolve customer token: {str(e)}")
+            # The error type only: AWS error text can repeat the request.
+            logger.warning(
+                "aws_marketplace_resolve_customer_failed", error_type=type(e).__name__
+            )
             raise
 
     def get_customer_entitlements(
