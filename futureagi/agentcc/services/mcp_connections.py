@@ -100,7 +100,6 @@ PER_USER_CHANNEL_OFF = "per_user_channel_off"
 SERVER_CHANGED = "server_changed"
 SIGN_IN_NOT_SERVED = "sign_in_not_served"
 ORG_OAUTH_APP_REQUIRED = "org_oauth_app_required"
-PLATFORM_OAUTH_APP = "platform_oauth_app"  # signs in with Future AGI's own app
 
 START_PATH = "/agentcc/mcp/connect/{}/start/"
 DISCONNECT_PATH = "/agentcc/mcp/connect/{}/"

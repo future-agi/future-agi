@@ -87,11 +87,8 @@ def authenticate_api_key(api_key: str, secret_key: str):
 
 
 # --- accounts.omega_session ---
-ASSERTION_PREFIX = "omega_delegate_"
-AUDIENCE = "futureagi-gateway"
-CLOCK_SKEW_MARGIN_SECONDS = 30
-PURPOSE_AGENT_KEYS_MINT = "agent_keys:mint"
-PURPOSE_DEPLOYMENT_GRANTS_MINT = "deployment_grants:mint"
+# The session constants it shares with accounts.omega_session (AUDIENCE,
+# ASSERTION_PREFIX, the PURPOSE_* names...) are defined once, below.
 PURPOSE_CONSOLE_MODELS = "console_models"
 
 

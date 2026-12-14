@@ -988,8 +988,6 @@ _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: tuple[str, int, int] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
-_ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
-
 
 def _bundle_path() -> Path:
     override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
