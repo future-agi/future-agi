@@ -1062,6 +1062,7 @@ export const REVIEW_COPY = {
     `${SAVE_KIND[kind]} → new version · ${scenarioWord(rechecked)} rechecked`,
   save: "Save version",
   validate: "Validate",
+  validateCount: (n) => `Validate ${n} change${n === 1 ? "" : "s"}`,
   validating: "Validating…",
   saved: "Saved as a new version.",
   notActive: (n) =>

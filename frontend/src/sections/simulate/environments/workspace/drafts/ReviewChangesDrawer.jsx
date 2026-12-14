@@ -373,7 +373,7 @@ export default function ReviewChangesDrawer({
         disabled={flow.pending}
         onClick={() => afterDecided("validate")}
       >
-        {COPY.validate}
+        {COPY.validateCount(kept.length)}
       </HeldButton>
     );
   }

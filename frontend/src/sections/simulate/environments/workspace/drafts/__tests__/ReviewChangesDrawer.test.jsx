@@ -252,9 +252,9 @@ describe("ReviewChangesDrawer", () => {
     ]);
     const { rerender } = renderDrawer();
     expect(
-      screen.getByRole("button", { name: "Validate" }),
+      screen.getByRole("button", { name: /^Validate/ }),
     ).not.toHaveAttribute("aria-disabled");
-    await user.click(screen.getByRole("button", { name: "Validate" }));
+    await user.click(screen.getByRole("button", { name: /^Validate/ }));
     expect(decide.mock.lastCall[0].decisions).toEqual([
       { remaining: true, decision: "accepted" },
     ]);
@@ -285,7 +285,7 @@ describe("ReviewChangesDrawer", () => {
     expect(
       screen.getByText("Takes about 10–15 minutes and uses credits."),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Validate" }));
+    await user.click(screen.getByRole("button", { name: /^Validate/ }));
     expect(flow.onValidate).toHaveBeenCalled();
   });
 
@@ -373,7 +373,7 @@ describe("ReviewChangesDrawer", () => {
       { needsValidate: false },
     );
     renderDrawer();
-    expect(screen.queryByRole("button", { name: "Validate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Validate/ })).toBeNull();
     expect(screen.getByLabelText(/Name this version/)).toHaveValue(
       "Refund window to 14 days",
     );
@@ -405,7 +405,7 @@ describe("ReviewChangesDrawer", () => {
       });
       renderDrawer();
       expect(
-        screen.getByRole("button", { name: "Validate" }),
+        screen.getByRole("button", { name: /^Validate/ }),
       ).not.toHaveAttribute("aria-disabled");
     },
   );
