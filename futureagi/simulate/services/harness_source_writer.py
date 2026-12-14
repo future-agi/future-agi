@@ -10,11 +10,17 @@ from simulate.services import harness_capacity
 from simulate.services import hosted_harness_gateway as gateway
 from simulate.services.harness_versioning import archives
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_sandbox.guest_files import (
+    SandboxFileTooLargeError,
+    read_archive_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
 
 MISSING_SNAPSHOT = "source_world_snapshot_missing"
+# The additions join the suite, which may not inflate past this anyway.
+ADDITIONS_MAX_BYTES = archives.MAX_ARCHIVE_INFLATED_BYTES
 
 
 def missing_snapshot_error():
@@ -101,9 +107,18 @@ def author_additions(owner, files, pin, cases):
                 "The ALK scenario writer could not prove the additions.",
                 status_code=422,
             )
-        return archives.read_archive(
-            sandbox.fs.download_file("/work/additions.tgz", 300)
-        )
+        # The guest writes this archive, so it is streamed and cut off at the limit.
+        try:
+            body = read_archive_bytes(
+                sandbox, "/work/additions.tgz", limit=ADDITIONS_MAX_BYTES, timeout=300
+            )
+        except SandboxFileTooLargeError as error:
+            raise HostedHarnessError(
+                "source_writer_failed",
+                "The ALK scenario writer's additions are larger than the size limit.",
+                status_code=422,
+            ) from error
+        return archives.read_archive(body)
     finally:
         # A provider cleanup outage must preserve both a downloaded result and
         # any original writer exception. The sandbox also has a bounded TTL.

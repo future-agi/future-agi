@@ -284,3 +284,150 @@ func TestSelectedInvalidTransportCannotResolveRealtimeDefaults(t *testing.T) {
 		t.Fatalf("invalid transport fell back to defaults: %T", resolved)
 	}
 }
+
+func TestPreflightCarriesOnlyTheRequiredOrgRevision(t *testing.T) {
+	p := keyTestPlugin(&tenant.GuardrailConfig{
+		KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)},
+	}, map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: StagePre}})
+	p.tenantStore.Set("other", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
+	preflight := keyTestContext("key-a")
+	state := preflight.Inspection
+	other := p.orgSnapshotFor(preflight, "other")
+	err := p.AdmitSelectedOperation(t.Context(), preflight)
+	required := p.orgSnapshotFor(preflight, "org")
+	preflight.Release()
+	if err != nil || !state.Required(models.InspectionInput) {
+		t.Fatalf("expected a pending input check, got %v", err)
+	}
+
+	for _, org := range []string{"org", "other"} {
+		p.tenantStore.Set(org, &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{TimeoutMs: 2000}})
+		if err := p.ReloadOrg(org); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := models.AcquireRequestContext()
+	defer handler.Release()
+	handler.Inspection = state
+	if got := p.orgSnapshotFor(handler, "other"); got == other || got != p.publishedOrgSnapshot("other") {
+		t.Fatal("handler reused an unrelated organization's preflight revision")
+	}
+	if got := p.orgSnapshotFor(handler, "org"); got != required {
+		t.Fatal("the required revision changed after reading another organization")
+	}
+}
+
+func TestPreflightFailedFirstBuildIsRetriedByHandler(t *testing.T) {
+	cfg := reloadOrgConfig(map[string]map[string]interface{}{"alpha": {"gen": "initial"}})
+	cfg.Guardrails.KeyPolicies = []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}
+	factory := newRebuildFactory("", "initial", 1)
+	p := keyTestPlugin(cfg.Guardrails, nil)
+	p.dynamicFactory = factory.build
+	preflight := keyTestContext("key-a")
+	state := preflight.Inspection
+	err := p.AdmitSelectedOperation(t.Context(), preflight)
+	preflight.Release()
+	if err != nil || !state.Required(models.InspectionInput) || p.publishedOrgSnapshot("org") != nil {
+		t.Fatalf("expected an unpublished first build with a pending check, got %v", err)
+	}
+	if state.GuardrailSnapshot() != nil {
+		t.Fatal("a failed build crossed the preflight boundary")
+	}
+	handler := models.AcquireRequestContext()
+	defer handler.Release()
+	handler.Inspection = state
+	got := p.orgSnapshotFor(handler, "org")
+	if got == nil || got != p.publishedOrgSnapshot("org") || factory.count("initial") != 2 {
+		t.Fatal("handler did not retry and publish the complete configuration")
+	}
+}
+
+func TestSelectedPreflightSnapshotCarriesAcrossReleaseAndReload(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		content     string
+		wantBlocked bool
+	}{
+		{name: "valid-input", content: `"safe"`, wantBlocked: false},
+		{name: "violating-input", content: `"secret"`, wantBlocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &keyTestCheck{name: "secret"}
+			p := keyTestPlugin(&tenant.GuardrailConfig{
+				KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)},
+			}, map[string]Guardrail{"secret": g})
+			e := pipeline.NewEngine(p)
+
+			state := models.NewInspectionState(models.InspectionContract{
+				Operation: "test.complete-chat",
+				Input:     models.InspectionSupported,
+				Output:    models.InspectionSupported,
+			})
+			state.BindPrincipal("org", "key-a")
+			ctx := models.WithInspection(context.Background(), state)
+
+			// Declaration-only preflight pins revision 1 and releases its RequestContext.
+			preflight := models.AcquireRequestContext()
+			preflight.Metadata["org_id"] = "org"
+			preflight.Metadata["auth_key_id"] = "key-a"
+			if err := e.AdmitSelectedOperation(ctx, preflight); err != nil {
+				preflight.Release()
+				t.Fatalf("preflight failed: %v", err)
+			}
+			preflight.Release()
+			if !state.Required(models.InspectionInput) {
+				t.Fatal("preflight did not mark input inspection required")
+			}
+
+			// Reload moves the check from selected-key scope to org scope before the main request.
+			p.tenantStore.Set("org", &tenant.OrgConfig{
+				Guardrails: &tenant.GuardrailConfig{
+					Checks: map[string]*tenant.GuardrailCheck{
+						"secret": {Enabled: true, Action: "block"},
+					},
+				},
+			})
+			p.InvalidateDynamicCache("org")
+
+			mainRC := models.AcquireRequestContext()
+			defer mainRC.Release()
+			mainRC.Metadata["org_id"] = "org"
+			mainRC.Metadata["auth_key_id"] = "key-a"
+			mainRC.Request = &models.ChatCompletionRequest{
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(tc.content)}},
+			}
+			state.Complete(models.InspectionInput, mainRC.Request)
+
+			providers := 0
+			err := e.Process(ctx, mainRC, func(context.Context, *models.RequestContext) error {
+				providers++
+				return nil
+			})
+			if tc.wantBlocked {
+				apiErr, ok := err.(*models.APIError)
+				if !ok || apiErr.Code != "content_blocked" || providers != 0 || state.ReleaseError() == nil {
+					t.Fatalf("violating input not refused under preflight revision: err=%v providers=%d release=%v", err, providers, state.ReleaseError())
+				}
+				if len(mainRC.GuardrailResults) != 1 || mainRC.GuardrailResults[0].PolicyScope != "key" {
+					t.Fatalf("expected preflight key-policy scope attribution, got %+v", mainRC.GuardrailResults)
+				}
+				return
+			}
+			if err != nil || providers != 1 || state.ReleaseError() != nil {
+				t.Fatalf("valid input failed after reload: err=%v providers=%d release=%v", err, providers, state.ReleaseError())
+			}
+
+			// A fresh request after the reload uses the new org-scope revision.
+			next := keyTestContext("key-b")
+			defer next.Release()
+			nextErr := e.Process(context.Background(), next, func(context.Context, *models.RequestContext) error {
+				t.Fatal("provider called for blocked org-scope request")
+				return nil
+			})
+			apiErr, ok := nextErr.(*models.APIError)
+			if !ok || apiErr.Code != "content_blocked" || len(next.GuardrailResults) != 1 || next.GuardrailResults[0].PolicyScope != "org" {
+				t.Fatalf("new request did not observe reloaded org-scope revision: err=%v results=%+v", nextErr, next.GuardrailResults)
+			}
+		})
+	}
+}

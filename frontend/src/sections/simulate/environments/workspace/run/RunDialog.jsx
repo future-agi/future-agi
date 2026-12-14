@@ -439,11 +439,14 @@ export default function RunDialog({
         : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -773,7 +776,10 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
+              runHeld={
+                Boolean(readyView?.holdsRun) ||
+                (selection?.running === 0 && !hasNextStep)
+              }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&

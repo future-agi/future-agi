@@ -88,7 +88,7 @@ type toolCallDeltaPayload struct {
 func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, error) {
 	var event streamEvent
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return nil, false, nil // Skip unparseable.
+		return nil, false, err
 	}
 
 	switch event.Type {

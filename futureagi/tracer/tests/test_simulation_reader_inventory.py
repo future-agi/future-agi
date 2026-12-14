@@ -2831,6 +2831,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "caller already read; the project only narrows the read"
             ),
         ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
     },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
@@ -2957,6 +2964,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3070,6 +3078,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 

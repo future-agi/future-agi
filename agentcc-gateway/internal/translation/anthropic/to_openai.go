@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -102,21 +103,31 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		}
 		drops = append(drops, tcDrops...)
 		var policy struct {
-			DisableParallelToolUse bool `json:"disable_parallel_tool_use"`
+			DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
 		}
 		if err := json.Unmarshal(req.ToolChoice, &policy); err != nil {
 			return nil, nil, fmt.Errorf("anthropic: tool_choice: %w", err)
 		}
-		if policy.DisableParallelToolUse {
+		if bool(policy.DisableParallelToolUse) {
 			falseValue := false
 			out.ParallelToolCalls = &falseValue
 		}
 	}
 
 	// ── thinking config ────────────────────────────────────────────────────────
-	// No canonical field carries it, and Extra is forwarded to OpenAI-format
-	// upstreams verbatim, which reject unknown parameters.
-	if req.Thinking != nil {
+	// For gemini-4-* targets, map caller-supplied output_config.effort or
+	// thinking config into Extra["reasoning_effort"] so the Gemini translator
+	// forwards it as thinkingLevel. All other models keep the existing behavior
+	// (Extra is forwarded verbatim to OpenAI-format upstreams).
+	if IsGemini4Model(req.Model) {
+		if level, ok := Gemini4ThinkingLevel(req.Thinking, req.OutputConfig); ok {
+			levelJSON, err := json.Marshal(level)
+			if err != nil {
+				return nil, nil, fmt.Errorf("anthropic: marshal reasoning_effort: %w", err)
+			}
+			out.Extra["reasoning_effort"] = levelJSON
+		}
+	} else if req.Thinking != nil {
 		drops = append(drops, "thinking_unsupported")
 	}
 
@@ -240,7 +251,7 @@ func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, err
 
 // convertUserMessage handles role:"user" turns. It:
 //   - emits role:"tool" messages (one per unique tool_use_id) for tool_result blocks
-//   - collects remaining blocks (text/image) into the user message content parts
+//   - collects remaining blocks (text/image/inline documents) into the user message content parts
 //
 // Role:"tool" messages are emitted BEFORE the user message to satisfy OpenAI's
 // expectation that tool results appear immediately after the assistant turn that
@@ -426,21 +437,37 @@ type oaiTextPart struct {
 	Text string `json:"text"`
 }
 
+// oaiFileObj is the file sub-object of an OpenAI file content part. FileData
+// carries a data: URI with inline base64 bytes; Filename names the file, as
+// OpenAI's file part expects alongside file_data.
+type oaiFileObj struct {
+	FileData string `json:"file_data,omitempty"`
+	Filename string `json:"filename,omitempty"`
+}
+
+// oaiFilePart is a file content part for OpenAI.
+type oaiFilePart struct {
+	Type string     `json:"type"`
+	File oaiFileObj `json:"file"`
+}
+
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
-// returns a JSON array of content parts when images are present.
+// returns a JSON array of content parts when any multimodal part is present.
+// Inline base64 document blocks map onto OpenAI file parts; URL-sourced
+// documents and other unconvertible blocks are left out, as before.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 
-	// Check if we have any image blocks.
-	hasImage := false
+	// Check if we have any multimodal blocks that this translator converts.
+	hasMultimodal := false
 	for _, b := range blocks {
-		if b.Type == "image" {
-			hasImage = true
+		if b.Type == "image" || (b.Type == "document" && b.Source != nil && b.Source.Type == "base64") {
+			hasMultimodal = true
 			break
 		}
 	}
 
-	if !hasImage {
+	if !hasMultimodal {
 		// Plain text only — return a bare string.
 		var sb strings.Builder
 		for _, b := range blocks {
@@ -471,9 +498,73 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 				Type:     "image_url",
 				ImageURL: oaiImageURL{URL: url},
 			})
+		case "document":
+			// Inline base64 documents become OpenAI file parts, with the bytes
+			// in file_data as a data: URI. URL-sourced documents are left out,
+			// like the other block types this translator does not convert.
+			if b.Source == nil || b.Source.Type != "base64" {
+				continue
+			}
+			filePart, err := documentSourceToFilePart(b.Source)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, filePart)
 		}
 	}
 	return json.Marshal(parts)
+}
+
+// documentSourceToFilePart converts an inline base64 Anthropic document source
+// into an OpenAI file content part: the bytes go in file_data as a data: URI
+// whose media type defaults to application/pdf, the Anthropic document block's
+// base64 type, and the part is named document.pdf for a PDF, document
+// otherwise.
+// allowedDocumentMediaType restricts inline base64 document media types to an
+// explicit allowlist (normalized to lowercase) so parameter delimiters or
+// unsupported types are never interpolated into a data: URI.
+func allowedDocumentMediaType(raw string) (string, bool) {
+	mt := strings.ToLower(strings.TrimSpace(raw))
+	if mt == "" {
+		return "application/pdf", true
+	}
+	switch mt {
+	case "application/pdf", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mt, true
+	default:
+		return "", false
+	}
+}
+
+// validateStandardBase64 streams through base64.StdEncoding without allocating
+// a decoded copy of the payload.
+func validateStandardBase64(data string) error {
+	if data == "" {
+		return fmt.Errorf("empty base64 payload")
+	}
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err
+}
+
+func documentSourceToFilePart(src *ImageSource) (oaiFilePart, error) {
+	mediaType, ok := allowedDocumentMediaType(src.MediaType)
+	if !ok {
+		return oaiFilePart{}, fmt.Errorf("unsupported document media_type")
+	}
+	filename := "document"
+	if mediaType == "application/pdf" {
+		filename = "document.pdf"
+	}
+	if err := validateStandardBase64(src.Data); err != nil {
+		return oaiFilePart{}, fmt.Errorf("document source data is not valid base64: %w", err)
+	}
+	return oaiFilePart{
+		Type: "file",
+		File: oaiFileObj{
+			FileData: fmt.Sprintf("data:%s;base64,%s", mediaType, src.Data),
+			Filename: filename,
+		},
+	}, nil
 }
 
 // imageSourceToURL converts an Anthropic ImageSource to an OpenAI image_url string.
@@ -566,4 +657,124 @@ func translateAnthropicToolChoice(
 		}
 		return nil, nil, fmt.Errorf("unsupported tool_choice type")
 	}
+}
+
+// IsGemini4Model reports whether model (with or without a provider prefix such
+// as "gemini/" or "vertex_ai/") targets a Gemini 4 model.
+func IsGemini4Model(model string) bool {
+	bare := strings.TrimSpace(model)
+	if idx := strings.LastIndex(bare, "/"); idx >= 0 {
+		bare = bare[idx+1:]
+	}
+	return strings.HasPrefix(strings.ToLower(bare), "gemini-4-")
+}
+
+// Gemini4ThinkingLevel maps caller-provided Anthropic thinking or
+// output_config.effort settings to a Gemini 4 thinkingLevel
+// ("minimal" | "low" | "medium" | "high"). Returns ("", false) when the caller
+// did not specify a mappable level so the gateway never injects a default.
+func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) (string, bool) {
+	if outputConfig != nil {
+		switch strings.ToLower(strings.TrimSpace(outputConfig.Effort)) {
+		case "minimal", "low", "medium", "high":
+			return strings.ToLower(strings.TrimSpace(outputConfig.Effort)), true
+		case "max", "xhigh":
+			return "high", true
+		}
+	}
+	if thinking == nil {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(thinking.Type)) {
+	case "disabled":
+		return "minimal", true
+	case "enabled", "":
+		if thinking.BudgetTokens <= 0 {
+			return "", false
+		}
+		switch {
+		case thinking.BudgetTokens <= 2048:
+			return "low", true
+		case thinking.BudgetTokens <= 8192:
+			return "medium", true
+		default:
+			return "high", true
+		}
+	default:
+		// e.g. "adaptive" without an explicit output_config.effort: do not inject.
+		return "", false
+	}
+}
+
+// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
+// against the resolved upstream targetModel after routing/alias resolution.
+// For gemini-4-* targets it forwards caller-supplied settings into
+// req.Extra["reasoning_effort"] and removes "thinking_unsupported" from drops;
+// for non-gemini-4-* targets it ensures no reasoning_effort was added by
+// RequestToCanonical and preserves the "thinking_unsupported" drop.
+func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+	if req == nil {
+		return drops
+	}
+	var parsed struct {
+		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
+		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return drops
+	}
+
+	if IsGemini4Model(targetModel) {
+		level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig)
+		if !ok {
+			return drops
+		}
+		levelJSON, err := json.Marshal(level)
+		if err != nil {
+			return drops
+		}
+		if req.Extra == nil {
+			req.Extra = make(map[string]json.RawMessage)
+		}
+		req.Extra["reasoning_effort"] = levelJSON
+		return removeDrop(drops, "thinking_unsupported")
+	}
+
+	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
+	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
+	if req.Extra != nil {
+		delete(req.Extra, "reasoning_effort")
+		if len(req.Extra) == 0 {
+			req.Extra = nil
+		}
+	}
+	if parsed.Thinking != nil && !hasDrop(drops, "thinking_unsupported") {
+		drops = append(drops, "thinking_unsupported")
+	}
+	return drops
+}
+
+func hasDrop(drops []string, target string) bool {
+	for _, d := range drops {
+		if d == target {
+			return true
+		}
+	}
+	return false
+}
+
+func removeDrop(drops []string, target string) []string {
+	if len(drops) == 0 {
+		return drops
+	}
+	out := drops[:0]
+	for _, d := range drops {
+		if d != target {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
