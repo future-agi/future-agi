@@ -159613,6 +159613,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Session id",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
         },
         task: {
           title: "Task",
@@ -159624,6 +159625,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Split",
           type: "string",
           minLength: 1,
+        },
+        release: {
+          title: "Release",
+          type: "object",
+          "x-nullable": true,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        grading: {
+          title: "Grading",
+          type: "object",
+          "x-nullable": true,
         },
         status: {
           title: "Status",

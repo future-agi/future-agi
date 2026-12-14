@@ -624,10 +624,11 @@ class RlAccessView(_RlAccessScreenView):
 
 
 class ReadyRlAccessView(_RlAccessScreenView):
-    swagger_schema = None
     """The RL access tab of a ready environment in the catalogue: trainable straight away,
     without a copy or a lock of the organization's own. Its release's own split, the name a
     trainer uses, and this organization's sessions on it."""
+
+    swagger_schema = None
 
     def get(self, request, suite_release_id):
         found = rl_ready.ready_access_release(request, suite_release_id)

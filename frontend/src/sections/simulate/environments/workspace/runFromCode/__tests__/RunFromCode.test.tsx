@@ -420,7 +420,7 @@ describe("Run from code", () => {
     );
     await waitFor(() =>
       expect(rlAccessState.mintMock).toHaveBeenCalledWith({
-        keyName: "rl-trainer-6f1c2a90",
+        keyName: expect.stringMatching(/^rl-trainer-6f1c2a90-[a-z0-9]+$/),
         environmentId: ENV.id,
       }),
     );
@@ -431,6 +431,60 @@ describe("Run from code", () => {
     const blockedContainer = mintedSnippet.closest(".ph-no-capture");
     expect(blockedContainer).not.toBeNull();
     expect(blockedContainer).toHaveAttribute("data-sentry-block");
+  });
+
+  it("gives every mint its own key name, so a second mint for the same environment does not collide", async () => {
+    rlAccessState.mintMock.mockReset();
+    rlAccessState.mintMock.mockResolvedValue({
+      api_key: "fi_rl_test_api_key",
+      secret_key: "fi_rl_test_secret_key",
+      type: "rl_trainer",
+    });
+
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    const mint = within(panel).getByRole("button", {
+      name: /Mint RL trainer key/i,
+    });
+    await user.click(mint);
+    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mint).toBeEnabled());
+    await user.click(mint);
+    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2));
+
+    const [first, second] = rlAccessState.mintMock.mock.calls.map(
+      ([params]) => (params as { keyName: string }).keyName,
+    );
+    expect(first).toMatch(/^rl-trainer-6f1c2a90-/);
+    expect(second).toMatch(/^rl-trainer-6f1c2a90-/);
+    expect(second).not.toBe(first);
+  });
+
+  it("shows the server's reason when minting a trainer key fails", async () => {
+    rlAccessState.mintMock.mockReset();
+    rlAccessState.mintMock.mockRejectedValueOnce({
+      status: false,
+      code: "bad_request",
+      message: "Key name already exists.",
+      statusCode: 400,
+    });
+
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Train externally" }),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: /Mint RL trainer key/i }),
+    );
+    expect(
+      await within(panel).findByText(
+        "Could not mint an RL trainer key: Key name already exists.",
+      ),
+    ).toBeVisible();
   });
 
   it("generates Open Reward Python example using real front-door routes and SSE reward parsing", () => {

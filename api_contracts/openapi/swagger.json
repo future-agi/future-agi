@@ -232904,7 +232904,8 @@
                 "session_id": {
                     "title": "Session id",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "task": {
                     "title": "Task",
@@ -232916,6 +232917,22 @@
                     "title": "Split",
                     "type": "string",
                     "minLength": 1
+                },
+                "release": {
+                    "title": "Release",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reward_version": {
+                    "title": "Reward version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "grading": {
+                    "title": "Grading",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",

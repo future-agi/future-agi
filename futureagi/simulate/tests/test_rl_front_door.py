@@ -2157,3 +2157,67 @@ class TestRlExternalTrainingMintAndRollout:
             ).status_code
             == 200
         )
+
+    def test_second_mint_for_the_same_environment_needs_its_own_key_name(
+        self, auth_client, lock
+    ):
+        env_id = str(lock.environment_id)
+
+        def mint(name):
+            return auth_client.post(
+                "/accounts/key/generate_secret_key/",
+                {
+                    "key_name": name,
+                    "type": "rl_trainer",
+                    "simulation_environment_id": env_id,
+                },
+                format="json",
+            )
+
+        first = mint(f"rl-trainer-{env_id[:8]}-a1")
+        assert first.status_code == 200, first.content
+        # Key names are unique per organization: reusing one is refused, which is why
+        # the Train externally tab gives every mint its own suffix.
+        assert mint(f"rl-trainer-{env_id[:8]}-a1").status_code == 400
+        second = mint(f"rl-trainer-{env_id[:8]}-b2")
+        assert second.status_code == 200, second.content
+
+
+class TestRlAccessContract:
+    def test_train_my_model_row_has_no_session_id_and_fits_the_contract(self):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        body = {
+            "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
+            "locked": True,
+            "lock": None,
+            "sessions": [
+                {
+                    "kind": "train_my_model",
+                    "session_id": None,
+                    "run_id": "run-1",
+                    "episode_id": "ep-1",
+                    "task": "t1",
+                    "split": "train",
+                    "release": {"lock": "v1", "reward_version": "r1"},
+                    "reward_version": "r1",
+                    "status": "complete",
+                    "ended": None,
+                    "reward": 1.0,
+                    "scored": True,
+                    "grading": None,
+                    "cancel_reason": None,
+                    "opened_at": None,
+                    "finished_at": None,
+                    "ended_at": None,
+                }
+            ],
+        }
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+
+    def test_ready_rl_access_view_keeps_its_docstring(self):
+        from simulate.views.rl_front_door import ReadyRlAccessView
+
+        assert ReadyRlAccessView.__doc__
+        assert ReadyRlAccessView.swagger_schema is None

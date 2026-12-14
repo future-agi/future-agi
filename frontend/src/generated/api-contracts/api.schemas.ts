@@ -43556,33 +43556,30 @@ export interface RlAccessLockApi {
   reward_version?: string;
 }
 
+export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
+
+export type RlAccessSessionApiGrading = { [key: string]: unknown } | null;
+
 export interface RlAccessSessionApi {
   /** @minLength 1 */
   kind?: string;
-  /** @minLength 1 */
-  run_id?: string;
-  /** @minLength 1 */
-  episode_id?: string;
-  /** @minLength 1 */
-  session_id: string;
-  /** @minLength 1 */
-  task?: string;
+  run_id?: string | null;
+  episode_id?: string | null;
+  session_id: string | null;
+  task?: string | null;
   /** @minLength 1 */
   split?: string;
-  /** @minLength 1 */
-  status?: string;
-  /** @minLength 1 */
-  ended?: string;
-  reward?: number;
+  release?: RlAccessSessionApiRelease;
+  reward_version?: string | null;
+  grading?: RlAccessSessionApiGrading;
+  status?: string | null;
+  ended?: string | null;
+  reward?: number | null;
   scored?: boolean;
-  /** @minLength 1 */
-  cancel_reason?: string;
-  /** @minLength 1 */
-  opened_at?: string;
-  /** @minLength 1 */
-  finished_at?: string;
-  /** @minLength 1 */
-  ended_at?: string;
+  cancel_reason?: string | null;
+  opened_at?: string | null;
+  finished_at?: string | null;
+  ended_at?: string | null;
 }
 
 export interface RlAccessResponseApi {
