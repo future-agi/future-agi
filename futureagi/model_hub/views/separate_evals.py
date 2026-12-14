@@ -31,7 +31,10 @@ from agentic_eval.core.embeddings.serving_client import (
     SERVING_UNAVAILABLE_MESSAGE,
     serving_available,
 )
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalResultError,
+    CodeEvalSetupError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -8377,6 +8380,12 @@ class EvalPlayGroundAPIView(APIView):
                     error_type=type(exc).__name__,
                 )
                 return self._gm.bad_request(str(exc))
+            except CodeEvalResultError as exc:
+                logger.warning(
+                    "eval_playground_code_eval_result_error",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.bad_request(str(exc))
             except MissingProviderKeyError as exc:
                 from model_hub.utils.jev_templates import jev_error_response
 
@@ -9241,6 +9250,12 @@ class TestEvaluationTemplateAPIView(APIView):
             # As in the eval playground: the sandbox's setup hint is safe to show.
             logger.warning(
                 "evaluation_template_test_code_eval_setup_error",
+                error_type=type(exc).__name__,
+            )
+            return self._gm.bad_request(str(exc))
+        except CodeEvalResultError as exc:
+            logger.warning(
+                "evaluation_template_test_code_eval_result_error",
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request(str(exc))
