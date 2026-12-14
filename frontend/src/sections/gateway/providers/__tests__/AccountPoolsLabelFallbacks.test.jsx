@@ -10,6 +10,8 @@ const mockAnalyticsHook = vi.fn();
 
 vi.mock("../hooks/useAccountPools", () => ({
   default: (...args) => mockPoolsHook(...args),
+  extractPoolError: (err, fallback) => err?.message || fallback,
+  useRefreshPoolModels: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("../hooks/useAccountPoolPolicy", () => ({
   default: (...args) => mockPolicyHook(...args),
