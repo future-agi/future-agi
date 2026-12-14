@@ -74,7 +74,7 @@ def _bearer_only_credentials() -> Any:
 
 @contextmanager
 def bedrock_bearer_auth_context(active: bool = True) -> Iterator[None]:
-    """Scope Bedrock bearer-auth credential-chain bypass to the current call."""
+    """Scope Bedrock bearer-auth credential-chain skip to the current call."""
     token = _bedrock_bearer_auth_active.set(active)
     try:
         yield

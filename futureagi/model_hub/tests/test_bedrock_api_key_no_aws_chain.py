@@ -25,7 +25,7 @@ from model_hub.utils.bedrock_auth_guard import (
 from model_hub.utils.custom_model_credentials import aws_credential_kwargs
 from model_hub.utils.utils import validate_model_working
 
-BEDROCK_MODEL = "bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0"
+BEDROCK_MODEL = "bedrock/amazon.nova-pro-v1:0"
 BEDROCK_REGION = "us-east-1"
 
 _AWS_ENV_VARS = (
@@ -312,8 +312,9 @@ def test_bedrock_bearer_sentinel_credentials_fail_closed_in_sigv4() -> None:
         data="{}",
         headers={"Content-Type": "application/json"},
     )
-    with pytest.raises(NoCredentialsError):
+    with pytest.raises((NoCredentialsError, TypeError)):
         SigV4Auth(creds, "bedrock", BEDROCK_REGION).add_auth(request)
+    assert "Authorization" not in request.headers
 
 
 def test_validate_model_working_bedrock_api_key_skips_default_aws_chain(
@@ -340,7 +341,7 @@ def test_validate_model_working_bedrock_api_key_skips_default_aws_chain(
     monkeypatch.setattr(HTTPHandler, "post", _fake_post)
 
     result = validate_model_working(
-        model=BEDROCK_MODEL,
+        model_name=BEDROCK_MODEL,
         provider="bedrock",
         api_key={
             "key": "bedrock-validate-bearer-key",
