@@ -90,8 +90,9 @@ def test_eval_stats_and_annotation_summary_return_500_on_unexpected_error(
 ):
     dataset = _make_dataset(organization, workspace, user, name="err-ds")
 
+    # The stats view reads the dataset's metrics through no_workspace_objects.
     monkeypatch.setattr(
-        "model_hub.views.eval_runner.UserEvalMetric.objects.filter",
+        "model_hub.views.eval_runner.UserEvalMetric.no_workspace_objects.filter",
         lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("eval stats boom")),
     )
     eval_resp = auth_client.get(f"/model-hub/dataset/{dataset.id}/eval-stats/")

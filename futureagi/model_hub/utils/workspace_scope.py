@@ -62,6 +62,8 @@ def request_workspace_or_org_filter(request=None, field_name="workspace"):
     """
     from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
+    if workspace_scope_is_empty():
+        return empty_workspace_filter()
     workspace = request_workspace(request)
     if workspace is None and (request is not None or withholds_workspace_rows()):
         return no_workspace_q(request)

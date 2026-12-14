@@ -2514,6 +2514,17 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             return getattr(request_org, "pk", None), request_workspace
         return None, None
 
+    def _should_validate_scope(self, attrs):
+        return (
+            self.instance is None
+            or "conditions" in attrs
+            or (
+                "source_type" in attrs
+                and attrs["source_type"] != getattr(self.instance, "source_type", None)
+            )
+            or attrs.get("enabled") is True
+        )
+
     def _validate_scope_dataset(self, conditions):
         scope = (conditions or {}).get("scope")
         if not isinstance(scope, dict):
@@ -2557,6 +2568,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
         queue = attrs.get("queue", getattr(self.instance, "queue", None))
+        if queue is None:
+            queue = self.context.get("queue")
         if queue is None:
             view = self.context.get("view")
             queue_id = getattr(view, "kwargs", {}).get("queue_id")
@@ -2645,6 +2658,11 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                 )
             attrs["project"] = source_project
             return attrs
+        # A scope dataset outside the queue's workspace gets the dataset error
+        # first (also with no queue or request context: it fails closed); the
+        # general source-scope check below still applies.
+        if self._should_validate_scope(attrs):
+            self._validate_scope_dataset(conditions)
         if not queue:
             raise serializers.ValidationError(
                 {"queue": "An annotation queue is required."}
@@ -2653,13 +2671,34 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"destination": "Dataset mapping requires a dataset destination."}
             )
-        if not automation_rule_scope_is_allowed(
-            queue,
-            source_type,
-            conditions,
-            user=getattr(request, "user", None),
-            require_actor=True,
-        ):
+        # Turning a saved rule off narrows what runs, so it is allowed even
+        # when the rule's stored source is no longer in scope. The queue must
+        # still be live and the caller must still have access to it.
+        disable_only = (
+            self.instance is not None
+            and set(attrs) <= {"enabled"}
+            and attrs.get("enabled") is False
+        )
+        if disable_only:
+            from model_hub.utils.annotation_queue_helpers import (
+                _live_queue_workspace,
+            )
+
+            scope_allowed = (
+                _live_queue_workspace(
+                    queue, user=getattr(request, "user", None), require_actor=True
+                )
+                is not None
+            )
+        else:
+            scope_allowed = automation_rule_scope_is_allowed(
+                queue,
+                source_type,
+                conditions,
+                user=getattr(request, "user", None),
+                require_actor=True,
+            )
+        if not scope_allowed:
             raise serializers.ValidationError(
                 {
                     "conditions": serializers.ErrorDetail(
@@ -2689,15 +2728,7 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                     }
                 )
         scope_conditions = attrs["conditions"] if "conditions" in attrs else conditions
-        should_validate_scope = (
-            self.instance is None
-            or "conditions" in attrs
-            or (
-                "source_type" in attrs
-                and attrs["source_type"] != getattr(self.instance, "source_type", None)
-            )
-            or attrs.get("enabled") is True
-        )
+        should_validate_scope = self._should_validate_scope(attrs)
         if should_validate_scope:
             self._validate_scope_dataset(scope_conditions)
         return attrs

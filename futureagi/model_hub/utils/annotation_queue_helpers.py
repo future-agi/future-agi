@@ -5758,12 +5758,51 @@ def dataset_in_queue_scope(
     return bool(queryset.exists())
 
 
+def _dataset_rule_scope_refusal(rule, scope):
+    """The refusal for a dataset-row rule whose scope names a dataset outside
+    the queue's organization and workspace, else ``None``. Checked before the
+    general source-scope check so the caller gets the dataset-specific error
+    and the out-of-scope warning."""
+    if getattr(rule, "source_type", None) != QueueItemSourceType.DATASET_ROW.value:
+        return None
+    dataset_id = (scope or {}).get("dataset_id")
+    queue = getattr(rule, "queue", None)
+    if not dataset_id or queue is None:
+        return None
+    queue_org_id = getattr(queue, "organization_id", None)
+    rule_org_id = getattr(rule, "organization_id", None)
+    queue_workspace = queue.workspace if getattr(queue, "workspace_id", None) else None
+    if (
+        queue_org_id
+        and not (rule_org_id and str(rule_org_id) != str(queue_org_id))
+        and dataset_in_queue_scope(
+            dataset_id, organization_id=queue_org_id, workspace=queue_workspace
+        )
+    ):
+        return None
+    logger.warning(
+        "automation_rule_dataset_out_of_scope",
+        rule_id=str(rule.pk),
+        queue_id=str(getattr(queue, "pk", "")),
+        dataset_id=str(dataset_id),
+    )
+    return {
+        "matched": 0,
+        "added": 0,
+        "duplicates": 0,
+        "error": AUTOMATION_RULE_DATASET_SCOPE_ERROR,
+    }
+
+
 def _evaluate_filter_mode_rule(
     rule, filters, scope, dry_run=False, user=None, cap=1000
 ):
     filters = _normalize_filter_payload(filters)
     source_type = rule.source_type
     queue = rule.queue
+    dataset_refusal = _dataset_rule_scope_refusal(rule, scope)
+    if dataset_refusal is not None:
+        return dataset_refusal
     if not automation_rule_scope_is_allowed(
         queue,
         source_type,
@@ -6213,6 +6252,11 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
 
     # Recheck source ownership separately from the live actor gate above, for
     # both manual and scheduled rules (including rules saved before validation).
+    dataset_refusal = _dataset_rule_scope_refusal(
+        rule, (rule.conditions or {}).get("scope") or {}
+    )
+    if dataset_refusal is not None:
+        return dataset_refusal
     if not automation_rule_scope_is_allowed(queue, rule.source_type, rule.conditions):
         return _automation_scope_refusal(rule)
     if rule.sampling_rate == 0:

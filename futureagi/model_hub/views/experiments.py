@@ -7491,9 +7491,18 @@ class ExperimentRerunV2View(APIView):
 
         unconfirmed = False
         cancelled_ids = []
+        run_ids_by_exp: dict[str, str] = {}
         for experiment in experiments:
             try:
-                admit_submission(str(experiment.id), admissions[str(experiment.id)])
+                admitted = admit_submission(
+                    str(experiment.id), admissions[str(experiment.id)]
+                )
+                workflow_id = (admitted or {}).get("workflow_id")
+                run_ids_by_exp[str(experiment.id)] = (
+                    workflow_id
+                    if isinstance(workflow_id, str) and workflow_id
+                    else str(experiment.id)
+                )
             except SubmissionCancelled:
                 cancelled_ids.append(str(experiment.id))
             except target_admission.AgentTargetNotQualified as error:
@@ -7524,7 +7533,18 @@ class ExperimentRerunV2View(APIView):
                 },
                 status=409,
             )
-        return self._gm.success_response("Re-Run has started for the experiments.")
+        ordered_ids = [str(experiment.id) for experiment in experiments]
+        ordered_run_ids = [run_ids_by_exp.get(eid, eid) for eid in ordered_ids]
+        return self._gm.success_response(
+            {
+                "experiment_id": ordered_ids[0] if ordered_ids else None,
+                "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                "experiment_ids": ordered_ids,
+                "run_ids": ordered_run_ids,
+                "status": StatusType.QUEUED.value,
+                "message": "Re-Run has started for the experiments.",
+            }
+        )
 
 
 def _bound_runs(experiment, ids):

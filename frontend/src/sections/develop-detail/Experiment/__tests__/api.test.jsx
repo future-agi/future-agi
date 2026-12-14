@@ -85,8 +85,10 @@ describe("Experiment api mutations", () => {
     });
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    // The stop body is ModelHubEmptyRequest: an empty object, not no body.
     expect(axios.post).toHaveBeenCalledWith(
       endpoints.develop.experiment.stop("exp-1"),
+      {},
     );
   });
 });

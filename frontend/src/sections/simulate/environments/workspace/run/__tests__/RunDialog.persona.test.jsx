@@ -6,14 +6,21 @@ import userEvent from "@testing-library/user-event";
 import PlanFactRows from "../PlanFactRows";
 
 const axiosPost = vi.fn();
-vi.mock("src/utils/axios", () => ({
-  default: {
-    post: (...args) => axiosPost(...args),
-    get: vi.fn(),
-    patch: vi.fn(),
-    delete: vi.fn(),
-  },
-}));
+// Keep the module's other exports (endpoints): the run API's import chain
+// reads them.
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      post: (...args) => axiosPost(...args),
+      get: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    },
+  };
+});
 
 const { runHarnessEnvironment } = await import(
   "src/api/simulate-environments/harnessEnvironments"

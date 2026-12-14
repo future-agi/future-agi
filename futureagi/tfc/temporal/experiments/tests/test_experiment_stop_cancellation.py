@@ -31,21 +31,19 @@ class TestExperimentCancelStatusGuards:
         fake_exp.snapshot_dataset_id = uuid.uuid4()
         fake_exp.column_id = None
 
-        qs = MagicMock()
-        qs.exclude.return_value.update.return_value = 0
-
+        # The running mark locks the row (select_for_update) inside a
+        # transaction and leaves a cancelled experiment untouched.
         with (
             patch("tfc.temporal.experiments.activities.close_old_connections"),
+            patch("django.db.transaction.atomic"),
             patch("model_hub.models.experiments.ExperimentsTable.objects") as objects,
         ):
-            objects.filter.return_value = qs
-            objects.get.return_value = fake_exp
+            objects.select_for_update.return_value.get.return_value = fake_exp
             result = _mark_experiment_running_sync(str(exp_id))
 
-        qs.exclude.assert_called_once_with(status=StatusType.CANCELLED.value)
-        qs.exclude.return_value.update.assert_called_once_with(
-            status=StatusType.RUNNING.value
-        )
+        objects.select_for_update.return_value.get.assert_called_once_with(id=exp_id)
+        fake_exp.save.assert_not_called()
+        assert fake_exp.status == StatusType.CANCELLED.value
         assert result["status"] == "CANCELLED"
 
     def test_mark_experiment_failed_does_not_overwrite_cancelled(self):
@@ -109,6 +107,16 @@ class TestExperimentWorkflowWrappedCancellation:
                 "tfc.temporal.experiments.workflows.workflow.start_child_workflow",
                 new_callable=AsyncMock,
                 side_effect=err,
+            ),
+            # Outside a worker there is no workflow event loop: run the
+            # pre-patch (legacy) branches with an empty memo.
+            patch(
+                "tfc.temporal.experiments.workflows.workflow.patched",
+                return_value=False,
+            ),
+            patch(
+                "tfc.temporal.experiments.workflows.workflow.memo",
+                return_value={},
             ),
             patch(
                 "tfc.temporal.experiments.workflows.workflow.is_cancel_requested",

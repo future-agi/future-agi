@@ -13,8 +13,10 @@ const statusRole = {
   Failed: "danger",
 };
 
+// Experiment statuses after which the grid stops polling for updates.
 const TERMINAL_EXPERIMENT_STATUSES = new Set([
   "completed",
+  "partialcompleted",
   "failed",
   "error",
   "cancelled",
@@ -218,14 +220,3 @@ export const shouldShowDiffModeButton = (experimentData) => {
 
   return hasAgentConfigs || hasValidPromptConfigs;
 };
-
-// Experiment statuses after which the grid stops polling for updates.
-const TERMINAL_EXPERIMENT_STATUSES = new Set([
-  "Completed",
-  "PartialCompleted",
-  "Cancelled",
-  "Failed",
-  "Error",
-]);
-export const isTerminalExperimentStatus = (status) =>
-  TERMINAL_EXPERIMENT_STATUSES.has(status);

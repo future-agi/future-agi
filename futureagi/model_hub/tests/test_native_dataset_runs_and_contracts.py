@@ -24,7 +24,11 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
 from model_hub.models.score import Score
@@ -37,64 +41,75 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SWAGGER_PATH = REPO_ROOT / "api_contracts" / "openapi" / "swagger.json"
 
 
+def _v2_experiment_payload(organization, workspace, user):
+    """A dataset with one row, an evaluator with a version and a prompt
+    version: what a native (V2) experiment needs to start."""
+    dataset = Dataset.objects.create(
+        name=f"v2-start-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.BUILD.value,
+    )
+    col = Column.objects.create(
+        name="input",
+        data_type=DataTypeChoices.TEXT.value,
+        dataset=dataset,
+        source=SourceChoices.OTHERS.value,
+    )
+    row = Row.objects.create(dataset=dataset, order=1)
+    Cell.objects.create(
+        row=row, column=col, value="hello", status=CellStatus.PASS.value
+    )
+    template = EvalTemplate.objects.create(
+        name=f"tpl-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"custom_eval": True, "config": {}},
+    )
+    # A native run pins the evaluator's version, so the template has one.
+    EvalTemplateVersion.objects.create_version(
+        template, organization=organization, workspace=workspace, user=user
+    )
+    prompt_tpl = PromptTemplate.objects.create(
+        name=f"pt-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    prompt_ver = PromptVersion.objects.create(
+        original_template=prompt_tpl,
+        template_version="v1",
+    )
+    payload = {
+        "name": f"exp-v2-{uuid.uuid4().hex[:8]}",
+        "dataset_id": str(dataset.id),
+        "experiment_type": "llm",
+        "prompt_config": [
+            {
+                "name": "variant-1",
+                "prompt_id": str(prompt_tpl.id),
+                "prompt_version": str(prompt_ver.id),
+                "model": "gpt-4o-mini",
+            }
+        ],
+        "user_eval_metrics": [
+            {
+                "name": "eval-1",
+                "template_id": str(template.id),
+                "config": {"mapping": {"output": "output"}},
+            }
+        ],
+    }
+    return payload
+
+
 @pytest.mark.django_db
 class TestExperimentStartContracts:
     def test_v2_create_returns_structured_run_object(
         self, auth_client, organization, workspace, user
     ):
-        dataset = Dataset.objects.create(
-            name=f"v2-start-{uuid.uuid4().hex[:8]}",
-            organization=organization,
-            workspace=workspace,
-            source=DatasetSourceChoices.BUILD.value,
-        )
-        col = Column.objects.create(
-            name="input",
-            data_type=DataTypeChoices.TEXT.value,
-            dataset=dataset,
-            source=SourceChoices.OTHERS.value,
-        )
-        row = Row.objects.create(dataset=dataset, order=1)
-        Cell.objects.create(
-            row=row, column=col, value="hello", status=CellStatus.PASS.value
-        )
-        template = EvalTemplate.objects.create(
-            name=f"tpl-{uuid.uuid4().hex[:8]}",
-            organization=organization,
-            workspace=workspace,
-            owner=OwnerChoices.USER.value,
-            config={"custom_eval": True, "config": {}},
-        )
-        prompt_tpl = PromptTemplate.objects.create(
-            name=f"pt-{uuid.uuid4().hex[:8]}",
-            organization=organization,
-            workspace=workspace,
-            created_by=user,
-        )
-        prompt_ver = PromptVersion.objects.create(
-            original_template=prompt_tpl,
-            template_version="v1",
-        )
-        payload = {
-            "name": f"exp-v2-{uuid.uuid4().hex[:8]}",
-            "dataset_id": str(dataset.id),
-            "experiment_type": "llm",
-            "prompt_config": [
-                {
-                    "name": "variant-1",
-                    "prompt_id": str(prompt_tpl.id),
-                    "prompt_version": str(prompt_ver.id),
-                    "model": "gpt-4o-mini",
-                }
-            ],
-            "user_eval_metrics": [
-                {
-                    "name": "eval-1",
-                    "template_id": str(template.id),
-                    "config": {"mapping": {"output": "output"}},
-                }
-            ],
-        }
+        payload = _v2_experiment_payload(organization, workspace, user)
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
             patch(
@@ -117,18 +132,36 @@ class TestExperimentStartContracts:
     def test_v2_rerun_returns_structured_run_object(
         self, auth_client, organization, workspace, user
     ):
-        dataset = Dataset.objects.create(
-            name=f"v2-rerun-{uuid.uuid4().hex[:8]}",
-            organization=organization,
-            workspace=workspace,
-            source=DatasetSourceChoices.BUILD.value,
+        # Only an experiment created with run snapshots can be re-run, so the
+        # experiment is created through the V2 endpoint first.
+        payload = _v2_experiment_payload(organization, workspace, user)
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-v2-create",
+            ),
+        ):
+            created = auth_client.post(
+                "/model-hub/experiments/v2/", payload, format="json"
+            )
+        assert created.status_code == status.HTTP_200_OK, created.data
+        experiment = ExperimentsTable.objects.get(
+            id=created.data["result"]["experiment_id"]
         )
-        experiment = ExperimentsTable.objects.create(
-            name=f"exp-rerun-{uuid.uuid4().hex[:8]}",
-            dataset=dataset,
-            user=user,
-            status=StatusType.COMPLETED.value,
-        )
+        # The first run finished: its bound execution no longer fences a rerun.
+        from django.utils import timezone
+
+        from model_hub.models.native_experiment_runs import NativeRunBinding
+
+        run_ids = NativeRunBinding.objects.filter(
+            snapshot__experiment=experiment
+        ).values_list("run_id", flat=True)
+        NativeRunBinding._meta.get_field("run").related_model.objects.filter(
+            id__in=list(run_ids)
+        ).update(status="completed", completed_at=timezone.now())
+        experiment.status = StatusType.COMPLETED.value
+        experiment.save(update_fields=["status"])
         with patch(
             "tfc.temporal.experiments.start_experiment_v2_workflow",
             return_value="wf-rerun-456",
@@ -358,7 +391,8 @@ class TestAddUserEvalExperimentScopeAndQueueMetadata:
         assert response.status_code == status.HTTP_200_OK, response.data
         assert response.data["result"]["added"] == 1
         item = QueueItem.objects.get(queue=queue, dataset_row_id=row.id)
-        assert item.metadata == binding
+        # The queue records the binding and marks the item an experiment result.
+        assert item.metadata == {**binding, "kind": "experiment_result"}
 
 
 def test_call_sinks_safe_passes_graph_execution_id():

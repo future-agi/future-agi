@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models import Organization, User
@@ -218,14 +219,21 @@ class TestExperimentDetailTemplateDescriptionsScoping:
         req_mismatch.user = user_a
         req_mismatch.organization = org_a
         req_mismatch.workspace = ws_b
+        # The full payload refuses a request that cannot see the dataset (the
+        # runs fields raise NotFound); the metrics field itself must still
+        # withhold every template the request cannot read.
         mismatch_by_id = {
             m["id"]: m["template_details"]
             for m in ExperimentDetailV2Serializer(
                 experiment, context={"request": req_mismatch}
-            ).data["user_eval_metrics"]
+            ).get_user_eval_metrics(experiment)
         }
         assert mismatch_by_id[str(m_own.id)] is None
         assert mismatch_by_id[str(m_scoped_sys.id)] is None
+        with pytest.raises(NotFound):
+            _ = ExperimentDetailV2Serializer(
+                experiment, context={"request": req_mismatch}
+            ).data
 
         non_global_user = User.objects.create_user(
             email=f"non-global-{uuid.uuid4().hex[:6]}@example.com",
@@ -252,7 +260,7 @@ class TestExperimentDetailTemplateDescriptionsScoping:
                 m["id"]: m["template_details"]
                 for m in ExperimentDetailV2Serializer(
                     experiment, context={"request": req_no_ws}
-                ).data["user_eval_metrics"]
+                ).get_user_eval_metrics(experiment)
             }
         assert no_ws_by_id[str(m_own.id)] is None
         assert (

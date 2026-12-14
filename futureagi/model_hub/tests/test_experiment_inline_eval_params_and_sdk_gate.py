@@ -9,13 +9,20 @@ import pytest
 from django.conf import settings
 
 from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import DatasetSourceChoices, DataTypeChoices
-from model_hub.models.develop_dataset import Column, Dataset
-from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -29,12 +36,21 @@ def exp_org(db):
 
 @pytest.fixture
 def exp_user(db, exp_org):
-    return User.objects.create_user(
+    user = User.objects.create_user(
         email="eval-params-test@example.com",
         password="testpassword123",
         name="Eval Params User",
         organization=exp_org,
     )
+    # An experiment's creator must hold an active organization membership.
+    OrganizationMembership.objects.create(
+        user=user,
+        organization=exp_org,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    return user
 
 
 @pytest.fixture
@@ -87,6 +103,9 @@ def word_count_template(db):
             "deleted": False,
         },
     )
+    # A native run pins the evaluator's version, so the template has one.
+    if not EvalTemplateVersion.objects.filter(eval_template=template).exists():
+        EvalTemplateVersion.objects.create_version(template)
     return template
 
 
@@ -106,6 +125,9 @@ def exp_dataset_and_prompt(db, exp_org, exp_workspace, exp_user):
     )
     ds.column_order = [str(text_col.id)]
     ds.save(update_fields=["column_order"])
+    # A native experiment snapshots 1 to 10000 table rows.
+    row = Row.objects.create(dataset=ds, order=1)
+    Cell.objects.create(dataset=ds, row=row, column=text_col, value="one two three")
 
     pt = PromptTemplate.objects.create(
         name="Word Count Prompt",
@@ -218,6 +240,7 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
         match = re.search(r"experiment_id=([0-9a-f-]+)", str(good_resp.data))
         assert match is not None, good_resp.data
         exp_id = match.group(1)
+        _finish_native_runs(exp_id)
 
         experiment = ExperimentsTable.objects.get(id=exp_id)
         metric = experiment.user_eval_template_ids.get()
@@ -320,6 +343,9 @@ def optional_param_code_template(db):
             "deleted": False,
         },
     )
+    # A native run pins the evaluator's version, so the template has one.
+    if not EvalTemplateVersion.objects.filter(eval_template=template).exists():
+        EvalTemplateVersion.objects.create_version(template)
     return template
 
 
@@ -356,7 +382,29 @@ def _create_experiment_with_eval(
     assert resp.status_code in (200, 201), resp.data
     match = re.search(r"experiment_id=([0-9a-f-]+)", str(resp.data))
     assert match is not None, resp.data
+    _finish_native_runs(match.group(1))
     return ExperimentsTable.objects.get(id=match.group(1))
+
+
+def _finish_native_runs(experiment_id):
+    """Mark the experiment's started native runs finished: an update made
+    while a bound execution is going is refused before any params check."""
+    from django.utils import timezone
+
+    from model_hub.models.choices import StatusType
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    run_ids = list(
+        NativeRunBinding.objects.filter(
+            snapshot__experiment_id=experiment_id
+        ).values_list("run_id", flat=True)
+    )
+    NativeRunBinding._meta.get_field("run").related_model.objects.filter(
+        id__in=run_ids
+    ).update(status="completed", completed_at=timezone.now())
+    ExperimentsTable.objects.filter(id=experiment_id).update(
+        status=StatusType.COMPLETED.value
+    )
 
 
 def _strip_stored_params(metric: UserEvalMetric) -> dict:

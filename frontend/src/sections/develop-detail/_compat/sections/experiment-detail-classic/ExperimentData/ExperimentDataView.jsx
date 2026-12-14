@@ -26,6 +26,7 @@ import logger from "src/utils/logger";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
 import { toExcelLetters, shouldShowDiffModeButton } from "src/sections/experiment-detail-classic/ExperimentData/Common";
+import { isTerminalExperimentStatus } from "src/sections/experiment-detail/ExperimentData/Common";
 
 import {
   useShowSummaryStore,
@@ -117,6 +118,7 @@ function ExperimentDataView() {
   const columnCountRef = useRef(0);
 
   // State management
+  const [experimentStatus, setExperimentStatus] = useState(null);
   const [columnDefs, setColumnDefs] = useState(defaultColumnDefs);
   const showSummary = useShowSummaryStoreShallow((s) => {
     return s.showSummary;
@@ -566,7 +568,10 @@ function ExperimentDataView() {
         );
 
         const rows = result.table;
-        isRefreshingColumns.current = result.status !== "Completed";
+        setExperimentStatus(result.status ?? null);
+        isRefreshingColumns.current = !isTerminalExperimentStatus(
+          result.status,
+        );
 
         if (gridApiRef.current?.api) {
           // Apply server-side transaction exactly as in original code
@@ -877,7 +882,10 @@ function ExperimentDataView() {
           // Update experiment metadata
           setExperimentMeta(metadata);
           setTotalRows(metadata.total_rows);
-          isRefreshingColumns.current = result.status !== "Completed";
+          setExperimentStatus(result.status ?? null);
+          isRefreshingColumns.current = !isTerminalExperimentStatus(
+            result.status,
+          );
           setReadError(null);
           params.success({
             rowData: rows,
@@ -895,6 +903,22 @@ function ExperimentDataView() {
       },
     }),
     [experimentId, diffMode, setFetchingData, experimentSearch],
+  );
+
+  const outputColumnIds = useMemo(
+    () =>
+      columnConfig
+        .filter((col) => {
+          const ot = (col?.origin_type || col?.originType || "").toLowerCase();
+          return ot === "experiment" || ot === "run_prompt" || ot === "agent";
+        })
+        .map((col) => col.id),
+    [columnConfig],
+  );
+
+  const gridContext = useMemo(
+    () => ({ experimentStatus, outputColumnIds }),
+    [experimentStatus, outputColumnIds],
   );
 
   // Status bar configuration
@@ -1062,6 +1086,7 @@ function ExperimentDataView() {
             pagination={false}
             cacheBlockSize={INTERACTIVE_TABLE_PAGE_SIZE}
             statusBar={statusBar}
+            context={gridContext}
             pinnedBottomRowData={pinnedBottomRowData}
             gridOptions={gridOptions}
             getMainMenuItems={menuList}

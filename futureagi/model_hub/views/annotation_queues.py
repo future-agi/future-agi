@@ -2095,44 +2095,142 @@ def _eval_metrics_for_queue_items(
 ):
     from collections import defaultdict
 
+    from django.db.models import OuterRef, Subquery
+
+    from accounts.models.workspace import Workspace
+    from model_hub.utils.annotation_queue_helpers import project_accessible_in_scope
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
 
     if not items:
         return {}
 
     metrics_by_item = {item.id: {} for item in items}
 
-    span_item_ids = defaultdict(list)
-    trace_item_ids = defaultdict(list)
+    pinned_project_ids = {
+        item.project_id
+        for item in items
+        if item.project_id
+        and (
+            (
+                item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
+                and item.observation_span_id
+            )
+            or (item.source_type == QueueItemSourceType.TRACE.value and item.trace_id)
+        )
+    }
+    live_projects: dict[object, object] = {}
+    workspaces_by_id: dict[object, object] = {}
+    if pinned_project_ids:
+        uncached_project_ids: set[object] = set()
+        for item in items:
+            pid = item.project_id
+            if pid not in pinned_project_ids or pid in live_projects:
+                continue
+            fields_cache = getattr(getattr(item, "_state", None), "fields_cache", None)
+            if isinstance(fields_cache, dict) and "project" in fields_cache:
+                cached = fields_cache["project"]
+                if cached is not None and not getattr(cached, "deleted", False):
+                    live_projects[pid] = cached
+            else:
+                uncached_project_ids.add(pid)
+        missing_project_ids = uncached_project_ids - set(live_projects)
+        if missing_project_ids:
+            live_project_rows = Project.no_workspace_objects.filter(
+                id__in=missing_project_ids, deleted=False
+            ).select_related("workspace")
+            for project in live_project_rows:
+                live_projects[project.id] = project
+        if workspace is not None:
+            workspaces_by_id[workspace.pk] = workspace
+        missing_ws_ids = {
+            ws_id
+            for item in items
+            if item.project_id in pinned_project_ids
+            and (ws_id := getattr(item, "workspace_id", None)) is not None
+            and ws_id not in workspaces_by_id
+        }
+        if missing_ws_ids:
+            for ws in Workspace.no_workspace_objects.filter(
+                id__in=missing_ws_ids, deleted=False
+            ):
+                workspaces_by_id[ws.pk] = ws
+
+    def _pin_accessible(item):
+        project = live_projects.get(item.project_id)
+        if project is None:
+            return False
+        item_ws_id = getattr(item, "workspace_id", None)
+        item_ws = None
+        if item_ws_id is not None:
+            item_ws = workspaces_by_id.get(item_ws_id)
+            if item_ws is None:
+                return False
+        if not project_accessible_in_scope(
+            project, organization_id=item.organization_id, workspace=item_ws
+        ):
+            return False
+        if organization is not None or workspace is not None:
+            caller_org_id = (
+                organization.pk
+                if organization is not None
+                else getattr(workspace, "organization_id", None) or item.organization_id
+            )
+            if not project_accessible_in_scope(
+                project, organization_id=caller_org_id, workspace=workspace
+            ):
+                return False
+        return True
+
     if ch_cache is None:
         ch_cache = CollectorSourceCache.for_items(
             items, request=request, organization=organization, workspace=workspace
         )
-    # A config-backed result is kept for an item only when it names the trace
-    # the item's own source sits on, and no live Trace row places that trace
-    # in another project (an eval config moved between projects keeps its old
-    # results).
-    expected_trace_by_item = {}
-    project_by_item = {}
+
+    # Span and trace items are grouped by owner (project, organization). A
+    # result is attached only to an item of the owner that holds it, so each
+    # owner is one query and a span or trace id shared across owners never
+    # crosses them. An item with no project or a revoked project pin has no
+    # owner evidence, and an item whose collector source is not available (or
+    # sits in another project than the item's pin) gets no results.
+    span_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
+    trace_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
+    expected_trace_by_item: dict[object, str] = {}
     for item in items:
-        if not queue_item_source_is_available(item, request=request, ch_cache=ch_cache):
-            continue
+        owner = (item.project_id, item.organization_id)
         if (
             item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
             and item.observation_span_id
         ):
+            if not (item.project_id and _pin_accessible(item)):
+                continue
+            if not queue_item_source_is_available(
+                item, request=request, ch_cache=ch_cache
+            ):
+                continue
             source = ch_cache.span(item.observation_span_id)
-            span_item_ids[
-                (str(source.project_id), str(item.observation_span_id))
-            ].append(item.id)
-            project_by_item[item.id] = str(source.project_id)
+            if source is None or str(getattr(source, "project_id", "")) != str(
+                item.project_id
+            ):
+                continue
             source_trace_id = getattr(source, "trace_id", None)
             if source_trace_id:
                 expected_trace_by_item[item.id] = str(source_trace_id)
+            span_item_ids_by_owner[owner][str(item.observation_span_id)].append(item.id)
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
+            if not (item.project_id and _pin_accessible(item)):
+                continue
+            if not queue_item_source_is_available(
+                item, request=request, ch_cache=ch_cache
+            ):
+                continue
             source = ch_cache.trace_root(item.trace_id)
-            trace_item_ids[(str(source.project_id), str(item.trace_id))].append(item.id)
-            project_by_item[item.id] = str(source.project_id)
+            if source is None or str(getattr(source, "project_id", "")) != str(
+                item.project_id
+            ):
+                continue
             expected_trace_by_item[item.id] = str(item.trace_id)
+            trace_item_ids_by_owner[owner][str(item.trace_id)].append(item.id)
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
             and item.call_execution_id
@@ -2142,158 +2240,134 @@ def _eval_metrics_for_queue_items(
                 item.call_execution
             )
 
-    eval_filter = Q()
-    if span_item_ids:
-        eval_filter |= Q(observation_span_id__in=[sid for _, sid in span_item_ids])
-    if trace_item_ids:
-        eval_filter |= Q(trace_id__in=[sid for _, sid in trace_item_ids])
-    if not eval_filter:
-        return metrics_by_item
-
-    project_ids = {pid for pid, _ in (*span_item_ids, *trace_item_ids)}
-    config_scope = Q(
-        custom_eval_config__project_id__in=project_ids,
-        custom_eval_config__deleted=False,
-    )
-    # Langfuse scores have no config. Their own persisted PG source must prove
-    # ownership; a CH copy or a matching external id alone grants nothing.
-    pg_source_scope = Q()
-    if span_item_ids:
-        pg_source_scope |= Q(
-            observation_span_id__in=[sid for _, sid in span_item_ids],
-            observation_span__project_id__in=project_ids,
-            observation_span__deleted=False,
-        )
-    if trace_item_ids:
-        pg_source_scope |= Q(
-            trace_id__in=[sid for _, sid in trace_item_ids],
-            trace__project_id__in=project_ids,
-            trace__deleted=False,
-        )
     seen_by_item = {item.id: set() for item in items}
-    from django.db.models import OuterRef, Subquery
-
-    from tracer.models.observation_span import ObservationSpan
-    from tracer.models.trace import Trace
-
-    # Read the persisted PG span / trace fields by subquery, never by a join:
-    # a config-backed result on a collector-only span (no PG span row) must
-    # not be dropped by an inner join on the span table.
-    span_row = ObservationSpan.all_objects.filter(pk=OuterRef("observation_span_id"))
-    trace_row = Trace.all_objects.filter(pk=OuterRef("trace_id"))
-    export_fields = {
-        "_export_span_project_id": Subquery(span_row.values("project_id")[:1]),
-        "_export_span_deleted": Subquery(span_row.values("deleted")[:1]),
-        "_export_trace_project_id": Subquery(trace_row.values("project_id")[:1]),
-        "_export_trace_deleted": Subquery(trace_row.values("deleted")[:1]),
-        "_export_span_attributes": Subquery(span_row.values("span_attributes")[:1]),
-    }
-    config_logs = (
-        EvalLogger.no_workspace_objects.filter(eval_filter, config_scope, deleted=False)
-        .select_related("custom_eval_config")
-        .annotate(**export_fields)
-    )
-    configless_logs = (
-        EvalLogger.no_workspace_objects.filter(
-            eval_filter,
-            pg_source_scope,
-            custom_eval_config__isnull=True,
-            deleted=False,
-        )
-        .select_related("custom_eval_config")
-        .annotate(**export_fields)
-    )
-    eval_logs = sorted(
-        {log.id: log for log in (*config_logs, *configless_logs)}.values(),
-        key=lambda log: (log.created_at is None, log.created_at),
-    )
-    # An evaluation row names a span id and a trace id, and one trace id can be
-    # held by several organizations' projects. A trace item keeps a row only
-    # when the row's span is one its own project holds on that trace: one
-    # batched ClickHouse read per project over the rows' span ids.
-    projects_by_trace = defaultdict(set)
-    for project_id, trace_id in trace_item_ids:
-        projects_by_trace[trace_id].add(project_id)
-    span_ids_by_project = defaultdict(set)
-    for log in eval_logs:
-        for project_id in projects_by_trace.get(str(log.trace_id), ()):
-            if log.observation_span_id:
-                span_ids_by_project[project_id].add(str(log.observation_span_id))
-    trace_span_keys = ch_span_trace_keys(span_ids_by_project, caller="eval_metrics")
-    config_trace_uuids = set()
-    for log in eval_logs:
-        if log.custom_eval_config_id is not None and log.trace_id:
-            try:
-                config_trace_uuids.add(uuid.UUID(str(log.trace_id)))
-            except (TypeError, ValueError, AttributeError):
-                pass
-    trace_owner_projects = {}
-    if config_trace_uuids:
-        for tid, t_proj_id in (
-            Trace.no_workspace_objects.using("default")
-            .filter(id__in=config_trace_uuids)
-            .values_list("id", "project_id")
-        ):
-            trace_owner_projects[str(tid)] = str(t_proj_id)
     not_assessed_rows = defaultdict(list)
-    for log in eval_logs:
-        matched_item_ids = []
-        if log.custom_eval_config_id:
-            span_project_id = trace_project_id = log.custom_eval_config.project_id
-        else:
-            # Each target uses its OWN anchor, even if the other FK admitted the
-            # log to this batch. Missing/deleted joins cannot become a fallback.
-            span_project_id = (
-                log._export_span_project_id
-                if log._export_span_deleted is False
-                else None
-            )
-            trace_project_id = (
-                log._export_trace_project_id
-                if log._export_trace_deleted is False
-                else None
-            )
-        if log.observation_span_id and span_project_id:
-            matched_item_ids.extend(
-                span_item_ids.get(
-                    (str(span_project_id), str(log.observation_span_id)), []
-                )
-            )
-        if log.trace_id and trace_project_id:
-            trace_key = (str(trace_project_id), str(log.trace_id))
-            if (*trace_key, str(log.observation_span_id)) in trace_span_keys:
-                matched_item_ids.extend(trace_item_ids.get(trace_key, []))
+    # Read the persisted PG span attributes by subquery, never by a join: a
+    # result on a collector-only span (no PG span row) must not be dropped.
+    span_row = ObservationSpan.all_objects.filter(pk=OuterRef("observation_span_id"))
+    owners = set(span_item_ids_by_owner) | set(trace_item_ids_by_owner)
+    for owner in owners:
+        project_id, org_id = owner
+        span_item_ids = span_item_ids_by_owner.get(owner, {})
+        trace_item_ids = trace_item_ids_by_owner.get(owner, {})
+        eval_filter = Q()
+        if span_item_ids:
+            eval_filter |= Q(observation_span_id__in=list(span_item_ids))
+        if trace_item_ids:
+            eval_filter |= Q(trace_id__in=list(trace_item_ids))
 
-        log_trace_id = str(log.trace_id) if log.trace_id else ""
-        for item_id in matched_item_ids:
-            if log.custom_eval_config_id is not None and log_trace_id:
-                expected_trace = expected_trace_by_item.get(item_id)
-                if expected_trace and log_trace_id != expected_trace:
-                    continue
-                pg_owner = trace_owner_projects.get(log_trace_id)
-                if pg_owner is not None and pg_owner != project_by_item.get(item_id):
-                    continue
-            if log.id in seen_by_item[item_id]:
-                continue
-            seen_by_item[item_id].add(log.id)
-            key = _eval_metric_key(log)
-            row = {
-                "span_attributes": log._export_span_attributes,
-                "status": log.status,
-                "skipped_reason": log.skipped_reason,
-                "target_type": log.target_type,
-                "span_id": log.observation_span_id,
-                "trace_id": log.trace_id,
-                "session_id": log.trace_session_id,
-                "eval_config_id": log.custom_eval_config_id,
-            }
-            if is_not_assessed(row):
-                # Left out of the score and counted, never a silent zero.
-                not_assessed_rows[(item_id, key)].append(row)
-                continue
-            metrics_by_item[item_id].setdefault(key, []).append(
-                _serialize_eval_log(log)
+        # A result is owned by the item's project and organization through its
+        # live eval config or, with no eval config, through the live Trace row
+        # its own trace id names. That is a subquery on the result's trace id,
+        # not a join through the trace relation, which would drop a
+        # config-backed result whose trace has no Trace row.
+        owned_trace_ids = Trace.no_workspace_objects.using("default").filter(
+            project_id=project_id,
+            project__organization_id=org_id,
+        )
+        owned_by = Q(
+            custom_eval_config__project_id=project_id,
+            custom_eval_config__project__organization_id=org_id,
+            custom_eval_config__deleted=False,
+        ) | Q(
+            custom_eval_config__isnull=True,
+            trace_id__in=owned_trace_ids.values("id"),
+        )
+        eval_logs = list(
+            EvalLogger.objects.using("default")
+            .filter(owned_by, eval_filter, deleted=False)
+            .select_related("custom_eval_config")
+            .annotate(
+                _export_span_attributes=Subquery(span_row.values("span_attributes")[:1])
             )
+            .order_by("created_at")
+        )
+        # A trace item keeps a row only when the row's span is one its own
+        # project holds on that trace: one batched ClickHouse read over the
+        # rows' span ids (fail closed on a read error).
+        trace_span_keys = set()
+        if trace_item_ids:
+            trace_span_ids = {
+                str(log.observation_span_id)
+                for log in eval_logs
+                if log.observation_span_id
+                and log.trace_id
+                and str(log.trace_id) in trace_item_ids
+            }
+            trace_span_keys = ch_span_trace_keys(
+                {str(project_id): trace_span_ids}, caller="eval_metrics"
+            )
+        config_trace_uuids: set[uuid.UUID] = set()
+        for log in eval_logs:
+            if log.custom_eval_config_id is not None and log.trace_id:
+                try:
+                    config_trace_uuids.add(uuid.UUID(str(log.trace_id)))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+        trace_owners: dict[str, tuple[object, object]] = {}
+        if config_trace_uuids:
+            for tid, t_proj_id, t_org_id in (
+                Trace.no_workspace_objects.using("default")
+                .filter(id__in=config_trace_uuids)
+                .values_list("id", "project_id", "project__organization_id")
+            ):
+                trace_owners[str(tid)] = (t_proj_id, t_org_id)
+
+        for log in eval_logs:
+            log_trace_id = str(log.trace_id) if log.trace_id else ""
+            if log.custom_eval_config_id is not None and log_trace_id:
+                # An eval config moved between projects keeps its old results:
+                # a live Trace row in another owner wins over the config.
+                pg_owner = trace_owners.get(log_trace_id)
+                if pg_owner is not None and pg_owner != owner:
+                    continue
+
+            matched_item_ids: list[object] = []
+            if log.observation_span_id:
+                matched_item_ids.extend(
+                    span_item_ids.get(str(log.observation_span_id), [])
+                )
+            if (
+                log_trace_id
+                and (
+                    str(project_id),
+                    log_trace_id,
+                    str(log.observation_span_id),
+                )
+                in trace_span_keys
+            ):
+                matched_item_ids.extend(trace_item_ids.get(log_trace_id, []))
+
+            for item_id in matched_item_ids:
+                if log.custom_eval_config_id is not None:
+                    expected_trace = expected_trace_by_item.get(item_id)
+                    if (
+                        expected_trace
+                        and log_trace_id
+                        and log_trace_id != expected_trace
+                    ):
+                        continue
+                if log.id in seen_by_item[item_id]:
+                    continue
+                seen_by_item[item_id].add(log.id)
+                key = _eval_metric_key(log)
+                row = {
+                    "span_attributes": log._export_span_attributes,
+                    "status": log.status,
+                    "skipped_reason": log.skipped_reason,
+                    "target_type": log.target_type,
+                    "span_id": log.observation_span_id,
+                    "trace_id": log.trace_id,
+                    "session_id": log.trace_session_id,
+                    "eval_config_id": log.custom_eval_config_id,
+                }
+                if is_not_assessed(row):
+                    # Left out of the score and counted, never a silent zero.
+                    not_assessed_rows[(item_id, key)].append(row)
+                    continue
+                metrics_by_item[item_id].setdefault(key, []).append(
+                    _serialize_eval_log(log)
+                )
 
     for (item_id, key), rows in not_assessed_rows.items():
         if key not in metrics_by_item[item_id]:

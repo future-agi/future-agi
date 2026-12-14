@@ -6,6 +6,7 @@ import pytest
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import payload_builder
+from model_hub._compat.ssrf_guard import ENDPOINT_ERROR_MESSAGES
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.utils.azure_endpoints import (
@@ -326,7 +327,9 @@ def test_edit_and_provider_key_save_refuse_hostless_azure_base(
     )
 
     assert edit_response.status_code == 400, edit_response.data
-    assert AZURE_CREDENTIALS_REQUIRED in str(edit_response.data)
+    # The edit form's endpoint check refuses the hostless base first, with
+    # its own URL message.
+    assert ENDPOINT_ERROR_MESSAGES["invalid_url"] in str(edit_response.data)
     assert CustomAIModel.objects.get(id=model.id).actual_json == saved_config
     completion.assert_not_called()
 

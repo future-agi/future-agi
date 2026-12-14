@@ -58,7 +58,8 @@ describe("Prompt summary null avgTime handling (OME-1517)", () => {
     expect(screen.getByText("42")).toBeInTheDocument();
   });
 
-  it("renders '<value>ms' when PromptCard avgTime is finite", async () => {
+  // The summary shows response time in seconds; a legacy avgTime is in ms.
+  it("renders '<value>s' when PromptCard avgTime is finite", async () => {
     getMock.mockResolvedValue({
       data: {
         result: {
@@ -77,7 +78,7 @@ describe("Prompt summary null avgTime handling (OME-1517)", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("185ms")).toBeInTheDocument();
+    expect(await screen.findByText("0.185s")).toBeInTheDocument();
     expect(screen.queryByText("unknown")).not.toBeInTheDocument();
   });
 

@@ -8514,26 +8514,25 @@ class VersionCompareView(APIView):
 
 
 def _playground_trace_and_spans(trace_id, org, projects=None):
-    if projects is not None:
-        # ``projects`` already enforces the request's organization and
-        # workspace; read only within it.
-        from model_hub.services.eval_trace_context import resolve_eval_trace
-
-        return resolve_eval_trace(trace_id, projects=projects)
-
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
 
-    trace = Trace.objects.filter(id=trace_id, project__organization=org).first()
+    if projects is None:
+        projects = Project.objects.filter(organization=org)
+        trace = Trace.objects.filter(id=trace_id, project__organization=org).first()
+    else:
+        # ``projects`` enforces the request's organization and workspace; both
+        # the PG and the ClickHouse reads stay inside it.
+        trace = Trace.no_workspace_objects.filter(
+            id=trace_id, project__in=projects
+        ).first()
     with get_reader() as reader:
         if trace is None:
             # Collector traces need not have a PG row. Resolve duplicate trace IDs
             # only among the caller's projects, then pin both reads to the winner.
-            project_ids = Project.objects.filter(organization=org).values_list(
-                "id", flat=True
-            )
+            project_ids = [str(pk) for pk in projects.values_list("id", flat=True)]
             project_id = reader.newest_trace_project(str(trace_id), project_ids)
             if not project_id:
                 return None, []
