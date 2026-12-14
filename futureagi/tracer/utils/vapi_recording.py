@@ -353,13 +353,47 @@ class VapiRecordingService:
             chunks.append(chunk)
         return b"".join(chunks)
 
+    @staticmethod
+    def _coerce_call_id(call_id: Any) -> str | None:
+        if not isinstance(call_id, str) or not call_id.strip():
+            return None
+        return call_id
+
+    @staticmethod
+    def _coerce_org_uuid(organization_id: Any) -> uuid.UUID | None:
+        if isinstance(organization_id, uuid.UUID):
+            return organization_id
+        if isinstance(organization_id, str):
+            raw = organization_id.strip()
+            if not raw:
+                return None
+            try:
+                return uuid.UUID(raw)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _row_has_verified_vapi_call_id(row: Any, call_id: str) -> bool:
+        if getattr(row, "service_provider_call_id", None) != call_id:
+            return False
+        provider_call_data = getattr(row, "provider_call_data", None)
+        if not isinstance(provider_call_data, dict):
+            return False
+        vapi_payload = provider_call_data.get("vapi")
+        if not isinstance(vapi_payload, dict):
+            return False
+        verified_call_id = vapi_payload.get("id")
+        return isinstance(verified_call_id, str) and verified_call_id == call_id
+
     @classmethod
     def mirror_s3_url_to_consumer_fields(
         cls,
         *,
-        attrs: Optional[dict[str, Any]],
-        call_id: str,
+        attrs: dict[str, Any] | None,
+        call_id: str | None,
         s3_url_by_url_type: dict[str, str],
+        organization_id: Any = None,
     ) -> dict[str, Any]:
         """Propagate S3 URLs to span_attributes flat aliases + CallExecution + CallExecutionSnapshot."""
         attrs = dict(attrs or {})
@@ -372,31 +406,61 @@ class VapiRecordingService:
         if stereo_s3 and not cls.is_fagi_s3_url(attrs.get("stereo_recording_url")):
             attrs["stereo_recording_url"] = stereo_s3
 
-        if call_id and (mono_s3 or stereo_s3):
-            cls._mirror_to_call_execution(call_id, mono_s3, stereo_s3)
-            cls._mirror_to_call_execution_snapshot(call_id, mono_s3, stereo_s3)
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id and org_uuid is not None and (mono_s3 or stereo_s3):
+            cls._mirror_to_call_execution(
+                verified_call_id,
+                mono_s3,
+                stereo_s3,
+                organization_id=org_uuid,
+            )
+            cls._mirror_to_call_execution_snapshot(
+                verified_call_id,
+                mono_s3,
+                stereo_s3,
+                organization_id=org_uuid,
+            )
 
         return attrs
 
     @classmethod
     def _mirror_to_call_execution(
         cls,
-        call_id: str,
-        mono_s3: Optional[str],
-        stereo_s3: Optional[str],
+        call_id: str | None,
+        mono_s3: str | None,
+        stereo_s3: str | None,
+        *,
+        organization_id: Any = None,
     ) -> None:
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id is None or org_uuid is None:
+            return
         try:
             from simulate.models.test_execution import CallExecution
         except Exception:
             return
 
-        # Provider call IDs are not DB-unique; update one matching execution.
+        # Provider call IDs are not DB-unique; update one verified execution in the org.
         row = (
-            CallExecution.objects.filter(service_provider_call_id=call_id)
-            .only("id", "recording_url", "stereo_recording_url")
+            CallExecution.objects.filter(
+                service_provider_call_id=verified_call_id,
+                test_execution__run_test__organization_id=org_uuid,
+                provider_call_data__vapi__id=verified_call_id,
+            )
+            .only(
+                "id",
+                "service_provider_call_id",
+                "provider_call_data",
+                "recording_url",
+                "stereo_recording_url",
+            )
             .first()
         )
         if row is None:
+            return
+        if not cls._row_has_verified_vapi_call_id(row, verified_call_id):
             return
 
         update_fields: list[str] = []
@@ -412,22 +476,38 @@ class VapiRecordingService:
     @classmethod
     def _mirror_to_call_execution_snapshot(
         cls,
-        call_id: str,
-        mono_s3: Optional[str],
-        stereo_s3: Optional[str],
+        call_id: str | None,
+        mono_s3: str | None,
+        stereo_s3: str | None,
+        *,
+        organization_id: Any = None,
     ) -> None:
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id is None or org_uuid is None:
+            return
         try:
             from simulate.models.test_execution import CallExecutionSnapshot
         except Exception:
             return
 
-        # Multiple historical snapshots may share a provider call ID; update all.
+        # Multiple historical snapshots may share a verified call ID within an org.
         rows = list(
-            CallExecutionSnapshot.objects.filter(service_provider_call_id=call_id).only(
-                "id", "recording_url", "stereo_recording_url"
+            CallExecutionSnapshot.objects.filter(
+                service_provider_call_id=verified_call_id,
+                call_execution__test_execution__run_test__organization_id=org_uuid,
+                provider_call_data__vapi__id=verified_call_id,
+            ).only(
+                "id",
+                "service_provider_call_id",
+                "provider_call_data",
+                "recording_url",
+                "stereo_recording_url",
             )
         )
         for row in rows:
+            if not cls._row_has_verified_vapi_call_id(row, verified_call_id):
+                continue
             update_fields: list[str] = []
             if mono_s3 and not cls.is_fagi_s3_url(row.recording_url or ""):
                 row.recording_url = mono_s3

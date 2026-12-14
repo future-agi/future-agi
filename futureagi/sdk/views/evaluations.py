@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
+from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from analytics.utils import (
     MixpanelEvents,
@@ -399,6 +400,19 @@ def _failure_code(metadata):
     return denial.get("code") if isinstance(denial, dict) else None
 
 
+def _is_unpinned_api_key_workspace(request) -> bool:
+    """Whether ``request`` authenticated with a workspace-less API key and no
+    explicit workspace selector, so ``request.workspace`` came from the user's
+    mutable workspace preference."""
+    key = getattr(request, "org_api_key", None)
+    if key is None or getattr(key, "workspace_id", None) is not None:
+        return False
+    selected = explicit_scope_id(
+        request, "workspace", bound_id=None, bound_route_only=True
+    )
+    return selected is None
+
+
 class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
@@ -641,6 +655,9 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
+            if trace_eval and _is_unpinned_api_key_workspace(request):
+                async_hook["workspace_unpinned"] = True
+                sync_hook["workspace_unpinned"] = True
 
             eval_config = {
                 "eval_templates": eval_name,

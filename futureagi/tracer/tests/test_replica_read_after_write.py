@@ -6,6 +6,8 @@ frozen before the code under test runs, so reads the router sends to it cannot
 see the writes that code makes.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
@@ -33,6 +35,17 @@ def test_lagging_replica_serves_applied_rows_and_misses_later_writes(
 # -- eval task create / edit: configs saved a moment before ------------------
 
 
+def _task_view(project):
+    # Evaluator ids resolve only in a task view's caller scope: here, the project's.
+    from tracer.views.eval_task import EvalTaskView
+
+    view = EvalTaskView()
+    view.request = SimpleNamespace(
+        organization=project.organization, workspace=project.workspace
+    )
+    return view
+
+
 @pytest.mark.django_db(transaction=True)
 def test_new_task_accepts_eval_configs_created_after_the_replica_froze(
     lagging_replica,  # noqa: F811
@@ -47,7 +60,8 @@ def test_new_task_accepts_eval_configs_created_after_the_replica_froze(
     lagging_replica.freeze()
     config = make_config(project=project, template=template, name="new config")
 
-    field = EvalTaskSerializer().fields["evals"]
+    serializer = EvalTaskSerializer(context={"view": _task_view(project)})
+    field = serializer.fields["evals"]
     assert [c.id for c in field.to_internal_value([str(config.id)])] == [config.id]
 
 
@@ -56,7 +70,6 @@ def test_task_edit_accepts_eval_configs_created_after_the_replica_froze(
     lagging_replica,  # noqa: F811
     project,
 ):
-    from tracer.serializers.eval_task import EditEvalTaskSerializer
     from tracer.tests.eval_task_factories import make_config, make_template
 
     template = make_template(
@@ -65,7 +78,9 @@ def test_task_edit_accepts_eval_configs_created_after_the_replica_froze(
     lagging_replica.freeze()
     config = make_config(project=project, template=template, name="new config")
 
-    assert EditEvalTaskSerializer().validate_evals([config.id]) == [config.id]
+    # update_eval_task checks each evaluator id in the view, not the serializer.
+    view = _task_view(project)
+    assert view._invalid_eval_ids_for_project([config.id], project.id) == []
 
 
 # -- span ingestion: a trace's second export batch ---------------------------

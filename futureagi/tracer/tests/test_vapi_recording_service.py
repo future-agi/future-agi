@@ -567,7 +567,8 @@ class TestMirrorS3UrlToConsumerFields:
             )
         assert isinstance(out, dict)
 
-    def test_invokes_db_mirror_methods_when_call_id_present(self):
+    def test_invokes_db_mirror_methods_when_call_id_and_org_present(self):
+        org_id = uuid.uuid4()
         with (
             patch.object(VapiRecordingService, "_mirror_to_call_execution") as ce,
             patch.object(
@@ -580,11 +581,45 @@ class TestMirrorS3UrlToConsumerFields:
                 s3_url_by_url_type={
                     "mono_combined": "https://x.s3.amazonaws.com/m.mp3"
                 },
+                organization_id=str(org_id),
             )
-        ce.assert_called_once()
-        snap.assert_called_once()
+        ce.assert_called_once_with(
+            "cid",
+            "https://x.s3.amazonaws.com/m.mp3",
+            None,
+            organization_id=org_id,
+        )
+        snap.assert_called_once_with(
+            "cid",
+            "https://x.s3.amazonaws.com/m.mp3",
+            None,
+            organization_id=org_id,
+        )
+
+    @pytest.mark.parametrize("organization_id", [None, "", "   ", "not-a-uuid"])
+    def test_does_not_invoke_db_mirror_when_organization_id_missing_or_invalid(
+        self, organization_id
+    ):
+        with (
+            patch.object(VapiRecordingService, "_mirror_to_call_execution") as ce,
+            patch.object(
+                VapiRecordingService, "_mirror_to_call_execution_snapshot"
+            ) as snap,
+        ):
+            out = VapiRecordingService.mirror_s3_url_to_consumer_fields(
+                attrs={},
+                call_id="cid",
+                s3_url_by_url_type={
+                    "mono_combined": "https://x.s3.amazonaws.com/m.mp3"
+                },
+                organization_id=organization_id,
+            )
+        assert out["recording_url"] == "https://x.s3.amazonaws.com/m.mp3"
+        ce.assert_not_called()
+        snap.assert_not_called()
 
     def test_does_not_invoke_db_mirror_when_no_urls(self):
+        org_id = uuid.uuid4()
         with (
             patch.object(VapiRecordingService, "_mirror_to_call_execution") as ce,
             patch.object(
@@ -595,13 +630,25 @@ class TestMirrorS3UrlToConsumerFields:
                 attrs={},
                 call_id="cid",
                 s3_url_by_url_type={},
+                organization_id=str(org_id),
             )
         ce.assert_not_called()
         snap.assert_not_called()
 
-    def test_updates_every_snapshot_with_the_same_provider_call_id(self):
-        first = Mock(recording_url=None, stereo_recording_url=None)
-        second = Mock(recording_url=None, stereo_recording_url=None)
+    def test_updates_every_snapshot_with_the_same_verified_provider_call_id(self):
+        org_id = uuid.uuid4()
+        first = Mock(
+            service_provider_call_id="cid",
+            provider_call_data={"vapi": {"id": "cid"}},
+            recording_url=None,
+            stereo_recording_url=None,
+        )
+        second = Mock(
+            service_provider_call_id="cid",
+            provider_call_data={"vapi": {"id": "cid"}},
+            recording_url=None,
+            stereo_recording_url=None,
+        )
         queryset = Mock()
         queryset.only.return_value = [first, second]
         snapshot_model = SimpleNamespace(objects=Mock())
@@ -619,15 +666,85 @@ class TestMirrorS3UrlToConsumerFields:
                 call_id="cid",
                 mono_s3="https://fi-customer-data.s3.amazonaws.com/mono.mp3",
                 stereo_s3=None,
+                organization_id=org_id,
             )
 
         snapshot_model.objects.filter.assert_called_once_with(
-            service_provider_call_id="cid"
+            service_provider_call_id="cid",
+            call_execution__test_execution__run_test__organization_id=org_id,
+            provider_call_data__vapi__id="cid",
         )
         assert first.recording_url.endswith("mono.mp3")
         assert second.recording_url.endswith("mono.mp3")
         first.save.assert_called_once_with(update_fields=["recording_url"])
         second.save.assert_called_once_with(update_fields=["recording_url"])
+
+    def test_skips_unverified_call_execution_row_even_if_returned_by_queryset(self):
+        org_id = uuid.uuid4()
+        unverified = Mock(
+            service_provider_call_id="cid",
+            provider_call_data={"vapi": {"id": "other-cid"}},
+            recording_url=None,
+            stereo_recording_url=None,
+        )
+        queryset = Mock()
+        queryset.only.return_value.first.return_value = unverified
+        call_model = SimpleNamespace(objects=Mock())
+        call_model.objects.filter.return_value = queryset
+
+        with patch.dict(
+            sys.modules,
+            {
+                "simulate.models.test_execution": SimpleNamespace(
+                    CallExecution=call_model
+                )
+            },
+        ):
+            VapiRecordingService._mirror_to_call_execution(
+                call_id="cid",
+                mono_s3="https://fi-customer-data.s3.amazonaws.com/mono.mp3",
+                stereo_s3=None,
+                organization_id=org_id,
+            )
+
+        call_model.objects.filter.assert_called_once_with(
+            service_provider_call_id="cid",
+            test_execution__run_test__organization_id=org_id,
+            provider_call_data__vapi__id="cid",
+        )
+        assert unverified.recording_url is None
+        unverified.save.assert_not_called()
+
+    def test_skips_unverified_snapshot_row_even_if_returned_by_queryset(self):
+        org_id = uuid.uuid4()
+        unverified = Mock(
+            service_provider_call_id="cid",
+            provider_call_data={"vapi": {"id": "other-cid"}},
+            recording_url=None,
+            stereo_recording_url=None,
+        )
+        queryset = Mock()
+        queryset.only.return_value = [unverified]
+        snapshot_model = SimpleNamespace(objects=Mock())
+        snapshot_model.objects.filter.return_value = queryset
+
+        with patch.dict(
+            sys.modules,
+            {
+                "simulate.models.test_execution": SimpleNamespace(
+                    CallExecutionSnapshot=snapshot_model
+                )
+            },
+        ):
+            VapiRecordingService._mirror_to_call_execution_snapshot(
+                call_id="cid",
+                mono_s3="https://fi-customer-data.s3.amazonaws.com/mono.mp3",
+                stereo_s3=None,
+                organization_id=org_id,
+            )
+
+        assert unverified.recording_url is None
+        unverified.save.assert_not_called()
 
 
 class TestNormaliseCallLogEntry:

@@ -27,6 +27,8 @@ def _handle_async_eval(
     eval_config=None,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
     try:
         if is_batched:
@@ -42,6 +44,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                workspace_unpinned=workspace_unpinned,
             )
         else:
             result = _handle_single_async_eval(
@@ -56,6 +59,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                workspace_unpinned=workspace_unpinned,
             )
             result = [result]
 
@@ -77,6 +81,8 @@ def _handle_batched_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
     results = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -99,6 +105,7 @@ def _handle_batched_async_eval(
             eval_config,
             error_localizer_enabled,
             on_evaluation_created=on_evaluation_created,
+            workspace_unpinned=workspace_unpinned,
         )
         results.append(result)
 
@@ -117,11 +124,14 @@ def _handle_single_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
+    trace_data: dict[str, object] | None = None
     if trace_eval:
         trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
-    else:
-        trace_data = None
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
     _org = get_current_organization() or user.organization
     evaluation = Evaluation.objects.create(

@@ -152,13 +152,19 @@ def annotation_source_q_for_row_type(row_type: RowType | str) -> Q:
 
 
 def parsing_evaltask_filters(
-    filters: dict, *, row_type: RowType | str
+    filters: dict, *, row_type: RowType | str, time_field: str = "created_at"
 ) -> tuple[Q, dict]:
     """Combine eval-task filter JSON into ``(Q, annotation_kwargs)``.
 
     Per-handler dispatch mirrors ``list_spans_observe``
     (``tracer/views/observation_span.py:1755-1826``): one flat ``filters``
     list, each item carrying ``col_type``, passed to every handler.
+
+    ``time_field`` controls which column ``date_range`` / ``created_at`` keys
+    bind to. Defaults to ``created_at`` (matches the historical spans/traces/
+    sessions and monitor callers); the voice-call dispatcher passes
+    ``start_time`` so the window matches what ``list_voice_calls`` returns
+    (call timing, not ingest time).
 
     ANNOTATION predicates are scoped per ``row_type`` (see
     ``annotation_source_q_for_row_type``); everything else stays span-outer.
@@ -248,9 +254,9 @@ def parsing_evaltask_filters(
         elif key == "date_range":
             if isinstance(value, list) and len(value) == 2:
                 start_date, end_date = value
-                combined_q &= Q(created_at__range=[start_date, end_date])
+                combined_q &= Q(**{f"{time_field}__range": [start_date, end_date]})
         elif key == "created_at":
-            combined_q &= Q(created_at__gte=value)
+            combined_q &= Q(**{f"{time_field}__gte": value})
         elif key == "project_id":
             combined_q &= Q(project_id=value)
 
@@ -435,9 +441,12 @@ def process_eval_task(eval_task_id: str):
 
         filters = Q()
         extra_anns: dict = {}
+        time_field = (
+            "start_time" if eval_task.row_type == RowType.VOICE_CALLS else "created_at"
+        )
         if eval_task.filters is not None:
             filters, extra_anns = parsing_evaltask_filters(
-                eval_task.filters, row_type=eval_task.row_type
+                eval_task.filters, row_type=eval_task.row_type, time_field=time_field
             )
 
         # Pre-annotate the ``annotation_<label_id>`` columns that per-label
@@ -454,10 +463,9 @@ def process_eval_task(eval_task_id: str):
         # Branch the candidate queryset and dispatch activity on
         # row_type. The rest of the function operates on ``entity_qs``
         # (a Django queryset of the entities we'll evaluate) and
-        # ``dispatch`` (the activity to fan out to). The span path stays
-        # the original behaviour. The ``spanids_processed`` JSONField
-        # stores the processed entity ids generically — its name is
-        # historical (it once held only span ids); a future rename to
+        # ``dispatch`` (the activity to fan out to). The ``spanids_processed``
+        # JSONField stores the processed entity ids generically — its name
+        # is historical (it once held only span ids); a future rename to
         # ``processed_target_ids`` is intentionally deferred so this PR
         # stays focused on dispatcher behaviour.
         #
@@ -491,11 +499,21 @@ def process_eval_task(eval_task_id: str):
             session_candidate_ids = _derive_session_candidate_ids(eval_task)
             entity_qs = None
             dispatch = evaluate_trace_session_observe
-        elif eval_task.row_type in (RowType.SPANS, RowType.VOICE_CALLS):
-            # Voice calls share the spans dispatch — the picker layer
-            # already aliases voiceCalls→spans (observation_span.py:2890),
-            # and any conversation-type narrowing the user wants comes
-            # through ``filters`` like every other span query.
+        elif eval_task.row_type == RowType.VOICE_CALLS:
+            # A voice call is the root conversation span of a trace.
+            # Mirrors list_voice_calls (CH ``VoiceCallListQueryBuilder``)
+            # so the eval evaluates exactly the population the user sees
+            # in the voice-call list view:
+            #   * ``parent_span_id IS NULL`` + ``observation_type='conversation'``
+            #     — root conversation span only
+            #   * ``date_range`` binds to ``start_time`` (call timing), not
+            #     ``created_at`` (ingest time)
+            entity_qs = span_qs.filter(
+                parent_span_id__isnull=True,
+                observation_type="conversation",
+            )
+            dispatch = evaluate_observation_span_observe
+        elif eval_task.row_type == RowType.SPANS:
             entity_qs = span_qs
             dispatch = evaluate_observation_span_observe
         else:
