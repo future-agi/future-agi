@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -15,7 +14,6 @@ import React from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
-import Iconify from "src/components/iconify";
 import { z } from "zod";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
@@ -129,9 +127,6 @@ const UpdateDatasetModal = ({ open, onClose }) => {
           <Typography color={"text.primary"} fontWeight={600} fontSize="16px">
             Update Dataset Details
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       {currentDataset?.length && (

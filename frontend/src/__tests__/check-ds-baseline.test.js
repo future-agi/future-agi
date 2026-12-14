@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   evaluateBaseline,
@@ -91,16 +94,17 @@ describe("check-ds-baseline per-area ratchet (OME-1490)", () => {
     };
     const verdict = evaluateBaseline(summary, baseline);
     expect(verdict.ok).toBe(false);
-    expect(verdict.failures.some((msg) => msg.includes("sections/develop-detail"))).toBe(
-      true,
-    );
+    expect(
+      verdict.failures.some((msg) => msg.includes("sections/develop-detail")),
+    ).toBe(true);
   });
 
   it("fails when a previously unlisted area introduces DS errors", () => {
     const summary = summarizeDsResults(
       [
         {
-          filePath: "/repo/frontend/src/sections/task-compare/DivergenceRibbon.jsx",
+          filePath:
+            "/repo/frontend/src/sections/task-compare/DivergenceRibbon.jsx",
           errorCount: 2,
           messages: [
             { severity: 2, ruleId: "no-restricted-syntax" },
@@ -124,8 +128,17 @@ describe("check-ds-baseline per-area ratchet (OME-1490)", () => {
     };
     const verdict = evaluateBaseline(summary, baseline);
     expect(verdict.ok).toBe(false);
-    expect(verdict.failures.some((msg) => msg.includes("sections/task-compare"))).toBe(
-      true,
+    expect(
+      verdict.failures.some((msg) => msg.includes("sections/task-compare")),
+    ).toBe(true);
+  });
+
+  it("runs as a blocking CI step on dev and release branches", () => {
+    const workflow = fs.readFileSync(
+      path.resolve(process.cwd(), "../.github/workflows/frontend-develop.yml"),
+      "utf8",
     );
+    expect(workflow).toMatch(/run: yarn lint:ds:baseline/);
+    expect(workflow).toMatch(/branches: \[[^\]]*"release\/\*"[^\]]*\]/);
   });
 });

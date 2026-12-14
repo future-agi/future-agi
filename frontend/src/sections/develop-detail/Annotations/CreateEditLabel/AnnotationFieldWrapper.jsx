@@ -213,7 +213,10 @@ const AnnotationFieldWrapper = ({
                       color: action.color,
                     }}
                   >
-                    <SvgColor src={action.icon} sx={{ width: 16, height: 16 }} />
+                    <SvgColor
+                      src={action.icon}
+                      sx={{ width: 16, height: 16 }}
+                    />
                     {action?.label}
                   </Box>
                 </MenuItem>

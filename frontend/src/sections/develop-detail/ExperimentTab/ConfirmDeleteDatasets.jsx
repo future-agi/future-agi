@@ -6,7 +6,6 @@ import {
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -43,9 +42,6 @@ const ConfirmDeleteDatasets = ({ open, onClose, onConfirm, isLoading }) => {
             />
             <Typography variant="h6">Delete Experiments</Typography>
           </Box>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
 

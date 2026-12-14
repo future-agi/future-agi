@@ -4,13 +4,11 @@ import {
   Button,
   DialogActions,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const DeleteEvalConfirm = ({
   open,
@@ -46,9 +44,6 @@ const DeleteEvalConfirm = ({
           <Typography variant="h6">
             Are you sure you want delete this evaluation?
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
 

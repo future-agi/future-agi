@@ -13,10 +13,8 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
@@ -175,9 +173,6 @@ const EditColumnType = () => {
               <Typography fontWeight={600} fontSize="16px">
                 Update Column Type
               </Typography>
-              <IconButton onClick={onCloseCallback}>
-                <Iconify icon="solar:close-linear" />
-              </IconButton>
             </Box>
           </DialogTitle>
           <form onSubmit={handleSubmit(onSubmit)}>

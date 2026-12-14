@@ -1,6 +1,5 @@
 import {
   Box,
-  IconButton,
   InputAdornment,
   LinearProgress,
   TextField,
@@ -80,13 +79,6 @@ const ConfigureKeys = ({ open, onClose }) => {
               <Typography fontWeight={600} fontSize="16px">
                 API Key Configuration
               </Typography>
-              <IconButton
-                onClick={closeModal}
-                size="small"
-                sx={{ marginRight: "-15px" }}
-              >
-                <Iconify icon="solar:close-linear" />
-              </IconButton>
             </Box>
 
             {/* Search Bar */}
@@ -101,7 +93,8 @@ const ConfigureKeys = ({ open, onClose }) => {
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="solar:magnifier-linear" width={16}
+                      icon="solar:magnifier-linear"
+                      width={16}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>

@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
@@ -13,7 +12,6 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
-import Iconify from "src/components/iconify";
 import AudioErrorCard from "src/components/custom-audio/AudioErrorCard";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";
 import { ShowComponent } from "src/components/show";
@@ -81,9 +79,6 @@ export default function ViewDetailsModal({
           >
             {evalDetail?.headerName}
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent

@@ -5,11 +5,9 @@ import {
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -79,9 +77,6 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           <Typography variant="h6">
             Are you sure you want to delete this column?
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <DialogActions sx={{ padding: 2 }}>

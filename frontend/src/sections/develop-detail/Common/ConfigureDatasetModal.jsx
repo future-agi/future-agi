@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -87,18 +86,6 @@ const ConfigureDatasetModal = ({
           >
             {title}
           </Typography>
-          <IconButton
-            aria-label="close-share"
-            onClick={onClose}
-            sx={{
-              padding: 0,
-              width: "24px",
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </DialogTitle>
         <DialogContent
           sx={{

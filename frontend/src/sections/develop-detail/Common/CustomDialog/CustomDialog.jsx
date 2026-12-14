@@ -26,8 +26,6 @@ const StyledBox = styled(Box)(() => ({
   },
 }));
 
-
-
 const CustomDialog = ({
   title,
   preTitleIcon,

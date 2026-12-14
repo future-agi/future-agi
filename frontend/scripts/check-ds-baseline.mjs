@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-env node */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,10 +10,10 @@ const frontendDir = path.resolve(__dirname, "..");
 const baselinePath = path.join(__dirname, "ds-lint-baseline.json");
 
 export function resolveDsArea(filePath, rootDir = frontendDir) {
-  const rel = path
-    .relative(rootDir, filePath)
-    .replaceAll(path.sep, "/");
-  const normalized = rel.startsWith("src/") ? rel : filePath.replaceAll("\\", "/");
+  const rel = path.relative(rootDir, filePath).replaceAll(path.sep, "/");
+  const normalized = rel.startsWith("src/")
+    ? rel
+    : filePath.replaceAll("\\", "/");
   const srcIdx = normalized.indexOf("src/");
   const underSrc = srcIdx >= 0 ? normalized.slice(srcIdx + 4) : normalized;
   const parts = underSrc.split("/").filter(Boolean);
@@ -167,7 +168,9 @@ function main() {
     }
     process.exit(1);
   }
-  console.log("PASS: full-tree DS lint is at or below the committed per-area baseline.");
+  console.log(
+    "PASS: full-tree DS lint is at or below the committed per-area baseline.",
+  );
 }
 
 if (

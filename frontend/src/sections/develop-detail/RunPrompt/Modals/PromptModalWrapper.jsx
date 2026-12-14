@@ -3,7 +3,6 @@ import {
   Button,
   DialogActions,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
@@ -11,7 +10,6 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const actionBtnBaseSx = {
   minWidth: "90px",
@@ -63,18 +61,6 @@ export default function PromptModalWrapper({
           >
             {title}
           </Typography>
-          <IconButton
-            disabled={isLoading}
-            onClick={onClose}
-            sx={{
-              position: "absolute",
-              top: "12px",
-              right: "12px",
-              color: "text.primary",
-            }}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Stack>
         {subTitle && (
           <Typography

@@ -6,11 +6,9 @@ import {
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import Iconify from "src/components/iconify";
 import EvalColumnChip from "../../Evaluation/EvalColumnChip";
 
 const ConfirmRunEvaluations = ({
@@ -44,9 +42,6 @@ const ConfirmRunEvaluations = ({
           <Typography variant="h6">
             Are you sure you want to run the following evaluations?
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
         <Typography variant="body1" color="text.secondary">
           This will overwrite the previous evaluation results.

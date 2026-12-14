@@ -8,7 +8,6 @@ import {
   FormControl,
   FormControlLabel,
   FormHelperText,
-  IconButton,
   Radio,
   RadioGroup,
   Stack,
@@ -21,7 +20,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { FormCheckboxField } from "src/components/FormCheckboxField";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import { endpoints } from "src/utils/axios";
 import axios from "src/utils/axios";
 import {
@@ -609,12 +607,6 @@ export default function CompareDatasetEvalsAddFeedbackForm({
             >
               {dialogTitle}
             </Typography>
-            <IconButton
-              disabled={isSubmitting || submittingFields}
-              onClick={handleClose}
-            >
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
           </Stack>
           {/* <Typography
             variant="s1"
