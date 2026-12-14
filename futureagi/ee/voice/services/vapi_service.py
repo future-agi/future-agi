@@ -1799,9 +1799,8 @@ class VapiService(VoiceServiceBlueprint):
                 audio_bytes = download_audio_from_url(audio_url)
             file_extension = "mp3"
 
-            object_key = (
-                f"call-recordings/{input.call_id}/{uuid.uuid4()}.{file_extension}"
-            )
+            org_segment = f"{input.organization_id}/" if input.organization_id else ""
+            object_key = f"call-recordings/{org_segment}{input.call_id}/{uuid.uuid4()}.{file_extension}"
             audio_data = {"bytes": audio_bytes}
             s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 

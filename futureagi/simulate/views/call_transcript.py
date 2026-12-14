@@ -245,30 +245,24 @@ class CallBranchAnalysisView(APIView):
             #         # 'end_time_ms': transcript.end_time_ms
             #     })
 
-            if isinstance(
-                call_execution.analysis_data, dict
-            ) and call_execution.analysis_data.get("branch_analysis", {}).get(
-                "expected_path"
-            ):
-                analysis_data = call_execution.analysis_data.get("branch_analysis", {})
-            else:
-                # Perform branch analysis
-                analyzer = BranchDeviationAnalyzer()
-                analysis = analyzer.analyze_call_execution_branch(call_execution)
-                analysis_data = {
-                    "new_nodes": analysis.new_nodes,
-                    "new_edges": analysis.new_edges,
-                    "current_path": analysis.current_path,
-                    "expected_path": analysis.expected_path,
-                    "analysis_summary": analysis.analysis_summary,
+            # GET is strictly read-only: return only stored branch analysis and
+            # never invoke the model-backed analyzer or mutate the record.
+            stored_branch_analysis = (
+                call_execution.analysis_data.get("branch_analysis")
+                if isinstance(call_execution.analysis_data, dict)
+                else None
+            )
+            analysis_data = (
+                stored_branch_analysis
+                if isinstance(stored_branch_analysis, dict)
+                else {
+                    "new_nodes": [],
+                    "new_edges": [],
+                    "current_path": [],
+                    "expected_path": [],
+                    "analysis_summary": "",
                 }
-                # An unavailable analysis has no path; do not store it.
-                if analysis.current_path:
-                    if not call_execution.analysis_data:
-                        call_execution.analysis_data = {}
-
-                    call_execution.analysis_data["branch_analysis"] = analysis_data
-                    call_execution.save(update_fields=["analysis_data"])
+            )
 
             # Format response
             response_data = {

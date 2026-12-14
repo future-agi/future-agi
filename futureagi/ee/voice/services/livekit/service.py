@@ -596,7 +596,10 @@ class LivekitService(VoiceServiceBlueprint):
         # Upload to main recordings bucket (sync — reuses existing infra).
         # Timestamp in key avoids overwrites on rerun (same call_id reused).
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        object_key = f"call-recordings/{input.call_id}/{ts}_{input.url_type}.mp3"
+        org_segment = f"{input.organization_id}/" if input.organization_id else ""
+        object_key = (
+            f"call-recordings/{org_segment}{input.call_id}/{ts}_{input.url_type}.mp3"
+        )
         audio_data = {"bytes": audio_bytes}
         s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 
@@ -874,7 +877,9 @@ class LivekitService(VoiceServiceBlueprint):
         result = RecordingUrls()
         call_id_str = str(call_execution_id)
 
-        call = await CallExecution.objects.aget(id=call_execution_id)
+        call = await CallExecution.objects.select_related("run_test").aget(
+            id=call_execution_id
+        )
         provider_data = (
             call.provider_call_data.get(PROVIDER_KEY, {})
             if call.provider_call_data
@@ -937,7 +942,9 @@ class LivekitService(VoiceServiceBlueprint):
         object_key = egress_info.file_results[0].filename
         loop = asyncio.get_running_loop()
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        s3_prefix = f"call-recordings/{call_id_str}/{ts}"
+        org_id = getattr(getattr(call, "run_test", None), "organization_id", None)
+        org_segment = f"{org_id}/" if org_id else ""
+        s3_prefix = f"call-recordings/{org_segment}{call_id_str}/{ts}"
 
         # 2. Stream all 4 tracks concurrently (each reads from S3 independently).
         #    return_exceptions=True so one failure doesn't cancel the others.

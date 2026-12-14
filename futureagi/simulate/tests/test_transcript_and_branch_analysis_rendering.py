@@ -449,6 +449,31 @@ class TestCallBranchAnalysisRendering:
         vapi_inbound_call.refresh_from_db()
         assert "branch_analysis" not in (vapi_inbound_call.analysis_data or {})
 
+    def test_branch_analysis_get_is_read_only_without_stored_analysis(
+        self, auth_client, vapi_inbound_call
+    ):
+        vapi_inbound_call.analysis_data = None
+        vapi_inbound_call.save(update_fields=["analysis_data"])
+
+        with patch(
+            "simulate.views.call_transcript.BranchDeviationAnalyzer"
+        ) as analyzer_cls:
+            response = auth_client.get(
+                f"/simulate/call-executions/{vapi_inbound_call.id}/branch-analysis/"
+            )
+
+        assert response.status_code == 200
+        assert response.data["analysis"] == {
+            "new_nodes": [],
+            "new_edges": [],
+            "current_path": [],
+            "expected_path": [],
+            "analysis_summary": "",
+        }
+        analyzer_cls.assert_not_called()
+        vapi_inbound_call.refresh_from_db()
+        assert vapi_inbound_call.analysis_data is None
+
 
 _GRAPH_BRANCHES = [
     {"path": ["start", "verify_identity", "resolve_issue"]},

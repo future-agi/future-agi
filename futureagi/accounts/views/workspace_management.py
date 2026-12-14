@@ -1788,6 +1788,40 @@ class ResendInviteAPIView(APIView):
         return self._gm.success_response(response_data)
 
 
+def _effective_org_rank_level(user, organization) -> int:
+    """Resolve a user's organization level from membership rows (including an
+    inactive non-deleted row), falling back to legacy ``User.organization_role``
+    only when the user has no membership row in ``organization``."""
+    rows = list(
+        OrganizationMembership.all_objects.filter(
+            user=user, organization=organization
+        ).only("level", "role", "is_active", "deleted")
+    )
+    live_rows = [row for row in rows if not row.deleted]
+    for row in live_rows:
+        if row.is_active:
+            return int(row.level_or_legacy)
+    if live_rows:
+        return int(live_rows[0].level_or_legacy)
+    if rows:
+        return 0
+    if user.organization_id == organization.id:
+        return int(Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", 0))
+    return 0
+
+
+def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:
+    """Return True iff ``actor`` is an org Owner or strictly outranks ``target``
+    in ``organization`` (matching ``delete-users`` and ``MemberRemoveAPIView``)."""
+    actor_level = actor.get_membership_level(organization) or 0
+    if actor_level < Level.ADMIN:
+        return False
+    if actor_level >= Level.OWNER:
+        return True
+    target_level = _effective_org_rank_level(target, organization)
+    return target_level < actor_level
+
+
 class DeleteUserAPIView(APIView):
     """API for deleting users or removing invites at both organization and workspace levels"""
 
@@ -1843,6 +1877,12 @@ class DeleteUserAPIView(APIView):
 
             if current_workspace:
                 # Workspace-level deletion - remove from current workspace only
+                if not _actor_outranks_target_for_org_action(
+                    user, target_user, organization
+                ):
+                    return self._gm.forbidden_response(
+                        "Only organization owners can remove another owner or admin"
+                    )
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                         workspace=current_workspace, user=target_user, is_active=True
@@ -1877,10 +1917,17 @@ class DeleteUserAPIView(APIView):
             else:
                 # Organization-level deletion - remove from all workspaces and delete user
                 with transaction.atomic():
+                    lock_owner_accounts(organization, user.pk, target_user.pk)
                     # Prevent deleting the last owner, counted from the
                     # membership rows before anything is written.
                     if is_last_active_owner(target_user, organization):
                         return self._gm.bad_request("Cannot delete the last owner")
+                    if not _actor_outranks_target_for_org_action(
+                        user, target_user, organization
+                    ):
+                        return self._gm.forbidden_response(
+                            "Only organization owners can delete another owner or admin"
+                        )
 
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
@@ -1955,9 +2002,18 @@ class DeactivateUserAPIView(APIView):
 
             with transaction.atomic():
                 with cooperative_pg_response_writer():
+                    # Lock accounts before memberships to enforce last-owner
+                    # and rank checks on fresh state.
+                    lock_owner_accounts(organization, user.pk, target_user.pk)
                     # Lock the account before its memberships to count active owners.
                     if is_last_active_owner(target_user, organization):
                         return self._gm.bad_request("Cannot deactivate the last owner")
+                    if not _actor_outranks_target_for_org_action(
+                        user, target_user, organization
+                    ):
+                        return self._gm.forbidden_response(
+                            "Only organization owners can deactivate another owner or admin"
+                        )
 
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
