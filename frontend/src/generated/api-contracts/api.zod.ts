@@ -69438,6 +69438,324 @@ export const SimulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse =
   });
 
 /**
+ * Every schedule of the environment's named suites.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesListParams =
+  zod.object({
+    environment_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesListResponse =
+  zod.object({
+    schedules: zod.array(
+      zod.object({
+        id: zod.string().uuid().optional(),
+        environment_id: zod.string().uuid().optional(),
+        named_suite_id: zod.string().uuid().optional(),
+        named_suite_name: zod.string().min(1).optional(),
+        environment_version_id: zod.string().uuid().optional(),
+        environment_version_number: zod.string().optional(),
+        cadence: zod.enum(["daily", "weekly"]).optional(),
+        hour_utc: zod.number().optional(),
+        weekday: zod.number().optional(),
+        trials: zod.number().optional(),
+        paused: zod.boolean().optional(),
+        regression_threshold_pts: zod.number().optional(),
+        next_run_at: zod.string().optional(),
+        last_run: zod.string().optional(),
+        created_by_email: zod.string().optional(),
+        created_at: zod.string().datetime({ offset: true }).optional(),
+        updated_at: zod.string().datetime({ offset: true }).optional(),
+      }),
+    ),
+  });
+
+/**
+ * Schedule a named suite daily or weekly, pinned to an environment version.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesCreateParams =
+  zod.object({
+    environment_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyHourUtcMin = 0;
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyHourUtcMax = 23;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyWeekdayMin = 0;
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyWeekdayMax = 6;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyTrialsDefault = 1;
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyTrialsMax = 20;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyRegressionThresholdPtsMax = 100;
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesCreateBody =
+  zod.object({
+    named_suite_id: zod.string().uuid(),
+    environment_version_id: zod.string().uuid().optional(),
+    cadence: zod.enum(["daily", "weekly"]),
+    hour_utc: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyHourUtcMin)
+      .max(simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyHourUtcMax),
+    weekday: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyWeekdayMin)
+      .max(simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyWeekdayMax)
+      .optional(),
+    trials: zod
+      .number()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyTrialsMax)
+      .default(
+        simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyTrialsDefault,
+      ),
+    regression_threshold_pts: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSuiteSchedulesCreateBodyRegressionThresholdPtsMax,
+      )
+      .optional(),
+  });
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesReadParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesReadResponse =
+  zod.object({
+    id: zod.string().uuid().optional(),
+    environment_id: zod.string().uuid().optional(),
+    named_suite_id: zod.string().uuid().optional(),
+    named_suite_name: zod.string().min(1).optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    environment_version_number: zod.string().optional(),
+    cadence: zod.enum(["daily", "weekly"]).optional(),
+    hour_utc: zod.number().optional(),
+    weekday: zod.number().optional(),
+    trials: zod.number().optional(),
+    paused: zod.boolean().optional(),
+    regression_threshold_pts: zod.number().optional(),
+    next_run_at: zod.string().optional(),
+    last_run: zod.string().optional(),
+    created_by_email: zod.string().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    updated_at: zod.string().datetime({ offset: true }).optional(),
+  });
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyHourUtcMin = 0;
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyHourUtcMax = 23;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyWeekdayMin = 0;
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyWeekdayMax = 6;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyTrialsMax = 20;
+
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyRegressionThresholdPtsMax = 100;
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBody =
+  zod.object({
+    named_suite_id: zod.string().uuid().optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    cadence: zod.enum(["daily", "weekly"]).optional(),
+    hour_utc: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyHourUtcMin,
+      )
+      .max(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyHourUtcMax,
+      )
+      .optional(),
+    weekday: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyWeekdayMin,
+      )
+      .max(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyWeekdayMax,
+      )
+      .optional(),
+    trials: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyTrialsMax,
+      )
+      .optional(),
+    regression_threshold_pts: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateBodyRegressionThresholdPtsMax,
+      )
+      .optional(),
+    paused: zod.boolean().optional(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse =
+  zod.object({
+    id: zod.string().uuid().optional(),
+    environment_id: zod.string().uuid().optional(),
+    named_suite_id: zod.string().uuid().optional(),
+    named_suite_name: zod.string().min(1).optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    environment_version_number: zod.string().optional(),
+    cadence: zod.enum(["daily", "weekly"]).optional(),
+    hour_utc: zod.number().optional(),
+    weekday: zod.number().optional(),
+    trials: zod.number().optional(),
+    paused: zod.boolean().optional(),
+    regression_threshold_pts: zod.number().optional(),
+    next_run_at: zod.string().optional(),
+    last_run: zod.string().optional(),
+    created_by_email: zod.string().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    updated_at: zod.string().datetime({ offset: true }).optional(),
+  });
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesDeleteParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+/**
+ * Each slot of the schedule, newest first: its run, status, pass rate and regression flag.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesHistoryParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse =
+  zod.object({
+    schedule: zod.object({
+      id: zod.string().uuid().optional(),
+      environment_id: zod.string().uuid().optional(),
+      named_suite_id: zod.string().uuid().optional(),
+      named_suite_name: zod.string().min(1).optional(),
+      environment_version_id: zod.string().uuid().optional(),
+      environment_version_number: zod.string().optional(),
+      cadence: zod.enum(["daily", "weekly"]).optional(),
+      hour_utc: zod.number().optional(),
+      weekday: zod.number().optional(),
+      trials: zod.number().optional(),
+      paused: zod.boolean().optional(),
+      regression_threshold_pts: zod.number().optional(),
+      next_run_at: zod.string().optional(),
+      last_run: zod.string().optional(),
+      created_by_email: zod.string().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+    }),
+    runs: zod.array(
+      zod.object({
+        id: zod.string().uuid().optional(),
+        slot_at: zod.string().datetime({ offset: true }).optional(),
+        run_id: zod.string().uuid().optional(),
+        test_execution_id: zod.string().uuid().optional(),
+        status: zod
+          .enum(["running", "completed", "failed", "cancelled", "skipped"])
+          .optional(),
+        pass_rate: zod.number().optional(),
+        previous_pass_rate: zod.number().optional(),
+        regression: zod.boolean().optional(),
+        skip_code: zod.string().min(1).optional(),
+        skip_reason: zod.string().min(1).optional(),
+        finished_at: zod.string().datetime({ offset: true }).optional(),
+        created_at: zod.string().datetime({ offset: true }).optional(),
+      }),
+    ),
+  });
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPauseParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPauseBody = zod.object(
+  {},
+);
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse =
+  zod.object({
+    id: zod.string().uuid().optional(),
+    environment_id: zod.string().uuid().optional(),
+    named_suite_id: zod.string().uuid().optional(),
+    named_suite_name: zod.string().min(1).optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    environment_version_number: zod.string().optional(),
+    cadence: zod.enum(["daily", "weekly"]).optional(),
+    hour_utc: zod.number().optional(),
+    weekday: zod.number().optional(),
+    trials: zod.number().optional(),
+    paused: zod.boolean().optional(),
+    regression_threshold_pts: zod.number().optional(),
+    next_run_at: zod.string().optional(),
+    last_run: zod.string().optional(),
+    created_by_email: zod.string().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    updated_at: zod.string().datetime({ offset: true }).optional(),
+  });
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesResumeParams =
+  zod.object({
+    environment_id: zod.string(),
+    schedule_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesResumeBody =
+  zod.object({});
+
+export const SimulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse =
+  zod.object({
+    id: zod.string().uuid().optional(),
+    environment_id: zod.string().uuid().optional(),
+    named_suite_id: zod.string().uuid().optional(),
+    named_suite_name: zod.string().min(1).optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    environment_version_number: zod.string().optional(),
+    cadence: zod.enum(["daily", "weekly"]).optional(),
+    hour_utc: zod.number().optional(),
+    weekday: zod.number().optional(),
+    trials: zod.number().optional(),
+    paused: zod.boolean().optional(),
+    regression_threshold_pts: zod.number().optional(),
+    next_run_at: zod.string().optional(),
+    last_run: zod.string().optional(),
+    created_by_email: zod.string().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+    updated_at: zod.string().datetime({ offset: true }).optional(),
+  });
+
+/**
  * Same shape whichever door built it. A section the pipeline has not reached
 yet is null, so the client renders "building" rather than an empty pane. A
 coding agent's read leaves out the held-back cases.
@@ -101577,6 +101895,28 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
   ),
 });
 
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const simulateApiHarnessReleasesPublishingInstallBodyNameMax = 255;
+
+export const SimulateApiHarnessReleasesPublishingInstallBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesPublishingInstallBodyNameMax),
+  version: zod.number().min(1),
+});
+
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const SimulateApiHarnessReleasesPublishingPublishBody = zod.object({
+  release_id: zod.string().uuid(),
+});
+
 export const simulateApiHarnessSourceReviewsCreateBodyDocumentIdsDefault = [];
 export const simulateApiHarnessSourceReviewsCreateBodyDocumentIdsMax = 100;
 
@@ -112400,6 +112740,95 @@ export const SimulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse =
   });
 
 /**
+ * Agreement between each grader of a run and the reviewers' verdicts.
+ */
+export const SimulateTestExecutionsGraderAgreementListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateTestExecutionsGraderAgreementListResponse = zod.object({
+  test_execution_id: zod.string().uuid(),
+  graders: zod.array(
+    zod.object({
+      grader_key: zod.string().min(1),
+      name: zod.string().min(1),
+      eval_config_id: zod.string().uuid(),
+      regradable: zod.boolean(),
+      labelled: zod.number(),
+      labelled_calls: zod.number(),
+      not_applicable: zod.number(),
+      unscored: zod.number(),
+      agreement_rate: zod.number(),
+      cohens_kappa: zod.number(),
+      baseline_label: zod.string().min(1),
+      baseline_rate: zod.number(),
+    }),
+  ),
+});
+
+/**
+ * Only calls with a pass or fail verdict are graded; the agent is not run again.
+ */
+export const SimulateTestExecutionsGraderAgreementRegradeCreateParams =
+  zod.object({
+    test_execution_id: zod.string(),
+  });
+
+export const simulateTestExecutionsGraderAgreementRegradeCreateBodyGraderKeyMax = 255;
+
+export const simulateTestExecutionsGraderAgreementRegradeCreateBodyModelMax = 255;
+
+export const SimulateTestExecutionsGraderAgreementRegradeCreateBody =
+  zod.object({
+    grader_key: zod
+      .string()
+      .min(1)
+      .max(simulateTestExecutionsGraderAgreementRegradeCreateBodyGraderKeyMax),
+    template_id: zod.string().uuid().optional(),
+    config: zod.object({}).passthrough().optional(),
+    mapping: zod.object({}).passthrough().optional(),
+    model: zod
+      .string()
+      .max(simulateTestExecutionsGraderAgreementRegradeCreateBodyModelMax)
+      .optional(),
+  });
+
+export const SimulateTestExecutionsGraderAgreementRegradeCreateResponse =
+  zod.object({
+    grader_key: zod.string().min(1),
+    regraded_calls: zod.array(zod.string().uuid()),
+    failed_calls: zod.array(zod.string().uuid()),
+    before: zod.object({
+      grader_key: zod.string().min(1),
+      name: zod.string().min(1),
+      eval_config_id: zod.string().uuid(),
+      regradable: zod.boolean(),
+      labelled: zod.number(),
+      labelled_calls: zod.number(),
+      not_applicable: zod.number(),
+      unscored: zod.number(),
+      agreement_rate: zod.number(),
+      cohens_kappa: zod.number(),
+      baseline_label: zod.string().min(1),
+      baseline_rate: zod.number(),
+    }),
+    after: zod.object({
+      grader_key: zod.string().min(1),
+      name: zod.string().min(1),
+      eval_config_id: zod.string().uuid(),
+      regradable: zod.boolean(),
+      labelled: zod.number(),
+      labelled_calls: zod.number(),
+      not_applicable: zod.number(),
+      unscored: zod.number(),
+      agreement_rate: zod.number(),
+      cohens_kappa: zod.number(),
+      baseline_label: zod.string().min(1),
+      baseline_rate: zod.number(),
+    }),
+  });
+
+/**
  * Get combined KPI values for a specific run test
  */
 export const SimulateTestExecutionsKpisListParams = zod.object({
@@ -112785,6 +113214,101 @@ export const SimulateTestExecutionsTranscriptsListResponse = zod.object({
     .optional(),
   total_calls: zod.number().optional(),
   total_transcripts: zod.number().optional(),
+});
+
+/**
+ * Every reviewer verdict on this run, optionally for one grader.
+ */
+export const SimulateTestExecutionsVerdictOverridesListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateTestExecutionsVerdictOverridesListQueryGraderKeyMax = 255;
+
+export const SimulateTestExecutionsVerdictOverridesListQueryParams = zod.object(
+  {
+    grader_key: zod
+      .string()
+      .min(1)
+      .max(simulateTestExecutionsVerdictOverridesListQueryGraderKeyMax)
+      .optional(),
+  },
+);
+
+export const SimulateTestExecutionsVerdictOverridesListResponse = zod.object({
+  overrides: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      call_execution_id: zod.string().uuid(),
+      grader_key: zod.string().min(1),
+      verdict: zod.string().min(1),
+      note: zod.string(),
+      reviewer_id: zod.string().uuid(),
+      reviewer_name: zod.string().optional(),
+      is_mine: zod.boolean().optional(),
+      created_at: zod.string().datetime({ offset: true }),
+      updated_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Set your verdict on one grader for one call; setting it again updates it.
+ */
+export const SimulateTestExecutionsVerdictOverridesUpdateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateTestExecutionsVerdictOverridesUpdateBodyGraderKeyMax = 255;
+
+export const simulateTestExecutionsVerdictOverridesUpdateBodyNoteDefault = ``;
+export const simulateTestExecutionsVerdictOverridesUpdateBodyNoteMax = 2000;
+
+export const SimulateTestExecutionsVerdictOverridesUpdateBody = zod.object({
+  call_execution_id: zod.string().uuid(),
+  grader_key: zod
+    .string()
+    .min(1)
+    .max(simulateTestExecutionsVerdictOverridesUpdateBodyGraderKeyMax),
+  verdict: zod.enum(["pass", "fail", "na"]),
+  note: zod
+    .string()
+    .max(simulateTestExecutionsVerdictOverridesUpdateBodyNoteMax)
+    .default(simulateTestExecutionsVerdictOverridesUpdateBodyNoteDefault),
+});
+
+export const SimulateTestExecutionsVerdictOverridesUpdateResponse = zod.object({
+  id: zod.string().uuid(),
+  call_execution_id: zod.string().uuid(),
+  grader_key: zod.string().min(1),
+  verdict: zod.string().min(1),
+  note: zod.string(),
+  reviewer_id: zod.string().uuid(),
+  reviewer_name: zod.string().optional(),
+  is_mine: zod.boolean().optional(),
+  created_at: zod.string().datetime({ offset: true }),
+  updated_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * Clear your verdict on one grader for one call.
+ */
+export const SimulateTestExecutionsVerdictOverridesDeleteParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateTestExecutionsVerdictOverridesDeleteBodyGraderKeyMax = 255;
+
+export const SimulateTestExecutionsVerdictOverridesDeleteBody = zod.object({
+  call_execution_id: zod.string().uuid(),
+  grader_key: zod
+    .string()
+    .min(1)
+    .max(simulateTestExecutionsVerdictOverridesDeleteBodyGraderKeyMax),
+});
+
+export const SimulateTestExecutionsVerdictOverridesDeleteResponse = zod.object({
+  cleared: zod.boolean(),
 });
 
 export const SimulateV3CallExecutionDetailParams = zod.object({

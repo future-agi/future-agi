@@ -31830,6 +31830,141 @@ export interface HarnessScenarioQualityReviewWriteApi {
   note?: string;
 }
 
+export type SuiteScheduleApiCadence =
+  (typeof SuiteScheduleApiCadence)[keyof typeof SuiteScheduleApiCadence];
+
+export const SuiteScheduleApiCadence = {
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface SuiteScheduleApi {
+  readonly id?: string;
+  readonly environment_id?: string;
+  readonly named_suite_id?: string;
+  /** @minLength 1 */
+  readonly named_suite_name?: string;
+  readonly environment_version_id?: string;
+  readonly environment_version_number?: string;
+  readonly cadence?: SuiteScheduleApiCadence;
+  readonly hour_utc?: number;
+  readonly weekday?: number;
+  readonly trials?: number;
+  readonly paused?: boolean;
+  readonly regression_threshold_pts?: number;
+  readonly next_run_at?: string;
+  readonly last_run?: string;
+  readonly created_by_email?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+}
+
+export interface SuiteScheduleListResponseApi {
+  schedules: SuiteScheduleApi[];
+}
+
+export type SuiteScheduleCreateApiCadence =
+  (typeof SuiteScheduleCreateApiCadence)[keyof typeof SuiteScheduleCreateApiCadence];
+
+export const SuiteScheduleCreateApiCadence = {
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface SuiteScheduleCreateApi {
+  named_suite_id: string;
+  environment_version_id?: string;
+  cadence: SuiteScheduleCreateApiCadence;
+  /**
+   * @minimum 0
+   * @maximum 23
+   */
+  hour_utc: number;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  trials?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  regression_threshold_pts?: number;
+}
+
+export type SuiteScheduleUpdateApiCadence =
+  (typeof SuiteScheduleUpdateApiCadence)[keyof typeof SuiteScheduleUpdateApiCadence];
+
+export const SuiteScheduleUpdateApiCadence = {
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface SuiteScheduleUpdateApi {
+  named_suite_id?: string;
+  environment_version_id?: string;
+  cadence?: SuiteScheduleUpdateApiCadence;
+  /**
+   * @minimum 0
+   * @maximum 23
+   */
+  hour_utc?: number;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  trials?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  regression_threshold_pts?: number;
+  paused?: boolean;
+}
+
+export type SuiteScheduleRunApiStatus =
+  (typeof SuiteScheduleRunApiStatus)[keyof typeof SuiteScheduleRunApiStatus];
+
+export const SuiteScheduleRunApiStatus = {
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  skipped: "skipped",
+} as const;
+
+export interface SuiteScheduleRunApi {
+  readonly id?: string;
+  readonly slot_at?: string;
+  readonly run_id?: string;
+  readonly test_execution_id?: string;
+  readonly status?: SuiteScheduleRunApiStatus;
+  readonly pass_rate?: number;
+  readonly previous_pass_rate?: number;
+  readonly regression?: boolean;
+  /** @minLength 1 */
+  readonly skip_code?: string;
+  /** @minLength 1 */
+  readonly skip_reason?: string;
+  readonly finished_at?: string;
+  readonly created_at?: string;
+}
+
+export interface SuiteScheduleHistoryResponseApi {
+  schedule: SuiteScheduleApi;
+  runs: SuiteScheduleRunApi[];
+}
+
 /**
  * edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.
  */
@@ -41897,6 +42032,20 @@ export interface HarnessReleaseFitRequestApi {
   pairing?: HarnessReleaseFitRequestApiPairing;
 }
 
+export interface InstallRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @minimum 1 */
+  version: number;
+}
+
+export interface PublishRequestApi {
+  release_id: string;
+}
+
 export type HarnessSourceReviewCreateApiDocumentPurposes = {
   [key: string]: "policy" | "reference" | "seed_records";
 };
@@ -46500,6 +46649,55 @@ export interface EvalExplanationSummaryRefreshResponseApi {
   result: EvalExplanationSummaryRefreshResultApi;
 }
 
+export interface GraderAgreementApi {
+  /** @minLength 1 */
+  grader_key: string;
+  /** @minLength 1 */
+  name: string;
+  eval_config_id: string;
+  regradable: boolean;
+  labelled: number;
+  labelled_calls: number;
+  not_applicable: number;
+  unscored: number;
+  agreement_rate: number;
+  cohens_kappa: number;
+  /** @minLength 1 */
+  baseline_label: string;
+  baseline_rate: number;
+}
+
+export interface RunAgreementResponseApi {
+  test_execution_id: string;
+  graders: GraderAgreementApi[];
+}
+
+export type RunRegradeRequestApiConfig = { [key: string]: unknown };
+
+export type RunRegradeRequestApiMapping = { [key: string]: unknown };
+
+export interface RunRegradeRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  grader_key: string;
+  template_id?: string;
+  config?: RunRegradeRequestApiConfig;
+  mapping?: RunRegradeRequestApiMapping;
+  /** @maxLength 255 */
+  model?: string;
+}
+
+export interface RunRegradeResponseApi {
+  /** @minLength 1 */
+  grader_key: string;
+  regraded_calls: string[];
+  failed_calls: string[];
+  before: GraderAgreementApi;
+  after: GraderAgreementApi;
+}
+
 export type RunTestKPIsResponseApiScenarioGraphs = {
   [key: string]: { [key: string]: { [key: string]: unknown } };
 };
@@ -46671,6 +46869,59 @@ export interface TestExecutionTranscriptsResponseApi {
   readonly calls?: readonly TestExecutionTranscriptCallApi[];
   readonly total_calls?: number;
   readonly total_transcripts?: number;
+}
+
+export interface RunVerdictOverrideApi {
+  id: string;
+  call_execution_id: string;
+  /** @minLength 1 */
+  grader_key: string;
+  /** @minLength 1 */
+  verdict: string;
+  note: string;
+  reviewer_id: string;
+  readonly reviewer_name?: string;
+  readonly is_mine?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RunVerdictOverrideListResponseApi {
+  overrides: RunVerdictOverrideApi[];
+}
+
+export type RunVerdictOverrideSetApiVerdict =
+  (typeof RunVerdictOverrideSetApiVerdict)[keyof typeof RunVerdictOverrideSetApiVerdict];
+
+export const RunVerdictOverrideSetApiVerdict = {
+  pass: "pass",
+  fail: "fail",
+  na: "na",
+} as const;
+
+export interface RunVerdictOverrideSetApi {
+  call_execution_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  grader_key: string;
+  verdict: RunVerdictOverrideSetApiVerdict;
+  /** @maxLength 2000 */
+  note?: string;
+}
+
+export interface RunVerdictOverrideClearApi {
+  call_execution_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  grader_key: string;
+}
+
+export interface RunVerdictOverrideClearResponseApi {
+  cleared: boolean;
 }
 
 /**
@@ -69064,6 +69315,14 @@ export type SimulateTestExecutionsPreviewCallsListParams = {
    * Run-test scope selected by the preview. The execution and every signed continuation must belong to this run test.
    */
   run_test_id: string;
+};
+
+export type SimulateTestExecutionsVerdictOverridesListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  grader_key?: string;
 };
 
 export type SimulateV3CallExecutionSandboxLogsParams = {

@@ -16,6 +16,7 @@ import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import InterestAction from "./InterestAction";
+import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
@@ -91,6 +92,7 @@ export default function CatalogueEntryDrawer({
   onRequestInterest,
   requestingKey = null,
   canEdit = true,
+  canPublish = false,
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -284,6 +286,14 @@ export default function CatalogueEntryDrawer({
                   )}
                 </StartCard>
 
+                {entry.release && !entry.release.system && (
+                  <ReleasePublishingPanel
+                    release={entry.release}
+                    canEdit={canEdit}
+                    canPublish={canPublish}
+                  />
+                )}
+
                 <Stack
                   direction="row"
                   spacing={1}
@@ -339,4 +349,5 @@ CatalogueEntryDrawer.propTypes = {
   onRequestInterest: PropTypes.func.isRequired,
   requestingKey: PropTypes.string,
   canEdit: PropTypes.bool,
+  canPublish: PropTypes.bool,
 };
