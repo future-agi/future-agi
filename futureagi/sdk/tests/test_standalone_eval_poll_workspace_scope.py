@@ -129,12 +129,14 @@ def _api_key_client(organization, workspace, member) -> APIClient:
 
 
 def _saml_bearer_client(organization, member, *, workspace=None) -> APIClient:
-    idp = SAMLMetadataModel.no_workspace_objects.create(
-        id=str(uuid.uuid4()),
+    idp, _ = SAMLMetadataModel.no_workspace_objects.get_or_create(
         organization=organization,
-        is_enabled=True,
-        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
-        relay_state=str(uuid.uuid4()),
+        defaults={
+            "id": str(uuid.uuid4()),
+            "is_enabled": True,
+            "identity_type": SAMLMetadataModel.IDENTITY_OKTA,
+            "relay_state": str(uuid.uuid4()),
+        },
     )
     token = AuthToken.objects.create(
         user=member,
