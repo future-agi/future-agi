@@ -96,6 +96,11 @@ def generate_oauth_token(
     expires_in=3600,
     *,
     session_hash: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    cache_backed=False,
+    db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
     expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
@@ -110,6 +115,16 @@ def generate_oauth_token(
     }
     if session_hash:
         payload["session_hash"] = session_hash
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
+    if cache_backed:
+        payload["cache_backed"] = True
+    if db_backed:
+        payload["db_backed"] = True
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
@@ -121,7 +136,15 @@ SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
 
 
 def generate_refresh_token(
-    user_id, org_id, client_id, scope, *, session_hash: str | None = None
+    user_id,
+    org_id,
+    client_id,
+    scope,
+    *,
+    session_hash: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
 ):
     """Generate an encrypted refresh token bound to the original grant."""
     payload = {
@@ -134,6 +157,12 @@ def generate_refresh_token(
     }
     if session_hash:
         payload["session_hash"] = session_hash
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
