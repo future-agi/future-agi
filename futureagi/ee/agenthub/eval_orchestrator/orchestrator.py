@@ -583,8 +583,6 @@ class EvalOrchestrator:
 
     def _inspect_trace(self, trace_id: str, depth: str) -> dict:
         from django.core.exceptions import ValidationError
-        from tracer.models.observation_span import ObservationSpan
-        from tracer.models.trace import Trace
 
         from tracer.models.observation_span import ObservationSpan
         from tracer.models.trace import Trace
@@ -626,9 +624,6 @@ class EvalOrchestrator:
 
     def _inspect_session(self, session_id: str, depth: str) -> dict:
         from django.core.exceptions import ValidationError
-        from tracer.models.observation_span import ObservationSpan
-        from tracer.models.trace import Trace
-        from tracer.models.trace_session import TraceSession
 
         from tracer.models.observation_span import ObservationSpan
         from tracer.models.trace import Trace
