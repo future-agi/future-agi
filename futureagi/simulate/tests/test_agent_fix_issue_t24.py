@@ -342,6 +342,63 @@ class TestDiagnosisOverrideFlow:
         # Carried beside the diagnosis: no override is made from it.
         assert request.diagnosis_override is None
 
+    def test_proposer_model_reaches_the_epoch_from_an_issue(
+        self, auth_client, environment, issue, user, boundaries, settings
+    ):
+        settings.AGENT_FIX_ENGINE_MODELS = [
+            "deepseek/deepseek-v4.1-flash",
+            "openai/gpt-6.1-sol",
+        ]
+        job, _case = _in_review(environment, issue, user, drafts=1)
+        refused = auth_client.post(
+            f"{ISSUES}/{job.id}/run/",
+            {
+                "case_ids": _kept(job),
+                "surfaces": ["prompt"],
+                "budget_credits": 500,
+                "max_minutes": 30,
+                "proposer_model": "unlisted/rogue-model",
+            },
+            format="json",
+        )
+        assert refused.status_code == 400, refused.content
+        assert "openai/gpt-6.1-sol" in str(refused.content)
+
+        run_res = auth_client.post(
+            f"{ISSUES}/{job.id}/run/",
+            {
+                "case_ids": _kept(job),
+                "surfaces": ["prompt"],
+                "budget_credits": 500,
+                "max_minutes": 30,
+                "proposer_model": "openai/gpt-6.1-sol",
+            },
+            format="json",
+        )
+        assert run_res.status_code == 202, run_res.content
+        job.refresh_from_db()
+        assert IssueLaunch.model_validate(job.launch).proposer_model == (
+            "openai/gpt-6.1-sol"
+        )
+        baseline = job.baseline_run
+        assert baseline is not None
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        baseline.refresh_from_db()
+        baseline_keys = [
+            ex.source_scenario.scenario_key
+            for ex in baseline.scenario_executions.select_related("source_scenario")
+        ]
+        _receipts(baseline, {key: {"refunded": False} for key in baseline_keys})
+
+        assert advance_issue_job(str(job.id)) is True
+        job.refresh_from_db()
+        assert job.fix_run is not None
+        stored = FixRequest.model_validate(job.fix_run.request)
+        assert stored.proposer_model == "openai/gpt-6.1-sol"
+        assert engine_brief(job.fix_run).request.proposer_model == "openai/gpt-6.1-sol"
+
 
 class TestRunVersionLabelsAndMustPassSummary:
     def test_run_version_labels_populates_git_ref_and_commit_sha_in_one_query(

@@ -11,9 +11,10 @@ key never enters one.
 * One session per trial (``RlSession`` holds one episode), opened with the evaluation's starting
   key, so the sweep's key and unlock checks stop it as they stop a trainer's.
 * At most ``RL_TEST_EVALUATION_PARALLELISM`` trials at once; a full organization is waited out.
-* Charging: once if a customer turn or judge call ran, never on an infra
-  fault. The terminal call is what charges, so a checkpoint fault after the customer spoke
-  still ends the episode with it; a platform fault never does.
+* Charging: once when the terminal call finishes the episode, whatever the sandbox's
+  answer says about grading or failure, and never on an infra fault the server sees
+  (``_PlatformFault``), which never reaches a terminal call that finishes. So a checkpoint
+  fault after the customer spoke still ends the episode with its terminal call and charges.
 """
 
 from __future__ import annotations

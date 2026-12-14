@@ -5,8 +5,6 @@ import {
   usePrepareUploadSource,
   useSourceCapabilities,
 } from "src/api/simulate-environments/sources";
-import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
-import { nextVersion } from "../drafts/reviewView";
 import AttachmentsCard, { ProposalsOutcome } from "./AttachmentsCard";
 import { CHAT_FILES_COPY as COPY, spliceTurns } from "./chatFiles";
 import { Proposals } from "./ProposalsDrawer";
@@ -28,9 +26,6 @@ export default function useChatFiles(env, chat, { onReviewChanges } = {}) {
   const sourceParams = useSourceParams();
   const { data: summary } = useEnvironmentSources(envId);
   const { data: capabilities } = useSourceCapabilities(envId);
-  const { data: versions } = useEnvironmentVersions(envId, {
-    enabled: Boolean(env?.versioning?.enabled),
-  });
   const prepare = usePrepareUploadSource(envId);
   const chatTurns = chat.turns || [];
 
@@ -73,8 +68,6 @@ export default function useChatFiles(env, chat, { onReviewChanges } = {}) {
   const openSource = (sourceId, at) =>
     sourceParams.openSource(sourceId, null, at);
 
-  const nextLabel = nextVersion(versions?.defaults?.environment);
-
   const turnsOf = (entry) => {
     const { id, prepared } = entry;
     const steps = [
@@ -113,7 +106,6 @@ export default function useChatFiles(env, chat, { onReviewChanges } = {}) {
                   envId={envId}
                   prepared={prepared}
                   layout="card"
-                  nextLabel={nextLabel}
                   onDone={(outcome) => update(id, { outcome })}
                   onOpenSource={openSource}
                   onAddFiles={(files) => sendFiles("", files, chatTurns.length)}
