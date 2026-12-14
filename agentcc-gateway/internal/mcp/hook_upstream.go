@@ -239,7 +239,7 @@ func upstreamFailure(cc *CallContext, what string, err error) *Denial {
 	}
 	attribution := upstreamAttribution(err)
 	meta := map[string]any{"attribution": attribution}
-	message := what + ": " + upstreamFailureDetail
+	message := what + ": " + scrubbed(err)
 	var ue *UpstreamError
 	if errors.As(err, &ue) {
 		meta["upstream_code"] = ue.Code

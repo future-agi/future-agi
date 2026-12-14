@@ -1722,6 +1722,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			serverInfo["scheme"] = "https"
 		}
 	}
+	if addr := strings.TrimSpace(cfg.Admin.ListenAddr); addr != "" {
+		serverInfo["admin_listen_addr"] = addr
+	}
 	body := map[string]interface{}{
 		"server": serverInfo,
 		"logging": map[string]interface{}{
