@@ -58,11 +58,16 @@ import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/Custom
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import SalesPlanCard from "./SalesPlanCard";
+import {
+  ENTERPRISE_SALES_URL,
+  findCatalogPlan,
+  isSalesOnlyPlan,
+} from "./salesPlan";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
   ADDON_DESCRIPTIONS,
-  CONTACT_SALES_URL,
   PLATFORM_RATE_CARD_ROWS,
   getFeatureGroups,
   getV2FeatureGroups,
@@ -141,12 +146,7 @@ function freeTierCopy(signupCreditEligible) {
     : "Get started with $10 sign-up + $10 card-verified credits across all platform usage in one credit wallet. Usage capped at free tier limits.";
 }
 
-function TierCard({
-  tier,
-  isCurrent,
-  onUpgrade,
-  signupCreditEligible = true,
-}) {
+function TierCard({ tier, isCurrent, onUpgrade, signupCreditEligible = true }) {
   const isFree = tier.key === "free" || tier.key === "developer";
 
   return (
@@ -236,8 +236,9 @@ V2PlanPrice.propTypes = {
   note: PropTypes.string,
 };
 
-// The Developer / Team / Business / Enterprise ladder, priced from the
+// The self-serve Developer / Team / Business ladder, priced from the
 // pricing_v2 catalog entry for the plan (falling back to the tier's own fee).
+// A contract plan (Enterprise) renders SalesPlanCard instead.
 function V2PlanCard({
   tier,
   plan,
@@ -249,7 +250,6 @@ function V2PlanCard({
 }) {
   const name = plan?.display_name || tier.display_name || tier.key;
   const isDeveloper = tier.key === "developer";
-  const selfServe = plan?.self_serve !== false && tier.key !== "enterprise";
   const monthlyUsd = Number(plan?.monthly_usd ?? tier.platform_fee_monthly);
   const annualUsd = Number(plan?.annual_usd);
   const hardCapUsd = Number(plan?.default_hard_cap_usd);
@@ -263,8 +263,6 @@ function V2PlanCard({
   let price;
   if (isDeveloper) {
     price = <V2PlanPrice amount={fCurrency(0)} suffix="/mo" />;
-  } else if (!selfServe) {
-    price = <V2PlanPrice amount="Custom" note="Annual contract" />;
   } else if (showAnnual) {
     const perMonth = Number(plan?.annual_monthly_equivalent_usd) || annualUsd / 12;
     price = (
@@ -285,9 +283,6 @@ function V2PlanCard({
   let body;
   if (isDeveloper) {
     body = freeTierCopy(signupCreditEligible);
-  } else if (!selfServe) {
-    body =
-      "Custom limits, deployment options and support on an annual contract. Security Pack included.";
   } else {
     body = `The minimum applies 100% to eligible usage.${
       hardCapUsd > 0
@@ -301,19 +296,6 @@ function V2PlanCard({
     action = (
       <Button variant="outlined" fullWidth disabled>
         Current plan
-      </Button>
-    );
-  } else if (!selfServe) {
-    action = (
-      <Button
-        variant="outlined"
-        fullWidth
-        component="a"
-        href={CONTACT_SALES_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Talk to sales
       </Button>
     );
   } else if (isDeveloper || isLower) {
@@ -1243,6 +1225,16 @@ export default function PricingPage() {
     },
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      // A 202 for a contract plan (Enterprise): the plan did not change, so
+      // pass on the server's message instead of a success.
+      if (result?.contact_sales === true) {
+        enqueueSnackbar(
+          result.message || "This plan is set up with our sales team.",
+          { variant: "info" },
+        );
+        closeUpgradeDialog();
+        return;
+      }
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
@@ -1340,6 +1332,12 @@ export default function PricingPage() {
   });
 
   const handleUpgrade = (plan) => {
+    // A contract plan has no self-serve price: send it to sales, never to a
+    // $0 upgrade preview.
+    if (isSalesOnlyPlan(findCatalogPlan(data?.pricing_v2, plan), plan)) {
+      window.open(ENTERPRISE_SALES_URL, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (plan === "free" || plan === "developer") {
       setDowngradeOpen(true);
       fetchPlanPreview("developer", "monthly");
@@ -1832,12 +1830,25 @@ export default function PricingPage() {
                     : tier.key === "free" || tier.key === "developer"
                       ? currentPlan === "free" || currentPlan === "developer"
                       : currentPlan !== "free" && currentPlan !== "developer";
+              const catalogPlan = catalogPlans[tier.key] || null;
+              // A contract plan (Enterprise) is sold through sales: its
+              // contract floor and a Talk to sales link, never an upgrade.
+              if (isSalesOnlyPlan(catalogPlan, tier.key)) {
+                return (
+                  <SalesPlanCard
+                    key={tier.key}
+                    tier={tier}
+                    catalogPlan={catalogPlan}
+                    isCurrent={isActiveTier}
+                  />
+                );
+              }
               if (V2_PLAN_KEYS.includes(tier.key)) {
                 return (
                   <V2PlanCard
                     key={tier.key}
                     tier={tier}
-                    plan={catalogPlans[tier.key]}
+                    plan={catalogPlan}
                     isCurrent={isActiveTier}
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}

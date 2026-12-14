@@ -417,11 +417,18 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(business).toHaveTextContent("Default spend cap $450.00/mo, editable.");
     expect(within(business).getByRole("button", { name: "Upgrade to Business" })).toBeEnabled();
 
-    // Enterprise is not self-serve: a sales link, never the upgrade dialog.
-    const enterprise = screen.getByTestId("v2-plan-card-enterprise");
+    // Enterprise is not self-serve: its contract floor and a sales link,
+    // never the upgrade dialog.
+    expect(screen.queryByTestId("v2-plan-card-enterprise")).not.toBeInTheDocument();
+    const enterprise = screen.getByTestId("sales-plan-card-enterprise");
     expect(enterprise).toHaveTextContent("Custom");
+    // fCurrency is mocked above as $<value>.00.
+    expect(enterprise).toHaveTextContent("From $30000.00/yr");
     const sales = within(enterprise).getByRole("link", { name: "Talk to sales" });
-    expect(sales).toHaveAttribute("href", "https://futureagi.com/talk-to-human");
+    expect(sales).toHaveAttribute(
+      "href",
+      "https://futureagi.com/talk-to-human/?topic=Enterprise+pricing",
+    );
     expect(within(enterprise).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
 
     // The banner names the plan, not "Pay-as-you-go".

@@ -5,10 +5,6 @@
  * Labels are user-facing display names.
  */
 
-// Where Enterprise ("Talk to sales") sends people; same page as the
-// capability gates.
-export const CONTACT_SALES_URL = "https://futureagi.com/talk-to-human";
-
 // ── Plan Alias Map ──────────────────────────────────────────────────────
 
 export const PLAN_ALIAS_MAP = Object.freeze({
