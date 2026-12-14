@@ -342,7 +342,7 @@ async def _save_restore_receipt(schedule_id: str, schedule: Schedule) -> None:
 
 async def _read_restore_receipt(schedule_id: str) -> dict | None:
     try:
-        return await cache.aget(_restore_receipt_key(schedule_id))
+        receipt = await cache.aget(_restore_receipt_key(schedule_id))
     except Exception as error:  # noqa: BLE001 - logged and re-raised
         # Creating from the code definition could unpause a schedule an
         # operator paused, so do not create it until the receipt is readable.
@@ -357,6 +357,7 @@ async def _read_restore_receipt(schedule_id: str) -> dict | None:
             ),
         )
         raise
+    return receipt if isinstance(receipt, dict) else None
 
 
 async def _clear_restore_receipt(schedule_id: str) -> None:
