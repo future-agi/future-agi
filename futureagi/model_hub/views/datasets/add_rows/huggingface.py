@@ -25,6 +25,7 @@ from model_hub.utils.utils import (
     load_hf_dataset_with_retries,
 )
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from model_hub.views.utils.hugginface import process_huggingface_dataset
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
@@ -161,7 +162,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---
