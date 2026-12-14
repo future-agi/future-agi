@@ -1428,17 +1428,18 @@ def _isoformat(value) -> str | None:
     return value.isoformat() if value else None
 
 
-_AUTHORING_STAGES = frozenset(
-    {
-        "acquiring_source",
-        "understanding_agent",
-        "generating_environment",
-        "building_environment",
-        "generating_data",
-        "generating_scenarios",
-        "validating_environment",
-        "validating_scenarios",
-    }
+_AUTHORING_STAGES: tuple[str, ...] = (
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+    "generating_environment",
+    "building_environment",
+    "generating_data",
+    "generating_scenarios",
+    "validating_environment",
+    "validating_scenarios",
 )
 
 _CONTRACT_FIELDS = (

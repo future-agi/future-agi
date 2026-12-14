@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 import json
-from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
@@ -358,7 +357,7 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            with force_primary() if context.api_key is not None else nullcontext():
+            with force_primary():
                 self._require_tenant_access(context)
                 authentication = APIKeyAuthentication()
                 authentication._set_workspace_context(request, context.user)

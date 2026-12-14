@@ -66,8 +66,9 @@ const keyText = (failure, label, keysShown) => {
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
+    const verb = version?.checkStep === "reading" ? "read" : "checked";
     return {
-      text: `${version?.label ?? "This version"} is still being checked. This updates on its own.`,
+      text: `${version?.label ?? "This version"} is still being ${verb}. This updates on its own.`,
       action: null,
     };
   }
@@ -87,7 +88,7 @@ function versionFix(check, ctx) {
   if (state === null) {
     return newVersion
       ? {
-          text: `${label} was saved before versions were checked, so it can't be built. Make a new version.`,
+          text: `${label} has no checked settings to build from, so it can't be built. Make a new version.`,
           action: FIX.NEW_VERSION,
         }
       : { text: `${sentence(check.message)} ${CONTACT}`, action: null };

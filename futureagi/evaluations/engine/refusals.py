@@ -8,6 +8,9 @@ wrapped it on the way out.
 """
 
 INPUT_TOO_LARGE_NOT_SENT = "input_too_large_not_sent"
+# Not a refusal: the model call that makes the output to grade failed, so the
+# row is not measured either. Unlike a refusal, a retry may succeed.
+MODEL_CALL_FAILED = "model_call_failed"
 
 _REFUSAL_CLASS = ("ee.evals.llm.agent_evaluator.evaluator", "InputTooLargeNotSent")
 

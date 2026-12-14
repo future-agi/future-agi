@@ -38,6 +38,7 @@ from model_hub.utils.custom_model_credentials import (
     require_string_api_key,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
 )
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
@@ -1092,7 +1093,7 @@ class RunPrompt:
             return response_content, value_info, "completed"
         except Exception as e:
             logger.exception(f"An error occurred: {str(e)}")
-            return str(e), {}, "error"
+            return vertex_token_exchange_error(e) or str(e), {}, "error"
 
     def _streaming_response(
         self, payload, template_id, version, index, max_index, run_type
@@ -2362,7 +2363,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format=self.output_format,
@@ -2415,7 +2416,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",
@@ -2466,7 +2467,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2591,7 +2592,8 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(completion_e),
+                                error=vertex_token_exchange_error(completion_e)
+                                or str(completion_e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2713,7 +2715,8 @@ class RunPrompt:
                                 await ws_manager.send_error_message(
                                     template_id=str(template_id),
                                     version=version,
-                                    error=str(completion_e),
+                                    error=vertex_token_exchange_error(completion_e)
+                                    or str(completion_e),
                                     result_index=index,
                                     num_results=max_index,
                                     output_format="audio",
@@ -2725,7 +2728,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2778,7 +2781,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",

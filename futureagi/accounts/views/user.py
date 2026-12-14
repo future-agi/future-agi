@@ -60,6 +60,7 @@ from accounts.services.token_service import (
     issue_tokens,
     lock_current_user,
 )
+from accounts.throttles import TokenRefreshRateThrottle
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -327,11 +328,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 OrganizationInvite,
             )
 
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+            OrganizationInvite.pending_for(user).filter(organization=_login_org).update(
+                status=InviteStatus.ACCEPTED, accepted_by=user
+            )
 
             response = Response(tokens, status=status.HTTP_200_OK)
 
@@ -409,6 +408,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 class CustomTokenRefreshView(APIView):
     _gm = GeneralMethods()
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshRateThrottle]
 
     @validated_request(
         request_serializer=TokenRefreshRequestSerializer,
@@ -500,7 +500,11 @@ class CustomTokenRefreshView(APIView):
                     is_active=True,
                 )
             new_access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(new_access_token.id)}
+                {
+                    "user_id": str(user.id),
+                    "id": str(new_access_token.id),
+                    "refresh_id": str(refresh_token_obj.id),
+                }
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",

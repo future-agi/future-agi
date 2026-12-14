@@ -789,7 +789,14 @@ export default function RunTraceTable({
     () =>
       columns
         .filter((c) => c.group === "Sub-goal Results")
-        .map((c) => ({ id: c.key, name: c.label })),
+        .map((c) => ({
+          id: c.key,
+          name: c.label,
+          kind: "sub_goal",
+          ...(c.subjectKind ? { subjectKind: c.subjectKind } : {}),
+          ...(c.subject ? { subject: c.subject } : {}),
+          ...(c.workerId ? { workerId: c.workerId } : {}),
+        })),
     [columns],
   );
 

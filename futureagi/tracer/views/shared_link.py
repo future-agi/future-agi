@@ -26,7 +26,7 @@ from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
@@ -47,6 +47,7 @@ from tracer.serializers.feed import (
 )
 from tracer.serializers.shared_link import (
     AddAccessSerializer,
+    SharedIssueTraceQuerySerializer,
     SharedLinkAccessSerializer,
     SharedLinkCreateSerializer,
     SharedLinkDetailSerializer,
@@ -206,6 +207,17 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 # --------------------------------------------------------------------------
 
 
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _ascii_lower(value: str) -> str:
+    """Fold ASCII letters A-Z to lowercase without folding non-ASCII letters."""
+    return value.translate(_ASCII_LOWER_TABLE)
+
+
 def _check_shared_link_access(request, token):
     """Load a share token's link and apply its access rules.
 
@@ -240,9 +252,13 @@ def _check_shared_link_access(request, token):
                 "Authentication required to access this link",
                 code="not_authenticated",
             )
-        has_access = link.access_list.filter(
-            email__iexact=request.user.email, deleted=False
-        ).exists()
+        user_email = _ascii_lower(request.user.email or "")
+        has_access = bool(user_email) and any(
+            _ascii_lower(addr) == user_email
+            for addr in link.access_list.filter(deleted=False).values_list(
+                "email", flat=True
+            )
+        )
         # Also allow the creator
         if not has_access and request.user != link.created_by:
             return None, _gm.forbidden_response(
@@ -293,6 +309,7 @@ def resolve_shared_link(request, token):
 
 @swagger_auto_schema(
     method="get",
+    query_serializer=SharedIssueTraceQuerySerializer,
     responses={
         200: TraceDetailResponseSerializer,
         401: SharedLinkResolveErrorSerializer,
@@ -300,10 +317,23 @@ def resolve_shared_link(request, token):
         404: SharedLinkResolveErrorSerializer,
         410: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
+    runtime_response_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([TraceDetailJSONRenderer])
+@validated_api_request(
+    query_serializer=SharedIssueTraceQuerySerializer,
+    responses={
+        200: TraceDetailResponseSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_issue_trace(request, token, trace_id):
     """One trace of a shared Error Feed issue, under the issue link's rules.
 
@@ -360,12 +390,18 @@ class SharedIssueSidebarView(APIView):
         trace_id = request.validated_query_data.get("trace_id") or None
 
         def _build():
+            from tracer.services.simulation_recordings import request_recording_memo
+
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
             cluster_id, project_ids, _ = scope
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=link.organization,
+                memo=request_recording_memo(request),
             )
             return FeedSidebarSerializer(result).data if result is not None else None
 
@@ -446,7 +482,7 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, project_ids, group = scope
+    shared_cluster_id, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
     # issue's project, never the viewer's own scope. The projects searched
@@ -466,8 +502,22 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        cluster_id=shared_cluster_id,
+        restrict_to_cluster=True,
         scope_project_ids=project_ids,
     )
+    if isinstance(detail, dict) and "issues" in detail:
+        filtered_issues = [
+            item
+            for item in (detail.get("issues") or [])
+            if isinstance(item, dict) and item.get("cluster_id") == shared_cluster_id
+        ]
+        if filtered_issues:
+            detail["issues"] = filtered_issues
+            detail["active_cluster_id"] = shared_cluster_id
+        else:
+            detail.pop("issues", None)
+            detail.pop("active_cluster_id", None)
     if link.organization is None and isinstance(detail, dict):
         from typing import cast
 
@@ -483,16 +533,28 @@ def _resolve_resource(link):
     """
     Fetch resource data by type and ID.
     Returns a dict or None if not found.
+
+    A trace of a known organization is served only once the recording
+    evidence of every stored row of it is read, every time; where that read
+    fails or runs out of time it returns None, as for any read that cannot
+    complete, and no trace is served.
     """
     try:
         if link.resource_type == "trace":
+            from tracer.services.clickhouse.read_budget import ReadDeadline
             from tracer.services.clickhouse.v2 import get_reader
             from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+            from tracer.services.clickhouse.v2.trace_detail_reads import (
+                TRACE_DETAIL_DEADLINE_MS,
+            )
             from tracer.services.simulation_recordings import (
                 recording_resource_marks,
             )
 
             trace_id = str(uuid.UUID(str(link.resource_id)))
+            # One wall for the reads of the link, as the trace detail keeps one
+            # for its own: the version evidence read takes what is left of it.
+            read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
             project_id = _get_shared_trace_project_id(
                 trace_id,
                 link.organization,
@@ -516,12 +578,28 @@ def _resolve_resource(link):
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
+            # The link serves the latest stored row of each span, yet the
+            # trace detail decides recordings by every stored row: the evidence
+            # of every stored row of the trace (not its content) is read, as it
+            # does, for every trace, so a version stored after the identity
+            # read above is read too. Where the organization is unknown every
+            # span is served with no URL at all whatever the evidence, so none
+            # is read. A read that fails or runs out of time raises: the link
+            # then answers as it does any read it cannot complete, with no
+            # trace served.
+            span_evidence, evidence_strict = (), False
+            if link.organization is not None:
+                span_evidence, evidence_strict = _shared_trace_version_evidence(
+                    project_id, trace_id, read_deadline
+                )
             # Before the header reads the root span: as the trace detail does.
             recording_urls = _withhold_shared_trace_recordings(
                 link.organization,
                 spans_data,
                 trace_row,
                 span_resources=span_resources,
+                span_evidence=span_evidence,
+                evidence_strict=evidence_strict,
             )
 
             # Build tree structure (parent→children)
@@ -649,9 +727,15 @@ def _grant_access(link, email, granted_by):
     still counts it, so re-inviting restores that row instead of inserting.
     """
     user = User.objects.filter(email=email).first()
-    entry = SharedLinkAccess.all_objects.filter(
-        shared_link=link, email__iexact=email
-    ).first()
+    folded_email = _ascii_lower(email)
+    entry = next(
+        (
+            candidate
+            for candidate in SharedLinkAccess.all_objects.filter(shared_link=link)
+            if _ascii_lower(candidate.email) == folded_email
+        ),
+        None,
+    )
     if entry is None:
         entry = SharedLinkAccess.objects.create(
             shared_link=link, email=email, user=user, granted_by=granted_by
@@ -736,7 +820,13 @@ def _resolve_shared_error_issue(link):
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
         ),
-        "sidebar": _tab("sidebar", FeedSidebarSerializer, feed_service.get_sidebar),
+        "sidebar": _tab(
+            "sidebar",
+            FeedSidebarSerializer,
+            feed_service.get_sidebar,
+            organization=link.organization,
+            memo={},
+        ),
     }
 
 
@@ -816,8 +906,45 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
+def _shared_trace_version_evidence(project_id, trace_id, deadline):
+    """What every stored row of the trace names, for its recording verdict,
+    read as the trace detail reads it: ``(span_evidence, strict)``.
+
+    Read for every shared trace of a known organization, whatever stored
+    rows the identity read saw, so a version stored after that read is read
+    too. ``strict`` is set where the read serves the trace in strict mode
+    (over its bounds), and ``span_evidence`` is then empty. The read runs
+    under what is left of ``deadline``. A read that fails or runs out of
+    time raises ``TraceDetailReadUnavailable``: no verdict is reached, so
+    the trace is not served.
+    """
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadUnavailable,
+    )
+
+    key = simulation_recordings.trace_evidence_key(project_id, trace_id)
+    try:
+        evidence = simulation_recordings.read_trace_evidence(
+            [key],
+            execute=simulation_recordings.evidence_execute,
+            deadline=deadline,
+        )
+    except simulation_recordings.TraceEvidenceUnavailable as exc:
+        raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
+    if key in evidence.strict:
+        return (), True
+    return tuple(evidence.elements.get(key, ())), False
+
+
 def _withhold_shared_trace_recordings(
-    organization, spans_data, trace_row=None, span_resources=()
+    organization,
+    spans_data,
+    trace_row=None,
+    span_resources=(),
+    *,
+    span_evidence=(),
+    evidence_strict=False,
 ):
     """Serve a shared trace's spans without recordings where its run keeps none.
 
@@ -831,8 +958,12 @@ def _withhold_shared_trace_recordings(
     shares, its metadata included, and the simulation mark and run
     references held only in its resource attributes are read from
     ``span_resources`` (in the order of ``spans_data``), which is never
-    served. Where the link's organization is unknown
-    no link can be checked there, so every span is served without
+    served. ``span_evidence`` holds what every stored row of the trace
+    names, those not served included (``_shared_trace_version_evidence``),
+    each read as one span more, and ``evidence_strict`` is set where that
+    read serves the trace in strict mode: every span is then served without
+    recordings and with no URL at all. Where the link's organization is
+    unknown no link can be checked there, so every span is served without
     recordings and with no URL at all. Changes the spans in place. Returns
     the recording URLs left out, or ``None`` when nothing is withheld.
     """
@@ -859,8 +990,9 @@ def _withhold_shared_trace_recordings(
         span_attributes,
         span_metadata=span_metadata,
         span_resources=resources,
+        span_evidence=span_evidence,
     )
-    if not gate.withholds_any:
+    if not gate.withholds_any and not evidence_strict:
         return None
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
 

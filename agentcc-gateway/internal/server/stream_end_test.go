@@ -1406,7 +1406,8 @@ func TestNativeRelayRejectsProviderRedirect(t *testing.T) {
 		{"with unfinished body", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testNativeProviderRejection(t, routes, http.StatusFound, tc.location, tc.holdBody)
+			testNativeProviderRejection(t, routes, http.StatusFound, tc.location, tc.holdBody,
+				nativeRejection{http.StatusBadGateway, "api_error", "INTERNAL"})
 		})
 	}
 }
@@ -1475,10 +1476,21 @@ func TestNativeStreamReleasesProviderSlotBeforeRejectionPostPlugins(t *testing.T
 
 func TestNativeStreamMapsRateLimitBeforeProviderBodyEnds(t *testing.T) {
 	routes := []streamRoute{nativeRoute, genaiNativeRoute}
-	testNativeProviderRejection(t, routes, http.StatusTooManyRequests, "", true)
+	// A native stream refused with a provider 4xx reports that status, mapped
+	// to gateway-owned fields.
+	testNativeProviderRejection(t, routes, http.StatusTooManyRequests, "", true,
+		nativeRejection{http.StatusTooManyRequests, "rate_limit_error", "RESOURCE_EXHAUSTED"})
 }
 
-func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int, location string, holdBody bool) {
+// nativeRejection is the answer a native route gives for a refused provider
+// request: the HTTP status, the Anthropic error type and the GenAI status name.
+type nativeRejection struct {
+	status      int
+	anthropic   string
+	genaiStatus string
+}
+
+func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int, location string, holdBody bool, want nativeRejection) {
 	t.Helper()
 	const marker = "provider-response-detail"
 	releaseBody := make(chan struct{})
@@ -1520,8 +1532,8 @@ func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int,
 				t.Fatal(err)
 			}
 			body := string(data)
-			if resp.StatusCode != http.StatusBadGateway {
-				t.Fatalf("status = %d, want 502: %s", resp.StatusCode, body)
+			if resp.StatusCode != want.status {
+				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, want.status, body)
 			}
 			if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 				t.Errorf("Content-Type = %q, want application/json", got)
@@ -1534,16 +1546,16 @@ func testNativeProviderRejection(t *testing.T, routes []streamRoute, status int,
 			}
 			if strings.HasPrefix(route.path, nativeRoute.path) {
 				e := decodeAnthropicError(t, body).Error
-				if e.Type != "api_error" || e.Code == nil || *e.Code != wantCode || e.Message != wantMessage {
-					t.Errorf("want an Anthropic %s error, got %s", wantCode, body)
+				if e.Type != want.anthropic || e.Code == nil || *e.Code != wantCode || e.Message != wantMessage {
+					t.Errorf("want an Anthropic %s %s error, got %s", want.anthropic, wantCode, body)
 				}
 			} else {
 				var payload genaiErrorBody
 				if err := json.Unmarshal(data, &payload); err != nil {
 					t.Fatal(err)
 				}
-				if e := payload.Error; e.Code != http.StatusBadGateway || e.Status != "INTERNAL" || e.Message != wantMessage {
-					t.Errorf("want a GenAI INTERNAL error, got %s", body)
+				if e := payload.Error; e.Code != want.status || e.Status != want.genaiStatus || e.Message != wantMessage {
+					t.Errorf("want a GenAI %d %s error, got %s", want.status, want.genaiStatus, body)
 				}
 			}
 		})

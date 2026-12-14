@@ -929,6 +929,10 @@ class AttributeRegistry:
         "llm.vendor": SemanticConvention.OPENLLMETRY,
     }
 
+    # Canonical names whose value must be non-empty text; non-text or empty
+    # values are skipped so a valid lower-priority alias still matches.
+    _TEXT_ONLY_ATTRIBUTES: frozenset[str] = frozenset({"span_kind"})
+
     @classmethod
     def get_value(
         cls, attributes: dict[str, Any], canonical_name: str, default: Any = None
@@ -945,10 +949,13 @@ class AttributeRegistry:
             The first non-None value found, or the default
         """
         aliases = cls._CANONICAL_TO_ALIASES.get(canonical_name, [])
+        require_text = canonical_name in cls._TEXT_ONLY_ATTRIBUTES
 
         for alias in aliases:
             value = cls._get_nested_value(attributes, alias)
             if value is not None:
+                if require_text and not text_attribute(value):
+                    continue
                 return value
 
         return default
@@ -964,10 +971,13 @@ class AttributeRegistry:
             Tuple of (value, matched_alias) or (default, None)
         """
         aliases = cls._CANONICAL_TO_ALIASES.get(canonical_name, [])
+        require_text = canonical_name in cls._TEXT_ONLY_ATTRIBUTES
 
         for alias in aliases:
             value = cls._get_nested_value(attributes, alias)
             if value is not None:
+                if require_text and not text_attribute(value):
+                    continue
                 return value, alias
 
         return default, None
