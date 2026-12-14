@@ -279,7 +279,7 @@ class TwoFactorVerifyTOTPView(APIView):
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user)
+            tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)
@@ -321,7 +321,7 @@ class TwoFactorVerifyRecoveryView(APIView):
                         "Invalid or already used recovery code."
                     )
                 consume_challenge(challenge_id)
-                tokens = issue_tokens(user)
+                tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
             return self._gm.bad_request("Credentials changed; sign in again.")
@@ -435,7 +435,7 @@ class TwoFactorVerifyPasskeyView(APIView):
 
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user)
+            tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)

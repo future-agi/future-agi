@@ -113,7 +113,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)

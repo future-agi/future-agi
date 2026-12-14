@@ -14,6 +14,9 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_verify_token,
 )
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_observe_target import OmegaObserveTargetView
+from accounts.views.omega_session import OmegaSessionExchangeView
+from accounts.views.omega_trigger_admission import OmegaTriggerAdmissionView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -412,8 +415,30 @@ org_2fa_urls = [
     ),
 ]
 
+# Omega session exchange: a one-request Omega assertion for the Console and the
+# Omega gateway. Trigger admission is Omega EE's signed check of a trigger's owner;
+# the Observe-target lookup is for a workspace-pinned personal API key.
+omega_session_urls = [
+    path(
+        "omega/session-exchange/",
+        OmegaSessionExchangeView.as_view(),
+        name="omega_session_exchange",
+    ),
+    path(
+        "omega/trigger-admission/",
+        OmegaTriggerAdmissionView.as_view(),
+        name="omega_trigger_admission",
+    ),
+    path(
+        "omega/observe-target/",
+        OmegaObserveTargetView.as_view(),
+        name="omega_observe_target",
+    ),
+]
+
 urlpatterns = (
-    auth_urls
+    omega_session_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls
