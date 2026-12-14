@@ -185,13 +185,13 @@ class TestLogoutRetiresRefreshFamily:
         assert sent_events, "logout must notify open sockets for retired family tokens"
         _, event = sent_events[-1]
 
-        # Socket opened on the earlier access row in the logged-out family closes with 4001.
+        # Socket opened on the earlier access row in the logged-out family closes with 4003.
         early_socket = DataConsumer()
         early_socket.scope = {"auth_token_id": initial_access_id}
         early_socket.organization_id = str(org.id)
         early_socket.close = AsyncMock()
         async_to_sync(early_socket.membership_changed)(event)
-        early_socket.close.assert_awaited_once_with(code=4001)
+        early_socket.close.assert_awaited_once_with(code=4003)
 
         # Socket opened on another sign-in family stays open.
         other_socket = DataConsumer()
