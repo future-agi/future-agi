@@ -80,7 +80,6 @@ def backfill_harness_credential_cutoffs(apps, schema_editor) -> None:
             break
 
 
-
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -95,6 +94,8 @@ UPDATE_SAFETY = {
     "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088520",
     "large_volume_rehearsal": True,
 }
+
+
 class Migration(migrations.Migration):
     # Non-atomic so the DDL runs cleanly and the 500-row keyset backfill commits
     # each chunk in its own short transaction without locking the whole table.

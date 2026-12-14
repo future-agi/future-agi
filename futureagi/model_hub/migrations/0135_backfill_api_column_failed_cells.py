@@ -16,7 +16,9 @@ TARGET_COLUMN_SOURCES = ("api_call", "conditional")
 
 # Frozen migration-local classifier mirroring model_hub.utils.api_column_errors
 # so this historical migration never imports mutable runtime services.
-_LEGACY_HTTP_RE = re.compile(r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b")
+_LEGACY_HTTP_RE = re.compile(
+    r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b"
+)
 _BODY_LIMIT_RE = re.compile(r"URL body exceeds\b", re.IGNORECASE)
 _TIMEOUT_RE = re.compile(r"timed out|Timeout", re.IGNORECASE)
 _TLS_RE = re.compile(r"SSLError|CERTIFICATE_VERIFY_FAILED")
@@ -87,23 +89,58 @@ def _is_legacy_failure_value_infos(raw_infos: object) -> bool:
     return False
 
 
+def _legacy_failure_q() -> Q:
+    return Q(value_infos=LEGACY_FAILURE_JSON_STR) | Q(
+        value_infos=LEGACY_FAILURE_FINGERPRINT
+    )
+
+
+def _reconcile_completed_columns(Cell, Column, db_alias, column_ids, now) -> None:
+    """Move affected Completed columns to PartialCompleted or Failed.
+
+    Runs inside the same transaction as the batch's cell update, so an
+    interrupted run never leaves committed error cells under a Completed
+    column. Unconverted legacy failure cells still read status=pass, so they
+    are not counted as passes: a column whose legacy cells span several
+    batches gets its final status on the first batch that touches it.
+    Running/Queued columns are left alone.
+    """
+    completed_cols = list(
+        Column._base_manager.using(db_alias)
+        .filter(pk__in=column_ids, status="Completed")
+        .only("pk", "status")
+    )
+    for col in completed_cols:
+        has_pass = (
+            Cell._base_manager.using(db_alias)
+            .filter(column_id=col.pk, deleted=False, status="pass")
+            .exclude(_legacy_failure_q())
+            .exists()
+        )
+        new_status = "PartialCompleted" if has_pass else "Failed"
+        Column._base_manager.using(db_alias).filter(
+            pk=col.pk, status="Completed"
+        ).update(status=new_status, updated_at=now)
+
+
 def backfill_api_column_failed_cells(apps, schema_editor) -> None:
     """Convert legacy pass-with-error-text API cells in 500-row keyset batches."""
     db_alias = schema_editor.connection.alias
     Cell = apps.get_model("model_hub", "Cell")
     Column = apps.get_model("model_hub", "Column")
 
-    affected_column_ids: set = set()
     last_pk = None
-    fingerprint_q = Q(value_infos=LEGACY_FAILURE_JSON_STR) | Q(
-        value_infos=LEGACY_FAILURE_FINGERPRINT
-    )
+    fingerprint_q = _legacy_failure_q()
 
     while True:
-        qs = Cell._base_manager.using(db_alias).filter(
-            column__source__in=TARGET_COLUMN_SOURCES,
-            status="pass",
-        ).filter(fingerprint_q)
+        qs = (
+            Cell._base_manager.using(db_alias)
+            .filter(
+                column__source__in=TARGET_COLUMN_SOURCES,
+                status="pass",
+            )
+            .filter(fingerprint_q)
+        )
         if last_pk is not None:
             qs = qs.filter(pk__gt=last_pk)
 
@@ -118,6 +155,7 @@ def backfill_api_column_failed_cells(apps, schema_editor) -> None:
         last_pk = batch[-1].pk
         now = timezone.now()
         to_update = []
+        batch_column_ids = set()
         for cell in batch:
             if not _is_legacy_failure_value_infos(cell.value_infos):
                 continue
@@ -128,43 +166,22 @@ def backfill_api_column_failed_cells(apps, schema_editor) -> None:
             cell.value_infos = json.dumps(classified)
             cell.updated_at = now
             to_update.append(cell)
-            affected_column_ids.add(cell.column_id)
+            batch_column_ids.add(cell.column_id)
 
         if to_update:
+            # Cells and their columns' statuses commit together, per batch.
             with transaction.atomic(using=db_alias):
                 Cell._base_manager.using(db_alias).bulk_update(
                     to_update,
                     ["value", "status", "value_infos", "updated_at"],
                     batch_size=BATCH_SIZE,
                 )
+                _reconcile_completed_columns(
+                    Cell, Column, db_alias, sorted(batch_column_ids), now
+                )
 
         if len(batch) < BATCH_SIZE:
             break
-
-    # Reconcile affected Completed columns (skipping Running/Queued) in 500-column chunks.
-    col_ids = sorted(affected_column_ids)
-    for start in range(0, len(col_ids), BATCH_SIZE):
-        chunk = col_ids[start : start + BATCH_SIZE]
-        completed_cols = list(
-            Column._base_manager.using(db_alias)
-            .filter(pk__in=chunk, status="Completed")
-            .only("pk", "status")
-        )
-        if not completed_cols:
-            continue
-        now = timezone.now()
-        with transaction.atomic(using=db_alias):
-            for col in completed_cols:
-                has_pass = (
-                    Cell._base_manager.using(db_alias)
-                    .filter(column_id=col.pk, deleted=False, status="pass")
-                    .exists()
-                )
-                new_status = "PartialCompleted" if has_pass else "Failed"
-                Column._base_manager.using(db_alias).filter(
-                    pk=col.pk, status="Completed"
-                ).update(status=new_status, updated_at=now)
-
 
 
 UPDATE_SAFETY = {
@@ -177,13 +194,16 @@ UPDATE_SAFETY = {
     "mitigation": (
         "Non-atomic migration (atomic=False) walking only matching api_call and "
         "conditional status=pass legacy failure cells via indexed pk__gt keyset "
-        "pagination in 500-row chunks committing bulk_update per batch, then "
-        "reconciling affected Completed columns in 500-column chunks; strictly idempotent."
+        "pagination in 500-row chunks; each batch commits its bulk_update together "
+        "with the status of the affected Completed columns, so an interrupted run "
+        "never leaves converted cells under a Completed column; strictly idempotent."
     ),
     "reviewer": "nik13",
     "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088524",
     "large_volume_rehearsal": True,
 }
+
+
 class Migration(migrations.Migration):
     # Non-atomic so each 500-row keyset batch commits independently without
     # holding a table-wide lock across model_hub_cell.

@@ -54,7 +54,6 @@ def scrub_user_api_key_from_call_metadata(apps, schema_editor) -> None:
     _scrub_json_key_keyset(CallExecution, "call_metadata", db_alias)
 
 
-
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -72,6 +71,8 @@ UPDATE_SAFETY = {
     "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088514",
     "large_volume_rehearsal": True,
 }
+
+
 class Migration(migrations.Migration):
     # Non-atomic so each 500-row keyset batch commits on its own without holding
     # a table-wide lock and preserves progress if interrupted.

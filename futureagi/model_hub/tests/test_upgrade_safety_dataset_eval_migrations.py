@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection
@@ -261,6 +262,147 @@ def test_0135_scrubs_legacy_api_cells_in_500_row_batches_and_reconciles_columns(
     finally:
         executor.loader.build_graph()
         executor.migrate(latest)
+
+
+@pytest.mark.django_db
+def test_0135_interrupted_run_never_leaves_converted_cells_under_completed_column(
+    monkeypatch,
+):
+    """#5343: 0135 is non-atomic; a run that dies mid-walk and is re-run still
+    ends with every affected Completed column PartialCompleted or Failed."""
+    from django.apps import apps as live_apps
+
+    from accounts.models import Organization
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+
+    mig0135 = importlib.import_module(
+        "model_hub.migrations.0135_backfill_api_column_failed_cells"
+    )
+    uid = uuid.uuid4().hex[:10]
+    org = Organization.objects.create(name=f"ds-int-{uid}", display_name=uid)
+    dataset = Dataset._base_manager.create(
+        name=f"upg-5343-int-{uid}", organization_id=org.pk
+    )
+
+    def make_column(name, source="api_call"):
+        return Column._base_manager.create(
+            name=name,
+            data_type="text",
+            dataset_id=dataset.pk,
+            source=source,
+            status="Completed",
+        )
+
+    # All-legacy column whose cells all land in the first committed batch.
+    col_a = make_column("all_legacy_first_batch")
+    # All-legacy column whose cells span two batches.
+    col_c = make_column("all_legacy_two_batches", source="conditional")
+    # Legacy cells plus a healthy pass cell with NULL / [] value_infos.
+    col_b = make_column("legacy_plus_null_infos_pass")
+    col_d = make_column("legacy_plus_empty_list_infos_pass")
+
+    def ordered_id(prefix, n):
+        return uuid.UUID(f"{prefix}-0000-4000-8000-{n:012d}")
+
+    legacy = json.dumps({"response_status": 400})
+    plan = [
+        (ordered_id("00000000", 1), col_a, legacy),
+        (ordered_id("00000000", 2), col_a, {"response_status": 400}),
+        (ordered_id("10000000", 1), col_c, legacy),
+        (ordered_id("10000000", 2), col_c, legacy),
+        (ordered_id("10000000", 3), col_c, {"response_status": 400}),
+        (ordered_id("f0000000", 1), col_b, legacy),
+        (ordered_id("f0000000", 2), col_b, legacy),
+        (ordered_id("f1000000", 1), col_d, {"response_status": 400}),
+    ]
+    healthy = [(col_b, None), (col_d, [])]
+    rows = [
+        Row(id=uuid.uuid4(), dataset_id=dataset.pk, order=idx)
+        for idx in range(len(plan) + len(healthy))
+    ]
+    Row._base_manager.bulk_create(rows)
+    cells = [
+        Cell(
+            id=cell_id,
+            dataset_id=dataset.pk,
+            column_id=col.pk,
+            row_id=rows[idx].id,
+            status="pass",
+            value=f"401 Client Error: https://api.example.com?key=sk-FAKE-UPG-int-{idx}",
+            value_infos=infos,
+        )
+        for idx, (cell_id, col, infos) in enumerate(plan)
+    ]
+    healthy_ids = []
+    for offset, (col, infos) in enumerate(healthy):
+        healthy_ids.append(uuid.uuid4())
+        cells.append(
+            Cell(
+                id=healthy_ids[-1],
+                dataset_id=dataset.pk,
+                column_id=col.pk,
+                row_id=rows[len(plan) + offset].id,
+                status="pass",
+                value="healthy-result",
+                value_infos=infos,
+            )
+        )
+    Cell._base_manager.bulk_create(cells)
+    editor = SimpleNamespace(connection=connection)
+
+    def status(col):
+        return Column._base_manager.get(pk=col.pk).status
+
+    # Batches of 2 cells: [a1 a2] [c1 c2] [c3 b1] [b2 d1]. Die inside the
+    # second batch, after its cell update and before its commit.
+    original_reconcile = mig0135._reconcile_completed_columns
+    calls = {"n": 0}
+
+    def reconcile_then_crash(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("simulated interruption")
+        return original_reconcile(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mig0135, "BATCH_SIZE", 2)
+        patch.setattr(mig0135, "_reconcile_completed_columns", reconcile_then_crash)
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            mig0135.backfill_api_column_failed_cells(live_apps, editor)
+
+    # First batch committed with its column status; the second rolled back whole.
+    assert set(
+        Cell._base_manager.filter(dataset_id=dataset.pk, status="error").values_list(
+            "id", flat=True
+        )
+    ) == {plan[0][0], plan[1][0]}
+    assert status(col_a) == "Failed"
+    assert status(col_c) == "Completed"
+    for col in (col_a, col_b, col_c, col_d):
+        if status(col) == "Completed":
+            assert not Cell._base_manager.filter(
+                column_id=col.pk, status="error"
+            ).exists()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mig0135, "BATCH_SIZE", 2)
+        mig0135.backfill_api_column_failed_cells(live_apps, editor)
+
+    assert Cell._base_manager.filter(
+        dataset_id=dataset.pk, status="error"
+    ).count() == len(plan)
+    assert not Cell._base_manager.filter(
+        dataset_id=dataset.pk, value__contains="sk-FAKE-UPG"
+    ).exists()
+    assert set(
+        Cell._base_manager.filter(dataset_id=dataset.pk, status="pass").values_list(
+            "id", flat=True
+        )
+    ) == set(healthy_ids)
+    assert status(col_a) == "Failed"
+    assert status(col_c) == "Failed"
+    assert status(col_b) == "PartialCompleted"
+    assert status(col_d) == "PartialCompleted"
 
 
 @pytest.mark.django_db
