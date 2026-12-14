@@ -11,6 +11,7 @@
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
 #   --profile sandbox   privileged nsjail `code-executor` for code evals
+#   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
 #   ./bin/install        or        docker compose up -d
 #
@@ -339,6 +340,14 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
+      # 1/true -> force on, 0/false -> force off) and optional Console URL.
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
+      # set when layering deploy/docker-compose.omega.standalone.yml).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
     ports:
@@ -483,6 +492,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+
 
 volumes:
   app-data:

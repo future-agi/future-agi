@@ -358,6 +358,12 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -1353,6 +1359,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+
 
 volumes:
   telemetry-data:

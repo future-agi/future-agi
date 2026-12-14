@@ -5403,7 +5403,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = QueueItemSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = AnnotationQueuePagination
     queryset = QueueItem.objects.all()
     _gm = GeneralMethods()
 
@@ -5798,19 +5798,41 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             fk_field = get_fk_field_name(source_type)
 
             if not fk_field:
-                errors.append(f"Invalid source_type: {source_type}")
+                errors.append(
+                    {
+                        "source_type": source_type,
+                        "source_id": source_id,
+                        "code": "invalid_source_type",
+                        "error": f"Invalid source_type: {source_type}",
+                    }
+                )
                 continue
 
             source_obj = resolved.get((source_type, source_id))
             if not source_obj:
-                errors.append(f"Not found: {source_type}={source_id}")
+                errors.append(
+                    {
+                        "source_type": source_type,
+                        "source_id": source_id,
+                        "code": "not_found",
+                        "error": f"Not found: {source_type}={source_id}",
+                    }
+                )
                 continue
 
             is_available, unavailable_reason = is_source_available_for_annotation(
                 source_type, source_obj
             )
             if not is_available:
-                errors.append(unavailable_reason)
+                errors.append(
+                    {
+                        "source_type": source_type,
+                        "source_id": source_id,
+                        "code": "unavailable",
+                        "error": unavailable_reason
+                        or "Source is unavailable for annotation.",
+                    }
+                )
                 continue
 
             # Soft id, not the FK object (CH source isn't a Django instance;
@@ -6042,7 +6064,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 project_id=project_id,
             )
         _add_items_deadline_checkpoint(deadline)
-        errors = [unavailable_error] if unavailable_error else []
+        errors = (
+            [
+                {
+                    "source_type": source_type,
+                    "code": "unavailable",
+                    "error": unavailable_error,
+                }
+            ]
+            if unavailable_error
+            else []
+        )
 
         # Duplicate detection in a single IN query — cheaper than per-row
         # .exists() checks for large resolved sets.

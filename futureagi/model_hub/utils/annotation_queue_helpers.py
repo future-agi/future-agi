@@ -364,18 +364,31 @@ def span_locators_for_queue_item(
     if org_id is not None and (not trace_id or not tracer_project_id):
         from tracer.models.observation_span import ObservationSpan
 
-        row = (
-            ObservationSpan.no_workspace_objects.filter(
-                pk=item.observation_span_id,
-                project__organization_id=org_id,
-            )
-            .values_list("trace_id", "project_id")
-            .first()
+        # A span id can repeat across projects, so the legacy Postgres row is
+        # used only when it belongs to the item's project (when known) or, for
+        # items without a project, to a project in the item's workspace.
+        # ``ObservationSpan.id`` is the primary key, so at most one row matches.
+        rows = ObservationSpan.no_workspace_objects.filter(
+            pk=item.observation_span_id,
+            project__organization_id=org_id,
         )
+        if tracer_project_id:
+            rows = rows.filter(project_id=tracer_project_id)
+        elif ws is not None:
+            workspace_q = Q(project__workspace=ws)
+            if getattr(ws, "is_default", False):
+                workspace_q |= Q(project__workspace__isnull=True)
+            rows = rows.filter(workspace_q)
+        else:
+            rows = rows.none()
+        row = rows.values_list("trace_id", "project_id").first()
         if row is not None:
-            pg_trace_id, pg_project_id = row
-            trace_id = trace_id or _valid_uuid_str(pg_trace_id)
-            tracer_project_id = tracer_project_id or pg_project_id
+            pg_trace_id = _valid_uuid_str(row[0])
+            pg_project_id = row[1]
+            # Never pair a cached trace_id with another trace's project.
+            if not trace_id or trace_id == pg_trace_id:
+                trace_id = trace_id or pg_trace_id
+                tracer_project_id = tracer_project_id or pg_project_id
     return trace_id, tracer_project_id
 
 

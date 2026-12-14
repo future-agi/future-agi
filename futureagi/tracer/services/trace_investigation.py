@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q
 from django.utils import timezone
 
+from tfc.routers import force_primary
 from tracer.constants.grouping_versions import GROUPING_GATE_VERSION
 from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.project import Project
@@ -421,11 +422,11 @@ def _pinned_context(config: TraceScanConfig) -> tuple[str, str, list, dict]:
 
 
 def _expire_claims(now: datetime) -> None:
-    with transaction.atomic():
+    attempts = TraceInvestigationAttempt.no_workspace_objects.db_manager("default")
+    jobs = TraceInvestigationJob.no_workspace_objects.db_manager("default")
+    with force_primary(), transaction.atomic(using="default"):
         expired = list(
-            TraceInvestigationAttempt.no_workspace_objects.select_for_update(
-                skip_locked=True
-            )
+            attempts.select_for_update(skip_locked=True)
             .filter(
                 status=TraceInvestigationAttemptStatus.CLAIMED,
                 lease_expires_at__lte=now,
@@ -435,10 +436,11 @@ def _expire_claims(now: datetime) -> None:
         for attempt in expired:
             attempt.status = TraceInvestigationAttemptStatus.EXPIRED
             attempt.completed_at = now
-            attempt.save(update_fields=["status", "completed_at", "updated_at"])
-            job = TraceInvestigationJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
+            attempt.save(
+                using="default",
+                update_fields=["status", "completed_at", "updated_at"],
             )
+            job = jobs.select_for_update().get(id=attempt.job_id)
             _settle_job(
                 job,
                 attempt,
@@ -501,9 +503,11 @@ def _claim_payload(attempt: TraceInvestigationAttempt, token: str) -> dict[str, 
         # A project fed by a voice provider holds call logs. The worker asks the
         # backend for their compact evidence first; other traces of the project
         # get no rows there and are read from the span store as before.
-        if ObservabilityProvider.no_workspace_objects.filter(
-            project_id=job.project_id
-        ).exists():
+        if (
+            ObservabilityProvider.no_workspace_objects.using("default")
+            .filter(project_id=job.project_id)
+            .exists()
+        ):
             claim["evidence_source"] = "conversation"
     return claim
 
@@ -583,20 +587,35 @@ def claim_due_investigations(
     *, worker_id: str, engine_version: str, limit: int
 ) -> dict[str, object]:
     """Claim due generations while transactionally enforcing project capacity."""
+    with force_primary():
+        return _claim_due_investigations(
+            worker_id=worker_id,
+            engine_version=engine_version,
+            limit=limit,
+        )
+
+
+def _claim_due_investigations(
+    *, worker_id: str, engine_version: str, limit: int
+) -> dict[str, object]:
     now = timezone.now()
     _expire_claims(now)
+    attempts = TraceInvestigationAttempt.no_workspace_objects.db_manager("default")
+    jobs_manager = TraceInvestigationJob.no_workspace_objects.db_manager("default")
+    scan_configs = TraceScanConfig.no_workspace_objects.db_manager("default")
+    projects = Project.no_workspace_objects.db_manager("default")
     simulation_concurrency = getattr(
         settings,
         "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
         max(20, settings.ERROR_FEED_OMEGA_PROJECT_CONCURRENCY),
     )
-    due_jobs = TraceInvestigationJob.no_workspace_objects.filter(
+    due_jobs = jobs_manager.filter(
         project_id=OuterRef("project_id"),
         state=TraceInvestigationJobState.WAITING,
         not_before__lte=now,
     )
     saturated_observe_projects = (
-        TraceInvestigationAttempt.no_workspace_objects.filter(
+        attempts.filter(
             status=TraceInvestigationAttemptStatus.CLAIMED,
             lease_expires_at__gt=now,
         )
@@ -606,7 +625,7 @@ def claim_due_investigations(
         .values("job__project_id")
     )
     observe_candidates_qs = (
-        TraceScanConfig.no_workspace_objects.filter(
+        scan_configs.filter(
             enabled=True,
             sampling_rate__gt=0,
             scan_version=engine_version,
@@ -625,7 +644,7 @@ def claim_due_investigations(
     claims = []
     if simulation_concurrency > 0 and simulation_claim_limit > 0:
         saturated_simulation_projects = (
-            TraceInvestigationAttempt.no_workspace_objects.filter(
+            attempts.filter(
                 status=TraceInvestigationAttemptStatus.CLAIMED,
                 lease_expires_at__gt=now,
                 job__workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
@@ -638,7 +657,7 @@ def claim_due_investigations(
         # Rotate across due simulation projects so one large execution near its
         # cap cannot fill the candidate window and starve another execution.
         simulation_project_ids = list(
-            TraceInvestigationJob.no_workspace_objects.filter(
+            jobs_manager.filter(
                 workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
                 state=TraceInvestigationJobState.WAITING,
                 not_before__lte=now,
@@ -657,20 +676,18 @@ def claim_due_investigations(
         for project_id in simulation_project_ids:
             if len(claims) >= simulation_claim_limit:
                 break
-            with transaction.atomic():
+            with transaction.atomic(using="default"):
                 # Lock Project (no_key) before TraceInvestigationJob to match
                 # record_trace_notifications / soft_delete_projects lock order
                 # and serialize per-project capacity checks under READ COMMITTED.
                 project = (
-                    Project.no_workspace_objects.select_for_update(
-                        skip_locked=True, no_key=True
-                    )
+                    projects.select_for_update(skip_locked=True, no_key=True)
                     .filter(id=project_id, deleted=False)
                     .first()
                 )
                 if project is None:
                     continue
-                active = TraceInvestigationAttempt.no_workspace_objects.filter(
+                active = attempts.filter(
                     job__project_id=project_id,
                     status=TraceInvestigationAttemptStatus.CLAIMED,
                     lease_expires_at__gt=now,
@@ -682,9 +699,7 @@ def claim_due_investigations(
                 if available <= 0:
                     continue
                 jobs = list(
-                    TraceInvestigationJob.no_workspace_objects.select_for_update(
-                        skip_locked=True
-                    )
+                    jobs_manager.select_for_update(skip_locked=True)
                     .filter(
                         project_id=project_id,
                         workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
@@ -699,7 +714,7 @@ def claim_due_investigations(
                     token = secrets.token_urlsafe(32)
                     memory: list[dict] = []
                     memory_digest = _digest(memory)
-                    attempt = TraceInvestigationAttempt.no_workspace_objects.create(
+                    attempt = attempts.create(
                         job=sim_job,
                         generation=sim_job.generation,
                         worker_id=worker_id,
@@ -718,7 +733,10 @@ def claim_due_investigations(
                         limits=_DEFAULT_LIMITS.copy(),
                     )
                     sim_job.state = TraceInvestigationJobState.RUNNING
-                    sim_job.save(update_fields=["state", "updated_at"])
+                    sim_job.save(
+                        using="default",
+                        update_fields=["state", "updated_at"],
+                    )
                     claims.append(_claim_payload(attempt, token))
     if len(claims) >= limit:
         return {"claims": claims}
@@ -751,9 +769,9 @@ def claim_due_investigations(
         )
         if probe_failures:
             break
-        with transaction.atomic():
+        with transaction.atomic(using="default"):
             config = (
-                TraceScanConfig.no_workspace_objects.select_for_update(skip_locked=True)
+                scan_configs.select_for_update(skip_locked=True)
                 .filter(id=config_id)
                 .first()
             )
@@ -767,9 +785,7 @@ def claim_due_investigations(
                 continue
             project_id = config.project_id
             job = (
-                TraceInvestigationJob.no_workspace_objects.select_for_update(
-                    skip_locked=True
-                )
+                jobs_manager.select_for_update(skip_locked=True)
                 .filter(
                     project_id=project_id,
                     state=TraceInvestigationJobState.WAITING,
@@ -792,11 +808,11 @@ def claim_due_investigations(
                 # A rate reduction must not leave an excluded head-of-queue job
                 # blocking eligible work. No inference or success result is made.
                 job.state = TraceInvestigationJobState.CANCELLED
-                job.save(update_fields=["state", "updated_at"])
+                job.save(using="default", update_fields=["state", "updated_at"])
                 config.omega_last_claimed_at = now
-                config.save(update_fields=["omega_last_claimed_at"])
+                config.save(using="default", update_fields=["omega_last_claimed_at"])
                 continue
-            active = TraceInvestigationAttempt.no_workspace_objects.filter(
+            active = attempts.filter(
                 job__project_id=project_id,
                 status=TraceInvestigationAttemptStatus.CLAIMED,
                 lease_expires_at__gt=now,
@@ -805,7 +821,7 @@ def claim_due_investigations(
                 continue
             snapshot_id, memory_digest, memory, limits = _pinned_context(config)
             token = secrets.token_urlsafe(32)
-            attempt = TraceInvestigationAttempt.no_workspace_objects.create(
+            attempt = attempts.create(
                 job=job,
                 generation=job.generation,
                 worker_id=worker_id,
@@ -820,9 +836,9 @@ def claim_due_investigations(
                 limits=limits,
             )
             job.state = TraceInvestigationJobState.RUNNING
-            job.save(update_fields=["state", "updated_at"])
+            job.save(using="default", update_fields=["state", "updated_at"])
             config.omega_last_claimed_at = now
-            config.save(update_fields=["omega_last_claimed_at"])
+            config.save(using="default", update_fields=["omega_last_claimed_at"])
             claims.append(_claim_payload(attempt, token))
     return {"claims": claims}
 
@@ -865,12 +881,16 @@ def _locked_attempt(
 
 def _superseded_job_state(job: TraceInvestigationJob, now) -> str:
     """Keep a newer live claim running; otherwise queue its generation."""
-    newer_claimed = TraceInvestigationAttempt.no_workspace_objects.filter(
-        job=job,
-        generation=job.generation,
-        status=TraceInvestigationAttemptStatus.CLAIMED,
-        lease_expires_at__gt=now,
-    ).exists()
+    newer_claimed = (
+        TraceInvestigationAttempt.no_workspace_objects.using("default")
+        .filter(
+            job=job,
+            generation=job.generation,
+            status=TraceInvestigationAttemptStatus.CLAIMED,
+            lease_expires_at__gt=now,
+        )
+        .exists()
+    )
     return (
         TraceInvestigationJobState.RUNNING
         if newer_claimed
@@ -886,7 +906,8 @@ def _retry_delay(job: TraceInvestigationJob) -> timedelta | None:
     """
     if job.workload_type != InvestigationWorkload.TRACE:
         return None
-    attempts = TraceInvestigationAttempt.no_workspace_objects.filter(job=job)
+    manager = TraceInvestigationAttempt.no_workspace_objects.using("default")
+    attempts = manager.filter(job=job)
     last_read = attempts.filter(
         status=TraceInvestigationAttemptStatus.COMPLETED,
         report__execution_status="completed",
@@ -932,13 +953,14 @@ def _settle_job(
             retry_in_seconds=int(delay.total_seconds()) if delay else None,
         )
     job.save(
+        using="default",
         update_fields=[
             "generation",
             "state",
             "not_before",
             "current_report",
             "updated_at",
-        ]
+        ],
     )
 
 

@@ -337,3 +337,21 @@ def test_a_failed_feedback_recalculate_logs_only_the_error_class(
     assert failed["log_level"] == "error"
     assert failed["error_type"] == "RuntimeError"
     assert_logs_name_only_the_class(logs)
+
+
+def test_provider_request_refusal_surfaces_concise_sanitized_reason():
+    from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+
+    err = ProviderRequestRefusalError(
+        "Provider rejected request (HTTP 400): Missing required 'additionalProperties': false",
+        status_code=400,
+    )
+    reason = evals_module.failed_evaluation_reason(err)
+    assert reason == str(err)
+    assert reason != evals_module.EVALUATION_FAILED_REASON
+
+
+def test_missing_kwarg_key_error_surfaces_actionable_mapping_message():
+    err = ValueError("Missing required key in kwargs: context")
+    reason = evals_module.failed_evaluation_reason(err)
+    assert reason == "Mapping is missing 'context'"
