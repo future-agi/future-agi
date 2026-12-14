@@ -174,6 +174,7 @@ while the API is only port-forwarded. */ -}}
       "FI_COLLECTOR_PUBLIC_URL" (include "futureagi.url.collectorPublic" $root)
       "SIM_COLLECTOR_OTLP_ENDPOINT" (printf "%s:%v" (include "futureagi.component" (dict "root" $root "component" "fi-collector")) $v.fiCollector.service.grpcPort)
       "ALK_RUNNER_API_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
+      "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every

@@ -307,6 +307,18 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
+{{- $gwCfg := $v.agentccGateway.config | default dict -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
+{{- $sec := get $gwCfg $spec.section -}}
+{{- if kindIs "map" $sec -}}
+{{- if hasKey $sec $spec.key -}}
+{{- $val := get $sec $spec.key -}}
+{{- if and (not (kindIs "invalid" $val)) (ne (trim (toString $val)) "") -}}
+{{- $errors = append $errors (printf "agentccGateway.config.%s.%s must not be set in the ConfigMap; supply gateway tokens from a Secret instead" $spec.section $spec.key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

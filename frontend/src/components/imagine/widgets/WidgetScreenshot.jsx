@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Typography, useTheme } from "@mui/material";
+import { Box, Button, Typography, useTheme } from "@mui/material";
 import { statusColors } from "src/utils/runStatus";
+import { isAllowedImageSrc } from "src/utils/safe-markdown";
 
 /**
  * Screenshot with click position overlays.
@@ -130,11 +131,41 @@ ClickMarker.propTypes = {
   imageHeight: PropTypes.number,
 };
 
+const WEB_PROTOCOLS = new Set(["http:", "https:"]);
+
+function classifyScreenshotUrl(src) {
+  if (typeof src !== "string") return { kind: "none" };
+  const trimmed = src.trim();
+  if (!trimmed) return { kind: "none" };
+  if (isAllowedImageSrc(trimmed)) {
+    return { kind: "immediate", src: trimmed };
+  }
+  const baseHref =
+    typeof window !== "undefined" && window.location
+      ? window.location.href
+      : undefined;
+  try {
+    const parsed = new URL(trimmed, baseHref);
+    if (WEB_PROTOCOLS.has(parsed.protocol)) {
+      return { kind: "external", src: parsed.href, host: parsed.host };
+    }
+  } catch {
+    return { kind: "blocked" };
+  }
+  return { kind: "blocked" };
+}
+
 export default function WidgetScreenshot({ config }) {
   const { screenshotUrl, clicks = [], imageWidth, imageHeight } = config;
 
   const containerRef = React.useRef(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  const [approvedExternalSrc, setApprovedExternalSrc] = useState(null);
+  const imageState = classifyScreenshotUrl(screenshotUrl);
+  const externalApproved =
+    imageState.kind === "external" && approvedExternalSrc === imageState.src;
+  const shouldRenderImage =
+    imageState.kind === "immediate" || externalApproved;
 
   // Track container size for coordinate scaling
   React.useEffect(() => {
@@ -175,11 +206,12 @@ export default function WidgetScreenshot({ config }) {
       }}
     >
       {/* Screenshot image */}
-      {screenshotUrl && (
+      {shouldRenderImage && (
         <Box
           component="img"
-          src={screenshotUrl}
+          src={imageState.src}
           alt="Agent screenshot"
+          referrerPolicy="no-referrer"
           sx={{
             width: "100%",
             height: "100%",
@@ -187,6 +219,52 @@ export default function WidgetScreenshot({ config }) {
             display: "block",
           }}
         />
+      )}
+      {imageState.kind === "external" && !externalApproved && (
+        <Box
+          sx={{
+            position: "relative",
+            zIndex: 1,
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 1.5,
+            px: 2,
+            textAlign: "center",
+          }}
+        >
+          <Typography variant="body2" color="grey.300">
+            Screenshot hosted on {imageState.host}
+          </Typography>
+          <Button
+            type="button"
+            variant="outlined"
+            size="small"
+            color="inherit"
+            sx={{ color: "common.white", borderColor: "grey.600" }}
+            onClick={() => setApprovedExternalSrc(imageState.src)}
+          >
+            Load screenshot
+          </Button>
+        </Box>
+      )}
+      {imageState.kind === "blocked" && (
+        <Box
+          sx={{
+            height: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            px: 2,
+            textAlign: "center",
+          }}
+        >
+          <Typography variant="body2" color="grey.400">
+            Unsupported screenshot URL
+          </Typography>
+        </Box>
       )}
 
       {/* Click overlay */}

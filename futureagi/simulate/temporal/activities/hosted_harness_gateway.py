@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import threading
+from typing import Any
+
 from django.db import DatabaseError
 from django.utils import timezone
 from temporalio import activity
@@ -12,6 +16,8 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
     HostedHarnessLaunchRecoveryOutput,
+    HostedHarnessOfflineRecoveryInput,
+    HostedHarnessOfflineRecoveryOutput,
     HostedHarnessPollOutput,
 )
 
@@ -159,20 +165,104 @@ async def poll_hosted_harness_attempt(
     input: HostedHarnessAttemptInput,
 ) -> HostedHarnessPollOutput:
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        _OfflineRecoveryDeferred,
+    )
 
-    def _poll() -> tuple[bool, str, bool]:
+    def _poll() -> tuple[bool, str, bool, bool]:
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
-        job = HostedHarnessGateway().reconcile_completed(attempt)
+        try:
+            job = HostedHarnessGateway().reconcile_completed(
+                attempt,
+                defer_offline_recovery=input.defer_offline_recovery,
+                skip_offline_recovery=input.skip_offline_recovery,
+            )
+        except _OfflineRecoveryDeferred:
+            return False, attempt.job.state, False, True
         if job is None:
-            return False, attempt.job.state, False
+            return False, attempt.job.state, False, False
         retryable = job.state == HostedHarnessJob.State.RETRY_WAIT
-        return (not retryable), job.state, retryable
+        return (not retryable), job.state, retryable, False
 
-    done, state, retryable = await _run_db(_poll)
-    return HostedHarnessPollOutput(done=done, state=state, retryable=retryable)
+    done, state, retryable, needs_offline_recovery = await _run_db(_poll)
+    return HostedHarnessPollOutput(
+        done=done,
+        state=state,
+        retryable=retryable,
+        needs_offline_recovery=needs_offline_recovery,
+    )
+
+
+@activity.defn(name="recover_hosted_harness_offline_delivery")
+async def recover_hosted_harness_offline_delivery(
+    input: HostedHarnessOfflineRecoveryInput,
+) -> HostedHarnessOfflineRecoveryOutput:
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_gateway import (
+        _OFFLINE_RECOVERY_CHUNK_ENTRIES,
+        HostedHarnessGateway,
+    )
+
+    loop = asyncio.get_running_loop()
+    stop_event = threading.Event()
+    wakeup = asyncio.Event()
+    latest_progress: list[dict[str, Any]] = [{"phase": "starting"}]
+
+    def _on_progress(details: dict[str, Any]) -> None:
+        latest_progress[0] = dict(details)
+        loop.call_soon_threadsafe(wakeup.set)
+
+    async def _heartbeat_loop() -> None:
+        while True:
+            activity.heartbeat(latest_progress[0])
+            wakeup.clear()
+            try:
+                await asyncio.wait_for(wakeup.wait(), timeout=15.0)
+            except TimeoutError:
+                continue
+
+    def _recover() -> tuple[bool, bool]:
+        attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
+            "job", "job__organization"
+        ).get(id=input.attempt_id)
+        chunk_limit = (
+            max(1, int(input.max_entries))
+            if input.max_entries is not None
+            else _OFFLINE_RECOVERY_CHUNK_ENTRIES
+        )
+        return HostedHarnessGateway().recover_offline_delivery_chunk(
+            attempt,
+            heartbeat=_on_progress,
+            max_entries=chunk_limit,
+            stop_event=stop_event,
+        )
+
+    heartbeater = asyncio.create_task(_heartbeat_loop())
+    try:
+        completed, has_more = await _run_db(_recover)
+    except asyncio.CancelledError:
+        stop_event.set()
+        raise
+    except HostedHarnessError as exc:
+        if not exc.retryable:
+            raise ApplicationError(
+                exc.message,
+                type=exc.code,
+                non_retryable=True,
+            ) from exc
+        raise
+    finally:
+        stop_event.set()
+        heartbeater.cancel()
+        try:
+            await heartbeater
+        except asyncio.CancelledError:
+            pass
+    return HostedHarnessOfflineRecoveryOutput(completed=completed, has_more=has_more)
 
 
 @activity.defn(name="cancel_hosted_harness_attempt")
