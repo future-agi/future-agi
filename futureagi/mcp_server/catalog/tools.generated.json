@@ -7685,6 +7685,7 @@
             ]
           },
           "user_eval_template_ids": {
+            "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
             "type": "array",
             "items": {
               "type": "string",
@@ -7999,7 +8000,7 @@
     },
     {
       "name": "create_agent",
-      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build's agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead.",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build's agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead. Changing the production project of an agent an environment manages, or taking the project of such an agent, is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8377,7 +8378,7 @@
     },
     {
       "name": "update_agent",
-      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.",
+      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version. An agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9176,7 +9177,7 @@
     },
     {
       "name": "connect_agent",
-      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.",
+      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building. Taking the production project of an agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -14252,7 +14253,7 @@
     },
     {
       "name": "run_environment",
-      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.",
+      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id, or pass persona_id to run with a saved persona matching the environment's channel. Check get_environment_run_plan first; read each trial with get_call_execution.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -14381,6 +14382,19 @@
               "flaky"
             ]
           },
+          "persona_id": {
+            "anyOf": [
+              {
+                "title": "Persona id",
+                "description": "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -14419,7 +14433,8 @@
             "suite_version_id",
             "max_credits",
             "source_run_id",
-            "only"
+            "only",
+            "persona_id"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -20165,7 +20180,7 @@
     },
     {
       "name": "launch_epoch",
-      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.",
+      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20261,6 +20276,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -20299,6 +20327,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me"
           ]
         }
@@ -21050,6 +21079,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -21109,6 +21151,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me",
             "case_ids",
             "diagnosis_override"
