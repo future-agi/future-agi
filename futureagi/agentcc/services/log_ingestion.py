@@ -9,6 +9,7 @@ import structlog
 from django.db import DataError, transaction
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
+from agentcc.services.key_metadata import RL_SESSION_METERING_PURPOSE
 
 logger = structlog.get_logger(__name__)
 
@@ -521,8 +522,12 @@ def _ingest_org_logs(org, logs):
             except ImportError:
                 emit = None
 
-            cache_hits = sum(1 for o in objects if o.cache_hit)
-            regular_requests = len(objects) - cache_hits
+            # An RL session's metering key is the platform's own simulator traffic,
+            # charged on the episode (OME-2660): never a gateway request it bills itself.
+            metering_keys = _rl_metering_key_ids(o.api_key_id for o in objects)
+            billed = [o for o in objects if o.api_key_id not in metering_keys]
+            cache_hits = sum(1 for o in billed if o.cache_hit)
+            regular_requests = len(billed) - cache_hits
 
             if regular_requests > 0:
                 emit(
@@ -603,6 +608,28 @@ def _ensure_sessions_exist(org, logs):
         "auto_created_sessions",
         count=len(new_ids),
         session_ids=list(new_ids),
+    )
+
+
+def _rl_metering_key_ids(key_ids):
+    """Which of these gateway key ids are RL session metering keys, live or revoked: keys
+    with the platform's metering purpose that an RL session is bound to. ``purpose`` is
+    caller metadata, so it alone never exempts a key; only the platform binds a session."""
+    from simulate.models import RlSession
+
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    return set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, metadata__purpose=RL_SESSION_METERING_PURPOSE
+        )
+        .filter(
+            gateway_key_id__in=RlSession.no_workspace_objects.filter(
+                metering_gateway_key_id__in=ids
+            ).values("metering_gateway_key_id")
+        )
+        .values_list("gateway_key_id", flat=True)
     )
 
 

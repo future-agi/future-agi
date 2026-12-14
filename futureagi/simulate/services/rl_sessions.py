@@ -56,7 +56,7 @@ from simulate.models import (
     RlSession,
 )
 from simulate.models.harness_versioning import HashKind, TaskSplit
-from simulate.services import hosted_sandbox, rl_built
+from simulate.services import hosted_sandbox, rl_built, rl_gateway_metering
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_usage import (
@@ -1886,6 +1886,15 @@ def close_session(session: RlSession) -> None:
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
+    _revoke_metering_key(session.id)
+
+
+def _revoke_metering_key(session_id) -> None:
+    """Revoke an ended session's own gateway key; a failure is logged and the sweep retries."""
+    try:
+        rl_gateway_metering.revoke_session_key(session_id)
+    except Exception:
+        logger.exception("rl_metering_key_revoke_error", session_id=str(session_id))
 
 
 def _delete_sandbox(session_id) -> bool:
@@ -1968,6 +1977,9 @@ def sweep_sessions() -> dict[str, int]:
         .order_by(F("sandbox_delete_tried_at").asc(nulls_first=True), "ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
+    keys_revoked, key_revoke_failures = rl_gateway_metering.revoke_ended_session_keys(
+        _TERMINAL
+    )
     deleted = 0
     for session_id in pending:
         if _delete_sandbox(session_id):
@@ -1984,6 +1996,8 @@ def sweep_sessions() -> dict[str, int]:
         "cancelled_environment_deleted": environment_deleted,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
+        "metering_keys_revoked": keys_revoked,
+        "metering_key_revoke_failures": key_revoke_failures,
     }
 
 
@@ -2226,7 +2240,9 @@ def _boot(
     )
     secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
     token = session.bearer()
-    simulator_env = _platform_simulator_material()
+    simulator_env = rl_gateway_metering.bind_session_key(
+        session, _platform_simulator_material()
+    )
     # A ready environment has no job of the organization's: no customer egress of its own.
     from simulate.services.hosted_harness import authored_contract_data
 
@@ -2937,7 +2953,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 reward=output.get("reward") if grading.get("graded") else None,
                 grading=grading,
             )
-            _emit_episode_usage(
+            _charge_finished_episode(
                 session,
                 metadata.get("futureagi_usage"),
                 billable=billable,
@@ -3056,6 +3072,23 @@ def _emit_episode_usage(
             return
         valid["amount"] = 1
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
+
+
+def _charge_finished_episode(
+    session: RlSession, record: Any, *, billable: bool = False
+) -> None:
+    """A session on its own metering key is charged what the gateway logged on that key, once
+    the gateway has flushed its logs (``rl_gateway_metering``); the sandbox's record is then
+    only a hint. Any other session is charged the sandbox's record, as before."""
+    if not session.metering_gateway_key_id:
+        _emit_episode_usage(session, record, billable=billable)
+        return
+    session_id = session.id
+    transaction.on_commit(
+        lambda: rl_gateway_metering.schedule_or_charge_now(
+            session_id, record, billable=billable
+        )
+    )
 
 
 def mark_customer_turn(session: RlSession) -> None:

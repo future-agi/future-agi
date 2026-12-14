@@ -111,6 +111,15 @@ class RlSession(BaseModel):
         related_name="test_sessions",
     )
 
+    # The session's own AgentCC key in the platform's organization (OME-2660): the gateway
+    # logs its simulator, harness and judge calls under this id, and the finished episode is
+    # charged what they logged. Kept after the key is revoked, for the settle. "" when the
+    # session plays on the shared platform key.
+    metering_gateway_key_id = models.CharField(max_length=255, blank=True, default="")
+    # When the finished episode's metered charge was settled, so a settle that runs twice
+    # charges once.
+    metering_settled_at = models.DateTimeField(null=True, blank=True)
+
     @property
     def outcome(self) -> str:
         """Complete, step limit, grading error, cancelled, running or not started."""

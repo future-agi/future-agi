@@ -4,7 +4,12 @@ from django.db import close_old_connections
 
 from tfc.temporal.drop_in import temporal_activity
 
-__all__ = ["boot_rl_session", "discover_rl_tools", "sweep_rl_sessions"]
+__all__ = [
+    "boot_rl_session",
+    "discover_rl_tools",
+    "settle_rl_episode_usage",
+    "sweep_rl_sessions",
+]
 
 
 # No retry: a failed boot records its failure on the session, and the trainer opens another.
@@ -39,6 +44,23 @@ def discover_rl_tools(
             suite_release_id=suite_release_id,
             organization_id=organization_id,
             api_key_id=api_key_id,
+        )
+    finally:
+        close_old_connections()
+
+
+# Charges a finished episode what the gateway logged on its session's key. Retried: the settle
+# is idempotent (one charge per session), and a lost one would leave the episode unbilled.
+@temporal_activity(time_limit=120, max_retries=3, queue="default")
+def settle_rl_episode_usage(
+    session_id: str, hint, billable: bool, attempt: int = 1
+) -> str:
+    from simulate.services.rl_gateway_metering import settle_episode_usage
+
+    close_old_connections()
+    try:
+        return settle_episode_usage(
+            session_id, hint, billable=billable, attempt=attempt
         )
     finally:
         close_old_connections()
