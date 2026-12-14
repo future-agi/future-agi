@@ -108640,6 +108640,7 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -108711,6 +108712,7 @@ export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -108769,6 +108771,13 @@ export const SimulateApiRlUiReadyRunsListQueryParams = zod.object({
     .min(1)
     .max(simulateApiRlUiReadyRunsListQueryPageSizeMax)
     .optional(),
+  lock: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Keep only the attempts played on this lock and the runs that have any.",
+    ),
 });
 
 export const SimulateApiRlUiReadyRunsListResponse = zod.object({
@@ -108782,6 +108791,16 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
+      lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
       rounds: zod.number(),
       last_checkpoint: zod.string().min(1),
       attempts: zod.number(),
@@ -108794,6 +108813,7 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -108817,6 +108837,16 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
+  lock: zod
+    .object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+    })
+    .describe(
+      "The lock the run's first attempt was played on; null before any attempt.",
+    ),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -108838,6 +108868,7 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),
@@ -108966,6 +108997,81 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
     reason_code: zod.string().min(1),
     reason: zod.string().min(1),
   }),
+});
+
+/**
+ * Runs of every environment of the workspace, for the RL training page.
+ */
+
+export const simulateApiRlUiWorkspaceRunsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      environment_id: zod.string().uuid(),
+      environment_name: zod.string().min(1),
+      active_lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
+      run: zod.object({
+        run_ref: zod.string().min(1),
+        kind: zod.string().min(1),
+        trains: zod.string().min(1),
+        name: zod.string().min(1),
+        state: zod.string().min(1),
+        lock: zod
+          .object({
+            id: zod.string().uuid(),
+            label: zod.string().min(1),
+            locked_at: zod.string().datetime({ offset: true }),
+            unlocked_at: zod.string().datetime({ offset: true }),
+          })
+          .describe(
+            "The lock the run's first attempt was played on; null before any attempt.",
+          ),
+        rounds: zod.number(),
+        last_checkpoint: zod.string().min(1),
+        attempts: zod.number(),
+        scored: zod.number(),
+        passed: zod.number(),
+        not_scored: zod.number(),
+        training_pass_rate: zod.number(),
+        trend: zod.array(zod.number()),
+        credits: zod.string().min(1),
+        credits_partial: zod.boolean(),
+        held_out: zod.object({
+          evaluation_id: zod.string().uuid(),
+          lock: zod.string().uuid(),
+          state: zod.string().min(1),
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.number(),
+          ci95: zod.array(zod.number()),
+          coverage_too_low: zod.boolean(),
+        }),
+        started_at: zod.string().datetime({ offset: true }),
+        ended_at: zod.string().datetime({ offset: true }),
+      }),
+    }),
+  ),
 });
 
 /**
@@ -109150,6 +109256,7 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -109221,6 +109328,7 @@ export const SimulateApiRlUiHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -109237,6 +109345,28 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   coverage_too_low: zod.boolean(),
   started_at: zod.string().datetime({ offset: true }),
   ended_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * Every lock an environment has had, active or not, newest first.
+ */
+export const SimulateApiRlUiLocksListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiLocksListResponse = zod.object({
+  results: zod.array(
+    zod
+      .object({
+        id: zod.string().uuid(),
+        label: zod.string().min(1),
+        locked_at: zod.string().datetime({ offset: true }),
+        unlocked_at: zod.string().datetime({ offset: true }),
+      })
+      .describe(
+        "The lock the run's first attempt was played on; null before any attempt.",
+      ),
+  ),
 });
 
 /**
@@ -109279,6 +109409,13 @@ export const SimulateApiRlUiRunsListQueryParams = zod.object({
     .min(1)
     .max(simulateApiRlUiRunsListQueryPageSizeMax)
     .optional(),
+  lock: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Keep only the attempts played on this lock and the runs that have any.",
+    ),
 });
 
 export const SimulateApiRlUiRunsListResponse = zod.object({
@@ -109292,6 +109429,16 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
+      lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
       rounds: zod.number(),
       last_checkpoint: zod.string().min(1),
       attempts: zod.number(),
@@ -109304,6 +109451,7 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -109327,6 +109475,16 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
+  lock: zod
+    .object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+    })
+    .describe(
+      "The lock the run's first attempt was played on; null before any attempt.",
+    ),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -109348,6 +109506,7 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),
