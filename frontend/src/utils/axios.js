@@ -488,7 +488,7 @@ export const endpoints = {
   },
   rlTraining: {
     access: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-access/{environment_id}/", {
+      apiPath("/simulate/api/rl-access/{environment_id}/", {
         environment_id: environmentId,
       }),
     // Real routes on release/2026-12-11 (rl_ui.py); dev's swagger has none yet.
