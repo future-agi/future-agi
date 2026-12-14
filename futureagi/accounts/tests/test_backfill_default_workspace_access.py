@@ -1291,3 +1291,67 @@ def test_a_removal_in_another_organization_does_not_skip_this_one(tmp_path, remo
     assert _delta(after, before, cmd.TO_ADD) == 1
     assert _delta(after, before, cmd.EARLIER_REMOVAL) == 0
     assert _rows(default, member).get().role == MEMBER_WS_ROLE
+
+
+def test_rollback_keeps_rows_reactivated_by_org_or_workspace_admin(tmp_path):
+    """Reactivating a deactivated backfilled row marks it as admin-granted so
+    a later backfill rollback leaves the reactivated row intact."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from accounts.views.rbac_views import MemberReactivateAPIView
+
+    organization, owner, default = _organization()
+    org_reactivated = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    ws_reactivated = _person(
+        organization, OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER
+    )
+    untouched = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+
+    ws_admin = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    ws_admin_row = _join(ws_admin, default, OrganizationRoles.WORKSPACE_ADMIN)
+    ws_admin_row.level = Level.WORKSPACE_ADMIN
+    ws_admin_row.save(update_fields=["level"])
+
+    backup = _backup(tmp_path)
+    _run("--apply", "--backup-file", backup)
+    assert _rows(default, org_reactivated).filter(is_active=True).exists()
+    assert _rows(default, ws_reactivated).filter(is_active=True).exists()
+    assert _rows(default, untouched).filter(is_active=True).exists()
+
+    # Deactivate both backfilled members (simulating org removal and workspace removal)
+    _org_memberships(org_reactivated, organization).update(is_active=False)
+    _rows(default, org_reactivated).update(is_active=False)
+    _rows(default, ws_reactivated).update(is_active=False)
+
+    factory = APIRequestFactory()
+    view = MemberReactivateAPIView.as_view()
+
+    # 1. Org-level admin reactivates org_reactivated
+    req1 = factory.post(
+        "/accounts/members/reactivate/",
+        {"user_id": str(org_reactivated.id)},
+        format="json",
+    )
+    force_authenticate(req1, user=owner)
+    req1.organization = organization
+    resp1 = view(req1)
+    assert resp1.status_code == 200, getattr(resp1, "data", resp1.status_code)
+
+    # 2. Workspace-level admin reactivates ws_reactivated
+    req2 = factory.post(
+        "/accounts/members/reactivate/",
+        {"user_id": str(ws_reactivated.id)},
+        format="json",
+    )
+    force_authenticate(req2, user=ws_admin)
+    req2.organization = organization
+    req2.workspace = default
+    resp2 = view(req2)
+    assert resp2.status_code == 200, getattr(resp2, "data", resp2.status_code)
+
+    # Run rollback: untouched backfilled row is removed; both admin-reactivated rows stay
+    _run("--rollback-file", backup, "--apply")
+
+    assert _rows(default, org_reactivated).filter(is_active=True).exists()
+    assert _rows(default, ws_reactivated).filter(is_active=True).exists()
+    assert not _rows(default, untouched).exists()
