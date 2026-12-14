@@ -85,7 +85,7 @@ def test_wrong_password_is_refused_and_not_stamped(client):
     response = client.post(
         "/accounts/step-up/password/", {"password": "wrong"}, format="json"
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_invalid"
     assert _stamp_of(client) is None
 
@@ -95,7 +95,7 @@ def test_empty_password_is_refused(client):
     response = client.post(
         "/accounts/step-up/password/", {"password": ""}, format="json"
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_invalid"
 
 
@@ -106,7 +106,7 @@ def test_sso_only_user_is_refused_for_password(client, user):
     response = client.post(
         "/accounts/step-up/password/", {"password": PASSWORD}, format="json"
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_unavailable"
     assert _stamp_of(client) is None
 
@@ -151,7 +151,7 @@ def test_five_failures_lock_out_even_the_right_password(client):
     response = client.post(
         "/accounts/step-up/password/", {"password": PASSWORD}, format="json"
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_rate_limited"
     assert _stamp_of(client) is None
 
@@ -177,6 +177,8 @@ def test_passkey_step_up_with_verified_assertion(client, user):
     _passkey(user)
     options = client.post("/accounts/step-up/passkey/options/", {}, format="json")
     assert options.status_code == 200, options.content
+    # Step-up must make the authenticator verify the person, not just a touch.
+    assert options.json()["userVerification"] == "required"
     session_id = options.json()["session_id"]
     with patch(
         "accounts.views.step_up.verify_authentication", return_value=(user, None)
@@ -191,6 +193,7 @@ def test_passkey_step_up_with_verified_assertion(client, user):
         )
     assert response.status_code == 200, response.content
     assert verify.call_args.kwargs["user"] == user
+    assert verify.call_args.kwargs["require_user_verification"] is True
     assert _stamp_of(client) is not None
     # The challenge is single use.
     assert cache.get(f"webauthn_auth_challenge:{session_id}") is None
@@ -211,7 +214,7 @@ def test_passkey_step_up_refused_when_assertion_fails(client, user):
             {"credential": {"id": "x"}, "session_id": session_id},
             format="json",
         )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_invalid"
     assert _stamp_of(client) is None
 
@@ -231,7 +234,7 @@ def test_passkey_challenge_of_another_user_is_refused(client, user):
             {"credential": {"id": "x"}, "session_id": session_id},
             format="json",
         )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_invalid"
     verify.assert_not_called()
 
@@ -239,14 +242,14 @@ def test_passkey_challenge_of_another_user_is_refused(client, user):
 @pytest.mark.django_db
 def test_user_without_passkey_gets_unavailable(client):
     response = client.post("/accounts/step-up/passkey/options/", {}, format="json")
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_unavailable"
     response = client.post(
         "/accounts/step-up/passkey/verify/",
         {"credential": {"id": "x"}, "session_id": "s"},
         format="json",
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_unavailable"
 
 
@@ -322,7 +325,7 @@ def _callback(user_client_cookie, state, code="code"):
 def test_sso_unavailable_when_not_configured(client):
     with override_settings(AUTH0_CLIENT_ID="", AUTH0_CLIENT_SECRET=""):
         response = client.post("/accounts/step-up/sso/start/", {}, format="json")
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_unavailable"
 
 
