@@ -2524,7 +2524,9 @@ class ManageTeamView(APIView):
                 ).values_list("user_id", flat=True)
                 user_count = User.objects.filter(id__in=org_user_ids).count()
                 logger.info(
-                    f"member_count: {len(eligible_members)} user_count: {user_count}"
+                    "member_count: %s user_count: %s",
+                    len(eligible_members),
+                    user_count,
                 )
                 # Resource limit / billing requires ee — skip the deduction and
                 # treat as always-allowed when absent.
