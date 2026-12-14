@@ -40,13 +40,14 @@ func ScrubValue(v pcommon.Value, c *Cache) error {
 	return nil
 }
 
-// ScrubContentAttributes scrubs the values of content attributes. Attribute
+// ScrubContentAttributes scrubs the values of content attributes
+// (IsContentKey) and of whole-value attributes (IsWholeValueKey). Attribute
 // names are kept. It returns an error only for a nil cache.
 func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
 	}
-	valueScrubAttributes(m, c, IsContentKey)
+	valueScrubAttributes(m, c, isScrubbedAttributeKey)
 	return nil
 }
 
