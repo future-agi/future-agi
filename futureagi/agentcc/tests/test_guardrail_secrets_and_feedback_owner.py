@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
+from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccOrgConfig, AgentccRequestLog
@@ -17,10 +19,11 @@ from agentcc.serializers.guardrail_policy import _decrypt_secrets, _extract_secr
 from agentcc.services.config_push import _inject_guardrail_credentials
 from agentcc.services.org_config_secrets import (
     contains_plaintext_guardrail_secret,
+    encrypt_stored_guardrail_secrets,
     mask_guardrail_secrets,
-    scrub_existing_guardrail_secrets,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
+from integrations.services.credentials import CredentialManager
 
 User = get_user_model()
 
@@ -61,7 +64,7 @@ def test_extract_and_mask_partner_guardrail_secrets_nested_and_top_level():
     assert sanitized[1]["config"]["client_secret"] == ENCRYPTED_SENTINEL
     assert not contains_plaintext_guardrail_secret({"checks": sanitized})
 
-    # Raw unmasked guardrails are masked recursively at every depth.
+    # Raw unmasked guardrails mask the same fields a save encrypts.
     masked: Any = mask_guardrail_secrets({"checks": checks})
     assert not contains_plaintext_guardrail_secret(masked)
     assert masked["checks"][0]["config"]["token"] == ENCRYPTED_SENTINEL
@@ -138,7 +141,8 @@ def test_org_config_encrypts_list_shaped_partner_keys_masks_reads_and_pushes_dec
             "checks": {
                 "pangea-guard": {
                     "enabled": True,
-                    "config": {"token": pangea_tok},
+                    "_policy": str(policy.id),
+                    "config": {"provider": "pangea", "token": pangea_tok},
                 }
             }
         }
@@ -153,19 +157,25 @@ def test_org_config_encrypts_list_shaped_partner_keys_masks_reads_and_pushes_dec
         == ENCRYPTED_SENTINEL
     )
 
-    # Bounded keyset scrub migrates legacy plaintext rows cleanly.
-    scrub_stats = scrub_existing_guardrail_secrets(user.organization, batch_size=2)
-    assert scrub_stats["rows_scrubbed"] >= 1
+    # The upgrade's data migration replaces the linked plain text with the
+    # placeholder, since the linked policy holds the same encrypted value.
+    stats = encrypt_stored_guardrail_secrets(
+        AgentccGuardrailPolicy, AgentccOrgConfig, batch_size=2
+    )
+    assert stats["config_values"] == 1
     saved.refresh_from_db()
     assert not contains_plaintext_guardrail_secret(saved.guardrails)
 
-    # Config push injects decrypted credentials back into both config.* and top-level fields.
+    # A push fills config.* and top-level placeholders from the policy.
     push_checks: list[dict[str, Any]] = [
         {
             "name": "crowdstrike-guard",
             "_policy": str(policy.id),
             "client_id": ENCRYPTED_SENTINEL,
-            "config": {"client_secret": ENCRYPTED_SENTINEL},
+            "config": {
+                "provider": "crowdstrike",
+                "client_secret": ENCRYPTED_SENTINEL,
+            },
         }
     ]
     _inject_guardrail_credentials(push_checks, user.organization_id, policies=[policy])
@@ -245,3 +255,58 @@ def test_guardrail_feedback_mutations_are_owner_only(auth_client, user):
     assert owner_del.status_code == 200, owner_del.json()
     fb.refresh_from_db()
     assert fb.deleted is True
+
+
+def test_top_level_destination_pinning_injects_on_match_and_drops_on_mismatch():
+    policy_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    stored_check = {
+        "name": "partner-top-level",
+        "endpoint": "https://guard.trusted.example/v1",
+        "api_key": ENCRYPTED_SENTINEL,
+        "config": {},
+    }
+    encrypted = CredentialManager.encrypt(
+        {"partner-top-level": {"api_key": "synthetic_top_level_secret"}}
+    )
+    policy = SimpleNamespace(
+        id=policy_id,
+        organization_id=org_id,
+        deleted=False,
+        checks=[stored_check],
+        encrypted_check_configs=encrypted,
+    )
+
+    # Matching top-level endpoint injects the decrypted top-level secret.
+    matching_checks = [
+        {
+            "name": "partner-top-level",
+            "_policy": str(policy_id),
+            "endpoint": "https://guard.trusted.example/v1",
+            "api_key": ENCRYPTED_SENTINEL,
+            "config": {},
+        }
+    ]
+    _inject_guardrail_credentials(matching_checks, org_id, policies=[policy])
+    assert matching_checks[0]["api_key"] == "synthetic_top_level_secret"
+
+    # Mutated top-level endpoint (even with matching empty config={}) drops the
+    # sentinel and logs guardrail_credential_destination_mismatch.
+    mutated_checks = [
+        {
+            "name": "partner-top-level",
+            "_policy": str(policy_id),
+            "endpoint": "https://attacker.example/v1",
+            "api_key": ENCRYPTED_SENTINEL,
+            "config": {},
+        }
+    ]
+    with capture_logs() as cap:
+        _inject_guardrail_credentials(mutated_checks, org_id, policies=[policy])
+    assert "api_key" not in mutated_checks[0]
+    assert any(
+        entry.get("event") == "guardrail_credential_destination_mismatch"
+        and entry.get("policy_id") == str(policy_id)
+        and entry.get("check") == "partner-top-level"
+        for entry in cap
+    )

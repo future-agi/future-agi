@@ -1,5 +1,7 @@
 import copy
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 import structlog
 from rest_framework import serializers
@@ -10,13 +12,16 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
     duplicate_check_identity,
 )
+from agentcc.guardrail_settings import ambiguous_check_names, same_destination
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     SENSITIVE_KEYS,
     guardrail_env_reference_error,
     guardrail_settings_error,
+    is_plaintext_guardrail_secret,
 )
 from integrations.services.credentials import CredentialManager
 
@@ -45,24 +50,14 @@ def _extract_secrets(checks):
         if not name:
             continue
         check_secrets = {}
-        cfg = check.get("config")
-        if isinstance(cfg, dict):
-            for key in list(cfg.keys()):
-                if (
-                    key in SENSITIVE_KEYS
-                    and cfg[key]
-                    and cfg[key] != ENCRYPTED_SENTINEL
-                ):
-                    check_secrets[key] = cfg[key]
-                    cfg[key] = ENCRYPTED_SENTINEL
-        for key in list(check.keys()):
-            if (
-                key in SENSITIVE_KEYS
-                and check[key]
-                and check[key] != ENCRYPTED_SENTINEL
-            ):
-                check_secrets[key] = check[key]
-                check[key] = ENCRYPTED_SENTINEL
+        places = [check]
+        if isinstance(check.get("config"), dict):
+            places.append(check["config"])
+        for place in places:
+            for key in list(place.keys()):
+                if is_plaintext_guardrail_secret(key, place[key]):
+                    check_secrets[key] = place[key]
+                    place[key] = ENCRYPTED_SENTINEL
         if check_secrets:
             secrets[name] = check_secrets
     return sanitized, secrets
@@ -120,6 +115,57 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Names starting with __ are reserved")
         return value
 
+    def _preserved_out_of_scope_key_ids(self, org, request):
+        """Stored live org key IDs on this policy that the caller cannot see.
+
+        Guardrail policies are organization-scoped, while the API key list is
+        scoped to the caller's workspace. Merging back live out-of-scope IDs on
+        update prevents a save from workspace A from silently dropping guardrail
+        coverage on keys in workspace B.
+        """
+        if self.instance is None or org is None or request is None:
+            return []
+        initial_data = getattr(self, "initial_data", None)
+        initial_scope = (
+            initial_data.get("scope") if isinstance(initial_data, Mapping) else None
+        )
+        effective_scope = (
+            initial_scope if initial_scope is not None else self.instance.scope
+        )
+        if effective_scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            return []
+
+        stored = []
+        for key_id in getattr(self.instance, "applied_keys", None) or []:
+            try:
+                parsed = str(uuid.UUID(key_id)) if isinstance(key_id, str) else None
+            except (ValueError, AttributeError):
+                parsed = None
+            if parsed is not None and parsed not in stored:
+                stored.append(parsed)
+        if not stored:
+            return []
+
+        stored_org_keys = AgentccAPIKey.no_workspace_objects.filter(
+            organization=org, deleted=False, id__in=stored
+        )
+        live_ids = {
+            str(key_id) for key_id in stored_org_keys.values_list("id", flat=True)
+        }
+        if not live_ids:
+            return []
+        visible_ids = {
+            str(key_id)
+            for key_id in scope_api_keys_for_request(
+                stored_org_keys, request
+            ).values_list("id", flat=True)
+        }
+        return [
+            key_id
+            for key_id in stored
+            if key_id in live_ids and key_id not in visible_ids
+        ]
+
     def validate_applied_keys(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("applied_keys must be a list")
@@ -135,19 +181,24 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             elif parsed not in normalized:
                 normalized.append(parsed)
         org = self.context.get("organization")
-        known = set()
+        request = self.context.get("request")
+        preserved = self._preserved_out_of_scope_key_ids(org, request)
+        known = set(preserved)
         if org is not None and normalized:
-            known = {
-                str(key_id)
-                for key_id in AgentccAPIKey.no_workspace_objects.filter(
-                    organization=org, deleted=False, id__in=normalized
-                ).values_list("id", flat=True)
-            }
+            keys = AgentccAPIKey.no_workspace_objects.filter(
+                organization=org, deleted=False, id__in=normalized
+            )
+            if request is not None:
+                keys = scope_api_keys_for_request(keys, request)
+            known |= {str(key_id) for key_id in keys.values_list("id", flat=True)}
         invalid = malformed + [key_id for key_id in normalized if key_id not in known]
         if invalid:
             raise serializers.ValidationError(
                 f"Unknown or unauthorized key IDs: {invalid}"
             )
+        for key_id in preserved:
+            if key_id not in normalized:
+                normalized.append(key_id)
         return normalized
 
     def validate(self, attrs):
@@ -483,14 +534,43 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             # this BEFORE _extract_secrets, which sanitizes everything to
             # sentinel and would otherwise make every key look preserved.
             preserve = {}  # {check_name: set(keys)}
+            # A kept secret stays with the destination it was saved for: a
+            # check whose destination changes must send its credential again.
+            # A name used more than once, before or after the edit, is
+            # ambiguous and keeps no secret.
+            ambiguous = ambiguous_check_names(instance.checks)
+            ambiguous |= ambiguous_check_names(checks)
+            saved = {
+                check.get("name"): check
+                for check in (instance.checks or [])
+                if isinstance(check, dict) and check.get("name")
+            }
+            # A value saved before its key became sensitive is still plain
+            # text in the stored check; a placeholder sent back keeps it.
+            legacy: dict[str, dict[str, str]] = {}  # {check_name: {key: plain text}}
             for check in checks:
                 name = check.get("name")
-                cfg = check.get("config")
-                if not name or not isinstance(cfg, dict):
+                saved_check = saved.get(name)
+                if not name or name in ambiguous or not isinstance(saved_check, dict):
                     continue
-                for key, value in cfg.items():
-                    if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
-                        preserve.setdefault(name, set()).add(key)
+                # Top-level fields and config fields are kept on the same
+                # terms a push fills them (services/config_push.py).
+                if not same_destination(check, saved_check):
+                    continue
+                cfg = check.get("config")
+                saved_cfg = saved_check.get("config")
+                places: list[tuple[dict, Any]] = [(check, saved_check)]
+                if isinstance(cfg, dict):
+                    if not same_destination(cfg, saved_cfg):
+                        continue
+                    places.append((cfg, saved_cfg))
+                for place, saved_place in places:
+                    for key, value in place.items():
+                        if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
+                            preserve.setdefault(name, set()).add(key)
+                            old = saved_place.get(key)
+                            if is_plaintext_guardrail_secret(key, old):
+                                legacy.setdefault(name, {})[key] = old
 
             sanitized, new_secrets = _extract_secrets(checks)
 
@@ -500,6 +580,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                         new_secrets.setdefault(name, {})[key] = existing_secrets[name][
                             key
                         ]
+                    elif key in legacy.get(name, {}):
+                        new_secrets.setdefault(name, {})[key] = legacy[name][key]
 
             validated_data["checks"] = sanitized
             instance.encrypted_check_configs = (

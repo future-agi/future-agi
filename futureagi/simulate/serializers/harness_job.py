@@ -397,7 +397,6 @@ PROVIDER_TARGET_CONNECTORS = {
     "retell_chat",
     "phone",
     "livekit",
-    "http",
     CUA_ENDPOINT,
 }
 
@@ -478,7 +477,6 @@ class HarnessAgentSerializer(serializers.Serializer):
             "retell",
             "retell_chat",
             "phone",
-            "http",
             "auto",
             HOSTED_AGENT,
             MCP_CLIENT,
@@ -671,27 +669,6 @@ class HarnessAgentSerializer(serializers.Serializer):
                 # Dialing policy also checks country-specific national lengths.
                 if error := phone_number_error(config.get("phone_number")):
                     raise serializers.ValidationError({"config": error})
-            return attrs
-        if connector == "http":
-            if mode not in (None, "connect_only"):
-                raise serializers.ValidationError(
-                    {"mode": "HTTP chat endpoint targets support connect_only only"}
-                )
-            endpoint_url = str(
-                config.get("url")
-                or config.get("endpoint")
-                or config.get("endpoint_url")
-                or ""
-            ).strip()
-            if not endpoint_url.startswith(("http://", "https://")):
-                raise serializers.ValidationError(
-                    {
-                        "config": (
-                            "url (http:// or https://) is required for HTTP chat endpoints"
-                        )
-                    }
-                )
-            attrs["mode"] = "connect_only"
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
@@ -1358,7 +1335,7 @@ def missing_provider_credentials(agent, detected_connectors=()):
     # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", "http", HOSTED_AGENT, MCP_CLIENT):
+    if connector in ("phone", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]

@@ -605,6 +605,40 @@ def _named_version_unbuildable(version: Any, reason: str) -> Any:
     )
 
 
+def _unchecked_version_refusal(
+    organization_id: Any, workspace: Workspace | None, metadata: Mapping[str, Any]
+) -> Any:
+    """The refusal of a provider build naming an agent's version that has no checked
+    settings to build from. It says what the build preflight says for that agent,
+    read only where this request may read it."""
+    from simulate.services.agent_versions import unchecked_version_message
+    from simulate.services.harness_agent_versions import VERSION_UNCHECKED
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.voice_binding import workspace_scope_q
+
+    definition: AgentDefinition | None = None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+    except ValueError:
+        pass
+    else:
+        definition = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id),
+            id=definition_id,
+            organization_id=organization_id,
+            deleted=False,
+        ).first()
+    return HostedHarnessError(
+        "version_not_buildable",
+        unchecked_version_message(definition, "This agent version"),
+        status_code=409,
+        details={
+            "reason": VERSION_UNCHECKED,
+            "agent_version_id": str(metadata.get("agent_version_id") or ""),
+        },
+    )
+
+
 def _named_version_unreadable(metadata: dict[str, Any]) -> Any:
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -2538,6 +2572,8 @@ def _refuse_paused_run(
     *,
     picks: Any = None,
     rerun_of: HostedHarnessJob | None = None,
+    fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a new Run of ``environment``, before anything is written, while the
     platform telephony its calls need is paused. Judged on the agent the Run would
@@ -2552,7 +2588,13 @@ def _refuse_paused_run(
     from simulate.services.hosted_harness import resolve_run_pins
 
     payload = copy.deepcopy(environment.payload or {})
-    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    resolved = resolve_run_pins(
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     runtime = resolved.runtime if resolved is not None else None
     if runtime is not None and own_credential_set(runtime):
         apply_agent_version(payload, runtime, environment_id=environment.id)
@@ -3028,12 +3070,7 @@ class HostedHarnessProvider:
                     organization, agent_version
                 )
             read = agent_of(agent_version)
-            connector_name = (
-                str((agent or {}).get("connector") if isinstance(agent, dict) else "")
-                .strip()
-                .lower()
-            )
-            if not read["tools"] and connector_name != "http":
+            if not read["tools"]:
                 # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
                 raise HostedHarnessError(
                     "agent_has_no_tools",
@@ -3762,18 +3799,19 @@ class HostedHarnessProvider:
                 workspace,
                 payload.get("metadata") or {},
             )
-            refusal = HostedHarnessError(
-                "version_not_buildable",
-                "This agent version can't be built from here: its agent is not"
-                " connected on the Agents page. Connect the agent to make a version"
-                " that can be built"
-                if reason == VERSION_UNOWNED
-                else "This agent version can't be built from here: it was made before"
-                " agent versions were checked. Add or sync a version of the agent"
-                " to build from it",
-                status_code=409,
-                details={"reason": reason},
-            )
+            if reason == VERSION_UNOWNED:
+                refusal = HostedHarnessError(
+                    "version_not_buildable",
+                    "This agent version can't be built from here: its agent is not"
+                    " connected on the Agents page. Connect the agent to make a version"
+                    " that can be built",
+                    status_code=409,
+                    details={"reason": reason},
+                )
+            else:
+                refusal = _unchecked_version_refusal(
+                    organization.id, workspace, payload.get("metadata") or {}
+                )
             return Response(refusal.as_dict(), status=refusal.status_code)
         unstored = (
             None
