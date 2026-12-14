@@ -10,17 +10,14 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import {
   useDevelopFilterStoreShallow,
@@ -151,7 +148,7 @@ const EditColumnType = () => {
   return (
     <>
       {!isAlert && (
-        <Dialog
+        <ClosableDialog
           open={Boolean(editColumnType)}
           onClose={onCloseCallback}
           maxWidth={false}
@@ -176,9 +173,6 @@ const EditColumnType = () => {
               <Typography fontWeight={600} fontSize="16px">
                 Update Column Type
               </Typography>
-              <IconButton onClick={onCloseCallback}>
-                <Iconify icon="solar:close-linear" />
-              </IconButton>
             </Box>
           </DialogTitle>
           <form onSubmit={handleSubmit(onSubmit)}>
@@ -240,7 +234,7 @@ const EditColumnType = () => {
               )}
             </DialogActions>
           </form>
-        </Dialog>
+        </ClosableDialog>
       )}
       {isAlert && (
         <ConfirmDialog
