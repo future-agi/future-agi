@@ -1425,28 +1425,42 @@ readable by that user (mode `0644`).
 
 ### Gateway response cache
 
-Exact and semantic response caching is off by default on self-hosted installs
-(`cache.enabled: false`). To turn it on:
+The gateway's response cache is **off by default** on a self-hosted install,
+and the console cannot turn it on. Caching needs two switches: the
+gateway-level `cache.enabled` key in the gateway config file, and the
+organization's own cache opt-in.
 
-1. Copy the example config if you have not already:
+1. If you have not already, copy the example config and point `.env` at it
+   (steps 1 and 3 above):
    ```bash
    cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
    ```
-2. Uncomment the `cache:` block in `agentcc-gateway/config.yaml`, set
-   `enabled: true`, choose `backend` (`memory` for a single replica or `redis`
-   for multi-replica installs) and `default_ttl`, and optionally enable the
-   `semantic:` tier for near-duplicate prompt hits.
-3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env` (and ensure
-   the file is mode `0644` in Distributed).
-4. Restart the gateway container: `docker compose up -d` (or
-   `docker compose restart app` in Standalone; `docker compose restart agentcc-gateway`
-   in Distributed).
+   ```bash
+   AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml
+   ```
+2. In `agentcc-gateway/config.yaml`, uncomment the `cache:` block and set
+   `enabled: true`:
+   ```yaml
+   cache:
+     enabled: true
+     backend: memory        # memory (default), disk, redis, s3, azure-blob, gcs
+     default_ttl: 5m
+     max_entries: 10000
+     # semantic:            # optional similarity cache, off by default
+     #   enabled: true
+     #   threshold: 0.95
+   ```
+   The [gateway README](agentcc-gateway/README.md) describes every cache key and
+   the per-request cache headers.
+3. Apply it. If you just set `AGENTCC_CONFIG_PATH`, run `docker compose up -d`
+   (a restart does not re-read `.env`). Otherwise run
+   `docker compose restart app` (Distributed: `agentcc-gateway`).
+4. Opt the organization in: **AI Gateway > Providers > Cache > Configure
+   Cache** (or **AI Gateway > Settings > Org Config > Edit Config > Cache**), turn
+   caching on and save.
 
-Once gateway caching is enabled, individual organizations can control their
-own cache settings in **AI Gateway → Providers → Cache**. Identical
-non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero
-upstream cost. See the [Response cache section](agentcc-gateway/README.md) in
-the gateway README for all backend, TTL, and semantic similarity options.
+The Cache tab then shows **Enabled: Yes**, and a second identical
+non-streaming request returns the `X-Agentcc-Cache: hit_exact` header.
 
 ### Gateway video job state
 

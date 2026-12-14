@@ -35,6 +35,8 @@ let mockProviderHealthReturn = {
   data: { providers: [] },
 };
 
+let mockGatewayConfigReturn = { data: undefined, isLoading: false };
+
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     user: { organization_role: "Owner" },
@@ -49,7 +51,7 @@ vi.mock("../providers/hooks/useOrgConfig", () => ({
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useProviderHealth: () => mockProviderHealthReturn,
-  useGatewayConfig: () => ({ data: undefined, isLoading: false }),
+  useGatewayConfig: () => mockGatewayConfigReturn,
 }));
 
 vi.mock("../context/useGatewayContext", () => ({
@@ -57,28 +59,42 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 
 vi.mock("./OrgConfigEditor", () => ({
-  default: ({ open, defaultTab, onClose, onSaved, savedReceipt }) =>
-    open ? (
-      <div role="dialog" aria-label="Org config editor">
-        <span>{defaultTab}</span>
-        {savedReceipt && (
-          <span>Editor receipt: {savedReceipt.applyState}</span>
-        )}
-        <button
-          onClick={() =>
-            onSaved({
-              organizationId: mockOrganizationId,
-              gatewayId: mockGatewayId,
-              version: 6,
-              applyState: mockApplyState,
-            })
-          }
-        >
-          Store config
-        </button>
-        <button onClick={onClose}>Close editor</button>
-      </div>
-    ) : null,
+  default: ({
+    open,
+    defaultTab,
+    onClose,
+    onSaved,
+    savedReceipt,
+    gatewayCacheEnabled,
+  }) => (
+    <>
+      {/* Outside the dialog: the section passes it whether or not the editor is open. */}
+      <span data-testid="editor-gateway-cache">
+        {String(gatewayCacheEnabled)}
+      </span>
+      {open ? (
+        <div role="dialog" aria-label="Org config editor">
+          <span>{defaultTab}</span>
+          {savedReceipt && (
+            <span>Editor receipt: {savedReceipt.applyState}</span>
+          )}
+          <button
+            onClick={() =>
+              onSaved({
+                organizationId: mockOrganizationId,
+                gatewayId: mockGatewayId,
+                version: 6,
+                applyState: mockApplyState,
+              })
+            }
+          >
+            Store config
+          </button>
+          <button onClick={onClose}>Close editor</button>
+        </div>
+      ) : null}
+    </>
+  ),
 }));
 
 vi.mock("./ConfigHistoryDrawer", () => ({
@@ -109,6 +125,7 @@ describe("OrgConfigSection", () => {
     mockProviderHealthReturn = {
       data: { providers: [] },
     };
+    mockGatewayConfigReturn = { data: undefined, isLoading: false };
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -322,4 +339,19 @@ describe("OrgConfigSection", () => {
     expect(screen.getAllByText(/2 configured/i)[0]).toBeInTheDocument();
     expect(screen.getAllByText(/2 overrides/i)[0]).toBeInTheDocument();
   });
+
+  it.each([
+    [{ cache: { enabled: false } }, "false"],
+    [{ cache: { enabled: true } }, "true"],
+    [undefined, "undefined"],
+  ])(
+    "passes the gateway-level cache state %j to the org config editor",
+    (gatewayConfig, expected) => {
+      mockGatewayConfigReturn = { data: gatewayConfig };
+      render(<OrgConfigSection />);
+      expect(screen.getByTestId("editor-gateway-cache")).toHaveTextContent(
+        expected,
+      );
+    },
+  );
 });

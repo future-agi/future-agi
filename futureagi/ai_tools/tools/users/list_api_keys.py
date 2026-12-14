@@ -50,7 +50,8 @@ class ListApiKeysTool(BaseTool):
     description = (
         "Lists API keys visible in the active workspace (plus organization "
         "coding-agent keys). Shows key prefix (masked), type, in-scope "
-        "workspace, owner name, creation date, and status."
+        "workspace, owner name, creation date, and status. "
+        "Requires Owner or Admin permissions."
     )
     category = "users"
     input_model = ListApiKeysInput
@@ -63,6 +64,7 @@ class ListApiKeysTool(BaseTool):
         from django.db.models import Q
 
         from accounts.models.user import OrgApiKey
+        from accounts.services.organization_access import is_organization_admin
         from tfc.constants.levels import Level
         from tfc.permissions.utils import is_read_only_user
         from tfc.utils.base_model import workspace_scope_q
@@ -76,6 +78,11 @@ class ListApiKeysTool(BaseTool):
             or actor is None
             or not getattr(actor, "is_authenticated", False)
         ):
+            return ToolResult.permission_denied(_ACCESS_DENIED_MESSAGE)
+
+        # Only Owner or Admin roles list API keys. Every refusal carries the
+        # same message, so it does not say which check failed.
+        if not is_organization_admin(actor, org):
             return ToolResult.permission_denied(_ACCESS_DENIED_MESSAGE)
 
         if workspace is not None:

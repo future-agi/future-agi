@@ -1088,8 +1088,9 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
     Timeout: 1 minute
     Queue: tasks_l
     """
-    import math
     from uuid import NAMESPACE_URL, uuid5
+
+    from simulate.services.voice_billing import billable_voice_sim_minutes
 
     close_old_connections()
 
@@ -1119,14 +1120,14 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
 
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
-        duration_minutes = math.ceil(call.duration_seconds / 60)
+        billable_minutes = billable_voice_sim_minutes(call.duration_seconds)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         if is_voice:
-            emitted_amount = max(1, duration_minutes)
+            emitted_amount = float(billable_minutes)
             emit(
                 UsageEvent(
                     event_id=event_id,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,6 +35,10 @@ from simulate.services.harness_environment import _VOICE_CONNECTORS
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
+)
+from simulate.services.voice_billing import (
+    billable_voice_sim_seconds,
+    voice_sim_seconds_to_minutes,
 )
 from tfc.ee_gating import is_oss
 
@@ -629,10 +632,11 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
 def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     """Derive billed simulation usage for a native (non-hosted) TestExecution.
 
-    Matches `deduct_call_cost`: each voice call with `duration_seconds > 0` bills
-    `max(1, ceil(duration_seconds / 60))` minutes of `voice_sim_minutes`.
+    Matches the VOICE_CALL usage event and the rate card: each voice call with
+    `duration_seconds > 0` bills per second with a 10-second minimum. Seconds
+    are summed first and turned into `voice_sim_minutes` once.
     """
-    voice_minutes = 0
+    voice_seconds = Decimal(0)
     rows = CallExecution.no_workspace_objects.filter(
         test_execution_id=test_execution_id,
         deleted=False,
@@ -640,10 +644,10 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     ).values_list("simulation_call_type", "duration_seconds")
     for call_type, duration_seconds in rows:
         if call_type == CallExecution.SimulationCallType.VOICE and duration_seconds:
-            voice_minutes += max(1, math.ceil(duration_seconds / 60))
+            voice_seconds += billable_voice_sim_seconds(duration_seconds)
     return {
         "text_sim_tokens": Decimal(0),
-        "voice_sim_minutes": Decimal(voice_minutes),
+        "voice_sim_minutes": voice_sim_seconds_to_minutes(voice_seconds),
     }
 
 

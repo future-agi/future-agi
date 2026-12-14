@@ -274,6 +274,7 @@ from simulate.utils.test_execution_utils import (
     TestExecutionUtils,
     build_call_detail_page_context,
     collect_execution_eval_outputs,
+    eval_template_visible_to_organization,
     repair_execution_column_order,
     resolve_execution_agent_type,
     visible_transcripts_prefetch,
@@ -3220,16 +3221,28 @@ class TestExecutionDetailView(APIView):
                 .prefetch_related("transcripts", "snapshots", "chat_messages")
             ).order_by("created_at")
 
+            run_organization_id = test_execution.run_test.organization_id
             # ``all_objects``: an eval removed from the environment keeps its
             # stored verdicts and its column on this surface, marked rather
             # than hidden. ``select_related`` covers the template reads in
             # ``build_eval_column`` and in the row serializer's
-            # ``template_type`` lookup.
-            all_eval_configs = list(
+            # ``template_type`` lookup. Bindings to another organization's
+            # template are excluded regardless of soft-delete state so their
+            # template config is never exposed by the run grid.
+            raw_eval_configs = list(
                 SimulateEvalConfig.all_objects.filter(
                     run_test=test_execution.run_test
                 ).select_related("eval_template")
             )
+            all_eval_configs: list[SimulateEvalConfig] = []
+            hidden_eval_ids: set[str] = set()
+            for config in raw_eval_configs:
+                if eval_template_visible_to_organization(
+                    config.eval_template, run_organization_id
+                ):
+                    all_eval_configs.append(config)
+                else:
+                    hidden_eval_ids.add(str(config.id))
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
@@ -3257,9 +3270,17 @@ class TestExecutionDetailView(APIView):
             evaluated_eval_ids, harness_eval_outputs = collect_execution_eval_outputs(
                 test_execution
             )
+            # A binding to another organization's template never reaches the
+            # run grid, whatever a call stored under its id.
+            harness_eval_outputs = {
+                eval_id: eval_output
+                for eval_id, eval_output in harness_eval_outputs.items()
+                if eval_id not in hidden_eval_ids
+            }
 
-            # Repair column_order in memory (never writes on GET)
-            repair_execution_column_order(
+            # Repair column_order in memory. A GET does not write it back, with
+            # one exception below.
+            column_order_repaired = repair_execution_column_order(
                 test_execution,
                 all_eval_configs=all_eval_configs,
                 eval_configs=eval_configs,
@@ -3267,8 +3288,20 @@ class TestExecutionDetailView(APIView):
                 agent_type=agent_type,
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
+                organization_id=run_organization_id,
             )
             column_order = test_execution.execution_metadata.get("column_order") or []
+            # The exception: the run test binds another organization's
+            # template. The repaired order is stored so that template's config
+            # does not stay on the row.
+            if hidden_eval_ids and column_order_repaired:
+                _save_column_order(
+                    test_execution,
+                    column_order,
+                    mark_provider=bool(
+                        test_execution.execution_metadata.get("Provider")
+                    ),
+                )
 
             # Apply search
             call_executions = self.utils._apply_search(call_executions, search_query)

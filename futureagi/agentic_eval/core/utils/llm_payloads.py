@@ -702,6 +702,9 @@ def response_format_schema(
                     "explanation": {"type": "string"},
                 },
                 "required": ["result", "explanation"],
+                # Strict OpenAI-compatible backends (structured outputs) reject
+                # an object schema without ``additionalProperties: false`` (400).
+                "additionalProperties": False,
             },
         },
     }

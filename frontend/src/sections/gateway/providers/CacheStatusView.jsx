@@ -23,6 +23,7 @@ import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 import {
   notEnforcedReason,
   sectionEnforcement,
@@ -56,16 +57,19 @@ const CacheOffState = ({ config }) => {
   const navigate = useNavigate();
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
-    <GatewayEmptyState
-      icon="cache"
-      title="Response caching is off"
-      titleComponent="h2"
-      description={`This gateway does not run a response cache, so no request is answered from cache.${
-        reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
-      }`}
-      actionLabel="Open gateway settings"
-      onAction={() => navigate(paths.dashboard.gateway.settings)}
-    />
+    <Stack spacing={2}>
+      <GatewayEmptyState
+        icon="cache"
+        title="Response caching is off"
+        titleComponent="h2"
+        description={`This gateway does not run a response cache, so no request is answered from cache.${
+          reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
+        }`}
+        actionLabel="Open gateway settings"
+        onAction={() => navigate(paths.dashboard.gateway.settings)}
+      />
+      <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
+    </Stack>
   );
 };
 
@@ -77,6 +81,9 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
   const { canEdit } = useGatewayAdmin();
   const enforcementText = cacheEnforcementText(config?.org_sections_enforced);
   const cache = config?.cache;
+  // The gateway's own cache switch, undefined when its config does not say.
+  const gatewayCacheEnabled =
+    cache?.enabled == null ? undefined : Boolean(cache.enabled);
   const [editorOpen, setEditorOpen] = useState(false);
 
   const { data: activeConfig } = useOrgConfig();
@@ -223,6 +230,11 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
                   Enable cache
                 </Button>
               </GatewayAdminOnly>
+              {/* A gateway whose cache is off shows CacheOffState instead, so
+                  here its own switch is on or not reported. */}
+              <GatewayCacheSetupNotice
+                gatewayCacheEnabled={gatewayCacheEnabled}
+              />
             </Stack>
           </>
         )}
@@ -291,6 +303,7 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab="cache"
+        gatewayCacheEnabled={gatewayCacheEnabled}
       />
     </Stack>
   );

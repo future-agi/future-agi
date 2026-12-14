@@ -29,7 +29,7 @@ const QUICK_ACTIONS = [
     icon: "solar:database-linear",
     label: "Build a dataset",
     prompt:
-      "Help me build a dataset from my traces. First ask me which time range and what kind of traces to include. If I have no traces yet, tell me how to start sending them, or another way to create a dataset, such as uploading a file.",
+      "Help me build a dataset from my traces. First ask me which time range and what kind of traces to include, such as ones where the status is error. If I have no traces yet, tell me how to start sending them, or another way to create a dataset, such as uploading a file.",
   },
   {
     icon: "solar:checklist-minimalistic-linear",

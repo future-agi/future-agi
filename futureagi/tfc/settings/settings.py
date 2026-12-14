@@ -1421,6 +1421,17 @@ ALK_HOSTED_AUTHORING_TIMEOUT = _HOSTED_LIFETIMES.authoring_timeout_seconds
 # never shorten fresh authoring; two hours is the hosted default, lowered only to fit a
 # provider limit below it.
 ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
+# Platform-wide concurrent hosted E2B sandbox admission cap across all backend and worker
+# processes (backed by shared Redis ZSET leases). Default 80 leaves headroom on a 100-slot
+# E2B plan; set 0 explicitly to disable platform-side admission limiting.
+_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW = os.getenv(
+    "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", ""
+).strip()
+ALK_HOSTED_SANDBOX_MAX_CONCURRENT = (
+    max(0, int(_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW))
+    if _ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW
+    else 80
+)
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.

@@ -198,6 +198,7 @@ export default function OrgConfigSection() {
       : null;
   const { data: providerHealth } = useProviderHealth(gatewayId);
   const gatewayConfigQuery = useGatewayConfig(gatewayId);
+  const gatewayConfig = gatewayConfigQuery?.data;
   const createMutation = useCreateOrgConfig();
   const [editorTab, setEditorTab] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -493,6 +494,9 @@ export default function OrgConfigSection() {
         isSaving={createMutation.isPending}
         defaultTab={openedTab ?? "providers"}
         focusAdmission={focusAdmission}
+        gatewayCacheEnabled={
+          gatewayConfig ? Boolean(gatewayConfig.cache?.enabled) : undefined
+        }
       />
 
       <ConfigHistoryDrawer

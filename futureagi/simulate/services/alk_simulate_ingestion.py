@@ -479,9 +479,11 @@ def store_alk_recording(
 
         ext = _extension_from_filename(filename)
         content_type = _CONTENT_TYPE_BY_EXT.get(ext, "application/octet-stream")
-        object_key = (
-            f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
+        org_id = getattr(
+            getattr(call_execution, "run_test", None), "organization_id", None
         )
+        org_segment = f"{org_id}/" if org_id else ""
+        object_key = f"{_ALK_RECORDING_PREFIX}/{org_segment}{call_execution.id}/{kind}/{digest}.{ext}"
         client = get_storage_client()
         recording.seek(0)
         client.put_object(
