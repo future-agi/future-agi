@@ -456,21 +456,15 @@ export default function TraceGroupHeaderRow({
   const a = group.agg || {};
   const uniqueBy = (fn) => new Set(group.rows.map(fn).filter(Boolean)).size;
   const personaCount = uniqueBy((t) => t.persona);
-  const scenarioNames = [
-    ...new Set(group.rows.map((t) => t.scenario).filter(Boolean)),
-  ];
 
   const descSummary = (key) => {
     if (key === "persona")
       return personaCount
         ? `${personaCount} persona${personaCount === 1 ? "" : "s"}`
         : "-";
-    if (key === "scenario") {
-      if (!scenarioNames.length) return "-";
-      return scenarioNames.length === 1
-        ? scenarioNames[0]
-        : `${scenarioNames.length} scenarios`;
-    }
+    // Left empty: a scenario count would repeat the task count (one call per
+    // scenario trial).
+    if (key === "scenario") return null;
     if (key === "situation")
       return `${group.count} situation${group.count === 1 ? "" : "s"}`;
     if (key === "subGoals") {

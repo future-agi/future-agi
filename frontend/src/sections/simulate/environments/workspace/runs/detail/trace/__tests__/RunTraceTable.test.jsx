@@ -369,6 +369,18 @@ describe("RunTraceTable", () => {
       expect(persona.timeout()).toBeNull();
     });
 
+    it("hides the Scenario column while every group is closed and shows it once one opens", async () => {
+      const user = userEvent.setup();
+      renderTable();
+      const scenarioHead = () =>
+        screen.queryByRole("columnheader", { name: "Scenario" });
+      expect(scenarioHead()).toBeNull();
+      await user.click(header("Refund a double charge"));
+      expect(scenarioHead()).toBeInTheDocument();
+      await user.click(header("Refund a double charge"));
+      expect(scenarioHead()).toBeNull();
+    });
+
     it("turns Expand all on only once every group is open", async () => {
       const user = userEvent.setup();
       renderTable();
@@ -456,7 +468,7 @@ describe("RunTraceTable", () => {
     renderTable();
 
     // Groups (one per scenario) render; the eval column header is present.
-    expect(screen.getAllByText("Refund a double charge")[0]).toBeInTheDocument();
+    expect(screen.getByText("Refund a double charge")).toBeInTheDocument();
     expect(screen.getByText("Tone")).toBeInTheDocument();
 
     // Groups start collapsed — expand to reveal the rows, then the persona cell.
@@ -655,13 +667,13 @@ describe("RunTraceTable", () => {
     renderTable();
 
     // All three scenarios show at first.
-    expect(screen.getAllByText("Refund a double charge")[0]).toBeInTheDocument();
+    expect(screen.getByText("Refund a double charge")).toBeInTheDocument();
     // The chip is translated into an API filter; the server result replaces
     // the rendered rows.
     await user.click(screen.getByRole("button", { name: "Failed" }));
 
     expect(screen.queryByText("Refund a double charge")).toBeNull();
-    expect(screen.getAllByText("Escalate to a human")[0]).toBeInTheDocument();
+    expect(screen.getByText("Escalate to a human")).toBeInTheDocument();
     expect(screen.queryByText("Handle a timeout")).toBeNull();
     expect(useRunCalls).toHaveBeenLastCalledWith(
       "ex1",
@@ -670,7 +682,7 @@ describe("RunTraceTable", () => {
 
     await user.click(screen.getByRole("button", { name: "Error" }));
     expect(screen.queryByText("Escalate to a human")).toBeNull();
-    expect(screen.getAllByText("Handle a timeout")[0]).toBeInTheDocument();
+    expect(screen.getByText("Handle a timeout")).toBeInTheDocument();
     expect(useRunCalls).toHaveBeenLastCalledWith(
       "ex1",
       expect.objectContaining({ filters: { status: ["error"] } }),
@@ -691,7 +703,7 @@ describe("RunTraceTable", () => {
     );
     const { rerender } = renderTable();
 
-    await user.click(screen.getAllByText("Escalate to a human")[0]);
+    await user.click(screen.getByText("Escalate to a human"));
     expect(screen.getByText("Angry caller")).toBeInTheDocument();
 
     loading = true;

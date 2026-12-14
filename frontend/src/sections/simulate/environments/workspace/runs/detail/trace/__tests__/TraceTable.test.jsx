@@ -1621,20 +1621,4 @@ describe("TraceTable — pinned Run details column", () => {
       "column",
     );
   });
-
-  it("summarises a group's scenarios on its header row like personas", () => {
-    render(
-      table({
-        groups: [
-          group("One", ["a1"]),
-          {
-            ...group("Many", ["b1", "b2"]),
-            rows: [row("b1"), row("b2")],
-          },
-        ],
-      }),
-    );
-    expect(screen.getByText("Scenario a1")).toBeInTheDocument();
-    expect(screen.getByText("2 scenarios")).toBeInTheDocument();
-  });
 });
