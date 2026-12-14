@@ -10,6 +10,7 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -273,6 +274,7 @@ def create_node(
     return node, nc
 
 
+@transaction.atomic
 def update_node(
     node: Node,
     data: dict[str, Any],
@@ -283,6 +285,13 @@ def update_node(
     """
     Partially update a node (name, position, prompt_template).
     """
+    # Lock owning GraphVersion then live Node in consistent global lock order
+    # so stale instances cannot overwrite concurrent renames or resurrect deleted nodes.
+    GraphVersion.no_workspace_objects.select_for_update().filter(
+        pk=node.graph_version_id
+    ).first()
+    node = Node.no_workspace_objects.select_for_update().get(pk=node.pk, deleted=False)
+
     prompt_template_for_name_sync = None
     if "name" in data:
         ptn = (
@@ -295,10 +304,13 @@ def update_node(
                 ptn.prompt_template_id, organization, workspace
             )
 
+    update_fields: list[str] = []
     if "name" in data:
         node.name = data["name"]
+        update_fields.append("name")
     if "position" in data:
         node.position = data["position"]
+        update_fields.append("position")
 
     # Handle ref_graph_version_id update (subgraph nodes)
     if "ref_graph_version_id" in data:
@@ -309,8 +321,11 @@ def update_node(
             )
         else:
             node.ref_graph_version = None
+        update_fields.append("ref_graph_version")
 
-    node.save(skip_validation=True)
+    if update_fields:
+        update_fields.append("updated_at")
+        node.save(skip_validation=True, update_fields=update_fields)
 
     # Handle input_mappings update (subgraph nodes only)
     if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
@@ -335,24 +350,42 @@ def update_node(
     return node
 
 
+@transaction.atomic
 def cascade_soft_delete_node(node: Node) -> None:
     """
     Soft-delete a node and all related objects.
 
-    Order: edges on ports → node connections → ports → prompt_template_node → node.
+    Acquires the owning GraphVersion lock first so concurrent deletes of
+    reciprocally connected nodes serialize cleanly without deadlocking, then
+    locks the node before soft-deleting edges, connections, ports, and links.
     """
+    GraphVersion.no_workspace_objects.select_for_update().filter(
+        pk=node.graph_version_id
+    ).first()
+    locked_node = (
+        Node.no_workspace_objects.select_for_update()
+        .filter(pk=node.pk, deleted=False)
+        .first()
+    )
+    if locked_node is None:
+        return
+    node = locked_node
+
     now = timezone.now()
     port_ids = list(
-        Port.no_workspace_objects.filter(node=node).values_list("id", flat=True)
+        Port.no_workspace_objects.filter(node=node)
+        .order_by("pk")
+        .values_list("id", flat=True)
     )
 
     # 1. Edges on this node's ports
-    Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
-    Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
+    if port_ids:
+        Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
+        Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
 
     # 2. NodeConnections where this node is source or target
     NodeConnection.no_workspace_objects.filter(source_node=node).update(
@@ -373,7 +406,9 @@ def cascade_soft_delete_node(node: Node) -> None:
     # 5. Node itself
     node.deleted = True
     node.deleted_at = now
-    node.save(skip_validation=True)
+    node.save(
+        skip_validation=True, update_fields=["deleted", "deleted_at", "updated_at"]
+    )
 
 
 def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:

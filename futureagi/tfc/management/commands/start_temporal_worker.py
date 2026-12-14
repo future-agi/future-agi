@@ -463,6 +463,10 @@ class Command(BaseCommand):
                         hint="Dispatcher may not be running yet, will pick up new code on next start",
                     )
 
+            from tfc.temporal.common.worker import prewarm_workflow_input_types
+
+            prewarm_workflow_input_types(workflows)
+
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""
                 kwargs = {

@@ -1081,6 +1081,8 @@ FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Optional verify-only previous internal service secret during rotation.
+INTERNAL_API_SECRET_PREVIOUS = os.getenv("INTERNAL_API_SECRET_PREVIOUS", "")
 
 
 def _voice_switch(name: str, raw: str) -> bool:
@@ -1105,6 +1107,14 @@ def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
 
     if value.strip() and value.strip() == shared.strip():
         raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+    if (
+        value.strip()
+        and INTERNAL_API_SECRET_PREVIOUS.strip()
+        and value.strip() == INTERNAL_API_SECRET_PREVIOUS.strip()
+    ):
+        raise ImproperlyConfigured(
+            f"{name} must differ from INTERNAL_API_SECRET_PREVIOUS"
+        )
     return value
 
 
