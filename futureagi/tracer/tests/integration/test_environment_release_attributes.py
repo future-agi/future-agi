@@ -548,6 +548,70 @@ def test_reads_fall_back_to_attributes_on_parts_merged_before_039(ch_schema):
     ]
 
 
+def test_039_default_computes_on_read_for_parts_never_merged(ch_schema):
+    """Parts written before 028 and never merged have no environment/release
+    on disk; after 039 they compute its DEFAULT on read, including String and
+    Date resource values, and a WHERE on the column sees those values."""
+    table = f"envrel_unmerged_{uuid.uuid4().hex[:10]}"
+    client = _get_ch_client()
+
+    def statements(name):
+        text = (_SCHEMA_DIR / name).read_text()
+        text = text.replace("ALTER TABLE spans", f"ALTER TABLE {table}")
+        return apply_schema.split_statements(text)
+
+    try:
+        client.command(
+            f"CREATE TABLE {table} (id UInt32, "
+            "attrs_string Map(LowCardinality(String), String), "
+            "resource_attrs JSON(max_dynamic_paths=512)) "
+            "ENGINE = MergeTree ORDER BY id"
+        )
+        client.command(f"SYSTEM STOP MERGES {table}")
+        for row in (
+            '1, map(), CAST(\'{"deployment.environment": "prod", '
+            '"service.version": "r1"}\' AS JSON)',
+            '2, map(), CAST(\'{"environment": "2001-01-02", '
+            '"release": "2002-03-04"}\' AS JSON)',
+            "3, map('langfuse.environment', ' span '), "
+            'CAST(\'{"deployment.environment": "res"}\' AS JSON)',
+        ):
+            client.command(
+                f"INSERT INTO {table} (id, attrs_string, resource_attrs) SELECT {row}"
+            )
+        client.command(f"INSERT INTO {table} (id) VALUES (4)")
+        for name in (
+            "028_environment_release.sql",
+            "039_environment_release_default_expr_and_indexes.sql",
+        ):
+            for statement in statements(name):
+                client.command(statement)
+        parts = client.query(
+            "SELECT count() FROM system.parts WHERE database = currentDatabase() "
+            "AND table = %(table)s AND active",
+            parameters={"table": table},
+        ).result_rows[0][0]
+        rows = client.query(
+            f"SELECT id, toString(environment), toString(release) FROM {table} "
+            "ORDER BY id"
+        ).result_rows
+        prod = client.query(
+            f"SELECT groupArray(id) FROM {table} WHERE environment = 'prod'"
+        ).result_rows[0][0]
+    finally:
+        client.command(f"DROP TABLE IF EXISTS {table}")
+        client.close()
+
+    assert parts == 4  # precondition: nothing merged
+    assert [tuple(row) for row in rows] == [
+        (1, "prod", "r1"),
+        (2, "2001-01-02", "2002-03-04"),
+        (3, "span", ""),
+        (4, "default", ""),
+    ]
+    assert list(prod) == [1]
+
+
 @pytest.mark.parametrize(
     ("column", "value_name"),
     [
