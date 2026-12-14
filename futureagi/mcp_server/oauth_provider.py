@@ -179,7 +179,7 @@ def _grant_connection(
     )
     if connection is None:
         return None
-    generation = ensure_connection_generation(connection.pk)
+    generation = ensure_connection_generation(connection.pk, connection=connection)
     bound_api_key_id = (
         str(connection.api_key_id) if connection.api_key_id is not None else None
     )
