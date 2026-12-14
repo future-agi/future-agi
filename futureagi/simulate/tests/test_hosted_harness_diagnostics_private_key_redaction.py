@@ -51,19 +51,20 @@ def test_many_private_key_headers_without_an_end_are_redacted_in_linear_time():
     redacted = diagnostics.redact_log_text(text)
 
     assert time.perf_counter() - started < 5
-    assert redacted == text
+    assert _BEGIN not in redacted
+    assert redacted == "\n".join([_MASK] * 5000)
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
         pytest.param(f"a\n{_RSA}\nb", f"a\n{_MASK}\nb", id="matched-pair"),
-        pytest.param(f"a\n{_BEGIN}\nMIIE", f"a\n{_BEGIN}\nMIIE", id="unclosed"),
-        pytest.param(f"{_BEGIN}\n{_RSA}\n{_END}", f"{_MASK}\n{_END}", id="nested"),
-        pytest.param(f"{_END}\n{_EC}", f"{_END}\n{_MASK}", id="end-before-begin"),
+        pytest.param(f"a\n{_BEGIN}\nMIIE", f"a\n{_MASK}", id="unclosed"),
+        pytest.param(f"{_BEGIN}\n{_RSA}\n{_END}", f"{_MASK}\n{_MASK}", id="nested"),
+        pytest.param(f"{_END}\n{_EC}", f"{_MASK}\n{_MASK}", id="end-before-begin"),
         pytest.param(_BEGIN + _END, _MASK, id="empty-body"),
         pytest.param(_ODD, _MASK, id="any-label"),
-        pytest.param(_DASH_LABEL + _END, _DASH_LABEL + _END, id="dash-in-label"),
+        pytest.param(_DASH_LABEL + _END, _DASH_LABEL + _MASK, id="dash-in-label"),
         pytest.param(_END_IN_BEGIN, _MASK, id="end-in-begin-dashes"),
     ],
 )

@@ -22,13 +22,14 @@ logger = logging.getLogger(__name__)
 def _log_processor_failure(run: object, reason: str) -> None:
     """Log why the source processor gave no usable response: the reason, its
     exit code and a short, redacted tail of its stderr. The request and the
-    response, which hold the sources, are never logged."""
-    stderr = str(getattr(run, "stderr", "") or "")[-STDERR_TAIL_CHARS:]
+    response, which retain the sources, are never logged."""
+    redacted_stderr = redact_log_text(str(getattr(run, "stderr", "") or ""))
+    stderr_tail = redacted_stderr[-STDERR_TAIL_CHARS:] if redacted_stderr else ""
     logger.warning(
         "Environment source processor failed: %s (exit code %s); stderr tail: %s",
         reason,
         getattr(run, "exit_code", None),
-        redact_log_text(stderr) or "<empty>",
+        stderr_tail or "<empty>",
     )
 
 
