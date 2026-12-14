@@ -4,11 +4,13 @@ import base64
 import copy
 import io
 import json
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 
+import httpx
 import pytest
 from PIL import Image
 
@@ -16,7 +18,7 @@ from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator, EvalLLMClient
 
 
 @pytest.fixture
-def media_server():
+def media_server(monkeypatch):
     """Serve synthetic media on loopback; no provider or external media calls."""
     video = (Path(__file__).parent / "fixtures" / "clip.mp4").read_bytes()
     image = io.BytesIO()
@@ -52,8 +54,23 @@ def media_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    from agentic_eval.core.utils import functions as eval_functions
+
+    real_fetch = eval_functions._fetch_url_for_sniffing
+
+    @contextmanager
+    def _loopback_fetch(url: str):
+        if url.startswith(f"{base_url}/"):
+            with httpx.stream("GET", url, timeout=30.0) as response:
+                yield response
+        else:
+            with real_fetch(url) as response:
+                yield response
+
+    monkeypatch.setattr(eval_functions, "_fetch_url_for_sniffing", _loopback_fetch)
     try:
-        yield f"http://127.0.0.1:{server.server_port}", requests, png
+        yield base_url, requests, png
     finally:
         server.shutdown()
         thread.join()
