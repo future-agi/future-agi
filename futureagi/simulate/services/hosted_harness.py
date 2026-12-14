@@ -17,6 +17,7 @@ from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
+    AgentFixRun,
     AgentVersion,
     CallExecution,
     EvidenceImport,
@@ -532,8 +533,9 @@ def create_selected_harness_run(
     both, per piece. A ``fix_run`` marks the Run as one of its check runs, and
     ``verify`` as a verify of the environment's held-back cases. A Run a coding agent
     asks for (``coding_agent_key_id``) is stamped with its key, and a held-back case
-    in it is refused as an unknown one. ``seed`` and ``parallelism`` replace the
-    environment's; each defaults to what it has. A ``split`` runs that split of the
+    in it is refused as an unknown one. ``seed`` replaces the environment's and defaults
+    to a fresh random seed when omitted; ``parallelism`` defaults to what the environment
+    has. A ``split`` runs that split of the
     locked version of the pinned versions, the given scenarios or else all of it, and
     the Run records that locked version. ``extra_metadata`` is written into the Run's
     metadata as it is made (an RL path-B run's trainer endpoint).
@@ -569,6 +571,16 @@ def create_selected_harness_run(
             "environment has no durable validated snapshot",
             status_code=409,
         )
+    from simulate.services.harness_provider import _refuse_paused_run
+
+    # Every caller, before any lookup or write: a paused run would only fail at launch.
+    _refuse_paused_run(
+        environment,
+        picks=picks,
+        rerun_of=rerun_of,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     if coding_agent_key_id is not None:
         idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
     child_idempotency_key = run_idempotency_key(environment, idempotency_key)
@@ -961,6 +973,12 @@ def create_selected_harness_run(
         )
         if seed is not None:
             child_payload["seed"] = seed
+        elif existing is not None:
+            # A legacy unpinned replay compares its original payload digest; keep its seed.
+            if existing.seed is not None:
+                child_payload["seed"] = existing.seed
+        else:
+            child_payload["seed"] = secrets.randbits(SEED_BITS)
         child_metadata = child_payload.setdefault("metadata", {})
         # The run's payload never names which cases are held back; its sandbox still holds
         # every case of the suite.
@@ -1156,6 +1174,25 @@ def create_selected_harness_run(
                 "suite_version",
                 "assembled_bundle",
             ]
+        elif locked_version is None:
+            from simulate.services.harness_releases import composition_of
+            from simulate.services.harness_versioning.run_warnings import version_refs
+            from simulate.services.harness_versioning.versions import (
+                default_pair,
+                versioning_enabled,
+            )
+
+            if versioning_enabled() and composition_of(environment) is not None:
+                pair = default_pair(environment)
+                if pair is not None:
+                    refs = version_refs(
+                        unpinned_agent_version(environment),
+                        pair.environment,
+                        pair.suite,
+                    )
+                    meta = dict((child.payload or {}).get("metadata") or {})
+                    meta["release_versions"] = refs
+                    child.payload = {**(child.payload or {}), "metadata": meta}
         child.save(
             update_fields=[
                 "payload",
@@ -4274,12 +4311,20 @@ def delete_environment(
     job: HostedHarnessJob, *, reason: str = DELETE_CANCEL_REASON
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
-    waiting for its design to be approved never started, so it is closed in place."""
+    waiting for its design to be approved never started, so it is closed in place. Its
+    active Epoch is asked to stop, so its engine makes no more billed model calls."""
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
     parent_cancel_id = None
     with transaction.atomic():
+        # The Epochs before the environment: an engine's check run locks its Epoch, then
+        # the environment, and the same order here cannot deadlock with it.
+        active_fixes = list(
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES)
+            .order_by("id")
+        )
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
@@ -4304,6 +4349,11 @@ def delete_environment(
             code="environment_deleted",
             message="The environment was deleted",
         )
+        # Once the environment is gone its Epoch can no longer be reached to stop it.
+        from simulate.services.agent_fix_runs import request_stop
+
+        for fix_run in active_fixes:
+            request_stop(fix_run)
 
         # Its evidence imports go with it, and a transcript's stored text with them.
         # One still drafting keeps its drafting chat until that is forgotten too.
@@ -4504,7 +4554,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             )
             return locked
         locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
+        # Once a delete has claimed the job, later cancellations (such as an Epoch
+        # closing its open check runs) must not clear DELETE_CANCEL_REASON or
+        # finish_deferred_delete will skip hiding the finished child.
+        if locked.cancel_reason != DELETE_CANCEL_REASON:
+            locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
         locked.cancel_confirmed_by = ""
         locked.state = HostedHarnessJob.State.CLEANING_UP

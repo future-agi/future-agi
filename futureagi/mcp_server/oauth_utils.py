@@ -96,6 +96,7 @@ def generate_oauth_token(
     expires_in=3600,
     *,
     session_hash: str | None = None,
+    grant_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
@@ -115,6 +116,8 @@ def generate_oauth_token(
     }
     if session_hash:
         payload["session_hash"] = session_hash
+    if grant_id:
+        payload["grant_id"] = grant_id
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:

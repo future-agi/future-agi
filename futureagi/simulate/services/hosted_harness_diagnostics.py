@@ -20,11 +20,13 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
+from simulate.services.hosted_sandbox.guest_files import read_file_head
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_diagnostics")
 
+_ENTRYPOINT_COMMAND_ID_FILE = "/run/futureagi/entrypoint-command-id"
 _ENTRYPOINT_LOG_LIMIT_BYTES = 2 * 1024 * 1024
 _PROCESS_LOG_LIMIT_BYTES = 4 * 1024 * 1024
 _EPHEMERAL_LOG_LIMIT_BYTES = 512 * 1024
@@ -328,6 +330,11 @@ def _command_logs(sandbox: Any, session_id: str, command_id: str) -> str:
     )
 
 
+def entrypoint_command_id(sandbox: Any, timeout: int) -> str:
+    body = read_file_head(sandbox, _ENTRYPOINT_COMMAND_ID_FILE, 4096, timeout=timeout)
+    return body.decode().strip()
+
+
 def poll_sandbox_diagnostics(
     attempt: HostedHarnessAttempt,
     sandbox: Any,
@@ -348,11 +355,7 @@ def poll_sandbox_diagnostics(
     errors: list[str] = []
     if command_id is None:
         try:
-            command_id = (
-                sandbox.fs.download_file("/run/futureagi/entrypoint-command-id", 30)
-                .decode()
-                .strip()
-            )
+            command_id = entrypoint_command_id(sandbox, 30)
         except Exception as exc:  # noqa: BLE001 - external diagnostics are fail-open
             errors.append(f"command_id:{type(exc).__name__}")
 

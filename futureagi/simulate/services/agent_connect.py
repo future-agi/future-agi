@@ -23,9 +23,12 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.serializers.harness_job import SETTLED_PROVIDER_CONNECTORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    _connector_agent_type,
     advisory_xact_lock,
+    connector_provider,
     create_agent_version,
     uploaded_fingerprint,
 )
@@ -614,6 +617,7 @@ def connect_checked_source(
     source_fingerprint: str | None = None,
     project_selection: ProductionProjectSelection | None = None,
     found_checked: bool = False,
+    connector: str = "auto",
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -624,6 +628,10 @@ def connect_checked_source(
     while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
+    normalized = str(connector or "auto").strip().lower()
+    stored_connector = (
+        normalized if normalized in SETTLED_PROVIDER_CONNECTORS else "auto"
+    )
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
@@ -652,7 +660,12 @@ def connect_checked_source(
                     organization=organization,
                     workspace=workspace,
                     agent_name=str(name).strip()[:255],
-                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    agent_type=_connector_agent_type(stored_connector),
+                    provider=(
+                        None
+                        if stored_connector == "auto"
+                        else connector_provider(stored_connector)
+                    ),
                     inbound=True,
                     description="",
                     found_checked_at=timezone.now() if found_checked else None,
@@ -663,7 +676,7 @@ def connect_checked_source(
                     env=None,
                     source=source,
                     agent_payload={
-                        "connector": "auto",
+                        "connector": stored_connector,
                         "config": {},
                         "definition_owner": CONNECTED_OWNER,
                         **({"entry": source["entry"]} if source.get("entry") else {}),
