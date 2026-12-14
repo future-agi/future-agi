@@ -6753,6 +6753,11 @@
               "created_at",
               "-created_at"
             ]
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "additionalProperties": false,
@@ -6780,7 +6785,8 @@
             "source_type",
             "assigned_to",
             "review_status",
-            "ordering"
+            "ordering",
+            "page_size"
           ],
           "body": []
         }

@@ -967,10 +967,36 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+def _validate_queue_source_lookup_id(source_type, source_id):
+    """Validate source_id format before ORM lookup (UUID except observation_span)."""
+    text = str(source_id).strip() if source_id is not None else ""
+    if not text:
+        raise serializers.ValidationError({"source_id": "source_id is required."})
+    if source_type == "observation_span":
+        if len(text) > 255:
+            raise serializers.ValidationError(
+                {"source_id": "source_id must be at most 255 characters."}
+            )
+        return text
+    try:
+        uuid.UUID(text)
+    except (ValueError, AttributeError, TypeError):
+        raise serializers.ValidationError(
+            {"source_id": "source_id must be a valid UUID."}
+        ) from None
+    return text
+
+
 class QueueSourceLookupSerializer(StrictInputSerializer):
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     source_id = serializers.CharField(allow_blank=False)
     span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        attrs["source_id"] = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        return attrs
 
 
 class QueueSourceListQueryParamField(serializers.CharField):
@@ -1031,8 +1057,12 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "source_type and source_id (or sources) are required."
             )
+        normalized_source_id = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        attrs["source_id"] = normalized_source_id
         attrs["sources"] = [
-            {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
+            {"source_type": attrs["source_type"], "source_id": normalized_source_id}
         ]
         return attrs
 
@@ -1080,6 +1110,7 @@ class QueueItemListQuerySerializer(StrictInputSerializer):
         choices=["created_at", "-created_at"],
         required=False,
     )
+    page_size = serializers.IntegerField(required=False, min_value=1)
 
 
 class QueueItemNextQuerySerializer(StrictInputSerializer):
@@ -1394,10 +1425,17 @@ class QueueRemoveMemberResponseSerializer(serializers.Serializer):
     result = QueueRemoveMemberResultSerializer()
 
 
+class QueueAddItemsErrorSerializer(serializers.Serializer):
+    error = serializers.CharField()
+    source_type = serializers.CharField(required=False)
+    source_id = serializers.CharField(required=False)
+    code = serializers.CharField(required=False)
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
-    errors = serializers.ListField(child=serializers.CharField())
+    errors = QueueAddItemsErrorSerializer(many=True)  # type: ignore[assignment]
     queue_status = serializers.CharField()
     total_matching = serializers.IntegerField(required=False)
     total_matching_is_lower_bound = serializers.BooleanField(required=False)

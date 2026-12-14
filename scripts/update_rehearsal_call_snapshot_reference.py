@@ -1,21 +1,16 @@
 """Synthetic call rerun history for the update rehearsal's source PostgreSQL.
 
 A dedicated run and scenario link real TestExecution and CallExecution parents
-(one execution per 100 trials) to one historical snapshot per call. The snapshot
-and its CallExecution parent are supported for registry dispatch: the family
-writes one call per requested snapshot, so both tables reach the requested rows
-from one fixture. The TestExecution parent is not a reference workload; it has
-its own fixture. Physical row and byte measurement remains independent.
+(one execution per 100 trials) to one historical snapshot per call. Only the
+snapshot is supported for registry dispatch; neither parent is a standalone
+reference workload. Physical row and byte measurement remains independent.
 """
 from __future__ import annotations
 
 import time
 
 
-CALL_SNAPSHOT_REFERENCE_MODELS = {
-    ('simulate', 'CallExecution'): 'simulate_call_execution',
-    ('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot',
-}
+CALL_SNAPSHOT_REFERENCE_MODELS = {('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'}
 CHUNK_ROWS = 2500
 TRIALS = 100
 # Reviewed snapshot inventory on the latest-stable source, including BaseModel
@@ -296,6 +291,5 @@ def seed_call_snapshot_reference(driver, rows, *, prefix, producer):
         driver.corpus.setdefault('reference_seed_operations', []).append(dict(
             table=CALL_SNAPSHOT_REFERENCE_MODELS[('simulate', 'CallExecutionSnapshot')],
             operation='call_snapshot_reference_fixture', version=1, requested_rows=rows, chunks=len(chunk_seconds),
-            chunk_seconds=chunk_seconds, counts={'simulate_call_execution': rows, 'simulate_call_execution_snapshot': rows},
-            cohorts=cohorts))
+            chunk_seconds=chunk_seconds, counts={'simulate_call_execution_snapshot': rows}, cohorts=cohorts))
     driver._call_snapshot_reference = arguments
