@@ -15,6 +15,7 @@ from simulate.models import (
 )
 from simulate.services.harness_releases import _error, _visible, held_composition
 from simulate.services.hosted_harness import current_run_receipts
+from simulate.services.run_reliability_v3 import scenario_result
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
 MANIFEST_FIELDS = (
@@ -103,7 +104,7 @@ def _scenario(
         "origin": entry["origin"],
         "trials": outcomes,
         "pass_1": _rate(passed, passed + failed),
-        "passed_all": passed == trials,
+        "passed_all": scenario_result(outcomes) == "passed",
         "_passed": passed,
         "_failed": failed,
         "_eligible_k": ENVIRONMENT_FAULT not in outcomes and "no_score" not in outcomes,
@@ -150,6 +151,7 @@ def run_report(
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
     statuses: dict[str, dict[int, str]] = {}
+    benchmark_trial_rows: list[dict[str, Any]] = []
     if run.test_execution is not None:
         # result_outcome is a query annotation, not a CallExecution model field.
         trials_with_receipts = (
@@ -166,9 +168,18 @@ def run_report(
                 "hosted_harness_execution__trial_index",
                 "hosted_harness_execution__receipt__status",
                 "result_outcome",
+                "call_metadata",
+                "hosted_harness_execution__receipt__body",
             )
         )
-        for key, trial_index, sealed, outcome in trials_with_receipts:
+        for (
+            key,
+            trial_index,
+            sealed,
+            outcome,
+            call_metadata,
+            receipt_body,
+        ) in trials_with_receipts:
             if sealed == "skipped":
                 classification = sealed
             elif outcome in {"passed", "failed"}:
@@ -178,6 +189,14 @@ def run_report(
             else:
                 classification = "no_score"
             statuses.setdefault(key, {})[trial_index] = classification
+            benchmark_trial_rows.append(
+                {
+                    "scenario_key": key,
+                    "trial_index": trial_index,
+                    "call_metadata": call_metadata or {},
+                    "receipt_body": receipt_body or {},
+                }
+            )
     scenarios = [
         _scenario(key, by_key[key], personas[key], statuses.get(key, {}), trials)
         for key in manifest["selection"]["scenario_keys"]
@@ -194,6 +213,10 @@ def run_report(
             "comparable": not differing,
             "differing": differing,
         }
+    from simulate.services.public_benchmarks import (
+        compute_run_official_benchmark_score,
+    )
+
     return {
         "run_mode": composition["binding"]["mode"],
         # Only a tool-routed run's manifest has a binding proof.
@@ -212,5 +235,11 @@ def run_report(
         ],
         "environment_faults": sum(
             one["trials"].count(ENVIRONMENT_FAULT) for one in scenarios
+        ),
+        "official_benchmark_score": compute_run_official_benchmark_score(
+            environment,
+            run,
+            benchmark_trial_rows,
+            selected_keys=manifest["selection"]["scenario_keys"],
         ),
     }

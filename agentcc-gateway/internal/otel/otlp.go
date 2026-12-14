@@ -63,10 +63,11 @@ const (
 // spans rather than applying backpressure — telemetry is not worth stalling a
 // request for.
 type OTLPExporter struct {
-	url      string
-	client   *http.Client
-	resource *resourcepb.Resource
-	headers  map[string]string
+	url           string
+	client        *http.Client
+	resource      *resourcepb.Resource
+	headers       map[string]string
+	flushInterval time.Duration
 
 	mu               sync.Mutex
 	buffer           []*Span
@@ -96,6 +97,10 @@ type OTLPOptions struct {
 	// Headers are sent on every export request. Hosted collectors
 	// authenticate this way; values are credentials and are never logged.
 	Headers map[string]string
+
+	// FlushInterval overrides how often buffered spans flush. Zero or negative
+	// keeps otlpFlushInterval (5s).
+	FlushInterval time.Duration
 }
 
 // NewOTLPExporter creates an exporter posting to opts.Endpoint and starts its
@@ -117,14 +122,20 @@ func NewOTLPExporter(opts OTLPOptions) (*OTLPExporter, error) {
 		headers[k] = v
 	}
 
+	flushInterval := otlpFlushInterval
+	if opts.FlushInterval > 0 {
+		flushInterval = opts.FlushInterval
+	}
+
 	e := &OTLPExporter{
-		url:      u.String(),
-		client:   &http.Client{Timeout: otlpHTTPTimeout},
-		resource: buildResource(opts.ServiceName, opts.Resource),
-		headers:  headers,
-		buffer:   make([]*Span, 0, otlpBatchSize),
-		stopCh:   make(chan struct{}),
-		doneCh:   make(chan struct{}),
+		url:           u.String(),
+		client:        &http.Client{Timeout: otlpHTTPTimeout},
+		resource:      buildResource(opts.ServiceName, opts.Resource),
+		headers:       headers,
+		flushInterval: flushInterval,
+		buffer:        make([]*Span, 0, otlpBatchSize),
+		stopCh:        make(chan struct{}),
+		doneCh:        make(chan struct{}),
 	}
 	go e.run()
 	return e, nil
@@ -133,7 +144,7 @@ func NewOTLPExporter(opts OTLPOptions) (*OTLPExporter, error) {
 // run flushes on a ticker until Shutdown, then flushes whatever is left.
 func (e *OTLPExporter) run() {
 	defer close(e.doneCh)
-	ticker := time.NewTicker(otlpFlushInterval)
+	ticker := time.NewTicker(e.flushInterval)
 	defer ticker.Stop()
 
 	for {
@@ -192,7 +203,7 @@ func (e *OTLPExporter) Shutdown() error {
 
 	select {
 	case <-e.doneCh:
-	case <-time.After(otlpHTTPTimeout + otlpFlushInterval):
+	case <-time.After(otlpHTTPTimeout + e.flushInterval):
 		slog.Warn("otlp exporter: shutdown timed out waiting for final flush")
 	}
 	if n := e.dropped.Load(); n > 0 {

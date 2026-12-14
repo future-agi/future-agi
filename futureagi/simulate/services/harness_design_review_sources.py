@@ -8,6 +8,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models import Q
 
 from simulate.models import HarnessSourceReview, HostedHarnessJob
 from simulate.services.harness_source_summary import resolve_legacy_filenames
@@ -68,8 +69,12 @@ def source_items(job: HostedHarnessJob) -> list[dict[str, str]]:
         return []
     document_ids = [str(one) for one in selection.get("document_ids") or []]
     entries = _kb_entries(selection)
+    in_workspace = Q(workspace_id=job.workspace_id)
+    if job.workspace is None or job.workspace.is_default:
+        in_workspace |= Q(workspace_id__isnull=True)
     collections = dict(
         KnowledgeBaseFile.no_workspace_objects.filter(
+            in_workspace,
             organization_id=job.organization_id,
             id__in=[str(one["kb_id"]) for one in entries],
         ).values_list("id", "name")

@@ -13,13 +13,14 @@ from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from slack_sdk.webhook import WebhookClient
+from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from tfc.routers import force_primary
 from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -31,6 +32,7 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
@@ -181,10 +183,14 @@ def _send_slack_notification(
     monitor: UserAlertMonitor, message: str, alert_type: str
 ) -> None:
     """Sends a Slack notification for an alert."""
-    if not monitor.slack_webhook_url:
+    url = monitor.slack_webhook_url
+    if not url:
         return
-
-    webhook = WebhookClient(monitor.slack_webhook_url)
+    try:
+        validate_slack_webhook_url(url)
+    except DjangoValidationError:
+        logger.warning("monitor_slack_destination_invalid", monitor_id=str(monitor.id))
+        return
 
     title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
 
@@ -209,14 +215,22 @@ def _send_slack_notification(
         )
 
     try:
-        webhook.send(blocks=blocks)
-        logger.info(f"Sent {alert_type} Slack notification for monitor {monitor.id}")
-    except Exception as e:
-        # Broad on purpose: network errors are not SlackApiError, and an escape
-        # here would retry the whole task and double-fire the alert.
-        logger.error(
-            f"Failed to send {alert_type} Slack notification for monitor {monitor.id}: {e}"
-        )
+        # The path carries a Slack token; keep it out of HTTP spans and errors.
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                url,
+                json={"blocks": blocks},
+                headers={"Content-Type": "application/json"},
+                timeout=30,
+                expected_status=200,
+            )
+        logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
+        # Best effort: a delivery failure must not retry the whole alert.
+        logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
 
 
 def _send_webhook_notification(
@@ -517,6 +531,16 @@ def _check_static_threshold(
     return alert_type
 
 
+def percentage_change_threshold(
+    historical_mean: float, percent: float, sign: int
+) -> float:
+    """The value ``percent``% above (sign 1) or below (sign -1) the previous
+    period's mean. ``abs`` keeps a rise above and a fall below a negative mean.
+    A zero mean gives a threshold of zero: any move off a clean baseline in
+    the monitored direction breaches it (0 errors before, errors now)."""
+    return historical_mean + sign * abs(historical_mean) * percent / 100
+
+
 def _check_percentage_change_threshold(
     monitor: UserAlertMonitor,
     current_value: float,
@@ -543,18 +567,17 @@ def _check_percentage_change_threshold(
     op = monitor.threshold_operator
     sign = 1 if op == ComparisonOperatorChoices.GREATER_THAN else -1
 
-    critical_dev = historical_stddev * (
-        1 + (monitor.critical_threshold_value or 0) / 100
-    )
-    warning_dev = historical_stddev * (1 + (monitor.warning_threshold_value or 0) / 100)
-
     critical_threshold = (
-        (historical_mean + sign * critical_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.critical_threshold_value, sign
+        )
         if monitor.critical_threshold_value is not None
         else None
     )
     warning_threshold = (
-        (historical_mean + sign * warning_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.warning_threshold_value, sign
+        )
         if monitor.warning_threshold_value is not None
         else None
     )
@@ -578,7 +601,7 @@ def _check_percentage_change_threshold(
             f"Metric '{monitor.name}' for project '{monitor.project.name}' "
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
-            f"(mean: {historical_mean:.2f}, stddev: {historical_stddev:.2f})."
+            f"(previous period mean: {historical_mean:.2f})."
         )
         _handle_alert_trigger(
             monitor,

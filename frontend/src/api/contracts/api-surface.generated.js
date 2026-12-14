@@ -5,7 +5,6 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1416,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -20,9 +19,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/2fa/verify/totp/": ["post"],
       "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
       "/accounts/activate/{uidb64}/{token}/": ["get"],
+      "/accounts/aws-marketplace/launch-claim/": ["post"],
       "/accounts/aws-marketplace/launch-software/": ["post"],
       "/accounts/aws-marketplace/signup/": ["post"],
       "/accounts/aws-marketplace/verify-token/": ["post"],
+      "/accounts/clients/": ["get"],
       "/accounts/config/": ["get"],
       "/accounts/delete-users/": ["delete"],
       "/accounts/first-checks/": ["get"],
@@ -278,6 +279,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
     },
     health: {
       "/health/": ["get"],
+      "/health/auth/": ["get"],
     },
     integrations: {
       "/integrations/connections/": ["get", "post"],
@@ -329,6 +331,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
       "/model-hub/annotation-queues/{id}/progress/": ["get"],
       "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+      "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
       "/model-hub/annotation-queues/{id}/restore/": ["post"],
       "/model-hub/annotation-queues/{id}/update-status/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/automation-rules/": [
@@ -506,6 +509,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
       "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
       "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+      "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
       "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
@@ -564,6 +568,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/eval-templates/{template_id}/feedback-list/": ["get"],
       "/model-hub/eval-templates/{template_id}/ground-truth/": ["get"],
       "/model-hub/eval-templates/{template_id}/ground-truth/upload/": ["post"],
+      "/model-hub/eval-templates/{template_id}/judge-agreement/": ["get"],
       "/model-hub/eval-templates/{template_id}/update/": ["put"],
       "/model-hub/eval-templates/{template_id}/usage/": ["get"],
       "/model-hub/eval-templates/{template_id}/versions/": ["get"],
@@ -645,8 +650,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/kb/{id}/download-file/": ["get"],
       "/model-hub/knowledge-base/": ["delete", "get", "patch", "post"],
       "/model-hub/knowledge-base/files/": ["delete", "post"],
+      "/model-hub/knowledge-base/files/retry/": ["post"],
       "/model-hub/knowledge-base/get/": ["get"],
       "/model-hub/knowledge-base/list/": ["get"],
+      "/model-hub/knowledge-base/readiness/": ["get"],
       "/model-hub/metrics/by-column/": ["get"],
       "/model-hub/optimisation/": ["get"],
       "/model-hub/optimisation/create/": ["post", "put"],
@@ -867,6 +874,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
+      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -896,6 +905,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
       "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
       "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+      "/model-hub/skills/limits/": ["get"],
       "/model-hub/skills/loads/": ["get"],
       "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
       "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -928,6 +938,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+        "delete",
+      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -1012,6 +1025,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/edit/": ["put"],
       "/simulate/agent-definitions/{agent_id}/found-check/": ["post"],
       "/simulate/agent-definitions/{agent_id}/runs/": ["get"],
+      "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
@@ -1043,6 +1057,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/eval-summary/":
         ["get"],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": [
+        "get",
+      ],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/":
         ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/": [
@@ -1059,6 +1076,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agents/connected/": ["get"],
       "/simulate/agents/scan/": ["post"],
       "/simulate/agents/scan/{scan_id}/": ["get"],
+      "/simulate/agents/scan/{scan_id}/logs/": ["get"],
       "/simulate/api/agent-definition-operations/": ["get", "post"],
       "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/":
         ["post"],
@@ -1086,6 +1104,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
       "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
       "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+      "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+      "/simulate/api/agent-fix-runs/verify-options/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/":
         ["post"],
@@ -1094,6 +1114,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/":
         ["post"],
+      "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/logs/": ["get"],
+      "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/stop/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/verdict/": ["get"],
@@ -1131,16 +1156,36 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-adaptations/": ["post"],
       "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
       "/simulate/api/harness-adaptations/{id}/design/": ["get"],
+      "/simulate/api/harness-benchmarks/": ["get"],
+      "/simulate/api/harness-benchmarks/imports/": ["post"],
+      "/simulate/api/harness-benchmarks/imports/{import_id}/": ["get"],
+      "/simulate/api/harness-benchmarks/imports/{import_id}/lock/": ["post"],
+      "/simulate/api/harness-benchmarks/imports/{import_id}/parity-check/": [
+        "post",
+      ],
+      "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": [
+        "post",
+      ],
       "/simulate/api/harness-environment-designs/": ["post"],
       "/simulate/api/harness-environment-designs/documents/": ["post"],
       "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
       "/simulate/api/harness-environments/": ["get"],
+      "/simulate/api/harness-environments/{environment_id}/named-suites/": [
+        "get",
+        "post",
+      ],
+      "/simulate/api/harness-environments/{environment_id}/named-suites/{suite_id}/":
+        ["delete", "get", "patch"],
       "/simulate/api/harness-environments/{environment_id}/scenario-tags/": [
         "get",
       ],
       "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/":
         ["post"],
       "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/":
+        ["put"],
+      "/simulate/api/harness-environments/{environment_id}/scenarios/quality-review/bulk/":
+        ["post"],
+      "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/":
         ["put"],
       "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
       "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
@@ -1230,9 +1275,22 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+        "get",
+      ],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/imported/": [
+        "get",
+      ],
       "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
+      "/simulate/api/harness-environments/{id}/logs/": ["get"],
       "/simulate/api/harness-environments/{id}/nudges/": ["get"],
       "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": [
         "post",
@@ -1240,6 +1298,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/": [
         "post",
       ],
+      "/simulate/api/harness-environments/{id}/observability/": ["put"],
       "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
       "/simulate/api/harness-environments/{id}/run/": ["post"],
       "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/":
@@ -1247,6 +1306,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/":
         ["post"],
       "/simulate/api/harness-environments/{id}/runs/{run_id}/report/": ["get"],
+      "/simulate/api/harness-environments/{id}/scenarios/archive/": ["post"],
+      "/simulate/api/harness-environments/{id}/scenarios/history/": ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/validate/": [
         "get",
         "post",
@@ -1266,10 +1327,12 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/scenarios/{key}/revisions/": [
         "get",
       ],
+      "/simulate/api/harness-environments/{id}/scenarios/{key}/runs/": ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/":
         ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
       "/simulate/api/harness-environments/{id}/sources/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/imports/accept/": [
@@ -1281,6 +1344,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": [
         "post",
       ],
+      "/simulate/api/harness-environments/{id}/surface-sites/": ["patch"],
       "/simulate/api/harness-environments/{id}/verify/": ["post"],
       "/simulate/api/harness-environments/{id}/verify/{verify_id}/": ["get"],
       "/simulate/api/harness-environments/{id}/versions/": ["get"],
@@ -1292,8 +1356,14 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/":
         ["get"],
       "/simulate/api/harness-environments/{id}/versions/lock-preview/": ["get"],
+      "/simulate/api/harness-environments/{id}/versions/lock-split/": ["get"],
+      "/simulate/api/harness-environments/{id}/versions/lock-split/choose/": [
+        "post",
+      ],
       "/simulate/api/harness-environments/{id}/versions/lock/": ["post"],
       "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
         ["get"],
       "/simulate/api/harness-environments/{id}/versions/unlock/": ["post"],
       "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/":
@@ -1301,7 +1371,15 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/":
         ["get"],
       "/simulate/api/harness-hosted-agents/": ["post"],
+      "/simulate/api/harness-image-worlds/": ["get"],
+      "/simulate/api/harness-image-worlds/inspect/": ["post"],
+      "/simulate/api/harness-image-worlds/{id}/": ["get"],
+      "/simulate/api/harness-image-worlds/{id}/build/": ["post"],
+      "/simulate/api/harness-image-worlds/{id}/prove/": ["post"],
+      "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
+      "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
       "/simulate/api/harness-jobs/": ["get", "post"],
+      "/simulate/api/harness-jobs/bundles/": ["post"],
       "/simulate/api/harness-jobs/health/": ["get"],
       "/simulate/api/harness-jobs/preflight/": ["post"],
       "/simulate/api/harness-jobs/secret-files/": ["post"],
@@ -1313,11 +1391,15 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
       "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
       "/simulate/api/harness-jobs/{id}/extend/": ["post"],
+      "/simulate/api/harness-jobs/{id}/logs/": ["get"],
       "/simulate/api/harness-jobs/{id}/runs/": ["post"],
       "/simulate/api/harness-jobs/{id}/scenarios/": ["get"],
       "/simulate/api/harness-jobs/{id}/scenarios/amend/": ["post"],
       "/simulate/api/harness-jobs/{id}/scenarios/coverage/": ["get"],
       "/simulate/api/harness-releases/": ["get"],
+      "/simulate/api/harness-releases/catalogue/": ["get"],
+      "/simulate/api/harness-releases/catalogue/interest/": ["post"],
+      "/simulate/api/harness-releases/catalogue/open-environments/": ["post"],
       "/simulate/api/harness-releases/customize/": ["post"],
       "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
       "/simulate/api/harness-releases/fit/": ["post"],
@@ -1384,6 +1466,12 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl/v1/evaluations/": ["post"],
+      "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
+      "/simulate/api/rl/v1/runs/": ["get", "post"],
+      "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
+      "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
+      "/simulate/api/run-policy/": ["get", "put"],
       "/simulate/api/run-tests/": ["get"],
       "/simulate/api/test-executions/": ["get"],
       "/simulate/call-executions/{call_execution_id}/": ["get", "patch"],
@@ -1485,11 +1573,24 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/test-executions/{test_execution_id}/status/": ["get"],
       "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
+      "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": [
+        "get",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": [
+        "get",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
+        "post",
+      ],
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
     },
@@ -1767,6 +1868,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/users/": ["get", "post"],
       "/tracer/users/get_code_example/": ["get"],
       "/tracer/v1/health": ["get"],
+      "/tracer/why/change-points/": ["post"],
+      "/tracer/why/compare/": ["post"],
+      "/tracer/why/events/": ["get"],
+      "/tracer/why/series/": ["post"],
     },
     usage: {
       "/usage/admin/custom-plan/": ["get", "post", "put"],
@@ -1828,6 +1933,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/v1/internal/licenses/{grant_id}/status": ["post"],
       "/v1/self-hosted/activations": ["post"],
     },
+    "workspace-config": {
+      "/workspace-config/plans/": ["get", "post"],
+      "/workspace-config/plans/{ref}/": ["get"],
+      "/workspace-config/plans/{ref}/apply/": ["post"],
+      "/workspace-config/plans/{ref}/rollback/": ["post"],
+      "/workspace-config/state/": ["get"],
+    },
   },
 });
 
@@ -1844,9 +1956,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/2fa/verify/totp/": ["post"],
   "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
   "/accounts/activate/{uidb64}/{token}/": ["get"],
+  "/accounts/aws-marketplace/launch-claim/": ["post"],
   "/accounts/aws-marketplace/launch-software/": ["post"],
   "/accounts/aws-marketplace/signup/": ["post"],
   "/accounts/aws-marketplace/verify-token/": ["post"],
+  "/accounts/clients/": ["get"],
   "/accounts/config/": ["get"],
   "/accounts/delete-users/": ["delete"],
   "/accounts/first-checks/": ["get"],
@@ -2089,6 +2203,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/falcon-ai/skills/": ["get", "post"],
   "/falcon-ai/skills/{skill_id}/": ["delete", "get", "patch"],
   "/health/": ["get"],
+  "/health/auth/": ["get"],
   "/integrations/connections/": ["get", "post"],
   "/integrations/connections/validate/": ["post"],
   "/integrations/connections/{connection_id}/repositories/": ["get"],
@@ -2134,6 +2249,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
   "/model-hub/annotation-queues/{id}/progress/": ["get"],
   "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+  "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
   "/model-hub/annotation-queues/{id}/restore/": ["post"],
   "/model-hub/annotation-queues/{id}/update-status/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/automation-rules/": ["get", "post"],
@@ -2299,6 +2415,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
   "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
   "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+  "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
   "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
@@ -2352,6 +2469,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/eval-templates/{template_id}/feedback-list/": ["get"],
   "/model-hub/eval-templates/{template_id}/ground-truth/": ["get"],
   "/model-hub/eval-templates/{template_id}/ground-truth/upload/": ["post"],
+  "/model-hub/eval-templates/{template_id}/judge-agreement/": ["get"],
   "/model-hub/eval-templates/{template_id}/update/": ["put"],
   "/model-hub/eval-templates/{template_id}/usage/": ["get"],
   "/model-hub/eval-templates/{template_id}/versions/": ["get"],
@@ -2432,8 +2550,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/kb/{id}/download-file/": ["get"],
   "/model-hub/knowledge-base/": ["delete", "get", "patch", "post"],
   "/model-hub/knowledge-base/files/": ["delete", "post"],
+  "/model-hub/knowledge-base/files/retry/": ["post"],
   "/model-hub/knowledge-base/get/": ["get"],
   "/model-hub/knowledge-base/list/": ["get"],
+  "/model-hub/knowledge-base/readiness/": ["get"],
   "/model-hub/metrics/by-column/": ["get"],
   "/model-hub/optimisation/": ["get"],
   "/model-hub/optimisation/create/": ["post", "put"],
@@ -2636,6 +2756,8 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
+  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2664,6 +2786,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
   "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
   "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+  "/model-hub/skills/limits/": ["get"],
   "/model-hub/skills/loads/": ["get"],
   "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
   "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -2692,6 +2815,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+    "delete",
+  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -2771,6 +2897,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/edit/": ["put"],
   "/simulate/agent-definitions/{agent_id}/found-check/": ["post"],
   "/simulate/agent-definitions/{agent_id}/runs/": ["get"],
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
@@ -2805,6 +2932,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/eval-summary/":
     ["get"],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/": [
     "post",
   ],
@@ -2822,6 +2950,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agents/connected/": ["get"],
   "/simulate/agents/scan/": ["post"],
   "/simulate/agents/scan/{scan_id}/": ["get"],
+  "/simulate/agents/scan/{scan_id}/logs/": ["get"],
   "/simulate/api/agent-definition-operations/": ["get", "post"],
   "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/": [
     "post",
@@ -2850,6 +2979,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
   "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
   "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+  "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+  "/simulate/api/agent-fix-runs/verify-options/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/": [
     "post",
@@ -2858,6 +2989,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/": [
     "post",
   ],
+  "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/logs/": ["get"],
+  "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/stop/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/verdict/": ["get"],
@@ -2897,15 +3033,33 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-adaptations/": ["post"],
   "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
   "/simulate/api/harness-adaptations/{id}/design/": ["get"],
+  "/simulate/api/harness-benchmarks/": ["get"],
+  "/simulate/api/harness-benchmarks/imports/": ["post"],
+  "/simulate/api/harness-benchmarks/imports/{import_id}/": ["get"],
+  "/simulate/api/harness-benchmarks/imports/{import_id}/lock/": ["post"],
+  "/simulate/api/harness-benchmarks/imports/{import_id}/parity-check/": [
+    "post",
+  ],
+  "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": ["post"],
   "/simulate/api/harness-environment-designs/": ["post"],
   "/simulate/api/harness-environment-designs/documents/": ["post"],
   "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
   "/simulate/api/harness-environments/": ["get"],
+  "/simulate/api/harness-environments/{environment_id}/named-suites/": [
+    "get",
+    "post",
+  ],
+  "/simulate/api/harness-environments/{environment_id}/named-suites/{suite_id}/":
+    ["delete", "get", "patch"],
   "/simulate/api/harness-environments/{environment_id}/scenario-tags/": ["get"],
   "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/": [
     "post",
   ],
   "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/":
+    ["put"],
+  "/simulate/api/harness-environments/{environment_id}/scenarios/quality-review/bulk/":
+    ["post"],
+  "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/":
     ["put"],
   "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
   "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
@@ -2983,12 +3137,25 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/imported/": ["get"],
   "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
+  "/simulate/api/harness-environments/{id}/logs/": ["get"],
   "/simulate/api/harness-environments/{id}/nudges/": ["get"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": ["post"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/": ["post"],
+  "/simulate/api/harness-environments/{id}/observability/": ["put"],
   "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
   "/simulate/api/harness-environments/{id}/run/": ["post"],
   "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/": [
@@ -2997,6 +3164,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/":
     ["post"],
   "/simulate/api/harness-environments/{id}/runs/{run_id}/report/": ["get"],
+  "/simulate/api/harness-environments/{id}/scenarios/archive/": ["post"],
+  "/simulate/api/harness-environments/{id}/scenarios/history/": ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/validate/": [
     "get",
     "post",
@@ -3008,15 +3177,18 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/scenarios/{key}/records/": ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{key}/restore/": ["post"],
   "/simulate/api/harness-environments/{id}/scenarios/{key}/revisions/": ["get"],
+  "/simulate/api/harness-environments/{id}/scenarios/{key}/runs/": ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/":
     ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
   "/simulate/api/harness-environments/{id}/sources/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/imports/accept/": ["post"],
   "/simulate/api/harness-environments/{id}/sources/imports/prepare/": ["post"],
   "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": ["post"],
+  "/simulate/api/harness-environments/{id}/surface-sites/": ["patch"],
   "/simulate/api/harness-environments/{id}/verify/": ["post"],
   "/simulate/api/harness-environments/{id}/verify/{verify_id}/": ["get"],
   "/simulate/api/harness-environments/{id}/versions/": ["get"],
@@ -3028,8 +3200,14 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/":
     ["get"],
   "/simulate/api/harness-environments/{id}/versions/lock-preview/": ["get"],
+  "/simulate/api/harness-environments/{id}/versions/lock-split/": ["get"],
+  "/simulate/api/harness-environments/{id}/versions/lock-split/choose/": [
+    "post",
+  ],
   "/simulate/api/harness-environments/{id}/versions/lock/": ["post"],
   "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
     ["get"],
   "/simulate/api/harness-environments/{id}/versions/unlock/": ["post"],
   "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/":
@@ -3037,7 +3215,15 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/":
     ["get"],
   "/simulate/api/harness-hosted-agents/": ["post"],
+  "/simulate/api/harness-image-worlds/": ["get"],
+  "/simulate/api/harness-image-worlds/inspect/": ["post"],
+  "/simulate/api/harness-image-worlds/{id}/": ["get"],
+  "/simulate/api/harness-image-worlds/{id}/build/": ["post"],
+  "/simulate/api/harness-image-worlds/{id}/prove/": ["post"],
+  "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
+  "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
   "/simulate/api/harness-jobs/": ["get", "post"],
+  "/simulate/api/harness-jobs/bundles/": ["post"],
   "/simulate/api/harness-jobs/health/": ["get"],
   "/simulate/api/harness-jobs/preflight/": ["post"],
   "/simulate/api/harness-jobs/secret-files/": ["post"],
@@ -3049,11 +3235,15 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
   "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
   "/simulate/api/harness-jobs/{id}/extend/": ["post"],
+  "/simulate/api/harness-jobs/{id}/logs/": ["get"],
   "/simulate/api/harness-jobs/{id}/runs/": ["post"],
   "/simulate/api/harness-jobs/{id}/scenarios/": ["get"],
   "/simulate/api/harness-jobs/{id}/scenarios/amend/": ["post"],
   "/simulate/api/harness-jobs/{id}/scenarios/coverage/": ["get"],
   "/simulate/api/harness-releases/": ["get"],
+  "/simulate/api/harness-releases/catalogue/": ["get"],
+  "/simulate/api/harness-releases/catalogue/interest/": ["post"],
+  "/simulate/api/harness-releases/catalogue/open-environments/": ["post"],
   "/simulate/api/harness-releases/customize/": ["post"],
   "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
   "/simulate/api/harness-releases/fit/": ["post"],
@@ -3116,6 +3306,12 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl/v1/evaluations/": ["post"],
+  "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
+  "/simulate/api/rl/v1/runs/": ["get", "post"],
+  "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
+  "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
+  "/simulate/api/run-policy/": ["get", "put"],
   "/simulate/api/run-tests/": ["get"],
   "/simulate/api/test-executions/": ["get"],
   "/simulate/call-executions/{call_execution_id}/": ["get", "patch"],
@@ -3213,11 +3409,20 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/test-executions/{test_execution_id}/status/": ["get"],
   "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
+  "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
+    "post",
+  ],
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
   "/telemetry/heartbeat/": ["post"],
@@ -3491,6 +3696,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/users/": ["get", "post"],
   "/tracer/users/get_code_example/": ["get"],
   "/tracer/v1/health": ["get"],
+  "/tracer/why/change-points/": ["post"],
+  "/tracer/why/compare/": ["post"],
+  "/tracer/why/events/": ["get"],
+  "/tracer/why/series/": ["post"],
   "/usage/admin/custom-plan/": ["get", "post", "put"],
   "/usage/admin/entitlements/": ["delete", "get", "post"],
   "/usage/admin/invoice/generate/": ["post"],
@@ -3547,4 +3756,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/v1/internal/licenses/{grant_id}/issue": ["post"],
   "/v1/internal/licenses/{grant_id}/status": ["post"],
   "/v1/self-hosted/activations": ["post"],
+  "/workspace-config/plans/": ["get", "post"],
+  "/workspace-config/plans/{ref}/": ["get"],
+  "/workspace-config/plans/{ref}/apply/": ["post"],
+  "/workspace-config/plans/{ref}/rollback/": ["post"],
+  "/workspace-config/state/": ["get"],
 });

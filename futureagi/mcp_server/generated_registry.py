@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,27 @@ class GeneratedToolRegistryError(ValueError):
     """Raised when the generated tool manifest is invalid."""
 
 
+def _route_shapes(resolver: Any, prefix: str = "") -> Iterator[str]:
+    from django.urls import URLResolver
+    from django.utils.regex_helper import normalize
+
+    for entry in resolver.url_patterns:
+        pattern = entry.pattern.regex.pattern
+        for template, _ in normalize(pattern):
+            route = prefix + re.sub(r"%\(\w+\)s", "{}", template)
+            if isinstance(entry, URLResolver):
+                yield from _route_shapes(entry, route)
+            else:
+                yield route
+                if pattern.endswith("/?$") and not route.endswith("/"):
+                    yield route + "/"
+
+
+@lru_cache(maxsize=8)
+def _mounted_routes(resolver: Any) -> frozenset[str]:
+    return frozenset(_route_shapes(resolver))
+
+
 @dataclass(frozen=True)
 class GeneratedTool:
     name: str
@@ -33,6 +54,7 @@ class GeneratedTool:
     response: dict[str, Any]
     source: dict[str, Any]
     entitlement: str | None = None
+    requires_api_key: bool = False
 
     @cached_property
     def validator(self) -> Draft7Validator:
@@ -40,22 +62,10 @@ class GeneratedTool:
 
     def is_available(self) -> bool:
         """Only expose operations mounted in this deployment's URL configuration."""
-        from django.urls import Resolver404, resolve
+        from django.urls import get_resolver, get_urlconf
 
-        def placeholder(match: re.Match) -> str:
-            schema = self.input_schema["properties"][match.group(1)]
-            return (
-                "1"
-                if schema.get("type") == "integer"
-                else "00000000-0000-0000-0000-000000000001"
-            )
-
-        path = re.sub(r"{([^}]+)}", placeholder, self.request["path"])
-        try:
-            resolve(path)
-        except Resolver404:
-            return False
-        return True
+        route = re.sub(r"{[^}]+}", "{}", self.request["path"]).removeprefix("/")
+        return route in _mounted_routes(get_resolver(get_urlconf()))
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> GeneratedTool:
@@ -85,6 +95,9 @@ class GeneratedTool:
                 raise ValueError("Every mapped header must be an explicit input.")
         except (ValueError, KeyError, TypeError) as exc:
             raise GeneratedToolRegistryError("Invalid request header mapping.") from exc
+        requires_api_key = value.get("requires_api_key", False)
+        if not isinstance(requires_api_key, bool):
+            raise GeneratedToolRegistryError("Invalid requires_api_key flag.")
         return cls(
             name=value["name"],
             description=value["description"],
@@ -95,6 +108,7 @@ class GeneratedTool:
             response=value["response"],
             source=value["source"],
             entitlement=value.get("entitlement"),
+            requires_api_key=requires_api_key,
         )
 
     def to_mcp_tool(self) -> Tool:

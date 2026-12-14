@@ -368,6 +368,19 @@ class TestSyncWithoutSideRow:
         assert _versions(classic_agent) == [1, 2]
 
     def test_a_sync_that_finds_no_change_unblocks_the_build(self, classic_agent):
+        from tracer.models.project import Project
+
+        project = Project.no_workspace_objects.create(
+            name=f"classic-prod-{classic_agent.id.hex[:8]}",
+            organization=classic_agent.organization,
+            workspace=classic_agent.workspace,
+            model_type="GenerativeLLM",
+            trace_type="observe",
+        )
+        AgentDefinition.objects.filter(id=classic_agent.id).update(
+            production_project=project
+        )
+        classic_agent.refresh_from_db()
         first = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
         agent_versions.store_provider_document(
             first,
@@ -678,6 +691,20 @@ class TestConnectDocument:
                 modality="voice",
             )["setup_hash"]
         )
+
+    def test_a_function_tool_without_a_server_calls_the_assistants(self):
+        assistant = copy.deepcopy(VAPI)
+        assistant["server"] = {"url": "https://hooks.example.com/vapi"}
+        assistant["model"]["tools"].append({"type": "endCall"})
+        with patch(GET, return_value=provider_answer(200, assistant)):
+            document = self._connect()
+
+        tools = {tool["name"]: tool for tool in document["tools"]}
+        assert (tools["check_rooms"]["kind"], tools["check_rooms"]["endpoint"]) == (
+            "http",
+            {"url": "https://hooks.example.com/vapi"},
+        )
+        assert tools["endCall"]["kind"] == "builtin"
 
     @pytest.mark.parametrize("status", [404, 400])
     def test_an_assistant_vapi_does_not_know_is_refused(self, status):

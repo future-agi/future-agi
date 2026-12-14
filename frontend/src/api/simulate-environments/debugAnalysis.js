@@ -41,11 +41,29 @@ export function mapDebugAnalysis(raw) {
   const status = raw?.status ?? "not_requested";
   const report = raw?.report ?? null;
   const summary = raw?.summary ?? null;
+  const cost = raw?.cost ?? null;
+  const scoringWarning = raw?.scoring_warning ?? null;
   return {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
     groupingPending: groupingIsLive(report),
     errorMessage: raw?.error_message ?? null,
+    cost: cost && {
+      status: cost.status,
+      credits: cost.credits ?? null,
+      creditsMax: cost.credits_max ?? null,
+      callsCount: cost.calls_count ?? 0,
+      alreadyRun: Boolean(cost.already_run),
+    },
+    scoringWarning: scoringWarning && {
+      kind: scoringWarning.kind,
+      affectedCallIds: scoringWarning.affected_call_ids ?? [],
+      affectedCallCount: scoringWarning.affected_call_count ?? 0,
+      affectedGoals: scoringWarning.affected_goals ?? [],
+      message: scoringWarning.message,
+      estimatedRegradeCredits: scoringWarning.estimated_regrade_credits ?? null,
+      regradeCallCount: scoringWarning.regrade_call_count ?? 0,
+    },
     summary: summary && {
       measuredCalls: summary.measured_call_count,
       brokenGoals: summary.broken_goal_count,
@@ -114,6 +132,8 @@ export function useDebugAnalysis(executionId) {
       return groupingIsLive(data?.report) ? 5000 : false;
     },
     refetchOnWindowFocus: false,
+    // Read-only background tooltip fetch fails open; DiagnosisPane renders loadError inline.
+    meta: { errorHandled: true },
   });
 
   const requestMutation = useMutation({

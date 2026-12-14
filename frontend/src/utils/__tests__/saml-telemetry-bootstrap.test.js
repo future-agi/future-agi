@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
+import * as insights from "../insights-telemetry";
+import * as linkEvents from "../replay-link-events";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -11,7 +13,8 @@ const clean = "https://app.invalid/dashboard?keep=1";
 
 // Execute the shipped initialization, replacing only the SDK boundary. This
 // checks that each configured callback actually uses the shared projection.
-function sentryOptions() {
+// `hooks` replaces imported scrubbers, for example with spies.
+function sentryOptions(hooks = {}) {
   let options;
   // Replace only the build-time release value for this browserless execution.
   const source = main
@@ -19,6 +22,9 @@ function sentryOptions() {
     .replace("import.meta.env.VITE_APP_VERSION", "undefined");
   runInNewContext(source, {
     ...projection,
+    ...insights,
+    ...linkEvents,
+    ...hooks,
     Sentry: {
       init(value) {
         options = value;
@@ -96,6 +102,126 @@ describe("Sentry callback URL configuration", () => {
     });
   });
 
+  it("leaves link codes, user names and search text out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSend({
+        message: "Cannot navigate to /shared/example",
+        request: {
+          url: "https://name:pw@app.invalid/skills?search=Jane",
+          headers: {
+            Referer: "https://app.invalid/auth/jwt/verify/id/example",
+          },
+        },
+      }),
+    ).toEqual({
+      // A token path in error text replaces the whole text.
+      message: "[Filtered protocol URL]",
+      request: {
+        url: "https://app.invalid/skills?search=",
+        headers: {
+          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]",
+        },
+      },
+    });
+    expect(
+      options.beforeBreadcrumb({
+        category: "xhr",
+        data: { url: "https://files.invalid/a.png?X-Amz-Signature=example" },
+      }),
+    ).toEqual({
+      category: "xhr",
+      data: { url: "https://files.invalid/a.png" },
+    });
+    expect(
+      options.beforeSendSpan({
+        description: "GET https://api.invalid/tracer/shared/example/",
+        data: { "http.query": "?search=Jane" },
+      }),
+    ).toEqual({
+      description: "GET https://api.invalid/tracer/shared/[redacted]/",
+      data: { "http.query": "?search=" },
+    });
+  });
+
+  it("leaves span page codes and twice-encoded names out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSendSpan({
+        op: "ui.interaction.click",
+        data: { transaction: "/shared/example" },
+      }),
+    ).toEqual({
+      op: "ui.interaction.click",
+      data: { transaction: "/shared/[redacted]" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "ui.webvital.lcp",
+        attributes: { transaction: "/auth/jwt/verify/id/example" },
+      }),
+    ).toEqual({
+      op: "ui.webvital.lcp",
+      attributes: { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "http.client",
+        data: {
+          url: "https://api.invalid/v1/?next=%252Fdownload%253FX-Amz-Signature%253Dexample",
+        },
+      }),
+    ).toEqual({
+      op: "http.client",
+      data: { url: "https://api.invalid/v1/?next=%252Fdownload" },
+    });
+    expect(
+      options.beforeSend({
+        request: {
+          url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsso_token%253Dexample",
+        },
+      }),
+    ).toEqual({
+      request: {
+        url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+      },
+    });
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard",
+      spans: [
+        {
+          op: "ui.interaction.click",
+          data: { transaction: "/shared/example" },
+        },
+      ],
+    });
+    expect(transaction.spans[0].data.transaction).toBe("/shared/[redacted]");
+  });
+
+  it.each([
+    ["/shared/example", "/shared/[redacted]"],
+    [
+      "/auth/jwt/invitation/accept/id/example",
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+  ])(
+    "leaves the page code out of a slow import's extra.path %s",
+    (path, clean) => {
+      // The shape lazyWithRetry.js reports for a slow chunk.
+      const event = {
+        message: "Lazy import still pending after 10000ms",
+        level: "warning",
+        tags: { source: "lazyWithRetry" },
+        extra: { path },
+      };
+      expect(sentryOptions().beforeSend(event)).toEqual({
+        ...event,
+        extra: { path: clean },
+      });
+    },
+  );
+
   it("leaves Replay registration to the post-paint effect", () => {
     expect(
       sentryOptions().integrations.find(
@@ -129,5 +255,95 @@ describe("Sentry callback URL configuration", () => {
     expect(envelope[0]).toEqual({
       trace: { transaction: clean, sampled: "true" },
     });
+  });
+});
+
+describe("Insights projection in the configured callbacks", () => {
+  const visit = (path) => window.history.replaceState(null, "", path);
+  afterEach(() => visit("/"));
+
+  // A distinctive topic name, unchanged by URL encoding.
+  const topic = "zzTopicRefundLoopQq";
+  const listUrl =
+    "https://api.invalid/tracer/eval-task/list_eval_tasks/?name=" +
+    encodeURIComponent(`Did this session involve "${topic}"?`);
+
+  it("runs the SAML projection first, then the Insights one", () => {
+    const saml = vi.fn(projection.scrubSamlBreadcrumb);
+    const guard = vi.fn(insights.scrubInsightsBreadcrumb);
+    const options = sentryOptions({
+      scrubSamlBreadcrumb: saml,
+      scrubInsightsBreadcrumb: guard,
+    });
+    const hint = { event: { type: "click" } };
+    const result = options.beforeBreadcrumb(
+      { category: "navigation", data: { from: marked, to: "/ordinary" } },
+      hint,
+    );
+    expect(saml.mock.invocationCallOrder[0]).toBeLessThan(
+      guard.mock.invocationCallOrder[0],
+    );
+    expect(guard).toHaveBeenCalledWith(saml.mock.results[0].value, hint);
+    expect(result).toEqual({
+      category: "navigation",
+      data: { from: clean, to: "/ordinary" },
+    });
+  });
+
+  it.each([
+    ["beforeSendSpan", "scrubSamlSpan", "scrubInsightsSpan"],
+    ["beforeSendTransaction", "scrubSamlTelemetryEvent", "scrubInsightsEvent"],
+    ["beforeSend", "scrubSamlTelemetryEvent", "scrubInsightsEvent"],
+  ])("chains %s through %s, then %s", (hook, first, second) => {
+    const saml = vi.fn(projection[first]);
+    const guard = vi.fn(insights[second]);
+    const options = sentryOptions({ [first]: saml, [second]: guard });
+    options[hook]({ description: marked, request: { url: marked } });
+    expect(saml).toHaveBeenCalledOnce();
+    expect(guard).toHaveBeenCalledWith(saml.mock.results[0].value);
+  });
+
+  it("registers the Insights event processor beside the SAML one", () => {
+    const names = sentryOptions().integrations.map((item) => item.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["SamlUrlPrivacy", "InsightsUrlPrivacy"]),
+    );
+    expect(names.indexOf("InsightsUrlPrivacy")).toBeGreaterThan(
+      names.indexOf("SamlUrlPrivacy"),
+    );
+  });
+
+  it("keeps a topic name out of the xhr breadcrumb and the http.client span on a topic page", () => {
+    visit("/dashboard/insights/p1/topics/failures/t1");
+    const options = sentryOptions();
+    const breadcrumb = options.beforeBreadcrumb({
+      category: "xhr",
+      type: "http",
+      data: { method: "GET", url: listUrl, status_code: 200 },
+    });
+    const span = options.beforeSendSpan({
+      op: "http.client",
+      description: `GET ${listUrl}`,
+      data: {
+        url: listUrl,
+        "http.method": "GET",
+        "http.query": listUrl.slice(listUrl.indexOf("?")),
+      },
+    });
+    expect(JSON.stringify([breadcrumb, span])).not.toContain(topic);
+    expect(breadcrumb.data.url).toBe(
+      "https://api.invalid/tracer/eval-task/list_eval_tasks/",
+    );
+    expect(span.data["http.query"]).toBe("");
+  });
+
+  it("leaves the same request untouched off Insights pages", () => {
+    visit("/dashboard/tasks");
+    const breadcrumb = {
+      category: "xhr",
+      type: "http",
+      data: { method: "GET", url: listUrl, status_code: 200 },
+    };
+    expect(sentryOptions().beforeBreadcrumb(breadcrumb)).toEqual(breadcrumb);
   });
 });

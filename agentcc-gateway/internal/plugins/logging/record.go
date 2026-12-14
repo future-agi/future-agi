@@ -162,7 +162,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
 			rec.StatusCode = apiErr.Status
-			rec.ErrorMessage = apiErr.Message
+			rec.ErrorMessage = rc.RedactForLog(apiErr.Message)
 			rec.ErrorCode = apiErr.Code
 			if rc.EndpointType == "decision" {
 				// A vendor's error text can quote the decision's content back;
@@ -173,7 +173,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
 			}
-			rec.ErrorMessage = lastErr.Error()
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		}
 	}
 
@@ -189,19 +189,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	// Copy metadata (exclude internal keys).
-	if len(rc.Metadata) > 0 {
-		rec.Metadata = make(map[string]string, len(rc.Metadata))
-		for k, v := range rc.Metadata {
-			if k == "authorization" {
-				continue // Never log auth header value.
-			}
-			rec.Metadata[k] = v
-		}
-		if len(rec.Metadata) == 0 {
-			rec.Metadata = nil
-		}
-	}
+	// Copy metadata without credentials: the caller's gateway key is held
+	// under "authorization", and caller and key metadata are free-form.
+	rec.Metadata = models.ExportMetadata(rc.Metadata)
 
 	// Guardrail results.
 	if len(rc.GuardrailResults) > 0 {
@@ -214,6 +204,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.RequestBody = rc.Request
 		rec.ResponseBody = rc.Response
 		rec.RequestBodyJSON, rec.ResponseBodyJSON = payloads.ForEndpoint(rc)
+		if rc.EndpointType == "responses" && rec.StatusCode >= http.StatusBadRequest {
+			// A failed Responses call contributes metrics, not a response body.
+			rec.ResponseBody, rec.ResponseBodyJSON = nil, nil
+		}
 		if rc.RequestHeaders != nil {
 			rec.RequestHeaders = sanitizeHeaders(rc.RequestHeaders)
 		}
@@ -308,10 +302,12 @@ var sensitiveHeaderKeys = map[string]bool{
 	"x-webhook-secret":               true,
 }
 
+// sanitizeHeaders stars each header in sensitiveHeaderKeys, and any other
+// whose name is shaped like a credential (models.IsCredentialMetadataKey).
 func sanitizeHeaders(h map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(h))
 	for k, v := range h {
-		if sensitiveHeaderKeys[strings.ToLower(k)] {
+		if sensitiveHeaderKeys[strings.ToLower(k)] || models.IsCredentialMetadataKey(k) {
 			out[k] = []string{"***"}
 		} else {
 			out[k] = v

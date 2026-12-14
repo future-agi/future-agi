@@ -63,8 +63,8 @@ func TestKeyPolicyEnforcementActualWire(t *testing.T) {
 						}
 						cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 						cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
-						redact := &tenant.KeyGuardrailPolicy{ID: "redact", Name: "Redact", Mode: mode, Priority: 1, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "log", ConfidenceThreshold: 0.8, Config: map[string]interface{}{"remediation": "redact"}}}}
-						block := &tenant.KeyGuardrailPolicy{ID: "block", Name: "Block", Mode: mode, Priority: 2, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.8}}}
+						redact := &tenant.KeyGuardrailPolicy{ID: "redact", Name: "Redact", Mode: mode, Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "log", ConfidenceThreshold: 0.8, Config: map[string]interface{}{"remediation": "redact"}}}}
+						block := &tenant.KeyGuardrailPolicy{ID: "block", Name: "Block", Mode: mode, Priority: 2, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.8}}}
 						if order == "block-first" {
 							block.Priority = 0
 						}
@@ -132,9 +132,13 @@ func TestKeyPolicyEnforcementActualWire(t *testing.T) {
 							}
 						}
 						if blocked {
+							blocker := "block"
+							if route.name == "responses" && order == "redact-first" {
+								blocker = "redact" // cannot rewrite the body, so it refuses first
+							}
 							found := false
 							for _, r := range audit.results {
-								if r.PolicyID == "block" && r.Outcome == "blocked" {
+								if r.PolicyID == blocker && r.Outcome == "blocked" {
 									found = true
 								}
 							}

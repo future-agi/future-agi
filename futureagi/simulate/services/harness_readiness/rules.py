@@ -26,15 +26,19 @@ from simulate.services.harness_readiness.evidence import (
     Evidence,
     cancel_connection,
     connection,
+    contract_of,
     hidden_material,
     observed,
     provider_label,
     readings,
 )
 from simulate.services.harness_readiness.findings import (
+    _watched_tools,
     agent_findings,
+    has_tool_certification,
     preflight_findings,
     structural_findings,
+    watched_in_run,
 )
 from simulate.services.harness_versioning import assembly
 from simulate.services.harness_versioning.read import _label as version_label
@@ -109,7 +113,8 @@ def rows(
     evidence measured with another agent is Stale; (4) a gate not Supported or
     Partial leaves the row Untested; (5-9) the row's own reading.
     """
-    measured = _measured(pairing, evidence)
+    contract = contract_of(pairing)
+    measured = _measured(pairing, evidence, contract=contract)
     excerpt = _failed_check_excerpt(bundle)
     if excerpt and "start" in measured:
         start = measured["start"]
@@ -124,11 +129,8 @@ def rows(
     preflight = preflight_findings(pairing.runtime)
     named = failed_actions(bundle)
     stale = _stale(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
-    gap = _agent_gap(pairing, agent_tools)
+    structural = _structural(pairing, contract=contract, evidence=evidence)
+    gap = _agent_gap(pairing, agent_tools, contract=contract)
     rows: list[RowView] = []
     statuses: dict[str, Status] = {}
     fresh: dict[str, Status] = {}
@@ -318,7 +320,10 @@ def _keep_structural(row: RowView, structural: Any) -> None:
 
 
 def _agent_gap(
-    pairing: Pairing, agent_tools: list[Mapping[str, Any]] | None
+    pairing: Pairing,
+    agent_tools: list[Mapping[str, Any]] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
 ) -> dict[str, Reading]:
     """The agent-side tool rows of a pairing whose agent is not the one its
     environment version was built with (that one's tools are the contract's)."""
@@ -328,9 +333,9 @@ def _agent_gap(
         pairing.environment,
     ):
         return {}
-    contract = (pairing.environment_version.documents or {}).get("contract")
+    resolved = contract_of(pairing) if contract is None else contract
     return agent_findings(
-        agent_tools, contract if isinstance(contract, Mapping) else None
+        agent_tools, resolved if isinstance(resolved, Mapping) else None
     )
 
 
@@ -955,14 +960,41 @@ def answer(
     }
 
 
-def _measured(pairing: Pairing, evidence: Evidence) -> dict[str, Reading]:
+def _structural(
+    pairing: Pairing,
+    *,
+    contract: Mapping[str, Any] | None = None,
+    evidence: Evidence | None = None,
+) -> Any:
+    """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
+    run excused; None when nothing does."""
+    documents = pairing.environment_version.documents or {}
+    resolved = contract_of(pairing) if contract is None else contract
+    watched = watched_in_run(documents)
+    if (
+        not has_tool_certification(documents)
+        and evidence is not None
+        and not evidence.unreadable
+        and evidence.made_for is None
+        and evidence.source != "none"
+    ):
+        watched = _watched_tools(evidence.tools)
+    return structural_findings(
+        resolved if isinstance(resolved, Mapping) else None,
+        watched,
+    )
+
+
+def _measured(
+    pairing: Pairing,
+    evidence: Evidence,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, Reading]:
     """Each measured row's reading; the contract's finding outranks the certificate's
     on tool routing."""
     found = readings(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing, contract=contract, evidence=evidence)
     if structural is not None:
         found["tool_routing"] = Reading(
             "failed",

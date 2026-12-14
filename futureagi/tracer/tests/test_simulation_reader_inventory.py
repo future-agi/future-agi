@@ -148,7 +148,11 @@ _NEVER_WALKED = {"node_modules", "__pycache__", "site-packages", "venv"}
 
 
 def reads_a_table(text):
-    return bool(READS_A_TABLE.search(text)) or HOURLY_ROLLUP_SOURCE in text
+    return (
+        bool(READS_A_TABLE.search(text))
+        or HOURLY_ROLLUP_SOURCE in text
+        or ("_dedup_sql(" in text and "include_heavy=" in text)
+    )
 
 
 def is_test_file(relative):
@@ -695,6 +699,10 @@ _SESSION_OR_USER = filed(
         "in"
     ),
 )
+_SESSION_RECORDING_EVIDENCE = filed(
+    PROJECT_SET,
+    why="session list recording evidence, for the project ids the list view passes in",
+)
 _SESSION_USER_SURVIVOR_MAP = filed(
     NO_SPAN_TABLE,
     why="survivor map of renamed session and user ids",
@@ -933,6 +941,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "simulate.services.harness_releases": {
+        "_world_tables": filed(
+            NO_SPAN_TABLE,
+            why="lists the tables of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
+    },
     "simulate.services.preview_pagination": {
         "_read_revision_state": filed(
             NO_SPAN_TABLE,
@@ -940,6 +955,23 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table=(
                 "simulate_run_test, simulate_test_execution and simulate_call_execution"
             ),
+        ),
+    },
+    "simulate.services.production_project": {
+        "project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "AgentDefinitionDetailView's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for an agent's "
+                "non-simulation production_project filtered via Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
         ),
     },
     "simulate.services.run_results_v3_queries": {
@@ -954,6 +986,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="run results scan reads call execution and scenario rows",
             table="CallExecution and Scenarios",
+        ),
+        "_VERDICTS_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="run verdicts scan reads call execution and hosted harness rows",
+            table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
         ),
     },
     "simulate.services.run_traces_v3": {
@@ -1141,6 +1178,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_finite_survivor_map_ctes": _SESSION_OR_USER,
         "_latest_session_rows_sql": _SESSION_OR_USER,
         "_session_aggregate_source_sql": _SESSION_OR_USER,
+        "_session_member_usage_sql": _SESSION_OR_USER,
         "_session_numeric_absence_probe_sql": _SESSION_OR_USER,
         "_user_aggregate_source_sql": filed(
             NO_SPAN_TABLE,
@@ -1282,6 +1320,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="tracer_eval_logger and traces",
         ),
+        "DashboardQueryBuilder._eval_root_rows": _DASHBOARD_SOURCE,
+        "DashboardQueryBuilder._eval_root_witnesses": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._spans_source": _DASHBOARD_SOURCE,
         "_resolved_spans_source": _DASHBOARD_SOURCE,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
@@ -1292,12 +1332,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ErrorAnalysisQueryBuilder._build_time_series": _NO_LIVE_CALLER_ERROR_ANALYSIS,
     },
     "tracer.services.clickhouse.query_builders.eval_metrics": {
-        "EvalMetricsQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_pass_fail_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_score_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
-        "EvalMetricsQueryBuilder._filter_fragment": filed(
+        "EvalMetricsRawQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._filter_fragment": filed(
             PROJECT_SET,
             why=(
                 "superseded: the eval chart builds only EvalMetricsQueryBuilderV2 "
@@ -1356,6 +1396,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "physical row and carry no attribute"
             ),
         ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.latest_filter_predicates": {
         "latest_span_membership_source_sql": filed(
@@ -1363,6 +1410,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "membership source the graph compiler's trace clause reads, for the "
                 "chart's project ids"
+            ),
+        ),
+        "with_simulation_filter": filed(
+            PROJECT_SET,
+            why=(
+                "trace-level simulation-mark exclusion/isolation subquery appended to "
+                "legacy trace-list/count queries for the request's project scope"
             ),
         ),
     },
@@ -1407,6 +1461,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilder._build_session_user_membership_clause"
         ): _SESSION_OR_USER,
         "SessionListQueryBuilder._build_user_presence_clause": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
@@ -1491,6 +1547,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
+        "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,
@@ -1687,6 +1744,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="observed_attribute_keys and observed_attribute_values",
         ),
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of the URL values of one catalog page, read for the "
+                "project ids the view passes in"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.skill_runtime": {
         "SkillRuntimeQueryBuilder.build_cohort_metrics": filed(
@@ -1729,6 +1794,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.query_builders.dashboard": {
         "DashboardQueryBuilderV2._build_custom_attr_query": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
@@ -1742,6 +1808,32 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "eval chart membership and the scan over the eval rows of the chart's "
                 "project ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "model_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "model ramp of a change explanation reads the LLM spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_linked_query": filed(
+            PROJECT_SET,
+            why=(
+                "linked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_unlinked_query": filed(
+            PROJECT_SET,
+            why=(
+                "unlinked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
             ),
         ),
     },
@@ -1764,6 +1856,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project of each end user row"
             ),
             row="tracer.EndUser",
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_compare": {
+        "_eval_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of an eval metric: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config was checked to belong "
+                "to that project and only picks the eval rows"
+            ),
+        ),
+        "_span_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
         ),
     },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
@@ -1807,6 +1918,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
     },
+    "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
+        "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
+        "SessionTraceEvidenceQuery.probe": _SESSION_RECORDING_EVIDENCE,
+    },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,
         "SpanListQueryBuilderV2._latest_window_source_sql": _SPAN_LIST_SOURCE,
@@ -1842,6 +1957,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_TraceListQueryBuilderV2Core.build_user_id_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._root_replay_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._trace_rollup_join_sql": _STATEMENT_BY_IDS,
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_series": {
+        "eval_series_query": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "eval series of the metric explainer: eval rows of one eval config, "
+                "which the series view first checks belongs to the one project it "
+                "took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+            table="tracer_eval_logger",
+        ),
+        "system_series_query": filed(
+            PROJECT_SET,
+            why=(
+                "system series of the metric explainer: hourly aggregate states of "
+                "the one project the series view took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.user_time_series": {
         "UserDetailTimeSeriesQueryBuilderV2.build": _SESSION_OR_USER,
@@ -1952,6 +2088,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -1967,6 +2104,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_units": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_session_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.trace_spans_query": _READS_THE_IDS_IT_IS_GIVEN,
         "_dedup_sql": filed(
             BY_ID_ALONE,
             why=(
@@ -2123,6 +2261,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project admission before the worker runs"
             ),
             row="tracer.MetricProjectRefresh",
+        ),
+        "_relation_refs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "on exhaustive windows the probe checks for a live legacy eval row "
+                "with an epoch sync time among the requested configs; a match "
+                "requires paged repair. Separate helpers expand refs to spans"
+            ),
+            table="tracer_eval_logger",
         ),
         "_source_days": filed(
             ROW_DRIVEN,
@@ -2659,6 +2806,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "GroupingFeatureStore.write_and_verify": _GROUPING_STORE,
         "nearest_sql": _GROUPING_STORE,
     },
+    "tracer.services.grouping.lsh_narrowing": {
+        "lsh_bucket_sql": _GROUPING_STORE,
+    },
     "tracer.services.instant_eval_rows": {
         "_FACET_SQL": filed(
             BY_ID_ALONE,
@@ -2672,6 +2822,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "first and last span start of the trace, session or user ids an "
                 "Instant eval run reads; the run's project only narrows the read"
+            ),
+        ),
+    },
+    "tracer.services.simulation_recordings": {
+        "_KEY_FILTER": filed(
+            BY_ID_ALONE,
+            why=(
+                "recording evidence of the (project, trace) keys of a page its "
+                "caller already read; the project only narrows the read"
+            ),
+        ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
             ),
         ),
     },
@@ -2746,6 +2912,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects"
             ),
         ),
+        "_project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "ProjectView.retrieve's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for the "
+                "project taken from Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.views.trace": {
         "_has_voice_conversation_roots": filed(
@@ -2791,6 +2965,8 @@ TOKEN_FILES = {
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
+    "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -2852,9 +3028,9 @@ _RUN_USAGE_CALLERS = frozenset(
 # way so that a new route to a builder fails here too.
 ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
-    # tracer.views.trace._project_queryset_for_request, a manager that leaves
-    # out simulation projects, and takes no run scope, so it never opens a
-    # hidden project.
+    # tracer.utils.request_authority.project_queryset_for_request, a manager
+    # that leaves out simulation projects, and takes no run scope, so it never
+    # opens a hidden project.
     "read_trace_detail": (
         None,
         frozenset(
@@ -2904,6 +3080,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 
@@ -3614,6 +3794,11 @@ CREATORS = {
     "ai_tools/tools/tracing/create_project.py:CreateProjectTool.execute": (
         REFUSES_RESERVED_NAMES,
         "returns an error for a name that carries an agent id before it builds the "
+        "project",
+    ),
+    "simulate/services/production_project.py:reserve_production_project": (
+        REFUSES_RESERVED_NAMES,
+        "refuses a name that carries an agent id before it creates a reserved tracing "
         "project",
     ),
     "tfc/management/commands/seed_dummy_data.py:Command._seed_tracing": (

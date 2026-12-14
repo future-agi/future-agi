@@ -540,6 +540,8 @@ def check_eval_trace_key(native_user_facts, settings, table, key_type, record_pr
         ("root", first, other_user, other),
         ("edge", edge_trace, edge, project),
         ("near-miss", "OPAQUE-A" if text else "not-a-uuid", unmatched, project),
+        # An empty span key must not join trace-less evals stored as ''.
+        ("empty", "", unmatched, project),
     ]:
         source_row(
             writer,
@@ -563,6 +565,8 @@ def check_eval_trace_key(native_user_facts, settings, table, key_type, record_pr
     ]
     if text:
         scores.append((7, "opaque-a", config, 0, 9.0, 1, 0))
+        # Trace-less eval in scope; joining the empty span would surface unmatched.
+        scores.append((9, "", config, 1, 9.0, 1, 0))
     if key_type.startswith("Nullable"):
         scores.append((8, None, config, 0, 9.0, 1, 0))
     meta = "_peerdb_version, _peerdb_is_deleted" if legacy else "_version, is_deleted"
@@ -602,6 +606,7 @@ def check_eval_trace_key(native_user_facts, settings, table, key_type, record_pr
         plan = client.execute("EXPLAIN indexes=1 " + sql, params)
         record_property("explain", "\n".join(line for (line,) in plan))
     actual = {str(row["end_user_id"]): row for row in rows}
+    assert str(unmatched) not in actual  # its '' span must not join the '' eval
     assert {
         u: (r["bool_eval_pass_rate"], r["avg_output_float"]) for u, r in actual.items()
     } == {

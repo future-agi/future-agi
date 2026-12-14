@@ -4,14 +4,20 @@ import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtur
 
 import {
   candidateGroups,
+  candidateNumber,
   ceilingCards,
   checksLine,
   endingBroke,
   endingLabel,
   endingSentence,
+  checkRunHref,
   endingSpent,
   fixName,
+  formatCredits,
+  formatWaitTime,
+  ranVariations,
   headline,
+  heldBackCountOf,
   heldToRows,
   identityLine,
   isShipped,
@@ -23,7 +29,9 @@ import {
   noSafeNumbers,
   originOf,
   outcomeLabel,
+  queueBanner,
   rejectionChecks,
+  shipLabel,
   STATE_LABEL,
   stageLabel,
   stageOf,
@@ -167,6 +175,17 @@ describe("headline", () => {
     expect(ending("out_of_budget")).toMatch(
       /Run a new epoch with a larger budget\.$/,
     );
+    expect(ending("out_of_time")).toMatch(
+      /Run a new epoch with a longer time limit\.$/,
+    );
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "out_of_time",
+        continuable: true,
+        report: { summary: "engine text" },
+      }),
+    ).toMatch(/Extend the time limit to continue this epoch/);
     expect(ending("failed", { code: "fix_deadline", message: "x" })).toMatch(
       /ran out of its time limit .* Run a new epoch with a longer time limit\.$/,
     );
@@ -186,7 +205,7 @@ describe("headline", () => {
         failure: { code: "fix_engine_died", message: "x" },
       }),
     ).toBe(
-      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already.",
     );
     // The retry itself, once it started: it was the one retry.
     const retry = {
@@ -196,7 +215,7 @@ describe("headline", () => {
       failure: { code: "fix_engine_died", message: "x" },
     };
     expect(headline(retry)).toBe(
-      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. This epoch was the retry. Run a new epoch from the run's Debug failures.",
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. This epoch was the retry.",
     );
     // A retry that never started took no retry: another one did since.
     expect(
@@ -206,11 +225,24 @@ describe("headline", () => {
         failure: { code: "fix_queue_timeout", message: "x" },
       }),
     ).toBe(
-      "Too many epochs were running, so this one could not start. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
+      "Too many epochs were running, so this one could not start. Nothing changed. It was retried once already.",
+    );
+    // Without an issue or source run (no Run Epoch again button), keep the guidance.
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        retryable: false,
+        issue: null,
+        source_run_id: null,
+        failure: { code: "fix_engine_died", message: "x" },
+      }),
+    ).toBe(
+      "This epoch stopped because of a problem on our side, not your agent. Nothing changed. It was retried once already. Run a new epoch from the run's Debug failures.",
     );
     for (const state of [
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -218,6 +250,67 @@ describe("headline", () => {
       expect(
         ending(state, { code: "fix_engine_failed", message: "x" }),
       ).not.toMatch(/engine text/);
+    }
+    expect(headline({ ...byId("fix-failed"), state: "too_few_cases" })).toBe(
+      "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.",
+    );
+    const zeroVarMsg =
+      "The run had 6 failing cases. The builder wrote no usable variations of them, and an epoch needs 12.";
+    const tooFewMessage =
+      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_variations_none", message: zeroVarMsg },
+      }),
+    ).toBe(zeroVarMsg);
+    expect(
+      headline({
+        ...byId("fix-failed"),
+        state: "too_few_cases",
+        failure: { code: "fix_targets_too_few", message: tooFewMessage },
+        check_runs: [{ label: "variations", state: "completed" }],
+      }),
+    ).toBe(tooFewMessage);
+    for (const marker of [
+      { failure: { code: "fix_variations_none", message: "" } },
+      { check_runs: [{ label: "variations", state: "completed" }] },
+      {
+        request: {
+          ...byId("fix-failed").request,
+          variation_parents: { v1: "a" },
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote 0 variations of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote 1 variation of them",
+        },
+      },
+      {
+        failure: {
+          code: "fix_targets_too_few",
+          message: "wrote no usable variations of them",
+        },
+      },
+    ]) {
+      const fixWithVariations = {
+        ...byId("fix-failed"),
+        failure: null,
+        ...marker,
+        state: "too_few_cases",
+      };
+      expect(ranVariations(fixWithVariations)).toBe(true);
+      expect(headline(fixWithVariations)).not.toMatch(
+        /let the epoch write variations/,
+      );
     }
   });
 
@@ -561,7 +654,7 @@ describe("step rows", () => {
       "2 of up to 4 candidates · best so far 67% on 6 target scenarios",
     ]);
     expect(rows[3].lines).toEqual([
-      "Checks the best candidate on 2 held-back scenarios it never saw and 9 must-pass scenarios, including the 1 you protected",
+      "Checks the best candidate on 2 held-back scenarios it never saw and 9 must-pass scenarios, including the 1 you marked must-pass",
     ]);
   });
 
@@ -773,10 +866,92 @@ describe("step rows", () => {
     expect(settled[0].lines).toEqual([
       "Kept 2 variations the current version failed: 6 failing cases",
     ]);
+
+    const writingRows = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 7,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 185,
+      },
+    });
+    expect(writingRows[0].lines).toEqual([
+      "Writing variations · 7 of 18 drafted",
+      "3 min elapsed",
+    ]);
+    const writingEarly = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 0,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 25,
+      },
+    });
+    expect(writingEarly[0].lines).toEqual([
+      "Writing variations · 0 of 18 drafted",
+      "under 1 min elapsed",
+    ]);
+    const writingRetried = stepRows({
+      ...pending,
+      variations_progress: {
+        phase: "writing",
+        target_count: 18,
+        submitted_count: 19,
+        written_count: 0,
+        checked_count: 0,
+        check_total: 0,
+        elapsed_seconds: 240,
+      },
+    });
+    expect(writingRetried[0].lines).toEqual([
+      "Writing variations · 18 of 18 drafted",
+      "4 min elapsed",
+    ]);
+
+    const checkingRows = stepRows({
+      ...pending,
+      agent: { ...fix.agent, version_number: 4 },
+      variations_progress: {
+        phase: "checking",
+        target_count: 18,
+        submitted_count: 0,
+        written_count: 16,
+        checked_count: 9,
+        check_total: 22,
+        elapsed_seconds: 300,
+      },
+    });
+    expect(checkingRows[0].lines).toEqual([
+      "Checking 9 of 22 scenarios on v4",
+      "Wrote 16 variations · 5 min elapsed",
+    ]);
+    expect(
+      checkRunHref(
+        {
+          environment_id: "env-1",
+          check_runs: [
+            { label: "variations", run_id: "rt-v", test_execution_id: "te-v" },
+          ],
+        },
+        "variations",
+      ),
+    ).toBe("/dashboard/simulate/environments/env-1/runs/rt-v/te-v");
+    expect(
+      checkRunHref({ environment_id: "env-1", check_runs: [] }, "variations"),
+    ).toBeNull();
   });
 
   it("names the ending of a fix with too few failing cases", () => {
     expect(STATE_LABEL.too_few_cases).toBe("Too few failing scenarios");
+    expect(STATE_LABEL.out_of_time).toBe("Stopped at time limit");
   });
 
   it("marks every step done once the fix is done", () => {
@@ -794,7 +969,7 @@ describe("held to", () => {
     expect(value(archive, "Allowed changes")).toBe("Instructions");
     expect(value(archive, "Time cap")).toBe("2 h 30 min");
     expect(value(archive, "Budget")).toBe("1,500 credits");
-    expect(value(archive, "Protected cases")).toBe("1 protected");
+    expect(value(archive, "Must-pass cases")).toBe("1 must-pass");
     expect(value(archive, "Locked files")).toBeUndefined();
     const github = byId("fix-ready-github");
     expect(value(github, "Allowed changes")).toBe("Instructions, Code");
@@ -997,7 +1172,7 @@ describe("candidateGroups", () => {
       expect.objectContaining({
         attempt: 3,
         target: { score: 100, delta: 67 },
-        held: "17% → 83%",
+        held: { score: 83, delta: 66 },
         result: "Winner",
       }),
     ]);
@@ -1005,7 +1180,7 @@ describe("candidateGroups", () => {
       attempt: 1,
       target: { score: 0, delta: 0 },
       held: null,
-      result: "0% → 0%, not a clear gain.",
+      result: "Not a clear gain.",
       broke: false,
     });
   });
@@ -1094,13 +1269,11 @@ describe("candidateGroups", () => {
       result: "2 must-pass scenarios broke.",
       broke: true,
     });
-    expect(byGroup["held-back"][0].result).toBe(
-      "17% → 33% on scenarios the epoch never saw, not a clear gain.",
-    );
+    expect(byGroup["held-back"][0].result).toBe("Not a clear gain.");
     // High to low on target inside a group.
     expect(byGroup.target.map((r) => r.attempt)).toEqual([8, 7]);
     expect(byGroup.rejected[0]).toMatchObject({
-      result: "Rejected.",
+      result: "",
       target: null,
     });
     expect(groups.flatMap((g) => g.rows)).toHaveLength(8);
@@ -1157,4 +1330,202 @@ describe("ending", () => {
     expect(endingBroke(fix)).toBe(true);
     expect(endingBroke(byId("fix-failed"))).toBe(false);
   });
+});
+
+describe("verify-change candidate grouping and verdict cards", () => {
+  it("marks only the latest accepted attempt as Winner in a multi-winner verify chain", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const winner = base.candidates.find((c) => c.outcome === "winner");
+    const fix = {
+      ...base,
+      request: {
+        ...base.request,
+        verify_change: { candidate_agent_version_id: "ver-3", number: 2 },
+      },
+      candidates: [
+        { ...winner, id: "cand-1", attempt: 1, outcome: "winner" },
+        { ...winner, id: "cand-2", attempt: 2, outcome: "winner" },
+      ],
+    };
+    const groups = candidateGroups(fix);
+    const byGroup = Object.fromEntries(groups.map((g) => [g.id, g.rows]));
+    expect(byGroup.winner.map((r) => r.id)).toEqual(["cand-2"]);
+    expect(byGroup.winner[0].result).toBe("Winner");
+    expect(byGroup.finalist.map((r) => r.id)).toEqual(["cand-1"]);
+    expect(byGroup.finalist[0].result).toBe("Passed, not picked");
+  });
+
+  it("uses verify-mode captions on verdictCards and omits Overfit gap", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const fix = {
+      ...base,
+      request: {
+        ...base.request,
+        verify_change: { candidate_agent_version_id: "ver-3", number: 1 },
+      },
+    };
+    const cards = verdictCards(fix);
+    expect(cards.map((c) => c.id)).toEqual(["held", "target"]);
+    expect(cards[0].note).toBe("unseen scenarios on this version");
+    expect(cards[1].note).toBe("on the baseline's failing scenarios");
+  });
+
+  it("returns 0 from heldBackCountOf when request.held_back_scenario_keys is explicitly empty", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const fix = {
+      ...base,
+      plan: { ...base.plan, held_back: 4 },
+      request: { ...base.request, held_back_scenario_keys: [] },
+    };
+    expect(heldBackCountOf(fix)).toBe(0);
+  });
+});
+
+describe("queue banner helpers", () => {
+  it("formats estimated wait times", () => {
+    expect(formatWaitTime(null)).toBeNull();
+    expect(formatWaitTime(-1)).toBeNull();
+    expect(formatWaitTime(30)).toBe("Est. <1 min wait");
+    expect(formatWaitTime(900)).toBe("Est. ~15 min wait");
+  });
+
+  it("builds queueBanner for queued runs and returns null otherwise", () => {
+    expect(queueBanner(byId("fix-search"))).toBeNull();
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 1,
+          ahead: 0,
+          reason: "platform_capacity",
+          estimated_wait_seconds: 900,
+        },
+      }),
+    ).toEqual({
+      headline: "Next in line",
+      subline:
+        "Waiting for platform capacity. Your epoch starts automatically when a slot opens.",
+      wait: "Est. ~15 min wait",
+    });
+    expect(
+      queueBanner({
+        ...byId("fix-queued"),
+        queue: {
+          position: 3,
+          ahead: 2,
+          reason: "org_limit",
+          estimated_wait_seconds: null,
+        },
+      }),
+    ).toEqual({
+      headline: "Queued · #3 in line",
+      subline: "Waiting for one of your running epochs to finish.",
+      wait: null,
+    });
+  });
+});
+
+describe("formatCredits", () => {
+  it("delegates to the shared run-credit formatter rules", () => {
+    expect(formatCredits(null)).toBe("0 credits");
+    expect(formatCredits(1)).toBe("1 credit");
+    expect(formatCredits(4.5)).toBe("4.5 credits");
+    expect(formatCredits(23.93)).toBe("24 credits");
+    expect(formatCredits(278.08)).toBe("278 credits");
+    expect(formatCredits(1234.5)).toBe("1,235 credits");
+  });
+});
+
+describe("sequential candidate display numbers after sandbox relaunch", () => {
+  const relaunchedCandidates = (withDisplayNumber) => {
+    const attempts = [1, 102, 104];
+    const base = structuredClone(byId("fix-ready-archive"));
+    return base.candidates.map((c, idx) => ({
+      ...c,
+      id: `cand-${attempts[idx]}`,
+      attempt: attempts[idx],
+      ...(withDisplayNumber ? { display_number: idx + 1 } : {}),
+    }));
+  };
+
+  it("prefers display_number and falls back to 1-based attempt order", () => {
+    const withServer = relaunchedCandidates(true);
+    expect(candidateNumber(withServer[1], [withServer[1]])).toBe(2);
+
+    const withoutServer = relaunchedCandidates(false);
+    expect(
+      [withoutServer[2], withoutServer[0], withoutServer[1]].map((c) =>
+        candidateNumber(c, withoutServer),
+      ),
+    ).toEqual([3, 1, 2]);
+    expect(candidateNumber({ attempt: 102 })).toBe(102);
+  });
+
+  it.each([true, false])(
+    "uses sequential display numbers across shipLabel, endingText, noSafeHeadline, noSafeNumbers, and candidateGroups (display_number=%s)",
+    (withDisplayNumber) => {
+      const candidates = relaunchedCandidates(withDisplayNumber);
+      const readyFix = {
+        ...structuredClone(byId("fix-ready-archive")),
+        candidates,
+      };
+      expect(shipLabel(readyFix)).toBe("Ship Candidate 3");
+
+      const groups = candidateGroups(readyFix);
+      const rows = groups.flatMap((g) => g.rows);
+      expect(rows.find((r) => r.id === "cand-104")).toMatchObject({
+        attempt: 104,
+        displayNumber: 3,
+      });
+      expect(rows.find((r) => r.id === "cand-102")).toMatchObject({
+        attempt: 102,
+        displayNumber: 2,
+      });
+
+      const budgetFix = {
+        ...structuredClone(byId("fix-out-of-budget")),
+        candidates: [candidates[0], { ...candidates[1], outcome: "finalist" }],
+      };
+      expect(headline(budgetFix)).toContain("Candidate 2 passed its screens");
+      expect(headline(budgetFix)).not.toContain("Candidate 102");
+
+      const noSafeFix = {
+        ...structuredClone(byId("fix-no-improvement")),
+        candidates: [
+          {
+            ...byId("fix-no-improvement").candidates[0],
+            id: "r1",
+            attempt: 1,
+            ...(withDisplayNumber ? { display_number: 1 } : {}),
+          },
+          {
+            ...byId("fix-no-improvement").candidates[1],
+            id: "r2",
+            attempt: 102,
+            ...(withDisplayNumber ? { display_number: 2 } : {}),
+            verdict: {
+              ...byId("fix-no-improvement").candidates[1].verdict,
+              tiers: [
+                { name: "static", status: "passed", detail: "" },
+                { name: "target", status: "passed", detail: "" },
+                { name: "held-back", status: "failed", detail: "" },
+              ],
+            },
+          },
+          {
+            ...byId("fix-no-improvement").candidates[1],
+            id: "r3",
+            attempt: 104,
+            ...(withDisplayNumber ? { display_number: 3 } : {}),
+          },
+        ],
+      };
+      expect(noSafeHeadline(noSafeFix)).toBe(
+        "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Target scenarios”, Candidate 2 at “Held-back scenarios”, Candidate 3 at “Target scenarios”).",
+      );
+      expect(noSafeNumbers(noSafeFix).trials.map((t) => t.attempt)).toEqual([
+        1, 2, 3,
+      ]);
+    },
+  );
 });

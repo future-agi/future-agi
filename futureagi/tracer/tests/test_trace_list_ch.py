@@ -360,14 +360,32 @@ class TestPerfQueryShapes:
         assert "created_at >= %(start_date)s - INTERVAL 1 DAY" not in query
         assert "start_date" not in params
 
-    def test_membership_filter_subqueries_are_time_bounded(self, project_id):
+    @pytest.mark.parametrize("fractional", [False, True], ids=["whole", "subsecond"])
+    def test_membership_filter_subqueries_are_time_bounded(
+        self, project_id, fractional
+    ):
         """Trace-membership wraps (`trace_id IN (SELECT … FROM spans …)`) for
         system-metric/attr filters must carry the window's created_at lower
         bound — without it every filtered request scanned the project's entire
-        span history."""
+        span history. A whole-second bound keeps its historical text; a
+        sub-second bound renders exactly via epoch microseconds."""
+        from datetime import UTC, datetime, timedelta
+
+        start = datetime(2026, 10, 20, 12, tzinfo=UTC)
+        if fractional:
+            start += timedelta(microseconds=500_001)
+        end = start + timedelta(hours=1)
         builder = TraceListQueryBuilder(
             project_id=project_id,
             filters=[
+                {
+                    "column_id": "created_at",
+                    "filter_config": {
+                        "filter_type": "datetime",
+                        "filter_op": "between",
+                        "filter_value": [start.isoformat(), end.isoformat()],
+                    },
+                },
                 {
                     "column_id": "model",
                     "filter_config": {
@@ -376,12 +394,25 @@ class TestPerfQueryShapes:
                         "filter_op": "equals",
                         "filter_value": "gpt-4o",
                     },
-                }
+                },
             ],
         )
-        query, _ = builder.build()
+        query, params = builder.build()
         sub = query.split("trace_id IN (")[1]
-        assert "created_at >= %(start_date)s - INTERVAL 1 DAY" in sub
+        historical = "created_at >= %(start_date)s - INTERVAL 1 DAY"
+        exact = (
+            "created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')"
+            " - INTERVAL 1 DAY"
+        )
+        if fractional:
+            assert exact in sub and historical not in sub
+            epoch = datetime(1970, 1, 1, tzinfo=UTC)
+            assert params["start_date_exact_us"] == (start - epoch) // timedelta(
+                microseconds=1
+            )
+        else:
+            assert historical in sub and exact not in sub
+            assert "start_date_exact_us" not in params
 
     def test_span_date_scope_defaults_off_for_other_builders(self, project_id):
         """The membership time bound is opt-in: a compiler constructed without

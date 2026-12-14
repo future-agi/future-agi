@@ -194,9 +194,14 @@ def snapshot_identity(bundle: dict) -> dict:
 
 
 def _bundle(
-    skill: HubSkill, *, files: list[FileInput], version=None, draft_revision=None
+    skill: HubSkill,
+    *,
+    files: list[FileInput],
+    version=None,
+    draft_revision=None,
+    stored: bool = False,
 ) -> dict:
-    checks = run_checks(files, expected_name=skill.name)
+    checks = run_checks(files, expected_name=skill.name, stored=stored)
     if checks["summary"]["errors"]:
         raise SkillsHubError(
             "checks_failed",
@@ -247,7 +252,9 @@ def _version_bundle(skill: HubSkill, number: int) -> dict:
         {"path": item.path, "content": item.blob.content}
         for item in version.files.select_related("blob").order_by("path")
     ]
-    return _bundle(skill, files=files, version=version)
+    # A published version is stored content: a lowered bound must not block
+    # testing it or using it as a baseline.
+    return _bundle(skill, files=files, version=version, stored=True)
 
 
 def _plan(

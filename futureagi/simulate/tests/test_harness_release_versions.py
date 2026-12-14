@@ -35,6 +35,7 @@ from simulate.services.harness_versioning.run_warnings import created_run
 from simulate.services.harness_versioning.versions import default_pair, is_versioned
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    VersionPicks,
     create_selected_harness_run,
 )
 from simulate.tests import test_harness_compositions as compositions
@@ -355,13 +356,100 @@ class TestLock:
         assert _no_pointers(copy)
 
     def test_history_offers_no_roll_back_of_a_release_backed_version(
-        self, auth_client, copy
+        self, auth_client, copy, archives, tmp_path, monkeypatch
     ):
         listed = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
 
-        # move_default refuses each one, so the list says none can be picked.
-        assert [one["pickable"] for one in listed["environment"]] == [False]
-        assert [one["pickable"] for one in listed["suite"]] == [False]
+        # The active release default is accepted by run / run-plan, so it is
+        # pickable; superseded release versions are not pickable.
+        assert [one["pickable"] for one in listed["environment"]] == [True]
+        assert [one["pickable"] for one in listed["suite"]] == [True]
+
+        original_binding = copy.payload["metadata"]["release_composition"].get(
+            "binding"
+        )
+        _publish(copy, archives, tmp_path, monkeypatch, KEYS[:-1])
+        copy.refresh_from_db()
+        if original_binding is None:
+            copy.payload["metadata"]["release_composition"].pop("binding", None)
+        else:
+            copy.payload["metadata"]["release_composition"]["binding"] = (
+                original_binding
+            )
+        copy.save(update_fields=["payload"])
+        listed_after = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
+        assert [
+            (one["is_default"], one["pickable"]) for one in listed_after["suite"]
+        ] == [
+            (True, True),
+            (False, False),
+        ]
+
+    def test_prebuilt_run_plan_and_run_record_report_release_default_versions_without_polluting_pinned_fks(
+        self, auth_client, copy
+    ):
+        from simulate.selectors import agent_fix as agent_fix_selectors
+        from simulate.selectors.harness_scenario_runs import (
+            recent_runs_by_scenario,
+        )
+        from simulate.services.hosted_harness import job_pins
+
+        pair = default_pair(copy)
+        assert pair is not None
+
+        for params in (
+            {},
+            {
+                "environment_version_id": str(pair.environment.id),
+                "suite_version_id": str(pair.suite.id),
+            },
+        ):
+            plan = auth_client.get(f"{BASE}/{copy.id}/run-plan/", params)
+            assert plan.status_code == 200, plan.content
+            versions = plan.json()["versions"]
+            assert versions["environment"]["id"] == str(pair.environment.id)
+            assert versions["suite"]["id"] == str(pair.suite.id)
+            assert versions["split"] is None
+            assert versions["locked_version"] is None
+
+        run, created = create_selected_harness_run(
+            copy,
+            scenario_keys=KEYS[:2],
+            trials=1,
+            idempotency_key="prebuilt-default-versions",
+            picks=VersionPicks(
+                environment_version_id=str(pair.environment.id),
+                suite_version_id=str(pair.suite.id),
+            ),
+        )
+        assert created
+        # Prebuilt runs keep pinned FK columns unset so version-pinned selectors
+        # (agent_fix, harness_scenario_runs) never treat them as pinned/assembled.
+        assert run.environment_version_id is None
+        assert run.suite_version_id is None
+        assert job_pins(copy, run) is None
+
+        created_versions = created_run(copy, run)["versions"]
+        assert created_versions["environment"]["id"] == str(pair.environment.id)
+        assert created_versions["suite"]["id"] == str(pair.suite.id)
+
+        labels = run_version_labels([run.test_execution_id])[str(run.test_execution_id)]
+        assert labels["environment_version"]["id"] == str(pair.environment.id)
+        assert labels["suite_version"]["id"] == str(pair.suite.id)
+
+        # Selector safety: harness_scenario_runs does not mark prebuilt runs stale
+        # or error when reading them.
+        recent = recent_runs_by_scenario(copy, KEYS[:2])
+        assert set(recent.keys()) == set(KEYS[:2])
+        for entries in recent.values():
+            for entry in entries:
+                assert entry.stale is False
+
+        # Selector safety: agent_fix still treats unpinned prebuilt runs consistently
+        # (source_run.suite_version_id is None).
+        blocker = agent_fix_selectors.variations_blocker(run)
+        assert blocker is not None
+        assert _no_pointers(copy)
 
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
         [environment], [suite] = _versions(copy)
@@ -388,6 +476,43 @@ class TestLock:
 
 
 class TestSplitRuns:
+    def test_reviewed_release_version_ids_run_the_locked_pair(self, auth_client, copy):
+        assert _lock(auth_client, copy).status_code == 200
+        pair = default_pair(copy)
+        run, created = create_selected_harness_run(
+            copy,
+            scenario_keys=[],
+            trials=1,
+            idempotency_key="reviewed-release-pair",
+            split="test",
+            picks=VersionPicks(
+                environment_version_id=str(pair.environment.id),
+                suite_version_id=str(pair.suite.id),
+            ),
+        )
+        assert created
+        assert run.locked_version.suite_version_id == pair.suite.id
+        assert (
+            run.payload["metadata"]["run_manifest"]["suite"]["digest"]
+            == pair.suite.hash
+        )
+        assert _no_pointers(copy)
+
+    @pytest.mark.parametrize("piece", ["agent", "environment", "suite"])
+    def test_mismatched_release_version_ids_are_refused(self, auth_client, copy, piece):
+        assert _lock(auth_client, copy).status_code == 200
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                copy,
+                scenario_keys=[],
+                trials=1,
+                idempotency_key=f"stale-release-{piece}",
+                split="test",
+                picks=VersionPicks(**{f"{piece}_version_id": str(uuid.uuid4())}),
+            )
+        assert refused.value.code == "version_not_pickable"
+        assert refused.value.details["piece"] == piece
+
     def test_a_split_run_records_its_lock_and_plays_the_locked_suite(
         self, auth_client, copy
     ):

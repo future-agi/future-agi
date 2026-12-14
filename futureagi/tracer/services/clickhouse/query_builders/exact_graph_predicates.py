@@ -35,6 +35,8 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
     compile_span_attribute_row_predicate,
+    internal_boolean_filter_value,
+    is_internal_simulation_marked_filter,
     is_internal_simulator_call_filter,
     is_internal_trace_root_filter,
     simulator_call_root_predicate,
@@ -710,10 +712,17 @@ def compile_exact_graph_row_predicates(
                 raise UnsupportedFilterShapeError(
                     "the simulator-call leaf requires a trace graph"
                 )
-            # The Voice list's simulator toggle: no live root of the trace is
-            # a simulator call, a negative any-sibling requirement.
+            # The Voice list's simulation filter: False excludes simulator
+            # roots; True isolates only simulator roots.
+            want_simulated = internal_boolean_filter_value(original_item)
             simulator_root, simulator_params = simulator_call_root_predicate()
-            relation_requirements = [(simulator_root, False, simulator_params)]
+            relation_requirements = [(simulator_root, want_simulated, simulator_params)]
+        elif is_internal_simulation_marked_filter(original_item):
+            from tracer.services.simulation_visibility import marked_row_sql
+
+            want_simulated = internal_boolean_filter_value(original_item)
+            marked_span = marked_row_sql(map_column="attrs_string")
+            relation_requirements = [(marked_span, want_simulated, {})]
         elif not is_raw_attribute and column_id == "has_eval":
             relation_predicate, required, relation_params = _compile_has_eval_filter(
                 config=config,

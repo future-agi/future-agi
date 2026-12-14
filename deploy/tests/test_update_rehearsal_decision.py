@@ -42,7 +42,7 @@ class RehearsalDecisionTest(unittest.TestCase):
         self.assertEqual(decide("workflow_dispatch"), BOTH)
 
     def test_a_main_push_and_a_merge_group_never_rehearse(self):
-        # Three hours per job would stall a merge queue.
+        # Update CI has no merge_group trigger; the script still says neither.
         loud = {
             "LABELLED": "true",
             "TOOLING_CHANGED": "true",
@@ -72,12 +72,63 @@ class RehearsalDecisionTest(unittest.TestCase):
             BOTH,
         )
 
-    def test_a_migration_runs_the_upgrade_from_the_latest_release_only(self):
+    def test_a_build_change_runs_the_upgrade_from_the_latest_release_only(self):
         self.assertEqual(
             decide(
                 "pull_request", BASE_REF="dev", **{**QUIET, "BUILT_CHANGED": "true"}
             ),
             {"upgrade": "true", "abc": "false"},
+        )
+
+    def test_a_rollup_runs_neither_unless_labelled(self):
+        # Nothing reads a rollup's Update CI; each member rehearsed on its own
+        # pull request, and the push to dev rehearses the combined state.
+        for extra in (
+            {},
+            {"TOOLING_CHANGED": "true"},
+            {"BUILT_CHANGED": "true"},
+            {"TOOLING_CHANGED": "true", "BUILT_CHANGED": "true"},
+        ):
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", ROLLUP="true", **{**QUIET, **extra}),
+                NEITHER,
+                extra,
+            )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    ROLLUP="true",
+                    **{**QUIET, **extra, "LABELLED": "true"},
+                ),
+                BOTH,
+                extra,
+            )
+        # Unset, empty or false decides as before; anything else fails.
+        loud = {**QUIET, "TOOLING_CHANGED": "true"}
+        for value in (None, "", "false"):
+            env = {} if value is None else {"ROLLUP": value}
+            self.assertEqual(decide("pull_request", BASE_REF="dev", **env, **loud), BOTH, value)
+        for value in ("TRUE", "1", "yes"):
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", ROLLUP=value, **loud), 1, value
+            )
+        # Never outside a pull request.
+        self.assertEqual(decide("push", BASE_REF="dev", ROLLUP="true"), BOTH)
+        self.assertEqual(decide("schedule", ROLLUP="true"), BOTH)
+
+    def test_the_workflow_marks_a_rollup_as_the_train_does(self):
+        # admin-pr-approval.yml's test: the train App authored it, and only
+        # that App may write chore/devflow-train-* branches. Never a title.
+        changes = WORKFLOW.read_text().split("\n  changes:\n", 1)[1]
+        self.assertIn(
+            "          ROLLUP: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]' && startsWith(github.head_ref, 'chore/devflow-train-') }}\n",
+            changes.split("\n  safety:\n", 1)[0],
+        )
+        approval = (ROOT / ".github/workflows/admin-pr-approval.yml").read_text()
+        self.assertIn(
+            "github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]'",
+            approval,
         )
 
     def test_a_pull_request_with_an_unknown_input_fails_instead_of_skipping(self):
@@ -206,6 +257,173 @@ class ProvenReleaseMetadataTest(unittest.TestCase):
             self.assertNotIn("proven by run", text, run)
 
 
+class DraftPullRequestTest(unittest.TestCase):
+    """DRAFT comes from the changes job's decide step. A draft pull request
+    into any base but main runs neither Real rehearsal unless it has the
+    label; marking it ready for review starts a run that decides again. The
+    Real jobs' own conditions carry no draft term."""
+
+    def test_a_draft_skips_what_tooling_or_a_build_change_would_run(self):
+        for base in ("dev", "feat/stacked"):
+            for name in ("TOOLING_CHANGED", "BUILT_CHANGED"):
+                self.assertEqual(
+                    decide(
+                        "pull_request", BASE_REF=base, DRAFT="true", **{**QUIET, name: "true"}
+                    ),
+                    NEITHER,
+                    (base, name),
+                )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF=base,
+                    DRAFT="true",
+                    **{**QUIET, "TOOLING_CHANGED": "true", "BUILT_CHANGED": "true"},
+                ),
+                NEITHER,
+                base,
+            )
+            self.assertEqual(
+                decide("pull_request", BASE_REF=base, DRAFT="true", **QUIET), NEITHER
+            )
+
+    def test_the_label_still_runs_both_on_a_draft(self):
+        for extra in ({}, {"TOOLING_CHANGED": "true"}, {"BUILT_CHANGED": "true"}):
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    DRAFT="true",
+                    **{**QUIET, "LABELLED": "true", **extra},
+                ),
+                BOTH,
+                extra,
+            )
+
+    def test_a_draft_into_main_is_judged_as_before(self):
+        self.assertEqual(
+            decide("pull_request", BASE_REF="main", DRAFT="true", **QUIET), BOTH
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="main",
+                DRAFT="true",
+                PROVEN="true",
+                PROVEN_RUN="42",
+                **QUIET,
+            ),
+            NEITHER,
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="main",
+                DRAFT="true",
+                PROVEN="true",
+                **{**QUIET, "LABELLED": "true"},
+            ),
+            BOTH,
+        )
+
+    def test_not_a_draft_unset_or_empty_decides_as_before(self):
+        for draft in ({}, {"DRAFT": "false"}, {"DRAFT": ""}):
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    **draft,
+                    **{**QUIET, "TOOLING_CHANGED": "true"},
+                ),
+                BOTH,
+                draft,
+            )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    **draft,
+                    **{**QUIET, "BUILT_CHANGED": "true"},
+                ),
+                {"upgrade": "true", "abc": "false"},
+                draft,
+            )
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", **draft, **QUIET), NEITHER, draft
+            )
+
+    def test_an_unknown_draft_value_fails_instead_of_skipping(self):
+        for base in ("main", "dev"):
+            for value in ("bogus", "TRUE", "1", "true ", "null"):
+                self.assertEqual(
+                    decide("pull_request", BASE_REF=base, DRAFT=value, **QUIET),
+                    1,
+                    (base, value),
+                )
+
+    def test_draft_changes_nothing_outside_a_pull_request(self):
+        for value in ("true", "bogus"):
+            self.assertEqual(decide("schedule", DRAFT=value), BOTH, value)
+            self.assertEqual(decide("workflow_dispatch", DRAFT=value), BOTH, value)
+            self.assertEqual(decide("push", BASE_REF="dev", DRAFT=value), BOTH, value)
+            self.assertEqual(
+                decide("push", BASE_REF="main", DRAFT=value), NEITHER, value
+            )
+            self.assertEqual(
+                decide("merge_group", BASE_REF="dev", DRAFT=value), NEITHER, value
+            )
+
+    def test_the_reason_says_how_to_run_them(self):
+        result = subprocess.run(
+            ["bash", str(SCRIPT)],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "EVENT_NAME": "pull_request",
+                "BASE_REF": "dev",
+                "DRAFT": "true",
+                **{**QUIET, "TOOLING_CHANGED": "true"},
+            },
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.stdout, "upgrade=false\nabc=false\n")
+        self.assertIn(
+            "(draft pull request; mark it ready for review to run the Real"
+            " rehearsals, or add the update-rehearsal label)",
+            result.stderr,
+        )
+
+    def test_the_workflow_passes_draft_and_starts_on_ready_for_review(self):
+        text = WORKFLOW.read_text()
+        changes = text.split("\n  changes:\n", 1)[1].split("\n  safety:\n", 1)[0]
+        decide_step = changes.split("\n      - id: decide\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        env = decide_step.split("        env:\n", 1)[1].split("        run: |\n", 1)[0]
+        self.assertIn(
+            "          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}\n",
+            env,
+        )
+        self.assertEqual(env.count("DRAFT"), 1)
+        # Without ready_for_review, marking a draft ready would start no run,
+        # and its skipped Real rehearsals would stand until the next push.
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        pull_request = triggers.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        self.assertIn(
+            "    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]\n",
+            pull_request,
+        )
+        # One mechanism: the Real jobs skip a draft through the decision only.
+        for job in ("automatic-upgrade", "distributed-trials-upgrade", "automatic-a-b-c"):
+            body = text.split("\n  " + job + ":\n", 1)[1]
+            condition = next(
+                line for line in body.splitlines() if line.strip().startswith("if: ")
+            )
+            self.assertNotIn("draft", condition, job)
+
+
 class RehearsalWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text()
@@ -222,12 +440,15 @@ class RehearsalWorkflowTest(unittest.TestCase):
             "github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref",
             block,
         )
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", block)
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            block,
+        )
 
     def test_both_real_jobs_follow_the_decision_and_fail_closed_on_pull_requests(self):
         # A failed decision runs both rehearsals on a push to dev, a schedule or
-        # a dispatch, never on a pull request or a merge group.
-        fail_open = "(needs.changes.result != 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))"
+        # a dispatch, never on a pull request.
+        fail_open = "(needs.changes.result != 'success' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))"
         for job, output in (
             ("automatic-upgrade", "upgrade"),
             ("automatic-a-b-c", "abc"),
@@ -260,8 +481,11 @@ class RehearsalWorkflowTest(unittest.TestCase):
         triggers = self.text.split("\npermissions:", 1)[0]
         self.assertIn("  schedule:\n", triggers)
         self.assertIn("  workflow_dispatch:\n", triggers)
-        # The cheap jobs still report on a merge group.
-        self.assertIn("  merge_group:\n", triggers)
+        # Update CI is not a required check, so a merge group run would gate
+        # nothing: the workflow does not start on one.
+        self.assertNotIn("merge_group:", triggers)
+        self.assertIn("  pull_request:\n", triggers)
+        self.assertIn("  push:\n", triggers)
 
     def test_the_label_is_read_live_and_matched_exactly(self):
         self.assertIn(
@@ -301,10 +525,20 @@ class RehearsalWorkflowTest(unittest.TestCase):
             b"bin/update",
             b"deploy/tests/update_e2e/run.py",
             b"docker-compose.yml",
-            b"scripts/update-rehearsal-decision.sh",
             b".github/workflows/update-ci.yml",
         ):
-            self.assertEqual(classify([path]), (True, False))
+            self.assertEqual(classify([path]), (True, False), path)
+        # Update CI reads these two from the base: a candidate's copy never
+        # runs in its own rehearsal.
+        for path in (
+            b"scripts/update-rehearsal-decision.sh",
+            b".github/scripts/ci_scope.py",
+        ):
+            self.assertEqual(classify([path]), (False, False), path)
+        self.assertIn(
+            'git show "$POLICY:scripts/update-rehearsal-decision.sh"', self.changes
+        )
+        self.assertIn('git show "$policy:$file"', self.changes)
 
     def test_what_the_images_build_and_boot_triggers_latest_stable_only(self):
         classify = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))[
@@ -314,10 +548,8 @@ class RehearsalWorkflowTest(unittest.TestCase):
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).split(
             b"\0"
         )
+        undeclared = lambda path: False  # noqa: E731
         for path in [
-            b"futureagi/app/migrations/002.py",
-            b"futureagi/tfc/settings/test.py",
-            b"futureagi/uv.lock",
             *(
                 p
                 for p in tracked
@@ -325,7 +557,50 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 or p.endswith(b"entrypoint.sh")
             ),
         ]:
-            self.assertTrue(classify([path])[1], path)
+            self.assertTrue(classify([path], undeclared)[1], path)
+        # A migration only when it declares UPDATE_SAFETY (the static gate
+        # demands that for every migration that is a risk to an upgrade).
+        migration = b"futureagi/app/migrations/002.py"
+        self.assertTrue(classify([migration], lambda path: True)[1])
+        self.assertFalse(classify([migration], undeclared)[1])
+        # Settings and the locked dependencies wait for the push to dev.
+        for path in (
+            b"futureagi/tfc/settings/settings.py",
+            b"futureagi/tfc/settings/test.py",
+            b"futureagi/uv.lock",
+        ):
+            self.assertEqual(classify([path], undeclared), (False, False), path)
+
+    def test_a_migration_is_on_the_update_path_when_it_declares_update_safety(self):
+        declared = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))[
+            "update_safety_declared"
+        ]
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        grep = ["git", "grep", "-E", "^UPDATE_SAFETY[[:space:]]*[:=]", head, "--",
+                "futureagi/**/migrations/*.py"]
+        listed = subprocess.check_output([*grep[:2], "-l", *grep[2:]], cwd=ROOT, text=True).split()
+        self.assertGreater(len(listed), 5)
+        undeclared = subprocess.check_output(
+            [*grep[:2], "-L", *grep[2:]], cwd=ROOT, text=True
+        ).split()
+        self.assertGreater(len(undeclared), 100)
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            check = declared(head)
+            for entry in listed:
+                path = entry.split(":", 1)[1].encode()
+                self.assertTrue(check(path), path)
+            for entry in undeclared[:20]:
+                path = entry.split(":", 1)[1].encode()
+                self.assertFalse(check(path), path)
+            # Unreadable (deleted, or no such commit object): it runs.
+            self.assertTrue(check(b"futureagi/app/migrations/9999_gone.py"))
+            self.assertTrue(declared("0" * 39 + "1")(b"futureagi/x/migrations/1.py"))
+        finally:
+            os.chdir(cwd)
 
     def job(self, name):
         body = self.text.split("\n  " + name + ":\n", 1)[1]
@@ -484,7 +759,12 @@ class RehearsalWorkflowTest(unittest.TestCase):
         )
 
     def test_each_real_job_records_what_it_proved_only_on_success(self):
-        for job, kind in (("automatic-upgrade", "upgrade"), ("automatic-a-b-c", "abc")):
+        # Each upgrade leg uploads its own marker, named for its scenario; the
+        # file inside stays upgrade.json, the one member the probe accepts.
+        for job, kind, name in (
+            ("automatic-upgrade", "upgrade", "upgrade-${{ matrix.scenario }}"),
+            ("automatic-a-b-c", "abc", "abc"),
+        ):
             body = self.job(job)
             record = self.step(body, "name: Record the rehearsal this run proved")
             self.assertIn("        if: success()\n", record, job)
@@ -500,7 +780,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 "        if: success()\n"
                 "        uses: actions/upload-artifact@v4\n"
                 "        with:\n"
-                "          name: real-rehearsal-proof-" + kind + "\n"
+                "          name: real-rehearsal-proof-" + name + "\n"
                 "          path: ${{ runner.temp }}/real-rehearsal-proof/" + kind + ".json\n"
                 "          if-no-files-found: error\n"
                 "          retention-days: 30",
@@ -515,6 +795,128 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 body.index("- name: Retain the proof marker\n"),
             )
         self.assertEqual(self.text.count("name: real-rehearsal-proof-"), 3)
+
+    UPGRADE_NAME = (
+        "Real automatic latest-stable to PR and cold restore (${{ matrix.scenario }})"
+    )
+
+    def test_the_upgrade_job_runs_forward_and_restore_as_two_independent_legs(self):
+        body = self.job("automatic-upgrade")
+        head = body.split("    steps:\n", 1)[0]
+        self.assertTrue(body.startswith("    name: " + self.UPGRADE_NAME + "\n"))
+        # The matrix comes after the job's first if:, which stays as pinned
+        # above, and it is the only matrix key. A failing leg does not cancel
+        # the other.
+        strategy = (
+            "    strategy:\n"
+            "      fail-fast: false\n"
+            "      matrix:\n"
+            "        scenario: [forward, restore]\n"
+            "    runs-on: ubuntu-24.04\n"
+        )
+        self.assertIn(strategy, head)
+        self.assertLess(head.index("\n    if: "), head.index("\n    strategy:\n"))
+        self.assertEqual(head.count("strategy:"), 1)
+        # Nothing passes between legs: no artifact download, cache, or job
+        # that needs another leg.
+        self.assertIn("    needs: changes\n", head)
+        self.assertEqual(head.count("needs:"), 1)
+        for text in ("download-artifact", "actions/cache", "needs.automatic-upgrade"):
+            self.assertNotIn(text, body, text)
+        self.assertIsNone(re.search(r"needs:.*automatic-upgrade", self.text))
+        # Each leg runs only its own scenario.
+        launch = self.step(
+            body,
+            "name: Build PR OCI images, transport only over loopback, qualify, then the scheduler scenario of this leg",
+        )
+        self.assertIn("          SCENARIO: ${{ matrix.scenario }}\n", launch)
+        self.assertIn(
+            'python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --scenario "$SCENARIO" \\\n',
+            launch,
+        )
+        # Each leg uploads under its own names: one result and one marker.
+        self.assertIn(
+            "          name: automatic-upgrade-result-${{ matrix.scenario }}\n", body
+        )
+        self.assertEqual(body.count("uses: actions/upload-artifact@v4\n"), 2)
+        self.assertEqual(body.count("          name: "), 2)
+        record = self.step(body, "name: Record the rehearsal this run proved")
+        self.assertIn(
+            "        env:\n          SCENARIO: ${{ matrix.scenario }}\n        run: |\n",
+            record,
+        )
+
+    def test_the_upgrade_legs_match_what_the_proof_probe_reads(self):
+        # scripts/update-rehearsal-proven.sh finds the legs by job name and
+        # marker name and accepts one extra marker key, "scenario".
+        probe = (ROOT / "scripts/update-rehearsal-proven.sh").read_text()
+        job = re.search(r"^UPGRADE_JOB='([^']+)'$", probe, re.M).group(1)
+        artifact = re.search(r"^UPGRADE_ARTIFACT=(\S+)$", probe, re.M).group(1)
+        name_re = re.search(r"^upgrade_name_re='([^']+)'$", probe, re.M).group(1)
+        scenario_re = re.search(r"^scenario_re='([^']+)'$", probe, re.M).group(1)
+        self.assertIn('common("upgrade"; ["scenario"])', probe)
+        self.assertIn(
+            'keys - ["kind", "run_attempt", "run_id", "schema_version", "source", "tested_commit", "tested_tree"]',
+            probe,
+        )
+        self.assertIn("fetch_marker \"$up_id\" \"$up_size\" upgrade.json", probe)
+        body = self.job("automatic-upgrade")
+        marker = re.search(r"\n          name: (real-rehearsal-proof-[^\n]+)\n", body).group(1)
+        legs = re.search(r"\n        scenario: \[([a-z, ]+)\]\n", body).group(1).split(", ")
+        self.assertEqual(legs, ["forward", "restore"])
+        for scenario in legs:
+            rendered = self.UPGRADE_NAME.replace("${{ matrix.scenario }}", scenario)
+            self.assertEqual(rendered, job + " (" + scenario + ")")
+            self.assertNotEqual(rendered, job)
+            name = marker.replace("${{ matrix.scenario }}", scenario)
+            self.assertEqual(name, artifact + "-" + scenario)
+            self.assertIsNotNone(re.fullmatch(name_re.strip("^$"), name), name)
+            self.assertIsNotNone(re.fullmatch(scenario_re.strip("^$"), scenario))
+            proof = self.upgrade_marker(scenario)
+            self.assertEqual(
+                sorted(proof),
+                [
+                    "kind",
+                    "run_attempt",
+                    "run_id",
+                    "scenario",
+                    "schema_version",
+                    "source",
+                    "tested_commit",
+                    "tested_tree",
+                ],
+            )
+            self.assertEqual(proof["scenario"], scenario)
+            self.assertEqual(sorted(proof["source"]), ["components", "fallback", "latest", "tag"])
+
+    def upgrade_marker(self, scenario):
+        """The marker the upgrade leg writes for `scenario` from a fixed input."""
+        inputs = {
+            "mode": "upgrade",
+            "versions": ["v1.61.0", "v1.62.0"],
+            "candidates": {
+                "v1.61.0": {
+                    "components": {
+                        "standalone": {
+                            "image": "docker.io/futureagi/standalone:v1.61.0",
+                            "digest": "sha256:" + "a" * 64,
+                        }
+                    }
+                },
+                "v1.62.0": {},
+            },
+            "scenarios": [scenario],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            out, marker = Path(temp), Path(temp) / "upgrade.json"
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            result = self.write_marker(
+                "automatic-upgrade",
+                ["upgrade", str(out), str(marker), "d" * 40],
+                extra={"SCENARIO": scenario},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(marker.read_text())
 
     def test_the_distributed_trials_record_what_they_proved_only_on_success(self):
         body = self.job("distributed-trials-upgrade")
@@ -556,6 +958,95 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertLess(
             body.index("- name: Record the trials this run proved\n"),
             body.index("- name: Retain the proof marker\n"),
+        )
+
+    def test_the_distributed_trials_start_from_the_upgrade_legs_source(self):
+        # 6 Dec: the job read releases/latest itself, so it installed v1.64.0
+        # before its images existed. It now asks the upgrade legs' resolver,
+        # which checks every image and falls back to the release before it.
+        body = self.job("distributed-trials-upgrade")
+        self.assertNotIn("releases/latest", body)
+        self.assertNotIn("gh api", body)
+        # The resolver runs from the merge ref (the same commit as this file),
+        # so a pull request whose head predates it still resolves.
+        merge_ref = self.step(
+            body, "name: Check out the merge ref for the shared resolver"
+        )
+        self.assertIn("          ref: ${{ github.sha }}\n", merge_ref)
+        self.assertIn("          path: merge-ref\n", merge_ref)
+        self.assertIn("          fetch-depth: 0\n", merge_ref)
+        # Last line of the step: step() drops the trailing newline.
+        self.assertTrue(
+            merge_ref.rstrip("\n").endswith("          persist-credentials: false")
+        )
+        resolve = self.step(
+            body, "name: Resolve the upgrade source the upgrade legs use"
+        )
+        self.assertIn("        id: stable\n", resolve)
+        self.assertIn("          cd merge-ref\n", resolve)
+        self.assertIn("          rm -rf merge-ref\n", resolve)
+        self.assertIn(
+            "          FAGI_UPDATE_RELEASE_TOKEN: ${{ github.token }}\n", resolve
+        )
+        self.assertIn(
+            "docker context create colima-fagi-update"
+            " --docker host=unix:///var/run/docker.sock\n",
+            resolve,
+        )
+        self.assertIn(
+            "python -I deploy/tests/update_e2e/acceptance.py --mode upgrade"
+            ' --resolve-source --out "$out"\n',
+            resolve,
+        )
+        self.assertIn('tag=$(cat "$out/source-tag")\n', resolve)
+        # A fallback is named in the run summary, never quiet.
+        self.assertIn('if [[ -f $out/upgrade-source.json ]]; then\n', resolve)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"\n', resolve)
+        self.assertIn("[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]\n", resolve)
+        self.assertIn('printf \'tag=%s\\n\' "$tag" >> "$GITHUB_OUTPUT"', resolve)
+        # The fallback record is kept; it is not a proof marker.
+        retain = self.step(body, "name: Retain the upgrade source record")
+        self.assertIn("        if: always()\n", retain)
+        self.assertIn("          name: distributed-trials-upgrade-source\n", retain)
+        self.assertIn("/upgrade-source.json\n", retain)
+        self.assertIn("/failure.json\n", retain)
+        self.assertIn("          if-no-files-found: ignore\n", retain)
+        # Order keeps pull request head code out of the resolver: the merge
+        # ref is checked out first, the resolver runs inside it, and it is
+        # removed before anything else runs.
+        self.assertLess(
+            body.index("- name: Check out the merge ref for the shared resolver\n"),
+            body.index("- name: Resolve the upgrade source the upgrade legs use\n"),
+        )
+        cd = resolve.index("          cd merge-ref\n")
+        run = resolve.index(" --resolve-source --out \"$out\"\n")
+        rm = resolve.index("          rm -rf merge-ref\n")
+        self.assertLess(cd, run)
+        self.assertLess(run, rm)
+        self.assertLess(rm, resolve.index('tag=$(cat "$out/source-tag")\n'))
+        install = self.step(
+            body,
+            "name: Install current stable, upgrade retained data and reapply the"
+            " CDC bootstrap",
+        )
+        self.assertIn("          STABLE: ${{ steps.stable.outputs.tag }}\n", install)
+        self.assertLess(
+            body.index("- name: Resolve the upgrade source the upgrade legs use\n"),
+            body.index("- name: Install current stable, upgrade retained data"),
+        )
+        # The stable release is pulled, never built: only the upgrade to the
+        # pull request head builds from source.
+        script = (
+            ROOT / "deploy/tests/update_e2e/distributed_trials_upgrade.sh"
+        ).read_text()
+        installs = [line for line in script.splitlines() if "./bin/install" in line]
+        self.assertEqual(len(installs), 2, installs)
+        self.assertIn("./bin/install --distributed -y", installs[0])
+        self.assertNotIn("--from-source", installs[0])
+        self.assertIn("--from-source", installs[1])
+        self.assertLess(
+            script.index("./bin/install --distributed -y"),
+            script.index('git checkout --detach "$head"'),
         )
 
     def test_the_distributed_marker_records_the_stable_tag_and_the_head(self):
@@ -673,13 +1164,15 @@ class RehearsalWorkflowTest(unittest.TestCase):
             "versions": ["v1.61.0", "v1.62.0"],
             "candidates": {"v1.61.0": {"components": components}, "v1.62.0": {}},
             "run_id": 9876543210,
+            "scenarios": ["forward"],
         }
         pins = {
             name: {"image": pin["image"], "digest": pin["digest"]}
             for name, pin in components.items()
         }
+        forward = {"SCENARIO": "forward"}
 
-        def expected(latest, fallback):
+        def expected(latest, fallback, scenario="forward"):
             return json.dumps(
                 {
                     "schema_version": 1,
@@ -688,6 +1181,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                     "run_attempt": 2,
                     "tested_commit": "c" * 40,
                     "tested_tree": tree,
+                    "scenario": scenario,
                     "source": {
                         "tag": "v1.61.0",
                         "latest": latest,
@@ -704,10 +1198,17 @@ class RehearsalWorkflowTest(unittest.TestCase):
             out, marker = Path(temp), Path(temp) / "marker.json"
             (out / "inputs.json").write_text(json.dumps(inputs))
             args = ["upgrade", str(out), str(marker), tree]
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(marker.read_text(), expected("v1.61.0", False))
             marker.unlink()
+            # The restore leg records restore.
+            (out / "inputs.json").write_text(json.dumps({**inputs, "scenarios": ["restore"]}))
+            result = self.write_marker("automatic-upgrade", args, extra={"SCENARIO": "restore"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(marker.read_text(), expected("v1.61.0", False, "restore"))
+            marker.unlink()
+            (out / "inputs.json").write_text(json.dumps(inputs))
             (out / "upgrade-source.json").write_text(
                 json.dumps(
                     {
@@ -718,7 +1219,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                     }
                 )
             )
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(marker.read_text(), expected("v1.62.0", True))
             marker.unlink()
@@ -733,15 +1234,39 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 broken = json.loads(json.dumps(inputs))
                 broken["candidates"]["v1.61.0"]["components"]["standalone"][name] = value
                 (out / "inputs.json").write_text(json.dumps(broken))
-                result = self.write_marker("automatic-upgrade", args)
+                result = self.write_marker("automatic-upgrade", args, extra=forward)
                 self.assertNotEqual(result.returncode, 0, value)
                 self.assertFalse(marker.exists(), value)
             (out / "inputs.json").write_text(json.dumps(inputs))
-            result = self.write_marker("automatic-upgrade", args, sha="c" * 39)
+            # A leg scenario that is missing, out of form, or not the one its
+            # acceptance inputs selected writes nothing and fails.
+            for extra in (
+                {},
+                {"SCENARIO": ""},
+                {"SCENARIO": "both"},
+                {"SCENARIO": "Forward"},
+                {"SCENARIO": "forward\n"},
+                {"SCENARIO": "restore"},
+            ):
+                result = self.write_marker("automatic-upgrade", args, extra=extra)
+                self.assertNotEqual(result.returncode, 0, extra)
+                self.assertFalse(marker.exists(), extra)
+            for scenarios in (None, [], ["forward", "restore"], "forward", ["restore"]):
+                selection = dict(inputs)
+                if scenarios is None:
+                    del selection["scenarios"]
+                else:
+                    selection["scenarios"] = scenarios
+                (out / "inputs.json").write_text(json.dumps(selection))
+                result = self.write_marker("automatic-upgrade", args, extra=forward)
+                self.assertNotEqual(result.returncode, 0, scenarios)
+                self.assertFalse(marker.exists(), scenarios)
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            result = self.write_marker("automatic-upgrade", args, sha="c" * 39, extra=forward)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
             (out / "inputs.json").unlink()
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 

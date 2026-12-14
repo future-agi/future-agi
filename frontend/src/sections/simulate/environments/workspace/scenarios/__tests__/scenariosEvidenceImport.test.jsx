@@ -9,7 +9,6 @@ import {
   TEST_ENV,
   SERVER_ROWS,
   envStateFor,
-  openDisplay,
   pickGroupBy,
   renderWithClient,
 } from "./scenariosTestUtils";
@@ -105,14 +104,7 @@ const mockImportPosts = () =>
     );
 const SUBTITLE = /Add the ones it couldn't work out from your agent/;
 // The design's sources that have no working path yet.
-const HIDDEN = [
-  "Generate",
-  "From chat",
-  "Write one",
-  "From a script",
-  "From an Error Feed issue",
-  "From failing cases",
-];
+const HIDDEN = ["Generate", "From chat", "Write one", "From a script"];
 
 const renderAt = (search, env = TEST_ENV) => {
   window.history.pushState({}, "", `/environments/${TEST_ENV.id}${search}`);
@@ -190,7 +182,13 @@ describe("ScenariosStep — Add scenarios panel", () => {
 
     expect(screen.getByText("From what already happened")).toBeInTheDocument();
     expect(card("From production")).toHaveTextContent(
-      "Traces or sessions from Observe",
+      "Traces, sessions or calls",
+    );
+    expect(card("From an Error Feed issue")).toHaveTextContent(
+      "Grouped production failures",
+    );
+    expect(card("From failing cases")).toHaveTextContent(
+      "Variations of failed or flaky runs",
     );
     expect(card("From a dataset")).toHaveTextContent(
       "Each row becomes a draft",
@@ -204,13 +202,29 @@ describe("ScenariosStep — Add scenarios panel", () => {
     );
   });
 
-  it("closes on Cancel", async () => {
-    renderAt("?tab=scenarios");
-    await openPanel();
+  it("closes on Cancel and refreshes open evidence imports", async () => {
+    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
+      if (url === IMPORTS_URL) return { data: [] };
+      return { data: {} };
+    });
+    try {
+      renderAt("?tab=scenarios");
+      await openPanel();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      const beforeClose = get.mock.calls.filter(
+        ([url]) => url === IMPORTS_URL,
+      ).length;
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
+      await waitFor(() =>
+        expect(
+          get.mock.calls.filter(([url]) => url === IMPORTS_URL).length,
+        ).toBeGreaterThan(beforeClose),
+      );
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it("puts the open panel's one primary action in the footer, beside Cancel", async () => {
@@ -265,7 +279,7 @@ describe("ScenariosStep — Add scenarios panel", () => {
     );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Create 1 draft · reproduce the failure",
+        name: "Create 1 draft",
       }),
     );
 
@@ -318,6 +332,9 @@ describe("ScenariosStep — Add scenarios panel", () => {
 describe("hard rule: dataset and upload", () => {
   const DATASETS_URL = "/model-hub/develops/get-datasets/";
   const TABLE_URL = "/model-hub/develops/d1/get-dataset-table/";
+  // The rows of the dataset this environment already added or drafted: none.
+  const IMPORTED_URL = `/simulate/api/harness-environments/${TEST_ENV.id}/evidence-sources/imported/`;
+  const NONE_HELD = { data: { statuses: {}, truncated: false, limit: 2000 } };
   const TABLE = {
     table: [
       { row_id: "r1", c1: { cell_value: "Refund my order" } },
@@ -348,8 +365,16 @@ describe("hard rule: dataset and upload", () => {
           },
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
+
+  // Continue waits for the read of the rows already added or drafted.
+  const clickContinue = async () => {
+    const next = screen.getByRole("button", { name: /^Continue with \d/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+  };
 
   const stayedInDrawer = () => {
     expect(router.navigate).not.toHaveBeenCalled();
@@ -381,7 +406,7 @@ describe("hard rule: dataset and upload", () => {
     ).toHaveTextContent("Caller's request");
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     expect(
       await screen.findByText("1 row from Support tickets"),
     ).toBeInTheDocument();
@@ -417,9 +442,7 @@ describe("hard rule: dataset and upload", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with 1 transcript" }),
     );
-    expect(
-      await screen.findByText("What should the new scenarios be?"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("1 transcript")).toBeInTheDocument();
     stayedInDrawer();
 
     fireEvent.click(screen.getByRole("button", { name: /^Create 1 draft/ }));
@@ -448,6 +471,7 @@ describe("hard rule: dataset and upload", () => {
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
       if (url === DATASETS_URL) return { data: { result: { datasets: [] } } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
     const post = vi
@@ -486,7 +510,7 @@ describe("hard rule: dataset and upload", () => {
     ).toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 2 drafts" }),
     );
@@ -531,7 +555,7 @@ describe("hard rule: dataset and upload", () => {
     ).not.toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 1 draft" }),
     );
@@ -583,17 +607,11 @@ describe("Group by Suite and Tag", () => {
     renderAt("?tab=scenarios");
     await screen.findByRole("table");
 
-    const panel = openDisplay();
-    fireEvent.mouseDown(
-      await within(panel).findByRole("combobox", { name: "Group by" }),
-    );
-    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual(
-      ["No grouping", "Suite", "Tag"],
-    );
-    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Display" }), {
-      key: "Escape",
-    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Group by/ }));
+    expect(
+      screen.getAllByRole("menuitemradio").map((one) => one.textContent),
+    ).toEqual(["Suite", "Tag", "No grouping"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     pickGroupBy("Tag");
 

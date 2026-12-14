@@ -5,9 +5,11 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import requests
 import structlog
+from django.db import DatabaseError
 from django.db.models import Q
 from django.utils import timezone
 
@@ -15,7 +17,7 @@ from accounts.models.organization import Organization
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import ProjectSourceChoices
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
@@ -24,7 +26,17 @@ from tracer.services.observability_providers import (
     RetellConfigurationError,
     RetellCursorRejected,
 )
-from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    classify_provider_call_simulation,
+    is_marked_span_attributes,
+)
+from tracer.services.simulator_phones import (
+    SIMULATOR_PHONE_NUMBERS,
+    all_simulator_phone_numbers,
+)
 from tracer.utils import pii_scrubber
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
@@ -114,17 +126,32 @@ def fetch_observability_logs(
     activity_started = timezone.now()
     deadline = activity_started + RETELL_ACTIVITY_BUDGET
 
+    provider_ids: list[Any]
     if scheduled:
         if provider_id is not None:
             provider_ids = [
                 provider_id
             ]  # single-provider dispatch: unchanged, no shuffle
         else:
-            provider_ids = list(
-                ObservabilityProvider.objects.filter(enabled=True).values_list(
-                    "id", flat=True
-                )
+            # Primary, not a replica: a lagging copy can miss a committed reset
+            # and raise a false stale alert below.
+            enabled = ObservabilityProvider.objects.using("default").filter(
+                enabled=True
             )
+            rows = enabled.values_list(
+                "id",
+                "provider",
+                "last_fetched_at",
+                "created_at",
+                "poll_state__retell_started_at",
+            )
+            provider_ids = []
+            for pid, kind, watermark, created_at, started_at in rows.iterator():
+                provider_ids.append(pid)
+                if kind == ProviderChoices.RETELL:
+                    _log_watermark_age(
+                        pid, timezone.now(), watermark, created_at, started_at
+                    )
             random.shuffle(
                 provider_ids
             )  # F1: a starved tail rotates between firings instead of always being last
@@ -328,6 +355,39 @@ def _backoff_delay(total_failures: int) -> timedelta:
     )
 
 
+def _backoff_counter(state) -> tuple[str, int]:
+    if state.get("total_page_failures"):
+        return "total_page_failures", state["total_page_failures"]
+    # A bootstrap stall clears page_changed, but an unstable page can retain
+    # an older bootstrap_stuck count. Prefer the active cause.
+    if state.get("page_changed", 0) >= RETELL_MAX_FAILED_RUNS:
+        cause = "page_changed"
+    elif state.get("bootstrap_stuck"):
+        cause = "bootstrap_stuck"
+    else:
+        cause = None
+    if "total_page_failures" not in state and state.get("total_failures"):
+        # Legacy checkpoints counted unstable pages and failed stores in one
+        # total. It proves repeated failure, never which kind, so it stays
+        # generic (even after a restart drops page_changed) until reset.
+        known = state[cause] if cause else 0
+        return "backoff_failures", max(known, state["total_failures"])
+    if cause is None:
+        return "total_page_failures", 0
+    return cause, state[cause]
+
+
+def _log_backoff(provider_id, state):
+    counter, failed_runs = _backoff_counter(state)
+    log = logger.error if failed_runs >= RETELL_MAX_FAILED_RUNS else logger.warning
+    log(
+        "retell_poll_backoff",
+        provider_id=str(provider_id),
+        until=state["backoff_until"],
+        **{counter: failed_runs},
+    )
+
+
 def _hint_for(state) -> timedelta:
     return timedelta(
         seconds=state.get(
@@ -455,11 +515,7 @@ def _poll_retell_provider(
     except ValueError:
         backoff_until = None
     if backoff_until is not None and backoff_until > now:
-        logger.warning(
-            "retell_poll_backoff",
-            provider_id=str(provider_id),
-            until=state["backoff_until"],
-        )
+        _log_backoff(provider_id, state)
         return StoreOutcome(0, 0, 0)
 
     if not state.get(
@@ -510,6 +566,9 @@ def _poll_retell_provider(
     window_end = _parse(window["end"])
 
     while True:
+        # An old checkpoint with progress but no identity cannot safely resume.
+        resumed = any(window[k] for k in ("key", "skip", "progress", "pages_stored"))
+        expected = window.get("listing_id") or ("" if resumed else None)
         try:
             page = ObservabilityService.fetch_retell_page(
                 provider,
@@ -520,9 +579,12 @@ def _poll_retell_provider(
                 resume_from=window["progress"],
                 resume_digest=window["page_digest"],
                 deadline=run_deadline,
+                expected_listing_id=expected,
             )
         except RetellCursorRejected as exc:
             return _restart_window(provider_id, state, cause=exc.cause)
+        if page.listing_id:
+            window["listing_id"] = page.listing_id
         # An empty listing is a paging fault, not page instability: judge it
         # before the digest comparison so it is never scored as a mismatch. A
         # resumed first page has no completed page yet but does have progress;
@@ -549,6 +611,7 @@ def _poll_retell_provider(
                 # completed page clears it), so the third mismatch on one page
                 # is treated like an outage — stop spinning the provider, and
                 # say so where an operator is already listening.
+                state["total_page_failures"] = 0
                 state["total_failures"] = state.get("total_failures", 0) + 1
                 state["backoff_until"] = (
                     timezone.now() + _backoff_delay(state["total_failures"])
@@ -677,6 +740,7 @@ def _poll_retell_provider(
             _reset_page_progress(window)  # rebinds, so `counts` keeps the totals
             return _on_total_failure(provider_id, state, counts)
         state.pop("total_failures", None)
+        state.pop("total_page_failures", None)
         state.pop("backoff_until", None)
         if verdict == "partial":
             state["failed_runs"] = state.get("failed_runs", 0) + 1
@@ -815,6 +879,28 @@ def _log_counts(provider_id, mode, pages_stored, page, counts):
     )
 
 
+def _log_watermark_age(provider_id, now, watermark, created_at, started_at):
+    baseline = created_at
+    if isinstance(started_at, str):
+        try:
+            started = _parse(started_at)
+        except ValueError:
+            pass
+        else:
+            if timezone.is_aware(started) and created_at <= started <= now:
+                baseline = started
+    if now - baseline <= RETELL_BEHIND_ERROR:
+        return
+    age = now - (watermark or baseline)
+    if age > RETELL_BEHIND_ERROR:
+        logger.error(
+            "retell_watermark_stale",
+            provider_id=str(provider_id),
+            age_seconds=int(age.total_seconds()),
+            watermark_missing=watermark is None,
+        )
+
+
 def _log_behind(provider_id, now, window_end, pages_stored):
     age = int((now - window_end).total_seconds())
     if age > RETELL_BEHIND_ERROR.total_seconds():
@@ -834,7 +920,8 @@ def _log_behind(provider_id, now, window_end, pages_stored):
 
 
 def _log_incomplete(provider_id, counts, failed_runs):
-    logger.warning(
+    log = logger.error if failed_runs >= RETELL_MAX_FAILED_RUNS else logger.warning
+    log(
         "retell_store_incomplete",
         provider_id=str(provider_id),
         stored=counts[0],
@@ -848,11 +935,18 @@ def _log_incomplete(provider_id, counts, failed_runs):
 def _on_total_failure(
     provider_id, state, counts
 ) -> None:  # outage / misconfiguration: wait with backoff, never abandon
+    counter, previous = _backoff_counter(state)
     state["total_failures"] = state.get("total_failures", 0) + 1
     state["backoff_until"] = (
         timezone.now() + _backoff_delay(state["total_failures"])
     ).isoformat()  # fresh clock: the page may have taken minutes
-    _log_incomplete(provider_id, counts, state.get("failed_runs", 0))
+    if counter == "backoff_failures":
+        # Keep the legacy streak generic until progress or a known cause resets it.
+        _log_backoff(provider_id, state)
+    else:
+        failed_runs = previous + 1 if counter == "total_page_failures" else 1
+        state["total_page_failures"] = failed_runs
+        _log_incomplete(provider_id, counts, failed_runs)
     _write_retell_state(
         provider_id, state
     )  # a skipped write is logged by the helper; this run ends without progress either way
@@ -887,6 +981,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
         pages_stored=window["pages_stored"],
     )
     window["key"] = None
+    window.pop("listing_id", None)
     window["pages_stored"] = 0
     window["digests"] = []
     _reset_page_progress(window)  # v1.15 B1: a restart re-lists from page 1
@@ -922,6 +1017,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
             # covered and exclude those calls from every later window. Keep the
             # window (frozen `end` and all), back off with escalation, and try
             # the whole attempt again in cursor mode when the backoff expires.
+            state["total_page_failures"] = 0
             state["bootstrap_stuck"] = state.get("bootstrap_stuck", 0) + 1
             state["backoff_until"] = (
                 timezone.now() + _backoff_delay(state["bootstrap_stuck"])
@@ -968,10 +1064,16 @@ def _manual_retell_run(
         )
         return None
     key, pages, calls, has_more, outcome = None, 0, 0, False, StoreOutcome(0, 0, 0)
+    listing_id = None
     while pages < RETELL_MANUAL_RUN_MAX_PAGES:
         page = ObservabilityService.fetch_retell_page(
-            provider, start_time, end, pagination_key=key
+            provider,
+            start_time,
+            end,
+            pagination_key=key,
+            expected_listing_id=listing_id,
         )  # RetellCursorRejected propagates: the run fails
+        listing_id = page.listing_id
         outcome = process_and_store_logs(page.calls, provider)
         # A manual run has no window to accumulate in: one response IS the
         # whole page, so its own drop counters are the page's.
@@ -1009,6 +1111,11 @@ def _poll_other_provider(
     provider, *, start_time: datetime | None, end_time: datetime | None
 ) -> StoreOutcome:
     provider_id = provider.id
+    vapi = (
+        ObservabilityService.resolve_vapi_configuration(provider)
+        if provider.provider == ProviderChoices.VAPI
+        else None
+    )
     now = timezone.now()
     end = min(end_time or now, now)
     if provider.last_fetched_at is not None and provider.last_fetched_at > now:
@@ -1028,10 +1135,12 @@ def _poll_other_provider(
         end_time=str(end),
     )
     logs = ObservabilityService.get_call_logs(
-        provider=provider, start_time=start, end_time=end
+        provider=provider, start_time=start, end_time=end, vapi_configuration=vapi
     )  # HTTPError propagates to fetch_logs_for_provider
     try:
-        outcome = process_and_store_logs(logs, provider)
+        outcome = process_and_store_logs(
+            logs, provider, api_key=vapi.api_key if vapi else None
+        )
     except Exception as exc:
         logger.error(
             "provider_log_processing_failed",
@@ -1229,16 +1338,33 @@ def _export_provider_call_to_collector(
             span_dict["status_code"] = "ERROR"
         from tracer.services.collector_ingest import emit_spans_to_collector
 
+        resource_attributes = (
+            {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}
+            if is_marked_span_attributes(attrs)
+            else None
+        )
+        workspace_id = str(project.workspace_id) if project.workspace_id else None
+        # Send with the project's own workspace key: the org's system key
+        # can name another workspace, where the collector would file the
+        # call under (or create) a project of the same name.
+        if resource_attributes:
+            return emit_spans_to_collector(
+                [span_dict],
+                project_name=project.name,
+                project_type=project.trace_type,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                service_name="fi-provider",
+                workspace_key=True,
+                resource_attributes=resource_attributes,
+            )
         return emit_spans_to_collector(
             [span_dict],
             project_name=project.name,
             project_type=project.trace_type,
             organization_id=organization_id,
-            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+            workspace_id=workspace_id,
             service_name="fi-provider",
-            # Send with the project's own workspace key: the org's system key
-            # can name another workspace, where the collector would file the
-            # call under (or create) a project of the same name.
             workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
@@ -1452,8 +1578,12 @@ def _pii_redaction_enabled(project) -> bool:
     if metadata and metadata.get("pii_redaction_enabled"):
         return True
     try:
+        # The project as the batch path names it: (name, trace type) in its
+        # workspace, the organization's default one when it has none.
         enabled = get_pii_settings_for_projects(
-            {project.name}, str(project.organization_id)
+            {(project.name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
@@ -1464,7 +1594,11 @@ def _pii_redaction_enabled(project) -> bool:
 
 
 def _masked_phone(number: str) -> str:
-    return number if number in SIMULATOR_PHONE_NUMBERS else _PHONE_TOKEN
+    return (
+        number
+        if number in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS)
+        else _PHONE_TOKEN
+    )
 
 
 def _path_value(tree, path: _RawLogPath):
@@ -1552,7 +1686,7 @@ def _scrub_raw_log(raw_log, provider: str):
         if isinstance(number, str) and number:
             _set_path(work, path, _PHONE_TOKEN)
             restore.append((path, _masked_phone(number)))
-            if number not in SIMULATOR_PHONE_NUMBERS:
+            if number not in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS):
                 numbers.add(number)
     if numbers:
         # Other copies of the same numbers (dynamic variables, variable values)
@@ -1702,6 +1836,61 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
         raise _PulledCallScrubFailed(type(exc).__name__) from None
 
 
+def _extract_candidate_provider_call_ids(logs: list) -> list[str]:
+    """Collect distinct provider call identifiers from a raw provider poll batch."""
+    ids: list[str] = []
+    for log in logs:
+        if not isinstance(log, dict):
+            continue
+        for key in ("id", "call_id", "c_id", "conversation_id", "sid"):
+            raw = log.get(key)
+            if isinstance(raw, str) and raw.strip():
+                ids.append(raw.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
+    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one query."""
+    if getattr(getattr(project, "_state", None), "adding", False):
+        return {}
+    organization_id = str(getattr(project, "organization_id", "") or "")
+    candidate_ids = _extract_candidate_provider_call_ids(logs)
+    if not organization_id or not candidate_ids:
+        return {}
+    try:
+        org_uuid = uuid.UUID(organization_id)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    try:
+        from simulate.models.test_execution import CallExecution
+
+        rows = (
+            CallExecution.objects.filter(
+                test_execution__run_test__organization_id=org_uuid,
+            )
+            .filter(
+                Q(customer_call_id__in=candidate_ids)
+                | Q(service_provider_call_id__in=candidate_ids)
+            )
+            .values_list("id", "customer_call_id", "service_provider_call_id")
+        )
+        matched: dict[str, str] = {}
+        for exec_id, customer_call_id, service_provider_call_id in rows:
+            exec_id_str = str(exec_id)
+            if customer_call_id:
+                matched[str(customer_call_id)] = exec_id_str
+            if service_provider_call_id:
+                matched[str(service_provider_call_id)] = exec_id_str
+        return matched
+    except DatabaseError as exc:
+        logger.warning(
+            "provider_call_execution_lookup_failed",
+            organization_id=organization_id,
+            error_type=type(exc).__name__,
+        )
+        return {}
+
+
 def process_and_store_logs(
     logs: list,
     provider: ObservabilityProvider,
@@ -1713,27 +1902,27 @@ def process_and_store_logs(
 
     For Vapi providers, ``api_key`` is threaded through to
     :func:`normalize_vapi_data` so the call-log download can use the
-    authenticated endpoint. When ``api_key`` is None it is resolved
-    via the Selector; when no key is available the pipeline falls back
-    to the legacy unauthenticated fetch.
+    authenticated endpoint. Without a listing key, resolve this connection only.
     """
     project = provider.project
 
-    if provider.provider == ProviderChoices.VAPI and api_key is None:
-        try:
-            from tracer.selectors import get_agent_api_key
+    if provider.provider == ProviderChoices.VAPI:
+        if api_key is None:
+            api_key = ObservabilityService.resolve_vapi_configuration(provider).api_key
+        if not api_key.strip():
+            raise ValueError("Vapi API key is not configured")
 
-            api_key = get_agent_api_key(project.id, provider.provider)
-        except Exception as exc:
-            logger.error(
-                "process_and_store_logs: vapi api_key resolution failed",
-                provider_id=str(provider.id),
-                error_type=type(exc).__name__,
-            )
+    raw_org_id = getattr(project, "organization_id", None)
+    if not raw_org_id:
+        raw_org_id = getattr(provider, "organization_id", None)
+    mirror_organization_id = str(raw_org_id) if raw_org_id else None
 
     normalization_functions = {
         ProviderChoices.VAPI: lambda log: normalize_vapi_data(
-            log, api_key=api_key, project_id=str(project.id)
+            log,
+            api_key=api_key,
+            project_id=str(project.id),
+            organization_id=mirror_organization_id,
         ),
         ProviderChoices.RETELL: lambda log: normalize_retell_data(
             log, project_id=str(project.id)
@@ -1766,6 +1955,7 @@ def process_and_store_logs(
     stored = 0
     malformed = 0
     export_failed = 0
+    sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
 
     for log in logs:
         provider_log_id = None
@@ -1789,6 +1979,20 @@ def process_and_store_logs(
             malformed += 1
             continue
 
+        # Classify simulation calls BEFORE PII redaction so phone numbers,
+        # provider metadata, and CallExecution IDs are inspected intact.
+        raw_log_for_sim = (
+            log
+            if isinstance(log, dict)
+            else (normalized_data.get("span_attributes") or {}).get("raw_log")
+        )
+        is_simulated, matched_call_exec_id = classify_provider_call_simulation(
+            raw_log_for_sim,
+            provider.provider,
+            matched_call_execution_id=sim_call_executions.get(str(provider_log_id)),
+            simulator_phones=SIMULATOR_PHONE_NUMBERS,
+        )
+
         if redact:
             try:
                 _scrub_pulled_call(normalized_data, provider.provider)
@@ -1803,6 +2007,15 @@ def process_and_store_logs(
                 )
                 malformed += 1
                 continue
+
+        if is_simulated:
+            span_attrs = normalized_data.get("span_attributes")
+            if not isinstance(span_attrs, dict):
+                span_attrs = {}
+                normalized_data["span_attributes"] = span_attrs
+            span_attrs[RESOURCE_MARK_KEY] = SIMULATION_ORIGIN_VALUE
+            if matched_call_exec_id:
+                span_attrs[SIMULATION_MARK_KEY] = matched_call_exec_id
 
         metadata = {
             "provider": provider.provider,
@@ -1867,6 +2080,7 @@ def create_observability_provider(
     workspace: str,
     project_name: str,
     provider: str,
+    project: Project | None = None,
 ):
     try:
         if not enabled:
@@ -1886,14 +2100,15 @@ def create_observability_provider(
             workspace_instance = None
             workspace_id = None
 
-        project = get_or_create_project(
-            project_name=project_name,
-            organization_id=organization.id,
-            project_type="observe",
-            user_id=user_id,
-            workspace_id=workspace_id,
-            source=ProjectSourceChoices.SIMULATOR.value,
-        )
+        if project is None:
+            project = get_or_create_project(
+                project_name=project_name,
+                organization_id=organization.id,
+                project_type="observe",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                source=ProjectSourceChoices.SIMULATOR.value,
+            )
 
         serializer = ObservabilityProviderSerializer(
             data={

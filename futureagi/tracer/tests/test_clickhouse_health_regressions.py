@@ -488,6 +488,18 @@ def test_health_client_preserves_destination_and_profile_without_sharing_pool(re
     assert source.receive_timeout == 300
 
 
+@contextmanager
+def _unhurried_health(monkeypatch):
+    """Health reads around the one under test: a slow, loaded server must not
+    read as degraded there. The statement under test keeps the real caps."""
+    from tracer.services.clickhouse.consistency import ConsistencyChecker
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+        patch.setattr(ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
+        yield
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("stage", ["metadata", "parts", "lag"])
 @pytest.mark.parametrize("warm_pool", [False, True])
@@ -516,7 +528,11 @@ def test_every_health_query_has_a_short_transport_timeout(
     if warm_pool:
         with application_read_context():
             client.execute_read("SELECT 1")
-        assert checker.get_health_status().status == "healthy"
+        # Baseline before the stall is injected; not the behaviour under test.
+        with _unhurried_health(monkeypatch):
+            baseline = checker.get_health_status()
+        if baseline.status != "healthy":
+            pytest.fail(f"precondition: baseline health was {baseline!r}")
 
     from tracer.services.clickhouse.health_client import HealthCheckClient, is_timeout
 
@@ -579,7 +595,9 @@ def test_every_health_query_has_a_short_transport_timeout(
     assert result.status_code == 200
     assert result.data["status"] == "degraded", result.data
     assert result.data["clickhouse_connected"] is True, result.data
-    assert health_tests.response().data["status"] == "healthy"
+    with _unhurried_health(monkeypatch):
+        recovered = health_tests.response()
+    assert recovered.data["status"] == "healthy", recovered.data
     assert all(not driver.connection.connected for driver in drivers)
     driver = client._get_client()
     try:

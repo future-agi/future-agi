@@ -14,11 +14,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
-import { useDeleteAgent } from "src/api/agents/agentDetail";
+import {
+  useAgentEnvironments,
+  useDeleteAgent,
+} from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import { isTestedByEnvironment } from "../connectedAgentLabels";
 import { deleteBlockedReason } from "./agentDelete";
 import VoiceCredentialsDialog from "./VoiceCredentialsDialog";
 
@@ -38,11 +42,17 @@ export default function AgentMoreMenu({ agent }) {
       ["vapi", "bland"].includes(value),
     ) &&
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  // The edit route refuses an agent an environment manages (409
+  // managed_by_environment), so its credentials change from there.
+  const managed = Boolean(agent.managedByEnvironment);
   const [reentering, setReentering] = useState(false);
   const [anchor, setAnchor] = useState(null);
   const [confirm, setConfirm] = useState(false);
   const remove = useDeleteAgent(agent.id);
-  const blocked = deleteBlockedReason(agent);
+  const environments = useAgentEnvironments(agent.id, {
+    enabled: Boolean(anchor) && isTestedByEnvironment(agent),
+  });
+  const blocked = deleteBlockedReason(agent, environments.data);
 
   const onDelete = () =>
     remove.mutate(undefined, {
@@ -51,7 +61,7 @@ export default function AgentMoreMenu({ agent }) {
         navigate(CONNECTED_AGENTS_PATH);
       },
       onError: (error) =>
-        enqueueSnackbar(errorMessage(error) || "Couldn't delete this agent", {
+        enqueueSnackbar(errorMessage(error, "Couldn't delete this agent"), {
           variant: "error",
         }),
     });
@@ -81,12 +91,25 @@ export default function AgentMoreMenu({ agent }) {
       >
         {canReenter && (
           <MenuItem
+            disabled={managed}
             onClick={() => {
               setAnchor(null);
               setReentering(true);
             }}
           >
-            Re-enter voice credentials
+            <ListItemText
+              primary="Re-enter voice credentials"
+              secondary={
+                managed
+                  ? "An environment manages this agent; change it from there."
+                  : null
+              }
+              primaryTypographyProps={{ typography: "s1" }}
+              secondaryTypographyProps={{
+                typography: "s2",
+                sx: { whiteSpace: "normal" },
+              }}
+            />
           </MenuItem>
         )}
         {canDelete && (
@@ -112,7 +135,7 @@ export default function AgentMoreMenu({ agent }) {
           </MenuItem>
         )}
       </Menu>
-      {reentering && canReenter && (
+      {reentering && canReenter && !managed && (
         <VoiceCredentialsDialog
           agent={agent}
           onClose={() => setReentering(false)}

@@ -15,6 +15,19 @@ from tracer.services.user_filter_capabilities import validate_users_filter_capab
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
 
 
+def validate_project_move(instance, destination):
+    """Do not carry previously stored span or trace fields into a redacting project."""
+    if instance is None or destination is None or instance.project_id == destination.pk:
+        return
+
+    from tracer.utils.create_otel_span import project_pii_redaction_enabled
+
+    if project_pii_redaction_enabled(destination):
+        raise serializers.ValidationError(
+            {"project": "Existing records cannot be moved into a redacting project."}
+        )
+
+
 class ProjectTagsField(JsonValueField):
     """A JSON value PostgreSQL jsonb can store, checked before it reaches the DB."""
 
@@ -62,11 +75,28 @@ class ProjectSerializer(serializers.ModelSerializer):
         read_only_fields = ["organization", "workspace"]
 
 
+class LinkedAgentRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class ProjectDetailResultSerializer(ProjectSerializer):
     sampling_rate = serializers.FloatField()
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
+    has_traces = serializers.BooleanField(required=False, allow_null=True)
 
     class Meta(ProjectSerializer.Meta):
-        fields = ProjectSerializer.Meta.fields + ["sampling_rate"]
+        fields = ProjectSerializer.Meta.fields + [
+            "sampling_rate",
+            "linked_agent",
+            "has_traces",
+        ]
+
+
+class ProjectDetailQuerySerializer(StrictInputSerializer):
+    """Query contract for ``GET /tracer/project/{id}/``."""
+
+    include_has_traces = serializers.BooleanField(required=False, default=False)
 
 
 class ProjectDetailResponseSerializer(serializers.Serializer):
@@ -113,6 +143,7 @@ class ProjectListItemSerializer(serializers.Serializer):
     run_count = serializers.IntegerField(min_value=0)
     issues = serializers.IntegerField(min_value=0)
     tags = serializers.ListField(child=serializers.CharField())
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
 
 
 class ProjectListResultSerializer(serializers.Serializer):

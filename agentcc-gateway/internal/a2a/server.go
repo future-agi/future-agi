@@ -187,11 +187,13 @@ func (s *Server) ListAgents(w http.ResponseWriter, r *http.Request) {
 		Card        *AgentCard `json:"card,omitempty"`
 	}
 
+	// Each agent's URL is listed without a password or query key written
+	// into it; those are the operator's.
 	result := make([]agentInfo, 0, len(agents))
 	for _, a := range agents {
 		result = append(result, agentInfo{
 			Name:        a.Name,
-			URL:         a.URL,
+			URL:         models.RedactCredentials(a.URL),
 			Description: a.Description,
 			Skills:      a.Skills,
 			Healthy:     a.Healthy(),
@@ -335,7 +337,9 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, caller Caller, 
 				return
 			}
 			task.Status.State = TaskStatusFailed
-			task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", err.Error())}}
+			// The task is stored and served for as long as it is kept: no
+			// credential the upstream quoted back.
+			task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", models.RedactSecrets(err.Error()))}}
 			s.tasks.StoreUnlessCanceled(task)
 			return
 		}
@@ -390,9 +394,9 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, caller Caller, 
 		}
 
 		task.Status.State = TaskStatusFailed
-		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", err.Error())}}
+		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", rc.RedactForLog(err.Error()))}}
 		s.tasks.StoreUnlessCanceled(task)
-		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", err)
+		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", rc.LoggedError(err))
 		return
 	}
 

@@ -1,6 +1,7 @@
 import traceback
 from typing import Any
 
+from django.core.cache import cache
 from django.db.models import Prefetch
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -22,14 +23,25 @@ from simulate.serializers.test_execution import (
     CallTranscriptSerializer,
     TestExecutionTranscriptsResponseSerializer,
 )
-from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+from simulate.services.branch_deviation_analyzer import (
+    BranchDeviationAnalyzer,
+    serialize_branch_analysis,
+)
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
+from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+_BRANCH_ANALYSIS_FAIL_BACKOFF_TTL = 300
+
+
+def _branch_analysis_backoff_key(
+    call_execution_id: Any, fingerprint: str | None
+) -> str:
+    return f"simulate:branch_analysis:fail:{call_execution_id}:{fingerprint or 'none'}"
 
 
 class CallTranscriptView(APIView):
@@ -245,28 +257,44 @@ class CallBranchAnalysisView(APIView):
             #         # 'end_time_ms': transcript.end_time_ms
             #     })
 
-            if isinstance(
-                call_execution.analysis_data, dict
-            ) and call_execution.analysis_data.get("branch_analysis", {}).get(
-                "expected_path"
-            ):
-                analysis_data = call_execution.analysis_data.get("branch_analysis", {})
+            analyzer = BranchDeviationAnalyzer(org_id=str(user_organization.id))
+            input_fingerprint = analyzer.input_fingerprint_for_call(call_execution)
+            cached = analyzer.get_cached_analysis_dict(
+                call_execution, input_fingerprint
+            )
+            if cached is not None:
+                analyzer.backfill_input_fingerprint(
+                    call_execution, cached, input_fingerprint
+                )
+                analysis_data = cached
             else:
-                # Perform branch analysis
-                analyzer = BranchDeviationAnalyzer()
-                analysis = analyzer.analyze_call_execution_branch(call_execution)
-                analysis_data = {
-                    "new_nodes": analysis.new_nodes,
-                    "new_edges": analysis.new_edges,
-                    "current_path": analysis.current_path,
-                    "expected_path": analysis.expected_path,
-                    "analysis_summary": analysis.analysis_summary,
-                }
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
+                backoff_key = _branch_analysis_backoff_key(
+                    call_execution.id, input_fingerprint
+                )
+                backed_off = cache.get(backoff_key)
+                if isinstance(backed_off, dict):
+                    analysis_data = backed_off
+                else:
+                    # Perform branch analysis
+                    analysis = analyzer.analyze_call_execution_branch(call_execution)
+                    analysis_data = serialize_branch_analysis(
+                        analysis, input_fingerprint
+                    )
+                    # An unavailable analysis has no path; do not store it in
+                    # analysis_data, and back off automatic GET retries briefly.
+                    if analysis.current_path:
+                        if not call_execution.analysis_data:
+                            call_execution.analysis_data = {}
 
-                call_execution.analysis_data["branch_analysis"] = analysis_data
-                call_execution.save(update_fields=["analysis_data"])
+                        call_execution.analysis_data["branch_analysis"] = analysis_data
+                        call_execution.save(update_fields=["analysis_data"])
+                        cache.delete(backoff_key)
+                    else:
+                        cache.set(
+                            backoff_key,
+                            analysis_data,
+                            timeout=_BRANCH_ANALYSIS_FAIL_BACKOFF_TTL,
+                        )
 
             # Format response
             response_data = {
@@ -286,6 +314,8 @@ class CallBranchAnalysisView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except EvaluationDenied as denied:
+            return denied.response(_gm)
         except Http404:
             return _gm.not_found("Call execution not found.")
         except Exception as e:
@@ -321,9 +351,31 @@ class CallBranchAnalysisView(APIView):
                 test_execution__run_test__deleted=False,
             )
 
-            # Perform branch analysis
-            analyzer = BranchDeviationAnalyzer()
-            analysis = analyzer.analyze_call_execution_branch(call_execution)
+            # Reuse cached branch analysis when inputs are unchanged; otherwise compute & cache.
+            analyzer = BranchDeviationAnalyzer(org_id=str(user_organization.id))
+            input_fingerprint = analyzer.input_fingerprint_for_call(call_execution)
+            cached = analyzer.get_cached_analysis_dict(
+                call_execution, input_fingerprint
+            )
+            if cached is not None:
+                analyzer.backfill_input_fingerprint(
+                    call_execution, cached, input_fingerprint
+                )
+                analysis = analyzer.analysis_from_cached_dict(cached)
+            else:
+                analysis = analyzer.analyze_call_execution_branch(call_execution)
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
+                    call_execution.analysis_data["branch_analysis"] = (
+                        serialize_branch_analysis(analysis, input_fingerprint)
+                    )
+                    call_execution.save(update_fields=["analysis_data"])
+                    cache.delete(
+                        _branch_analysis_backoff_key(
+                            call_execution.id, input_fingerprint
+                        )
+                    )
 
             # Get scenario graph
             scenario_graph = analyzer._get_scenario_graph(call_execution)
@@ -344,6 +396,8 @@ class CallBranchAnalysisView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except EvaluationDenied as denied:
+            return denied.response(_gm)
         except Http404:
             return _gm.not_found("Call execution not found.")
         except Exception as e:

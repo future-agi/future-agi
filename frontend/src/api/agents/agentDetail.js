@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -48,6 +49,21 @@ export const toRun = (raw) => ({
   completedAt: raw.completed_at ?? null,
 });
 
+export const toLibrarySkill = (raw) => ({
+  id: raw.id,
+  skillId: raw.skill_id,
+  skillName: raw.skill_name,
+  skillDescription: raw.skill_description ?? "",
+  selector: raw.selector ?? {},
+  selectorKind:
+    raw.selector_kind ?? (raw.selector?.label ? "label" : "version"),
+  label: raw.label ?? raw.selector?.label ?? null,
+  resolvedVersionId: raw.resolved_version_id ?? null,
+  resolvedVersionNumber: raw.resolved_version_number ?? null,
+  display: raw.display ?? "",
+  attachedAt: raw.attached_at ?? null,
+});
+
 export const toVersion = (v) => ({
   id: v.id,
   number: v.version_number,
@@ -70,10 +86,15 @@ export const toVersion = (v) => ({
         message: v.check_failure.message ?? "",
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
+        invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
+        calls: v.check_failure.calls ?? null,
+        limit: v.check_failure.limit ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
   source: v.source ?? null,
+  librarySkills: (v.library_skills ?? []).map(toLibrarySkill),
 });
 
 export const CHECK_POLL_MS = 5000;
@@ -87,11 +108,27 @@ export const pollWhileChecking = (query) =>
 
 export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
 
+const initialCheckStepOf = (versions) => {
+  const mapped = Array.isArray(versions) ? versions.map(toVersion) : [];
+  const newest = mapped.find((v) => v.check !== "discarded") ?? null;
+  const hasReady = mapped.some(
+    (v) => !["pending", "failed", "discarded"].includes(v.check),
+  );
+  return !hasReady && newest?.check === "pending"
+    ? newest.checkStep || "checking"
+    : null;
+};
+
 export const mapAgentDetail = (raw) => ({
   id: raw.id,
   name: raw.agent_name,
   assistantId: raw.assistant_id || null,
   provider: raw.provider || null,
+  apiKey: raw.api_key || null,
+  websocketUrl: raw.websocket_url || null,
+  livekitUrl: raw.livekit_url || null,
+  livekitAgentName: raw.livekit_agent_name || null,
+  livekitApiKey: raw.livekit_api_key || null,
   createdAt: raw.created_at ?? null,
   activeVersionId: raw.active_version?.id ?? null,
   activeVersionNumber: raw.active_version?.version_number ?? null,
@@ -103,7 +140,14 @@ export const mapAgentDetail = (raw) => ({
   testedByEnvironment: !!raw.tested_by_environment,
   observabilityEnabled: raw.observability_enabled,
   observeProject: raw.observe_project
-    ? { id: raw.observe_project.id, name: raw.observe_project.name }
+    ? {
+        id: raw.observe_project.id,
+        name: raw.observe_project.name,
+        hasTraces:
+          typeof raw.observe_project.has_traces === "boolean"
+            ? raw.observe_project.has_traces
+            : null,
+      }
     : null,
   agentType: raw.agent_type ?? null,
   description: raw.description || null,
@@ -127,9 +171,30 @@ export const mapAgentDetail = (raw) => ({
     required: !!raw.found_check?.required,
     doneAt: raw.found_check?.done_at ?? null,
   },
+  initialCheckStep: initialCheckStepOf(raw.versions),
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
+  epochConstraints: raw.epoch_constraints ?? null,
+  mustPassSummary: raw.must_pass_summary ?? null,
+  tracingSetup: raw.tracing_setup
+    ? {
+        entry: raw.tracing_setup.entry ?? null,
+        instrumentorPackages: Array.isArray(
+          raw.tracing_setup.instrumentor_packages,
+        )
+          ? raw.tracing_setup.instrumentor_packages.filter(Boolean)
+          : [],
+        githubWriteAccess:
+          typeof raw.tracing_setup.github_write_access === "boolean"
+            ? raw.tracing_setup.github_write_access
+            : null,
+        githubAppConfigured:
+          typeof raw.tracing_setup.github_app_configured === "boolean"
+            ? raw.tracing_setup.github_app_configured
+            : false,
+      }
+    : null,
 });
 
 const toStoredAgent = (d) => ({
@@ -151,15 +216,18 @@ export const mapVersionDetail = (raw) => ({
   participants: raw.participants,
 });
 
-export function useAgentDetail(agentId) {
+export async function fetchAgentDetailRaw(agentId) {
+  return unwrap(
+    (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
+  );
+}
+
+export function useAgentDetail(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
-    queryFn: async () =>
-      unwrap(
-        (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
-      ),
+    queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -202,7 +270,11 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
   });
 }
 
-export function useAgentVersion(agentId, versionId) {
+export function useAgentVersion(
+  agentId,
+  versionId,
+  { pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "version", agentId, versionId],
     queryFn: async () =>
@@ -215,6 +287,12 @@ export function useAgentVersion(agentId, versionId) {
       ),
     select: mapVersionDetail,
     enabled: !!agentId && !!versionId,
+    refetchInterval: pollCheck
+      ? (query) =>
+          !query.state.data || query.state.data.preflight_status === "pending"
+            ? CHECK_POLL_MS
+            : false
+      : false,
   });
 }
 
@@ -294,7 +372,7 @@ const listAgentEnvironments = async (agentId) => {
   }
 };
 
-export function useAgentEnvironments(agentId) {
+export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "environments", agentId],
     queryFn: () => listAgentEnvironments(agentId),
@@ -311,7 +389,7 @@ export function useAgentEnvironments(agentId) {
         policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -330,45 +408,226 @@ const invalidateVersions = (queryClient, agentId) =>
 export function useDeleteAgent(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: () =>
       axios.delete(endpoints.agentDefinitions.deleteOne(agentId)),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+    onSuccess: () => {
+      [
+        agentDetailQueryKey(agentId),
+        ["agents", "version", agentId],
+        ["agents", "environments", agentId],
+        ["agents", "runs", agentId],
+        ["agents", "stored-agent", agentId],
+        ["agents", "build-preflight", agentId],
+        ["agent-definition-versions", agentId],
+      ].forEach((queryKey) => queryClient.removeQueries({ queryKey }));
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "agents" &&
+          queryKey[1] === "code" &&
+          queryKey[3] === agentId,
+      });
+      return queryClient.invalidateQueries({
+        queryKey: ["agents", "connected"],
+      });
+    },
   });
 }
 
 export function useEditVoiceCredentials(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
   });
 }
 
-export function useSetObservability(agentId) {
+/**
+ * Partial update of agent-level Epoch Constraints (never creates a new agent version).
+ * @param {string | undefined} agentId
+ * @returns {import("@tanstack/react-query").UseMutationResult<any, unknown, any>}
+ */
+export function useUpdateAgentConstraints(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (patch) => {
+      const payload = unwrap(
+        (
+          await axios.put(endpoints.agentDefinitions.edit(agentId), {
+            epoch_constraints: patch,
+          })
+        ).data,
+      );
+      return payload?.agent ?? payload;
+    },
+    onSuccess: (agent) => {
+      if (
+        agent &&
+        typeof agent === "object" &&
+        agent.epoch_constraints !== undefined
+      ) {
+        queryClient.setQueryData(agentDetailQueryKey(agentId), (prev) =>
+          prev
+            ? {
+                ...prev,
+                epoch_constraints: agent.epoch_constraints,
+              }
+            : prev,
+        );
+      }
+      queryClient.removeQueries({
+        queryKey: ["agent-fix-launch-options"],
+      });
+      return queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agentId),
+      });
+    },
+  });
+}
+
+export function useEditAgentConnection(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
+  });
+}
+
+export function useSetObservability(agentId, { errorHandled = false } = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
     mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
-// Links a code agent to the Observe project its production traces land in;
-// a null projectId clears it. The observability switch is left as it is.
-export function useLinkObserveProject(agentId) {
+// Links an agent to the tracing project its production traces land in, or
+// reserves a new empty project; a null projectId clears the link.
+export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (/** @type {{ projectId: string | null }} */ { projectId }) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), {
-        production_project_id: projectId,
-      }),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(endpoints.agentDefinitions.edit(agentId), body);
+    },
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+      ]),
+  });
+}
+
+// Scoped observability & Observe project link for an environment's own agent.
+export function useEnvironmentObservability(
+  environmentId,
+  agentId,
+  { errorHandled = false } = {},
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ enabled?: boolean, projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (typeof input.enabled === "boolean") {
+        body.observability_enabled = input.enabled;
+      }
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else if ("projectId" in input) {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(
+        apiPath("/simulate/api/harness-environments/{id}/observability/", {
+          id: environmentId,
+        }),
+        body,
+      );
+    },
+    onSuccess: () =>
+      Promise.all(
+        [
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: agentDetailQueryKey(agentId),
+              })
+            : null,
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: ["agents", "build-preflight", agentId],
+              })
+            : null,
+          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+        ].filter(Boolean),
+      ),
+  });
+}
+
+const TRACING_PR_TEMPLATE =
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/";
+
+export const isTracingPrAvailable = () =>
+  isContractedApiPath(TRACING_PR_TEMPLATE);
+
+export function useOpenTracingPr(agentId) {
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async () => {
+      if (!isTracingPrAvailable()) {
+        throw new Error("Draft pull request setup is not available yet.");
+      }
+      const url = TRACING_PR_TEMPLATE.replace(
+        "{agent_id}",
+        encodeURIComponent(String(agentId)),
+      );
+      return unwrap((await axios.post(url, {})).data);
+    },
   });
 }
 
@@ -390,13 +649,14 @@ export function useObserveSetupCode() {
 }
 
 // One change to the agent by kind: `sync` reads the branch head, `upload` a
-// new archive, `manual` a prompt edit, `credentials` new values. Answers
-// 202 with the new version, or 200 with `up_to_date` and the version that
-// already stands for that content.
+// new archive, `manual` a prompt edit, `credentials` new values, `skills`
+// attaches or detaches library skills. Answers 202 with the new version, or
+// 200 with `up_to_date` and the version that already stands for that content.
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body) =>
+    meta: { errorHandled: true },
+    mutationFn: async (/** @type {Record<string, any>} */ body) =>
       (
         await axios.post(
           endpoints.agentDefinitions.changeVersion(agentId),
@@ -405,7 +665,33 @@ export function useChangeVersion(agentId) {
       ).data,
     // The values sent are not kept once the form is gone.
     gcTime: 0,
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: (_data, variables) =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        ...(variables?.kind === "skills"
+          ? [queryClient.invalidateQueries({ queryKey: ["skills"] })]
+          : []),
+      ]),
+  });
+}
+
+export function useRestoreVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ versionId }) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.restoreVersion(agentId, versionId),
+          {},
+        )
+      ).data,
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["skills"] }),
+      ]),
   });
 }
 
@@ -414,6 +700,7 @@ export function useChangeVersion(agentId) {
 export function useSetProduction(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async ({ versionId }) =>
       (
         await axios.post(
@@ -434,6 +721,7 @@ export function useSetProduction(agentId) {
 export function useRetryVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
@@ -446,6 +734,7 @@ export function useRetryVersion(agentId) {
 export function useDiscardVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.discardVersion(agentId, versionId),
@@ -459,6 +748,7 @@ export function useDiscardVersion(agentId) {
 export function useSetEnvironmentPolicy(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ environmentId, policy, versionId }) =>
       axios.post(
         endpoints.agentDefinitions.environmentAgentPolicy(environmentId),
@@ -488,6 +778,15 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
         })
       ).data,
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchOnMount: "always",
+    // A version still being checked turns ready or failed on its own.
+    refetchInterval: (query) =>
+      (query?.state?.data?.checks ?? []).some(
+        (check) => check.status === "in_progress",
+      )
+        ? CHECK_POLL_MS
+        : false,
   });
 }
 
@@ -503,7 +802,11 @@ const nullOn404 = async (request) => {
   }
 };
 
-export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
+export function useCodeTree(
+  agentId,
+  versionId,
+  { enabled = true, retry, errorHandled = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
     queryFn: () =>
@@ -511,6 +814,8 @@ export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
         axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
       ),
     enabled: !!agentId && !!versionId && enabled,
+    ...(retry !== undefined ? { retry } : {}),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 }
 

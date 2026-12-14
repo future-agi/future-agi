@@ -141,6 +141,43 @@ class TestGet:
         assert result.status == "rate_limited"
         assert result.reset_at > time.time() + 100
 
+    def test_a_429_without_a_wait_backs_off_a_minute_not_to_the_quota_reset(self):
+        quota_reset = int(time.time()) + 3000
+        throttled = _response(
+            429,
+            headers={
+                "X-RateLimit-Remaining": "15",
+                "X-RateLimit-Reset": str(quota_reset),
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_secondary_limit_403_without_headers_backs_off_a_minute(self):
+        throttled = _response(
+            403,
+            body={
+                "message": "You have exceeded a secondary rate limit. Please wait"
+                " a few minutes before you try again.",
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_forbidden_for_another_reason_is_not_a_rate_limit(self):
+        with _get(_response(403, body={"message": "Resource not accessible"})):
+            result = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert result.status == "error"
+        assert waiting_until(CRED) is None
+
     def test_a_forbidden_without_rate_headers_is_an_error(self):
         with _get(_response(403)):
             result = github_get("/x", accept="a", credential=CRED, purpose="t")
@@ -455,3 +492,56 @@ class TestNames:
         assert short_ref("HEAD") is None
         assert short_ref(None) is None
         assert short_ref("") is None
+
+
+class TestOrgInstallationLookup:
+    def test_looks_up_active_github_installation_at_organization_level(self):
+        from integrations.models import (
+            ConnectionStatus,
+            IntegrationConnection,
+            IntegrationPlatform,
+        )
+
+        seen_filters = []
+        seen_order_by = []
+
+        class _FakeValues:
+            def first(self):
+                return "42"
+
+        class _FakeQS:
+            def order_by(self, *fields):
+                seen_order_by.append(fields)
+                return self
+
+            def values_list(self, field, flat=False):
+                assert field == "external_project_name"
+                assert flat is True
+                return _FakeValues()
+
+        def _fake_filter(**kwargs):
+            seen_filters.append(kwargs)
+            return _FakeQS()
+
+        with patch.object(
+            IntegrationConnection.no_workspace_objects,
+            "filter",
+            side_effect=_fake_filter,
+        ):
+            assert github._workspace_installation("org-1", "ws-other") == "42"
+            assert github._workspace_installation("org-1") == "42"
+            assert github._workspace_installation(None, "ws-other") is None
+
+        assert seen_filters == [
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+        ]
+        assert seen_order_by == [("-created_at", "id"), ("-created_at", "id")]

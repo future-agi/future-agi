@@ -3,7 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import RetainedMigrationPanel from './RetainedMigrationPanel';
 
-const api = vi.hoisted(() => ({ preview: vi.fn(), reload: vi.fn(), navigate: vi.fn() }));
+const api = vi.hoisted(() => ({ preview: vi.fn(), reload: vi.fn(), navigate: vi.fn(), limits: undefined }));
+vi.mock('src/api/skills', () => ({ useSkillsLimits: () => ({ data: api.limits }) }));
 vi.mock('src/api/skills/migration', () => ({
   useMigrationPreview: () => ({ mutateAsync: api.preview, isPending: false }),
   useMigrationDecision: () => ({ mutateAsync: vi.fn() }),
@@ -17,7 +18,7 @@ const digest = `sha256:${'a'.repeat(64)}`;
 const item = { key: 'one', name: 'policy', sourceOrigin: 'o', sourceProject: 'p', sourceResource: 'r', destinationId: 'dest', expectedHeadVersion: 2, hasDraft: true, sourceHubChanges: [] };
 const plan = { id: 'plan-1', fingerprint: digest, expiresAt: '2099-01-01T00:00:00Z', items: [item] };
 const view = (props = {}) => render(<MemoryRouter><RetainedMigrationPanel onBusyChange={vi.fn()} onClose={vi.fn()} {...props} /></MemoryRouter>);
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); api.limits = undefined; });
 
 it('treats choosing a private folder as the folder format and asks for inventory identities', () => {
   view();
@@ -133,6 +134,24 @@ it('names a single folder source in the review summary', async () => {
   fireEvent.change(screen.getByLabelText('Retained private folder'), { target: { files: [new File(['x'], 'SKILL.md')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Preview import', exact: true }));
   expect(await screen.findByText('1 source: a folder')).toBeVisible();
+});
+
+it('bounds the export file by the server-configured uncompressed import size', async () => {
+  const exportFile = (size) => { const file = new File(['{"format":"langfuse-skills-v1"}'], 'export.json'); Object.defineProperty(file, 'size', { value: size }); return file; };
+  api.limits = { MAX_UNZIPPED_BYTES: 1024 * 1024 };
+  view();
+  fireEvent.change(screen.getByLabelText('Retained source files'), { target: { files: [exportFile(1024 * 1024 + 1)] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import', exact: true }));
+  expect(await screen.findByText('Choose one versioned exchange JSON file, at most 1 MiB.')).toBeVisible();
+  expect(api.preview).not.toHaveBeenCalled();
+  cleanup();
+  // A raised bound admits a file over the 20 MiB default.
+  api.limits = { MAX_UNZIPPED_BYTES: 40 * 1024 * 1024 };
+  api.preview.mockResolvedValueOnce(plan);
+  view();
+  fireEvent.change(screen.getByLabelText('Retained source files'), { target: { files: [exportFile(30 * 1024 * 1024)] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import', exact: true }));
+  await waitFor(() => expect(api.preview).toHaveBeenCalledWith({ exportData: { format: 'langfuse-skills-v1' } }));
 });
 
 it('says only how many sources came back from an earlier session', async () => {

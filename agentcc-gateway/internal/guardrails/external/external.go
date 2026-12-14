@@ -22,6 +22,13 @@ type providerAdapter interface {
 	parseResponse(body []byte) *guardrails.CheckResult
 }
 
+// tokenRefreshAdapter is implemented by adapters that cache an OAuth bearer
+// token and can safely invalidate it on 401/403 when the refused token still
+// matches the cached one and the refresh rate limit permits.
+type tokenRefreshAdapter interface {
+	invalidateToken(refusedToken string) bool
+}
+
 // ExternalGuardrail calls a third-party guardrail provider's API.
 type ExternalGuardrail struct {
 	name    string
@@ -42,18 +49,20 @@ func New(name string, cfg map[string]interface{}) *ExternalGuardrail {
 // environment, and every request (the adapter's token request included) goes
 // through netguard: an endpoint that is or resolves to a loopback, link-local
 // or metadata address (or a private one, unless allowPrivate) is refused
-// before anything is sent, redirects included.
+// before anything is sent. As with New, a redirect is never followed.
 func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *ExternalGuardrail {
 	return newGuardrail(name, cfg, netguard.SharedTransport(allowPrivate))
 }
 
 // newGuardrail builds the guardrail from cfg as given. transport, when not
-// nil, carries every request the guardrail makes.
+// nil, carries every request the guardrail makes. No request the guardrail
+// makes follows a redirect, so its keys and headers reach only the host it
+// names.
 func newGuardrail(name string, cfg map[string]interface{}, transport http.RoundTripper) *ExternalGuardrail {
 	g := &ExternalGuardrail{
 		name:   name,
 		retry:  0,
-		client: &http.Client{Timeout: 5 * time.Second, Transport: transport},
+		client: &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: netguard.RefuseRedirect},
 	}
 
 	if cfg == nil {
@@ -144,6 +153,9 @@ func (g *ExternalGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 
 	respBody, err := g.callProvider(ctx, text)
 	if err != nil {
+		if errors.Is(err, guardrails.ErrMisconfigured) {
+			return guardrails.ConfigurationFailure(fmt.Sprintf("external guardrail misconfigured: %v", err))
+		}
 		return guardrails.ExecutionFailure(fmt.Sprintf("external guardrail call failed: %v", err))
 	}
 
@@ -162,6 +174,9 @@ func (g *ExternalGuardrail) callProvider(ctx context.Context, text string) ([]by
 
 		body, err := g.doCall(ctx, text)
 		if err != nil {
+			if errors.Is(err, guardrails.ErrMisconfigured) {
+				return nil, err
+			}
 			lastErr = err
 			continue
 		}
@@ -170,7 +185,20 @@ func (g *ExternalGuardrail) callProvider(ctx context.Context, text string) ([]by
 	return nil, fmt.Errorf("failed after %d attempts: %w", attempts, lastErr)
 }
 
+func bearerTokenFromRequest(req *http.Request) string {
+	auth := req.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(auth) > len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
+		return strings.TrimSpace(auth[len(prefix):])
+	}
+	return ""
+}
+
 func (g *ExternalGuardrail) doCall(ctx context.Context, text string) ([]byte, error) {
+	return g.doCallOnce(ctx, text, true)
+}
+
+func (g *ExternalGuardrail) doCallOnce(ctx context.Context, text string, allowTokenRefresh bool) ([]byte, error) {
 	req, err := g.adapter.buildRequest(ctx, text)
 	if err != nil {
 		return nil, err
@@ -183,7 +211,24 @@ func (g *ExternalGuardrail) doCall(ctx context.Context, text string) ([]byte, er
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("authentication failed (HTTP %d)", resp.StatusCode)
+		if allowTokenRefresh {
+			if refresher, ok := g.adapter.(tokenRefreshAdapter); ok {
+				if refresher.invalidateToken(bearerTokenFromRequest(req)) {
+					body, retryErr := g.doCallOnce(ctx, text, false)
+					if retryErr != nil {
+						if errors.Is(retryErr, guardrails.ErrMisconfigured) {
+							return nil, retryErr
+						}
+						// A failed re-mint (for example HTTP 429) must keep the
+						// misconfigured/auth classification so block mode refuses
+						// instead of failing open.
+						return nil, fmt.Errorf("%w: token refresh after HTTP %d failed: %v", guardrails.ErrMisconfigured, resp.StatusCode, retryErr)
+					}
+					return body, nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("%w: authentication failed (HTTP %d)", guardrails.ErrMisconfigured, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)

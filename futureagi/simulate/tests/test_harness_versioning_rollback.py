@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from structlog.testing import capture_logs
 
 from accounts.models import Workspace
 from simulate.models import (
@@ -350,13 +351,25 @@ class TestApi:
         s1 = _suite(environment, 1)
         HarnessSuiteVersion._base_manager.filter(id=s1.id).update(status="discarded")
 
-        response = _move(
-            auth_client, environment, "suite", s1.id, environment.suite_version_id
-        )
+        with capture_logs() as logs:
+            response = _move(
+                auth_client, environment, "suite", s1.id, environment.suite_version_id
+            )
 
         assert response.status_code == 422
         assert response.json()["error"] == "version_not_pickable"
         assert response.json()["piece"] == "suite"
+        # One server-side reason line, naming no version.
+        refusals = [one for one in logs if one["event"] == "harness_pick_refused"]
+        assert refusals == [
+            {
+                "event": "harness_pick_refused",
+                "log_level": "info",
+                "job_id": str(environment.id),
+                "piece": "suite",
+                "reason": "out_of_lineage",
+            }
+        ]
 
     def test_another_environments_version_is_not_pickable(
         self, auth_client, user, workspace, storage

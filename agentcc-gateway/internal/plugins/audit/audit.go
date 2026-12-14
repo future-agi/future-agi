@@ -91,7 +91,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		severity = "error"
 		// As the request log and span record it: a decision vendor's error
 		// text can quote the content being judged.
-		reason = models.LoggedError(rc.EndpointType, rc.Errors[0])
+		reason = rc.LoggedError(rc.Errors[0])
 	}
 
 	if rc.Flags.GuardrailTriggered {

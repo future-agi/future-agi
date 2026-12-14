@@ -14,7 +14,11 @@ Usage:
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
+
+from tfc.utils.path_redaction import redact_token_path
+
+from .middleware import recorded_path
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -37,8 +41,9 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        # Add request path as attribute (useful for filtering)
-        span.set_attribute("http.target", request.path)
+        # Add request path as attribute (useful for filtering). A link token in
+        # the path is shown as "[token]".
+        span.set_attribute("http.target", redact_token_path(recorded_path(request)))
 
         # Add query string if present (masked)
         if request.GET:
@@ -73,7 +78,8 @@ def django_response_hook(
         if view_name:
             # Update span name to be more descriptive
             method = request.method or "HTTP"
-            path = request.path
+            # Before truncating, so no part of a link token is kept.
+            path = redact_token_path(recorded_path(request))
 
             # Truncate long paths
             if len(path) > 50:
@@ -261,10 +267,13 @@ def get_http_client_span_name(method: str, url: str) -> str:
     - "GET api.anthropic.com/v1/messages"
     """
     try:
-        from urllib.parse import urlparse
+        from urllib.parse import urlsplit
 
-        parsed = urlparse(url)
-        host = parsed.netloc or "unknown"
+        from tfc.utils.redaction import redact_http_client_url_for_current_scope
+
+        sanitized = redact_http_client_url_for_current_scope(url)
+        parsed = urlsplit(sanitized)
+        host = parsed.netloc.rpartition("@")[2] or "unknown"
         path = parsed.path or "/"
 
         # Truncate long paths
@@ -272,7 +281,7 @@ def get_http_client_span_name(method: str, url: str) -> str:
             path = path[:37] + "..."
 
         # Remove common prefixes for cleaner names
-        host = host.replace("www.", "")
+        host = host.removeprefix("www.")
 
         return f"{method} {host}{path}"
     except Exception:

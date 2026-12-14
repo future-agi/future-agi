@@ -44,6 +44,28 @@ def test_user_code_example_without_project_uses_default_project_name(auth_client
 
 
 @pytest.mark.django_db
+def test_self_hosted_user_code_example_points_the_sdk_at_the_install(
+    auth_client, settings
+):
+    """The SDK defaults to Future AGI Cloud: off it, the example sets this
+    install's API and collector before register() reads them."""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://fi.acme.test"
+    settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test/"
+
+    response = auth_client.get(USER_CODE_EXAMPLE_PATH)
+
+    assert response.status_code == status.HTTP_200_OK
+    code_example = response.json()["result"]
+    assert code_example.startswith("import os\n")
+    base_url = 'os.environ["FI_BASE_URL"] = "https://fi.acme.test"'
+    traces_url = 'os.environ["FI_TRACES_URL"] = "https://otlp.acme.test"'
+    assert base_url in code_example
+    assert traces_url in code_example
+    assert code_example.index(traces_url) < code_example.index("register(")
+
+
+@pytest.mark.django_db
 def test_user_code_example_uses_current_model_without_legacy_token_limit(auth_client):
     # Pins the example's request contract, not live provider availability.
     response = auth_client.get(USER_CODE_EXAMPLE_PATH)

@@ -1,19 +1,100 @@
 from collections import defaultdict
-from typing import TypedDict
+from dataclasses import dataclass, field
+from typing import Any, Literal, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
+from rest_framework import serializers
 
+from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.services.knowledge_base_scope import knowledge_base_files_for_scope
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 
 MASKED_VALUE = "********"
+KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in this workspace."
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
     "Enter the API key and secret again to change the server URL."
 )
+
+
+def scoped_knowledge_base_queryset(
+    *,
+    organization: Any = None,
+    workspace: Any = None,
+    agent: AgentDefinition | None = None,
+) -> QuerySet[KnowledgeBaseFile]:
+    """Live knowledge bases in the agent's own organization and workspace.
+
+    When an existing ``agent`` is given, its own organization and workspace
+    always win over whatever the request carries. Never reads ambient
+    workspace context.
+    """
+    if agent is not None:
+        org_id: Any = getattr(agent, "organization_id", None)
+        if org_id is None:
+            org_id = getattr(agent, "organization", None)
+        ws_id: Any = getattr(agent, "workspace_id", None)
+        if ws_id is None:
+            ws_id = getattr(agent, "workspace", None)
+    else:
+        org_id = getattr(organization, "pk", organization)
+        ws_id = getattr(workspace, "pk", workspace)
+    if not org_id:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return cast(
+        QuerySet[KnowledgeBaseFile],
+        knowledge_base_files_for_scope(org_id, ws_id),
+    )
+
+
+def knowledge_base_in_scope(
+    kb_id: Any,
+    *,
+    organization: Any = None,
+    workspace: Any = None,
+    agent: AgentDefinition | None = None,
+) -> bool:
+    """Return True when ``kb_id`` resolves inside the agent's scope."""
+    if kb_id is None:
+        return False
+    raw_id = getattr(kb_id, "pk", kb_id)
+    try:
+        parsed = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+    except (TypeError, ValueError):
+        return False
+    queryset = scoped_knowledge_base_queryset(
+        organization=organization,
+        workspace=workspace,
+        agent=agent,
+    )
+    return queryset.filter(pk=parsed).exists()
+
+
+def validate_agent_knowledge_base(
+    kb_id: Any,
+    *,
+    organization: Any = None,
+    workspace: Any = None,
+    agent: AgentDefinition | None = None,
+) -> None:
+    """Reject a knowledge_base id outside the agent's org and workspace."""
+    if kb_id is None:
+        return
+    if not knowledge_base_in_scope(
+        kb_id,
+        organization=organization,
+        workspace=workspace,
+        agent=agent,
+    ):
+        raise serializers.ValidationError(
+            {"knowledge_base": [KNOWLEDGE_BASE_NOT_FOUND]},
+            code="does_not_exist",
+        )
 
 
 def is_masked(value: str) -> bool:
@@ -162,6 +243,73 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
     return sync_locked(version, data)
 
 
+class VapiConfigurationError(ValueError):
+    """The selected source cannot supply a Vapi import credential pair."""
+
+
+@dataclass(frozen=True)
+class VapiConfiguration:
+    api_key: str = field(repr=False)
+    assistant_id: str
+    source: Literal["version", "legacy", "definition"]
+
+
+def _vapi_snapshot(agent: AgentDefinition, version: AgentVersion | None) -> dict:
+    snapshot: dict = {}
+    if version is not None:
+        if version.agent_definition_id != agent.pk:
+            raise VapiConfigurationError("Credential version belongs to another agent")
+        snapshot = version.configuration_snapshot or {}
+    provider = snapshot.get("provider") or agent.provider
+    if provider != ProviderCredentials.ProviderType.VAPI:
+        raise VapiConfigurationError("Selected agent is not configured for Vapi")
+    return snapshot
+
+
+def resolve_vapi_configuration_for_version(
+    agent: AgentDefinition, version: AgentVersion | None
+) -> VapiConfiguration:
+    """Read a complete pair without changing the selected or legacy credential row."""
+    vapi = ProviderCredentials.ProviderType.VAPI
+    assistant = _vapi_snapshot(agent, version).get("assistant_id")
+    row: ProviderCredentials | None = getattr(version, "credentials", None)
+    source: Literal["version", "legacy", "definition"] = "version"
+    if row is None:
+        row = getattr(agent, "credentials_legacy", None)
+        source = "legacy"
+        if row is not None and row.agent_version_id is not None:
+            # A backfilled legacy row belongs to its own version, not the selected one.
+            assistant = _vapi_snapshot(agent, row.agent_version).get("assistant_id")
+        elif agent.provider == vapi:
+            assistant = agent.assistant_id
+        elif row is not None and not (assistant and row.assistant_id == assistant):
+            raise VapiConfigurationError("Legacy credential has no matching assistant")
+
+    if row is not None and (
+        row.provider_type != vapi or row.agent_definition_id not in (None, agent.pk)
+    ):
+        raise VapiConfigurationError("Credential does not belong to this Vapi agent")
+
+    if row is None or not row.api_key:
+        # Only a missing or deliberately empty eligible row can select this pair.
+        if agent.provider != vapi:
+            raise VapiConfigurationError("Agent definition is not configured for Vapi")
+        key, assistant = agent.api_key, agent.assistant_id
+        source = "definition"
+    else:
+        try:
+            key = row.get_api_key()
+        except ValueError:
+            raise VapiConfigurationError("Vapi credential could not be read") from None
+        assistant = row.assistant_id or assistant
+
+    if not isinstance(key, str) or not key.strip():
+        raise VapiConfigurationError("Vapi API key is not configured")
+    if not isinstance(assistant, str) or not assistant.strip():
+        raise VapiConfigurationError("Vapi assistant ID is not configured")
+    return VapiConfiguration(key, assistant, source)
+
+
 def resolve_api_key_for_version(version):
     """Read API key from version's credentials.
 
@@ -297,9 +445,18 @@ def resolve_stored_api_key(
     if organization is None:
         return None
 
-    agents = AgentDefinition.objects.filter(organization=organization, deleted=False)
-    if workspace is not None:
-        agents = agents.filter(workspace=workspace)
+    if workspace is None:
+        agents = AgentDefinition.objects.filter(
+            organization=organization, deleted=False
+        )
+    else:
+        from simulate.services.voice_binding import workspace_scope_q
+
+        agents = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization.id),
+            organization=organization,
+            deleted=False,
+        )
 
     if agent_id:
         try:

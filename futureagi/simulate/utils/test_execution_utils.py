@@ -7,16 +7,19 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
 from django.core.exceptions import EmptyResultSet
-from django.db import connection, models
-from django.db.models import F
+from django.db import connection, models, transaction
+from django.db.models import Case, DateTimeField, F, Value, When
 from django.db.models.functions import Cast
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Column, Row
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
 from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.utils.persona_filtering import (
@@ -33,7 +36,7 @@ logger = structlog.get_logger(__name__)
 def is_fix_check_run(test_execution_id: uuid.UUID) -> bool:
     """Whether a fix started this run to check one of its versions. A check run is graded
     only once its fix has a winner, and never by the error localizer. A deleted job is still
-    its fix's check run, as accrue_check_run_eval_cost counts it."""
+    its fix's check run, as accrue_run_eval_cost counts it."""
     return HostedHarnessJob.all_objects.filter(
         test_execution_id=test_execution_id, fix_run__isnull=False
     ).exists()
@@ -44,21 +47,86 @@ def eval_source(test_execution_id: uuid.UUID, default: str = "simulate") -> str:
     return FIX_CHECK_RUN_EVAL_SOURCE if is_fix_check_run(test_execution_id) else default
 
 
-def accrue_check_run_eval_cost(test_execution_id, credits) -> None:
-    """Add what one platform eval of a fix's check run billed to that run, in billed US
-    dollars (a credit is $0.01). The eval has billed the organization already, so a failure
-    here is logged and the eval goes on."""
+def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None:
+    """Add what one platform eval billed to its run, in US dollars (a credit is $0.01).
+
+    Applies to every hosted run (ordinary runs and fix check runs alike) as well as native
+    runs that track ``run_budget`` in ``TestExecution.execution_metadata``. If the run's cost
+    was already finalized, ``cost_adjusted_at`` is stamped so late usage is visible. The eval
+    has billed the organization already, so a failure here is logged and the eval goes on.
+
+    ``top_up_for`` names the fix whose winner queued this eval on a check run another fix
+    claimed (``AgentFixEvalTopUp``): the run still counts it, and that fix pays for it.
+    """
     usd = (Decimal(str(credits or 0)) * Decimal("0.01")).quantize(Decimal("0.0001"))
     if usd <= 0:
         return
     try:
-        HostedHarnessJob.all_objects.filter(
-            test_execution_id=test_execution_id, fix_run__isnull=False
-        ).update(fix_eval_cost_usd=F("fix_eval_cost_usd") + usd)
+        now = timezone.now()
+        # The run's count and its payer's top-up move together, or neither does.
+        with transaction.atomic():
+            updated = HostedHarnessJob._base_manager.filter(
+                test_execution_id=test_execution_id
+            ).update(
+                fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
+                cost_adjusted_at=Case(
+                    When(cost_final_at__isnull=False, then=Value(now)),
+                    default=F("cost_adjusted_at"),
+                    output_field=DateTimeField(),
+                ),
+            )
+            if updated and top_up_for:
+                _accrue_top_up(test_execution_id, top_up_for, usd)
+        if not updated:
+            from simulate.models.test_execution import TestExecution
+            from simulate.services.harness_usage import (
+                NATIVE_RUN_BUDGET_KEY,
+                is_cloud_billing_active,
+            )
+
+            with transaction.atomic():
+                execution = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if execution is None:
+                    return
+                metadata = dict(execution.execution_metadata or {})
+                budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if not isinstance(budget, dict):
+                    if not is_cloud_billing_active():
+                        return
+                    budget = {}
+                else:
+                    budget = dict(budget)
+                prev = Decimal(str(budget.get("eval_cost_usd") or "0"))
+                budget["eval_cost_usd"] = str((prev + usd).quantize(Decimal("0.0001")))
+                if budget.get("cost_final_at"):
+                    budget["cost_adjusted_at"] = now.isoformat()
+                metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                execution.execution_metadata = metadata
+                execution.save(update_fields=["execution_metadata", "updated_at"])
     except Exception:
         logger.exception(
-            "agent_fix_eval_cost_not_counted",
+            "run_eval_cost_not_counted",
             test_execution_id=str(test_execution_id),
+            usd=str(usd),
+        )
+
+
+def _accrue_top_up(test_execution_id, fix_run_id, usd: Decimal) -> None:
+    """Charge a top-up eval to the fix that queued it. The fix's row exists from the moment
+    its winner's grading queued the top-up; without it the run's owner pays, as it did before
+    the top-up was tracked, and the miss is logged."""
+    charged = AgentFixEvalTopUp.no_workspace_objects.filter(
+        fix_run_id=fix_run_id, run__test_execution_id=test_execution_id
+    ).update(eval_cost_usd=F("eval_cost_usd") + usd)
+    if not charged:
+        logger.error(
+            "agent_fix_top_up_not_charged",
+            test_execution_id=str(test_execution_id),
+            fix_run=str(fix_run_id),
             usd=str(usd),
         )
 
@@ -162,6 +230,8 @@ class TestExecutionUtils:
             return queryset
 
         def apply_number_filter(queryset, field, op, value, transform=lambda v: v):
+            if op in ("is_null", "is_not_null"):
+                return queryset.filter(**{f"{field}__isnull": op == "is_null"})
             values = as_list(value)
             if op == "equals":
                 return queryset.filter(**{field: transform(values[0])})
@@ -193,8 +263,6 @@ class TestExecutionUtils:
         def apply_number_any_field_filter(
             queryset, fields, op, value, transform=lambda v: v
         ):
-            values = as_list(value)
-
             def q_for(field, lookup, val):
                 key = field if lookup is None else f"{field}__{lookup}"
                 return models.Q(**{key: val})
@@ -205,6 +273,13 @@ class TestExecutionUtils:
                     condition |= q_for(field, lookup, val)
                 return condition
 
+            if op == "is_null":
+                # A value in either cost field makes the column non-null.
+                return queryset.filter(**{f"{field}__isnull": True for field in fields})
+            if op == "is_not_null":
+                return queryset.filter(any_field_q("isnull", False))
+
+            values = as_list(value)
             if op == "equals":
                 return queryset.filter(any_field_q(None, transform(values[0])))
             if op == "not_equals":
@@ -495,6 +570,11 @@ class TestExecutionUtils:
                 elif column_id in ["responseTime", "response_time"]:
                     # Filter by response time (convert to milliseconds for database comparison)
                     if filter_type == "number":
+                        if filter_op in ("is_null", "is_not_null"):
+                            call_executions = call_executions.filter(
+                                response_time_ms__isnull=filter_op == "is_null"
+                            )
+                            continue
                         filter_value = float(filter_value)
                         # Convert seconds to milliseconds for database comparison
                         filter_value_ms = filter_value * 1000
@@ -527,25 +607,36 @@ class TestExecutionUtils:
                         )
 
                 elif column_id in ["callType", "call_type"]:
-                    # Filter by call type (Inbound/Outbound)
+                    # Filter by derived call type ("Inbound" / "Outbound"),
+                    # matching CallExecutionSerializer.get_call_type.
                     if filter_type in ["text", "string", "categorical"]:
-                        # Map frontend values to database values
-                        def map_call_type(value):
-                            normalized = str(value).lower()
-                            if normalized == "inbound":
-                                return "inboundPhoneCall"
-                            if normalized == "outbound":
-                                return "outboundPhoneCall"
-                            return normalized
+
+                        def normalize_call_type(value):
+                            normalized = str(value).strip().lower()
+                            if normalized in ("inbound", "inboundphonecall"):
+                                return "Inbound"
+                            if normalized in ("outbound", "outboundphonecall"):
+                                return "Outbound"
+                            return str(value).strip()
 
                         mapped_value = (
-                            [map_call_type(value) for value in filter_value]
+                            [normalize_call_type(value) for value in filter_value]
                             if isinstance(filter_value, list)
-                            else map_call_type(filter_value)
+                            else normalize_call_type(filter_value)
+                        )
+                        call_executions = call_executions.annotate(
+                            _effective_call_type=Case(
+                                When(
+                                    call_metadata__call_direction="outbound",
+                                    then=Value("Outbound"),
+                                ),
+                                default=Value("Inbound"),
+                                output_field=models.CharField(),
+                            )
                         )
                         call_executions = apply_text_filter(
                             call_executions,
-                            "call_type",
+                            "_effective_call_type",
                             filter_op,
                             mapped_value,
                         )
@@ -1549,30 +1640,68 @@ def reconcile_scenario_column_order(*, scenarios, call_executions, column_order)
     return rebuilt_column_order, changed
 
 
-def build_eval_column(eval_config):
-    return {
+def eval_template_visible_to_organization(
+    eval_template: Any, organization_id: Any
+) -> bool:
+    """Return whether a template has no organization or matches ``organization_id``."""
+    if eval_template is None:
+        return False
+    template_org_id = getattr(eval_template, "organization_id", None)
+    if template_org_id is None:
+        template_org = getattr(eval_template, "organization", None)
+        template_org_id = getattr(template_org, "id", template_org)
+    if template_org_id is None:
+        return True
+    if organization_id is None:
+        return False
+    return str(template_org_id) == str(organization_id)
+
+
+def build_eval_column(eval_config, *, organization_id=None):
+    column: dict[str, Any] = {
         "column_name": eval_config.name,
         "id": str(eval_config.id),
-        "eval_config": eval_config.eval_template.config,
         "visible": True,
         "type": "evaluation",
     }
+    if eval_template_visible_to_organization(
+        getattr(eval_config, "eval_template", None), organization_id
+    ):
+        column["eval_config"] = eval_config.eval_template.config
+    return column
 
 
 def reconcile_eval_column_order(
-    *, column_order, eval_configs, evaluated_eval_ids, harness_eval_outputs=None
+    *,
+    column_order,
+    eval_configs,
+    evaluated_eval_ids,
+    harness_eval_outputs=None,
+    organization_id=None,
 ):
-    """Keep the evaluation columns backed by ``eval_configs``, refresh their
-    names + configs, and append a config's own column only when its id is in
+    """Keep the evaluation columns backed by ``eval_configs`` whose template
+    has no organization or matches ``organization_id``, refresh their names +
+    configs, and append a config's own column only when its id is in
     ``evaluated_eval_ids`` (i.e. attempted on at least one call of this
     execution). Which configs count is the caller's choice: pass a live-only
     collection to prune a removed eval's column, or one that also holds
     soft-deleted rows to keep it."""
-    current_eval_by_id = {str(ec.id): ec for ec in eval_configs}
+    visible_eval_configs: list[Any] = []
+    hidden_eval_ids: set[str] = set()
+    for ec in eval_configs:
+        if eval_template_visible_to_organization(
+            getattr(ec, "eval_template", None), organization_id
+        ):
+            visible_eval_configs.append(ec)
+        else:
+            hidden_eval_ids.add(str(ec.id))
+    current_eval_by_id = {str(ec.id): ec for ec in visible_eval_configs}
     harness_eval_outputs = {
         str(eval_id): value
         for eval_id, value in (harness_eval_outputs or {}).items()
-        if isinstance(value, dict) and value.get("source") == "harness"
+        if str(eval_id) not in hidden_eval_ids
+        and isinstance(value, dict)
+        and value.get("source") == "harness"
     }
     changed = False
     reconciled = []
@@ -1604,11 +1733,13 @@ def reconcile_eval_column_order(
         for c in reconciled
         if isinstance(c, dict) and c.get("type") == "evaluation"
     }
-    for eval_config in eval_configs:
+    for eval_config in visible_eval_configs:
         ec_id = str(eval_config.id)
         if ec_id in preserved or ec_id not in evaluated_eval_ids:
             continue
-        reconciled.append(build_eval_column(eval_config))
+        reconciled.append(
+            build_eval_column(eval_config, organization_id=organization_id)
+        )
         changed = True
     for eval_id, eval_output in harness_eval_outputs.items():
         if eval_id in preserved:

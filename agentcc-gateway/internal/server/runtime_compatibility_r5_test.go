@@ -168,7 +168,7 @@ func (f *runtimeR5Fixture) send(t *testing.T, method, path, body string, headers
 func runtimeR5Selected(t *testing.T, gr *tenant.GuardrailConfig, checks map[string]*tenant.GuardrailCheck) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]interface{}{"key_policies": []interface{}{map[string]interface{}{
-		"id": "r5-selected", "name": "r5-selected", "mode": "enforce", "key_ids": []string{"key_1"}, "checks": checks,
+		"id": "r5-selected", "name": "r5-selected", "mode": "enforce", "key_ids": []string{"cfg_1"}, "checks": checks,
 	}}})
 	if err != nil {
 		t.Fatal(err)

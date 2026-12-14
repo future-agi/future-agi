@@ -1,7 +1,7 @@
 import React from "react";
 import { Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import "./utils/apexchartsCompat";
 
@@ -10,9 +10,12 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
+// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
+import "quill/dist/quill.snow.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import { captureAwsMarketplaceLinkCode } from "./auth/aws-marketplace-link";
 import { SplashScreen } from "./components/loading-screen";
 import {
   CURRENT_ENVIRONMENT,
@@ -22,14 +25,26 @@ import {
 } from "./config-global";
 import * as Sentry from "@sentry/react";
 import {
+  noteSentryReplayPath,
   samlUrlPrivacyIntegration,
   scrubSamlBreadcrumb,
   scrubSamlSpan,
   scrubSamlTelemetryEvent,
 } from "./utils/saml-telemetry-urls";
+import {
+  insightsUrlPrivacyIntegration,
+  scrubInsightsBreadcrumb,
+  scrubInsightsEvent,
+  scrubInsightsSpan,
+} from "./utils/insights-telemetry";
+import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
+import {
+  scrubBlockedUiBreadcrumb,
+  withoutDocumentAddresses,
+} from "./utils/replay-link-events";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
-import { initPostHog } from "./utils/PostHog";
+import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
 // loads from VITE_GA_ID (googleAnalytics.js) and Google Tag Manager from
 // VITE_GTM_ID (index.html). To restore a pixel, uncomment its import and call
@@ -40,6 +55,10 @@ import { initPostHog } from "./utils/PostHog";
 import { applyTranslationDomGuard } from "./utils/translationDomGuard";
 
 applyTranslationDomGuard();
+
+// Move an AWS Marketplace link code out of the address bar before Sentry,
+// PostHog or the router read the URL.
+captureAwsMarketplaceLinkCode();
 
 const IS_PRODUCTION = CURRENT_ENVIRONMENT === "production";
 const DEFAULT_TRACES_SAMPLE_RATE = IS_PRODUCTION ? 0.1 : 1.0;
@@ -110,6 +129,7 @@ Sentry.init({
         ),
     }),
     samlUrlPrivacyIntegration(),
+    insightsUrlPrivacyIntegration(),
   ],
   // 100% tracing in production is expensive and noisy; sample at 10% there and
   // keep full fidelity in lower environments. Override via VITE_SENTRY_TRACES_SAMPLE_RATE.
@@ -121,10 +141,23 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  beforeBreadcrumb: scrubSamlBreadcrumb,
+  // Each hook runs the SAML projection first, then the Insights one. A click
+  // or key breadcrumb then loses what an element inside a replay block shows
+  // (scrubBlockedUiBreadcrumb). Events, transactions and spans then lose the
+  // address of a previewed document (withoutDocumentAddresses); breadcrumbs
+  // lose it inside the events that send them.
+  beforeBreadcrumb: (breadcrumb, hint) =>
+    scrubBlockedUiBreadcrumb(
+      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+      hint,
+    ),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
-  beforeSendSpan: scrubSamlSpan,
-  beforeSendTransaction: scrubSamlTelemetryEvent,
+  beforeSendSpan: (span) =>
+    withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+  beforeSendTransaction: (event) =>
+    withoutDocumentAddresses(
+      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -149,7 +182,9 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return scrubSamlTelemetryEvent(event);
+    return withoutDocumentAddresses(
+      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    );
   },
 });
 
@@ -234,6 +269,18 @@ if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
 
 // ----------------------------------------------------------------------
 
+function ReplayRoute() {
+  const { pathname } = useLocation();
+  React.useLayoutEffect(() => {
+    // Remember token-bearing routes even if Replay loads after this commit.
+    noteSentryReplayPath(pathname);
+    syncPostHogReplay(pathname);
+    // Sentry Replay records nothing on Insights and sign-in pages.
+    applyReplayRouteRule(pathname);
+  }, [pathname]);
+  return null;
+}
+
 // Schedule from a committed React tree, then yield the animation frame to paint.
 // Replay only buffers from this point; earlier errors still reach Sentry but
 // cannot include a replay of the interval before the integration was added.
@@ -254,7 +301,11 @@ function AfterFirstPaint() {
         import("./utils/sentry-replay")
           .then(({ createSentryReplay }) => {
             // Recheck after loading: the client may have been disabled or closed.
-            if (canStartReplay()) Sentry.addIntegration(createSentryReplay());
+            if (canStartReplay()) {
+              Sentry.addIntegration(createSentryReplay());
+              // The first page may already be one Replay must not record.
+              applyReplayRouteRule(window.location.pathname);
+            }
           })
           .catch((error) =>
             logger.warn("Failed to load Sentry Replay:", error),
@@ -278,6 +329,7 @@ root.render(
   <HelmetProvider>
     <AfterFirstPaint />
     <BrowserRouter>
+      <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>
           <App />

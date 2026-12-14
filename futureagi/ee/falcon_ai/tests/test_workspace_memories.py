@@ -6,6 +6,7 @@ a workspace they can access, or none, and never that workspace's memories.
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,7 +17,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Conversation, FalconMemory, Message, Skill
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from tfc.constants.levels import Level
@@ -93,7 +94,7 @@ def _connect(member):
     consumer.close = AsyncMock()
     consumer.channel_layer = AsyncMock()
     consumer.channel_name = "synthetic-channel"
-    consumer._membership = MagicMock(spec=consumer._membership)
+    consumer._membership = MagicMock(spec=consumer._membership, closed=False)
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         async_to_sync(consumer.connect)()
     return consumer
@@ -136,7 +137,7 @@ def _system_prompt(member, organization, workspace):
         memories=_load_memories(member, organization, workspace),
         tools=[],
         context="",
-        workspace_name=workspace.name if workspace else "No workspace",
+        workspace_name=workspace.name if workspace else None,
         user_email=member.email,
     )
 
@@ -182,8 +183,12 @@ def test_member_without_any_workspace_cannot_connect(user, organization, workspa
 
     consumer = _connect(member)
 
-    consumer.close.assert_called_once_with(code=4003)
-    consumer.accept.assert_not_called()
+    # Refused with a code the client does not retry: accepted only so the
+    # browser can read the code, and never joined to the user's group.
+    consumer.accept.assert_called_once()
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    assert consumer._refused is True
+    consumer.channel_layer.group_add.assert_not_called()
 
 
 def test_member_of_default_workspace_connects(user, organization, workspace):
@@ -223,7 +228,7 @@ def test_chat_after_workspace_access_ends_closes_socket(user, organization, work
         }
     )
 
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
 
@@ -390,6 +395,41 @@ def test_slash_skill_resolves_only_in_the_socket_workspace(
     consumer._start_agent_run.assert_called_once()
     resolved = consumer._run_agent.call_args.kwargs["skill_id"]
     assert resolved == (str(skill.id) if skill_home == "current" else None)
+
+
+@pytest.mark.parametrize("skill_home", ["current", "other"])
+def test_agent_gets_skill_id_only_from_the_socket_workspace(
+    skill_home, user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [private])
+    skill = Skill.no_workspace_objects.create(
+        organization=organization,
+        workspace=private if skill_home == "current" else workspace,
+        name="Synthetic skill",
+        slug=f"synthetic-skill-{uuid.uuid4().hex[:8]}",
+        instructions="synthetic skill instructions",
+    )
+    current = _conversation(member, organization, private)
+    consumer = _connect(member)
+    assert consumer.workspace == private
+    consumer.send_json = AsyncMock()
+    allowed = SimpleNamespace(allowed=True, reason="")
+
+    with (
+        patch("ee.falcon_ai.consumers.check_usage", return_value=allowed),
+        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch("ee.falcon_ai.consumers.AgentLoop") as agent_loop,
+    ):
+        # The turn stops at the model call: no model, no billing.
+        run = agent_loop.return_value.run = AsyncMock(side_effect=RuntimeError)
+        async_to_sync(consumer._run_agent)(
+            str(current.id), "synthetic question", None, skill_id=str(skill.id)
+        )
+
+    run.assert_awaited_once()
+    expected = skill if skill_home == "current" else None
+    assert run.call_args.kwargs["skill"] == expected
 
 
 def test_member_of_default_workspace_gets_it(user, organization, workspace):

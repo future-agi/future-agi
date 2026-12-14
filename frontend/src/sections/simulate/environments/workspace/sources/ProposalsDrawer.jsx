@@ -116,14 +116,15 @@ export function ProposalDrawerFrame({ open, onClose, subtitle, children }) {
 }
 
 // A group's name with its count; a divider above every group but the first.
-export function ProposalGroupHeading({ group, count, first, inset }) {
+export function ProposalGroupHeading({ group, count, first, inset, flush }) {
   return (
     <Typography
       sx={{
         typography: "m3",
         color: "text.primary",
         px: inset,
-        pt: first ? 1.5 : 2,
+        // flush: the container already spaces the first heading from the line above.
+        pt: first ? (flush ? 0 : 1.5) : 2,
         pb: 0.75,
         ...(!first && { borderTop: "1px solid", borderColor: "divider" }),
       }}
@@ -144,6 +145,7 @@ ProposalGroupHeading.propTypes = {
   count: PropTypes.number.isRequired,
   first: PropTypes.bool,
   inset: PropTypes.number.isRequired,
+  flush: PropTypes.bool,
 };
 
 ProposalDrawerFrame.propTypes = {

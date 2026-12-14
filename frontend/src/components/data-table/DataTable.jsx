@@ -103,7 +103,6 @@ export default function DataTable({
         headerName: col.header,
         sortable: col.enableSorting !== false,
         disableColumnMenu: true,
-        resizable: true,
       };
       if (dataKey !== field) {
         muiCol.valueGetter = (params) => params.row[dataKey];
@@ -216,7 +215,6 @@ export default function DataTable({
         paginationMode="server"
         sortingMode="server"
         filterMode="server"
-        pagination={false}
         // Sort
         sortModel={sortModel}
         onSortModelChange={handleSortModelChange}

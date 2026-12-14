@@ -17,6 +17,11 @@ from tracer.services.clickhouse.runtime_cohorts import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_ONLY,
+    marked_row_sql,
+)
 
 # Leave space under CH's 256 KiB parser ceiling for the fixed query and settings.
 _COHORT_LITERAL_BUDGET = 192 * 1024
@@ -79,11 +84,26 @@ class RuntimeLatencyQueryBuilderV2(TraceListQueryBuilderV2):
                 256 * 1024**2,
             ),
         }
-        winner = self._filter_classifier_latest_select_sql("""
+        sim_winner_select = ""
+        sim_having_clause = ""
+        if self.simulation_filter in (
+            SIMULATION_FILTER_EXCLUDE,
+            SIMULATION_FILTER_ONLY,
+        ):
+            sim_winner_select = (
+                f",\n            argMax(toUInt8({marked_row_sql(map_column='span_attr_str')}), "
+                "_peerdb_version) AS latest_is_simulated"
+            )
+            sim_having_clause = (
+                " AND countIf(latest_is_deleted = 0 AND latest_is_simulated = 1) = 0"
+                if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+                else " AND countIf(latest_is_deleted = 0 AND latest_is_simulated = 1) > 0"
+            )
+        winner = self._filter_classifier_latest_select_sql(f"""
             argMax(tuple(parent_span_id), _peerdb_version).1 AS latest_parent_span_id,
             argMax(start_time, _peerdb_version) AS latest_start_time,
             argMax(is_deleted, _peerdb_version) AS latest_is_deleted,
-            argMax(tuple(latency_ms), _peerdb_version).1 AS latest_latency_ms
+            argMax(tuple(latency_ms), _peerdb_version).1 AS latest_latency_ms{sim_winner_select}
         """)
         fields = ", ".join(
             source for source, _ in self._filter_classifier_root_identity_fields()
@@ -106,7 +126,7 @@ class RuntimeLatencyQueryBuilderV2(TraceListQueryBuilderV2):
                             AND start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s)) AS seed
                     FROM spans PREWHERE project_id = %(project_id)s AND trace_id IN %(cohort_ids)s
                     GROUP BY {self.filter_classifier_physical_group_by(org_scope=False)}
-                ) GROUP BY member HAVING max(seed) AND countIf(eligible) > 0
+                ) GROUP BY member HAVING max(seed) AND countIf(eligible) > 0{sim_having_clause}
             )
             SETTINGS max_bytes_to_read = %(read_bytes)s, max_result_bytes = 8388608,
                 read_overflow_mode = 'throw', result_overflow_mode = 'throw'""",

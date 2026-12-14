@@ -12,10 +12,11 @@ import {
   FormControlLabel,
   MenuItem,
   Stack,
-  Switch,
   TextField,
   Typography,
 } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
+import { visuallyHidden } from "@mui/utils";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   useAcceptSourceReview,
@@ -29,8 +30,11 @@ import {
   checkableRuleIds,
   readableField,
   reviewItems,
+  SOURCE_DIAGNOSTIC_MESSAGES,
+  sourceAcceptanceErrorMessage,
 } from "./importSourceReview";
 import PersonalDataChoice from "./PersonalDataChoice";
+import { PERSONAL_CHOICES } from "./personalData";
 import ProposalItem from "./ProposalItem";
 import { ProposalGroupHeading } from "./ProposalsDrawer";
 import { groupProposals } from "./proposals";
@@ -39,23 +43,12 @@ import {
   ReviewedRecords,
   SourceRepairs,
 } from "./ReviewedSource";
+import { suggestedRepair } from "./sourceRepairs";
 import SourceScenarioGeneration from "./SourceScenarioGeneration";
+import useSessionState from "./useSessionState";
+import { SOURCE_VISIBILITY_COPY as VISIBILITY } from "./sources.constants";
+import { ToggleRow } from "../../buildDrawer/forms/formBits";
 
-const diagnosticMessages = {
-  source_parse_failed:
-    "Some data could not be read. Check the file format and the rows shown above.",
-  source_no_extractable_text:
-    "This document has no readable text. Upload a text-based copy.",
-  source_parser_dependency_missing: "The document reader is unavailable.",
-  source_too_large: "This file exceeds the supported size.",
-  source_unsupported_type: "This file format is unsupported.",
-  source_content_flagged:
-    "Content review blocked this file. Check its contents before uploading again.",
-  source_privacy_unresolved:
-    "Personal data needs review before this file can be used.",
-  source_schema_ambiguous: "Choose the table to use for these records.",
-  source_schema_needs_repair: "Review the column types and row identifier.",
-};
 const unfinished = ["reading", "needs_repair", "ready", "accepting"];
 // What each personal data choice sends: a records mode, or a text reprepare field.
 const RECORD_MODES = {
@@ -72,6 +65,13 @@ const TEXT_NOTES = {
   keep: "The details stay in the text as they are.",
   replace: "Emails and phone numbers are swapped for made-up ones.",
 };
+const TEXT_CHOICE_NOTES = PERSONAL_CHOICES.filter(
+  (one) => one.id in TEXT_REPAIRS,
+).map((one) => ({
+  id: one.id,
+  label: one.id === "replace" ? "Replace" : one.label,
+  note: TEXT_NOTES[one.id] ?? one.note,
+}));
 const toggled = (items, value, checked) =>
   checked ? [...items, value] : items.filter((item) => item !== value);
 
@@ -116,6 +116,8 @@ function SourceReviewEditor({
   compact,
   readingNames = [],
   onRepair,
+  rereadByButton,
+  onReprepare,
   stale,
   actionsEl,
   inlineActions,
@@ -145,6 +147,10 @@ function SourceReviewEditor({
   const error = accept.error || cancel.error || reprepare.error;
   const action = useRef();
   const sources = preview?.sources ?? [];
+  // Prepare again re-reads files already shown: the button shows the wait, the old preview stays.
+  const rereading =
+    rereadByButton &&
+    (reprepare.isPending || (state === "reading" && sources.length > 0));
   const tables = preview?.destination_tables ?? scope.destination_tables ?? [];
   const inferRepairs = scope.kind !== "environment" && !scope.target_table;
   const diagnostics = preview?.diagnostics || [];
@@ -168,12 +174,36 @@ function SourceReviewEditor({
   const mappings = preview?.proposals?.field_mappings ?? [];
   const joins = preview?.proposals?.relationships ?? [];
   const suggestedTable = preview?.suggested_target_table;
-  const [table, setTable] = useState(
+  const draftKey = (name) => `source-review:${id}:${revision}:${name}`;
+  const [table, setTable] = useSessionState(
+    draftKey("table"),
     scope.target_table ||
       (tables.includes(suggestedTable) ? suggestedTable : ""),
   );
   const changingTable = tables.includes(table) && table !== scope.target_table;
-  const [repairs, setRepairs] = useState({});
+  const [repairs, setRepairs] = useSessionState(draftKey("repairs"), () =>
+    state === "needs_repair" && inferRepairs && !tables.length
+      ? Object.fromEntries(
+          sources
+            .filter(
+              ({ pin, fields }) =>
+                pin?.role === "seed_records" && fields?.length,
+            )
+            .flatMap((source) => {
+              const sid = source.pin.source_id;
+              const repair = suggestedRepair(
+                source,
+                (preview?.destination_schema?.repair_choices || []).filter(
+                  (c) => c.source_id === sid,
+                ),
+              );
+              return Object.keys(repair).length
+                ? [[sid, { source_id: sid, ...repair }]]
+                : [];
+            }),
+        )
+      : {},
+  );
   const [mappingIndexes, setMappingIndexes] = useState(() =>
     mappings.map((_, index) => index),
   );
@@ -184,26 +214,57 @@ function SourceReviewEditor({
   );
   // An accepted review shows what was accepted; an open one starts with every
   // checkable rule ticked; a cancelled or expired one adds nothing.
-  const [ruleIds, setRuleIds] = useState(() => {
-    if (state === "accepted")
-      return sources.flatMap((source) => source.accepted_rule_ids || []);
-    return unfinished.includes(state) ? checkableRuleIds(preview) : [];
-  });
+  const [ruleIds, setRuleIds] = useSessionState(
+    state === "accepted" ? null : draftKey("rules"),
+    () => {
+      if (state === "accepted")
+        return sources.flatMap((source) => source.accepted_rule_ids || []);
+      return unfinished.includes(state) ? checkableRuleIds(preview) : [];
+    },
+  );
   // A repair remounts the review, so ticks before it are only decided once it's ready.
   const rulesHidden = ["reading", "needs_repair"].includes(state);
   const [joinIndexes, setJoinIndexes] = useState([]);
   // A text choice is one-way, so a pick is only applied on Apply.
-  const [textChoices, setTextChoices] = useState({});
-  const [testedAgent, setTestedAgent] = useState(true);
-  const [personalDataModes, setPersonalDataModes] = useState(() =>
-    Object.fromEntries(
-      mappings
-        .filter(({ mapping }) => mapping.personal_data)
-        .map(({ source_id }) => [
-          source_id,
-          defaultPersonalDataMode || "synthetic_replace",
-        ]),
-    ),
+  const [textChoices, setTextChoices] = useSessionState(draftKey("text"), () =>
+    Object.fromEntries([...privateText].map((sid) => [sid, "replace"])),
+  );
+  const [testedAgent, setTestedAgent] = useSessionState(
+    draftKey("visible"),
+    true,
+  );
+  const [personalDataModes, setPersonalDataModes] = useSessionState(
+    draftKey("personal"),
+    {},
+  );
+  const defaultPersonalMode = defaultPersonalDataMode || "synthetic_replace";
+  const suspectedPersonalBySource = new Map(
+    sources
+      .filter(({ pin }) => pin?.role === "seed_records")
+      .map(({ pin, fields = [] }) => [
+        pin.source_id,
+        new Set(
+          fields
+            .filter((field) => field.personal_data_suspected)
+            .map((field) => field.source_field),
+        ),
+      ]),
+  );
+  const isPersonalMapping = (item) =>
+    Boolean(
+      item?.mapping?.personal_data ||
+        suspectedPersonalBySource
+          .get(item?.source_id)
+          ?.has(item?.mapping?.source_field),
+    );
+  const flaggedRecordSources = new Set(
+    mappings.filter(isPersonalMapping).map(({ source_id }) => source_id),
+  );
+  const resolvedPersonalDataModes = Object.fromEntries(
+    [...flaggedRecordSources].map((sid) => [
+      sid,
+      personalDataModes[sid] ?? defaultPersonalMode,
+    ]),
   );
   const pins = { reviewId: id, expected_revision: revision };
   const keyFor = (body) => {
@@ -213,21 +274,40 @@ function SourceReviewEditor({
     }
     return action.current.key;
   };
+  const textSources = state === "needs_repair" ? [...privateText] : [];
+  const textBody = textSources.reduce((body, sid) => {
+    const field = TEXT_REPAIRS[textChoices[sid]];
+    return field ? { ...body, [field]: [...(body[field] || []), sid] } : body;
+  }, {});
+  const schemaRepairs = Object.values(repairs).filter(
+    (item) =>
+      item.text_fields?.length ||
+      item.identity_fields?.length ||
+      item.separate_entity ||
+      item.manual_relationships,
+  );
   const repairBody = changingTable
     ? { target_table: table }
     : {
-        schema_repairs: Object.values(repairs).filter(
-          (item) =>
-            item.text_fields?.length ||
-            item.identity_fields?.length ||
-            item.separate_entity ||
-            item.manual_relationships,
-        ),
+        ...(schemaRepairs.length ? { schema_repairs: schemaRepairs } : {}),
+        ...textBody,
       };
-  const canRepair = changingTable || Boolean(repairBody.schema_repairs?.length);
+  const fixCount = changingTable
+    ? 1
+    : schemaRepairs.length + Object.values(textBody).flat().length;
+  const canRepair = fixCount > 0;
   const hasRepairButton =
-    (state === "needs_repair" && hasRepairControls) ||
-    (state === "ready" && changingTable);
+    (state === "needs_repair" &&
+      (canRepair || (tables.length > 0 && hasRepairControls))) ||
+    (state === "ready" && changingTable) ||
+    rereading;
+  const repairLabel = rereading
+    ? "Applying fixes"
+    : changingTable || (tables.length > 0 && !fixCount)
+      ? "Prepare for this table"
+      : fixCount
+        ? `Apply ${fixCount} ${fixCount === 1 ? "fix" : "fixes"}`
+        : "Prepare again";
   const unmappedRecords = sources.filter(
     ({ pin }) =>
       pin?.role === "seed_records" &&
@@ -267,14 +347,15 @@ function SourceReviewEditor({
     !missingIdentity.length &&
     !mappingIndexes.some(
       (index) =>
-        mappings[index].mapping.personal_data &&
+        isPersonalMapping(mappings[index]) &&
         !["keep", "synthetic_replace"].includes(
-          personalDataModes[mappings[index].source_id],
+          resolvedPersonalDataModes[mappings[index].source_id],
         ),
     ) &&
     !changingTable;
 
-  const doRepair = (body) => {
+  const doRepair = (body, byButton = false) => {
+    onReprepare(byButton);
     reprepare
       .mutateAsync({
         ...pins,
@@ -282,6 +363,8 @@ function SourceReviewEditor({
         idempotency_key: keyFor(body),
       })
       .then((result) => {
+        // An answer that skips reading leaves no re-read for the button to own.
+        if (result.state !== "reading") onReprepare(false);
         const fixed = (body.schema_repairs || []).flatMap((repair) => {
           const remaining =
             result.preview?.destination_schema?.repair_choices || [];
@@ -301,7 +384,8 @@ function SourceReviewEditor({
             : "",
         );
       })
-      .catch(() => {}); // The mutation error is rendered in the review.
+      // The mutation error is rendered in the review.
+      .catch(() => onReprepare(false));
   };
   const acceptBody = () => ({
     expected_draft_digest: digest,
@@ -314,7 +398,7 @@ function SourceReviewEditor({
         validJoin(joins[index].relationship),
       ),
       testedAgent,
-      personalDataModes,
+      personalDataModes: resolvedPersonalDataModes,
     }),
   });
   const doAccept = () => {
@@ -430,14 +514,11 @@ function SourceReviewEditor({
     );
   };
   const renderPersonal = ({ id: itemId, sourceId: sid, title }) => {
-    const mode = personalDataModes[sid];
-    const filename = sources.find(
-      ({ pin }) => pin?.source_id === sid,
-    )?.filename;
+    const mode = resolvedPersonalDataModes[sid];
     const selectedPersonal = mappings.filter(
       (m, i) =>
         m.source_id === sid &&
-        m.mapping.personal_data &&
+        isPersonalMapping(m) &&
         mappingIndexes.includes(i),
     );
     const privacyPages = [
@@ -459,15 +540,6 @@ function SourceReviewEditor({
         </Typography>
         {privateText.has(sid) ? (
           <>
-            <Alert severity="warning">
-              An email address or phone number was detected
-              {privacyPages.length
-                ? ` on ${privacyPages.length === 1 ? "page" : "pages"} ${privacyPages.join(", ")}`
-                : ""}
-              . Keep, replace or remove those details, or upload a sanitized
-              file. Once applied, the choice can&apos;t be changed in this
-              review.
-            </Alert>
             <PersonalDataChoice
               compact
               vertical
@@ -479,18 +551,29 @@ function SourceReviewEditor({
                 setTextChoices({ ...textChoices, [sid]: choice })
               }
             />
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!editable || !textChoices[sid]}
-              aria-label={`Apply personal data choice for ${filename}`}
-              onClick={() =>
-                doRepair({ [TEXT_REPAIRS[textChoices[sid]]]: [sid] })
-              }
-              sx={{ alignSelf: "flex-start" }}
-            >
-              Apply
-            </Button>
+            <ShowMore label="About these choices">
+              <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  An email address or phone number was detected
+                  {privacyPages.length
+                    ? ` on ${privacyPages.length === 1 ? "page" : "pages"} ${privacyPages.join(", ")}`
+                    : ""}
+                  . Keep, replace or remove those details, or upload a sanitized
+                  file.
+                </Typography>
+                {TEXT_CHOICE_NOTES.map((one) => (
+                  <Typography
+                    key={one.id}
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    <Box component="span" sx={{ color: "text.primary" }}>
+                      {one.label}:
+                    </Box>{" "}
+                    {one.note}
+                  </Typography>
+                ))}
+              </Stack>
+            </ShowMore>
           </>
         ) : (
           <>
@@ -557,7 +640,8 @@ function SourceReviewEditor({
       item.kind !== "personal" ||
       (privateText.has(item.sourceId)
         ? state === "needs_repair"
-        : state === "ready" && Boolean(personalDataModes[item.sourceId])),
+        : state === "ready" &&
+          Boolean(resolvedPersonalDataModes[item.sourceId])),
   );
   // Records files take the records group's place; their column controls carry the decision.
   const groups = groupProposals([
@@ -576,24 +660,28 @@ function SourceReviewEditor({
             Reading {name}…
           </Typography>
         ))}
-      {state === "reading" && !readingNames.length && (
+      {state === "reading" && !readingNames.length && !rereading && (
         <Stack direction="row" alignItems="center" spacing={1} role="status">
           <CircularProgress size={16} />
           <Typography>Reading sources…</Typography>
         </Stack>
       )}
-      {reprepare.isPending && (
+      {reprepare.isPending && !rereading && (
         <Typography role="status">
           Preparing the revised source preview…
         </Typography>
+      )}
+      {rereading && (
+        <Box role="status" sx={visuallyHidden}>
+          Reading the sources again with your changes…
+        </Box>
       )}
       {state === "accepted" && (
         <Alert severity="success">Source review accepted.</Alert>
       )}
       {review.acceptance_error && ["ready", "needs_repair"].includes(state) && (
         <Alert severity="error">
-          {diagnosticMessages[review.acceptance_error] ||
-            "The sources could not be added. Try again."}
+          {sourceAcceptanceErrorMessage(review.acceptance_error)}
         </Alert>
       )}
       {state === "cancelled" && (
@@ -627,17 +715,35 @@ function SourceReviewEditor({
           // onShown runs once the body has slid fully open, so its full height is there.
           <Collapse in appear timeout={timeout} onEntered={onShown}>
             {groups.map(({ group, items: inGroup }, index) => (
-              <Box key={group}>
+              <Box
+                key={group}
+                // Compact: the container already spaces the first heading from the line above.
+                sx={
+                  compact && index === 0
+                    ? { "& > :first-child": { pt: 0 } }
+                    : undefined
+                }
+              >
                 <ProposalGroupHeading
                   group={group}
                   count={inGroup.length}
                   first={index === 0}
+                  flush={compact}
                   inset={0}
                 />
                 {inGroup.map(renderItem)}
               </Box>
             ))}
           </Collapse>
+        )}
+        {state === "ready" && (
+          <ToggleRow
+            title={VISIBILITY.title}
+            body={VISIBILITY.value(testedAgent)}
+            checked={testedAgent}
+            onChange={setTestedAgent}
+            disabled={!editable}
+          />
         )}
         {tables.length > 0 && (
           <TextField
@@ -695,27 +801,6 @@ function SourceReviewEditor({
                 }
               />
             ))}
-            <Box
-              component="details"
-              sx={{
-                "& summary": {
-                  cursor: "pointer",
-                  typography: "s3",
-                  color: "text.secondary",
-                },
-              }}
-            >
-              <summary>Source visibility</summary>
-              <FormControlLabel
-                label="Make approved source facts visible to the tested agent"
-                control={
-                  <Switch
-                    checked={testedAgent}
-                    onChange={(event) => setTestedAgent(event.target.checked)}
-                  />
-                }
-              />
-            </Box>
           </>
         )}
       </Stack>
@@ -748,7 +833,7 @@ function SourceReviewEditor({
                 (s) => s.pin.source_id === item.span?.source_id,
               )?.filename;
               const message =
-                diagnosticMessages[item.code] ||
+                SOURCE_DIAGNOSTIC_MESSAGES[item.code] ||
                 item.message ||
                 "Review the file and prepare it again.";
               return name ? `${name} · ${message}` : message;
@@ -805,21 +890,28 @@ function SourceReviewEditor({
                 {scope.kind === "environment" ? "Reject" : "Cancel review"}
               </Button>
             )}
-            {hasRepairButton && (
-              <Button
-                variant="contained"
-                size="small"
-                disabled={!editable || !canRepair}
-                onClick={() => doRepair(repairBody)}
+            {textSources.length > 0 && (
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
               >
-                {changingTable || tables.length > 0
-                  ? "Prepare for this table"
-                  : "Prepare again"}
-              </Button>
+                Applied choices can&apos;t be changed in this review.
+              </Typography>
+            )}
+            {hasRepairButton && (
+              <LoadingButton
+                variant="contained"
+                color="primary"
+                size="small"
+                loading={rereading}
+                disabled={!editable || !canRepair}
+                onClick={() => doRepair(repairBody, true)}
+              >
+                {repairLabel}
+              </LoadingButton>
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
-                variant="contained"
+                variant={changingTable ? "outlined" : "contained"}
                 size="small"
                 disabled={!editable || !canAccept}
                 onClick={doAccept}
@@ -855,6 +947,10 @@ SourceReviewEditor.propTypes = {
   readingNames: PropTypes.arrayOf(PropTypes.string),
   compact: PropTypes.bool,
   onRepair: PropTypes.func.isRequired,
+  // Prepare again started the last re-read, so its button shows the wait.
+  rereadByButton: PropTypes.bool,
+  // Told on each re-read whether Prepare again started it.
+  onReprepare: PropTypes.func.isRequired,
   stale: PropTypes.bool,
   actionsEl: PropTypes.object,
   // In a chat card the footer follows the review instead of sticking to the scroll box.
@@ -872,9 +968,12 @@ export default function SourceReviewPanel({
   environmentBasis,
   onDismiss,
   onAccepted,
+  onApplying,
   ...editor
 }) {
   const [repairNotice, setRepairNotice] = useState(null);
+  // A repair remounts the editor, so whether Prepare again started the re-read is kept here.
+  const [rereadBy, setRereadBy] = useState(null);
   const query = useEnvironmentSourceReview(reviewId);
   const review = query.data;
   // The accept request whose background apply is still running.
@@ -885,6 +984,12 @@ export default function SourceReviewPanel({
     waiting.current = null;
     if (review?.state === "accepted") onAccepted?.(review, request);
   }, [review, onAccepted]);
+  // Once that re-read lands, a later one (a file added to the review) isn't the button's.
+  const wasReading = useRef(false);
+  useEffect(() => {
+    if (wasReading.current && review?.state !== "reading") setRereadBy(null);
+    wasReading.current = review?.state === "reading";
+  }, [review?.state]);
   if (query.isError) {
     return (
       <Stack spacing={1}>
@@ -922,7 +1027,12 @@ export default function SourceReviewPanel({
       )}
       <SourceReviewEditor
         onRepair={(message) => setRepairNotice({ id: reviewId, message })}
-        key={`${review.id}:${review.revision}`}
+        rereadByButton={rereadBy === reviewId}
+        onReprepare={(byButton) => {
+          setRereadBy(byButton ? reviewId : null);
+          onApplying?.(byButton, review.revision);
+        }}
+        key={`${review.id}:${review.revision}:${review.draft_digest || ""}:${review.state === "reading" ? 0 : 1}`}
         review={review}
         stale={stale}
         onAccepted={onAccepted}
@@ -956,4 +1066,5 @@ SourceReviewPanel.propTypes = {
   inlineActions: PropTypes.bool,
   onShown: PropTypes.func,
   onAcceptable: PropTypes.func,
+  onApplying: PropTypes.func,
 };

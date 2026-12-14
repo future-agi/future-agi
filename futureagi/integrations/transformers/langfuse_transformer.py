@@ -1,5 +1,7 @@
 import logging
+import math
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
@@ -28,6 +30,21 @@ SPAN_KIND_MAP = {
 }
 
 
+def _score_number(value: Any) -> float | None:
+    """A score's ``value`` as a finite number, or ``None`` when it is not one.
+
+    Categorical scores carry text in ``value``; stored as a number it would fail
+    the whole trace's write, so text that does not read as a number is kept as
+    the score's text instead."""
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 class LangfuseTransformer(BaseTraceTransformer):
     """Transforms Langfuse data into FutureAGI model field dicts."""
 
@@ -47,6 +64,7 @@ class LangfuseTransformer(BaseTraceTransformer):
             metadata = {"integration_source": "langfuse", "original_metadata": metadata}
 
         metadata.pop("fi.external.langfuse", None)
+        metadata.pop("fi.external.langfuse.status", None)
         tags = list(raw_trace.get("tags") or [])
         if "langfuse" not in tags:
             tags.append("langfuse")
@@ -91,9 +109,11 @@ class LangfuseTransformer(BaseTraceTransformer):
         *,
         source_origin: str | None = None,
         source_project_id: str | None = None,
+        redacted_observation_ids: Iterable[str] = (),
     ) -> list[dict[str, Any]]:
         """Transform observations; only connector-owned inputs attest external lineage."""
         observations = raw_trace.get("observations") or []
+        redacted_obs_ids = frozenset(redacted_observation_ids)
         result = []
 
         for obs in observations:
@@ -164,7 +184,16 @@ class LangfuseTransformer(BaseTraceTransformer):
             # A posted metadata field is not a connector attestation. The real
             # connector supplies its configured host and provider-returned project ID.
             metadata.pop("fi.external.langfuse", None)
-            if source_origin is not None and source_project_id is not None:
+            metadata.pop("fi.external.langfuse.status", None)
+            if (
+                source_origin is not None
+                and source_project_id is not None
+                and str(obs["id"]) in redacted_obs_ids
+            ):
+                # Redaction replaced the provider's observation ID, so the
+                # stored ID is not an upstream Langfuse link target.
+                metadata["fi.external.langfuse.status"] = "redacted_source_identity"
+            elif source_origin is not None and source_project_id is not None:
                 from model_hub.services.skills_hub.r3.external_trace_capture import (
                     retained_external_lineage,
                 )
@@ -225,14 +254,19 @@ class LangfuseTransformer(BaseTraceTransformer):
 
         for score in scores:
             data_type = (score.get("dataType") or "").upper()
+            value = score.get("value")
+            number = _score_number(value)
+            text = score.get("stringValue") or ""
+            if not text and number is None and isinstance(value, str):
+                text = value
 
             eval_dict = {
                 "langfuse_score_id": score.get("id", str(uuid.uuid4())),
                 "trace_id": trace_id,
                 "observation_id": score.get("observationId"),
                 "eval_type_id": score.get("name") or "",
-                "output_float": score.get("value"),
-                "output_str": score.get("stringValue") or "",
+                "output_float": number,
+                "output_str": text,
                 "eval_explanation": score.get("comment") or "",
                 "output_bool": (
                     score.get("value") == 1 if data_type == "BOOLEAN" else None

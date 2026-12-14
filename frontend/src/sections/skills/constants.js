@@ -41,6 +41,8 @@ export const LIMITS = Object.freeze({
   MAX_CHUNK_BYTES: 49152,
   MCP_CHUNK_BYTES: 24000,
 });
+// LIMITS with the bounds the server reports (useSkillsLimits) in place of their defaults.
+export const effectiveLimits = (server) => ({ ...LIMITS, ...server });
 export const INSTALL_CLIENTS = [
   { id: 'claude-code', label: 'Claude Code', projectDir: '.claude/skills', personalDir: '~/.claude/skills' },
   { id: 'codex', label: 'Codex', projectDir: '.agents/skills', personalDir: '~/.agents/skills' },

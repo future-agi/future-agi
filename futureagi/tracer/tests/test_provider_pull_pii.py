@@ -359,7 +359,7 @@ def _run(
         monkeypatch.setattr(
             op,
             "get_pii_settings_for_projects",
-            lambda names, _org: dict.fromkeys(names, lookup),
+            lambda pairs, _org, _workspace: {name: lookup for name, _type in pairs},
         )
     provider = SimpleNamespace(
         id=PROVIDER_ID, provider=provider_key, project=_project(metadata)
@@ -862,7 +862,7 @@ def test_copies_of_the_caller_number_are_masked(monkeypatch, provider_key, holde
 def test_a_failed_lookup_redacts(monkeypatch):
     _engines(monkeypatch)
 
-    def _down(_names, _org):
+    def _down(*_args):
         raise RuntimeError("cache unavailable")
 
     monkeypatch.setattr(op, "get_pii_settings_for_projects", _down)
@@ -903,10 +903,105 @@ def test_the_project_flag_redacts_when_the_lookup_says_off(monkeypatch):
 def test_gate(monkeypatch, metadata, lookup, expected):
     monkeypatch.setattr(op, "get_pii_settings_for_projects", lambda *_a: lookup)
     project = SimpleNamespace(
-        name=PROJECT_NAME, organization_id=ORGANIZATION_ID, metadata=metadata
+        name=PROJECT_NAME,
+        trace_type="observe",
+        organization_id=ORGANIZATION_ID,
+        workspace_id=None,
+        metadata=metadata,
     )
 
     assert op._pii_redaction_enabled(project) is expected
+
+
+# The gate over the real lookup and the stored project setting.
+
+
+@pytest.fixture
+def _empty_pii_cache():
+    """The lookup caches each answer, so every test starts without one."""
+    from django.core.cache import cache
+
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture
+def other_workspace(organization, user):
+    from accounts.models.workspace import Workspace
+
+    return Workspace.objects.create(
+        name="Other Workspace", organization=organization, created_by=user
+    )
+
+
+def _stored_project(organization, workspace, name, enabled, trace_type="observe"):
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    return Project.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type=trace_type,
+        metadata={"pii_redaction_enabled": enabled},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_empty_pii_cache")
+@pytest.mark.parametrize("name", ["support-line", "ab"])
+def test_a_stored_project_with_redaction_off_is_not_redacted(
+    organization, workspace, name
+):
+    project = _stored_project(organization, workspace, name, False)
+
+    assert op._pii_redaction_enabled(project) is False
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_empty_pii_cache")
+def test_the_stored_setting_redacts_when_the_loaded_flag_is_stale(
+    organization, workspace
+):
+    from tracer.models.project import Project
+
+    project = _stored_project(organization, workspace, "support-line", False)
+    # Turned on after this instance was loaded: only the lookup can see it.
+    Project.no_workspace_objects.filter(pk=project.pk).update(
+        metadata={"pii_redaction_enabled": True}
+    )
+    assert not project.metadata["pii_redaction_enabled"]
+
+    assert op._pii_redaction_enabled(project) is True
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_empty_pii_cache")
+def test_the_lookup_names_the_project_by_trace_type_and_workspace(
+    organization, workspace, other_workspace
+):
+    from tracer.utils import pii_settings
+
+    project = _stored_project(organization, other_workspace, "support-line", False)
+    # Same name, but another trace type or workspace: neither may decide.
+    _stored_project(
+        organization, other_workspace, "support-line", True, trace_type="experiment"
+    )
+    _stored_project(organization, workspace, "support-line", True)
+
+    with mock.patch.object(
+        op,
+        "get_pii_settings_for_projects",
+        wraps=pii_settings.get_pii_settings_for_projects,
+    ) as lookup:
+        enabled = op._pii_redaction_enabled(project)
+
+    lookup.assert_called_once_with(
+        {("support-line", "observe")}, str(organization.id), other_workspace.id
+    )
+    assert enabled is False
 
 
 # ---------------------------------------------------------------------------

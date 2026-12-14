@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from django.db import connection
 from rest_framework.parsers import JSONParser
@@ -26,20 +28,43 @@ from sdk.serializers.contracts import (
 from sdk.utils.api_errors import sdk_validation_error_response
 from simulate.models import CallExecution, TestExecution
 from simulate.models.run_test import RunTest
+from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.selectors.runs import user_executions
+from simulate.services.eval_analytics import kpi_eval_rows
+from simulate.services.scoring_status import summary_status_as_read
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
     _get_completed_call_executions,
     _get_eval_configs_with_template,
 )
-from simulate.utils.sql_query import get_kpi_eval_metrics_query, get_kpi_metrics_query
+from simulate.utils.numeric_scores import finite_float
+from simulate.utils.sql_query import get_kpi_metrics_query
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 logger = structlog.get_logger(__name__)
+
+
+def _summary_fields(execution) -> dict:
+    """The run's stored summary, its status, and whether anyone asked for it.
+
+    The summary is made only when a person presses Refresh in the app.
+    "pending" means nobody has asked since the run's verdicts last changed:
+    any stored summary is from before then, and none is on its way. A summary
+    left running by a job that is gone reads "failed", so a script stops
+    waiting for it.
+    """
+    status = summary_status_as_read(execution)
+    return {
+        "eval_explanation_summary": execution.eval_explanation_summary,
+        "eval_explanation_summary_status": status,
+        "eval_explanation_summary_requested": (
+            status != EvalExplanationSummaryStatus.PENDING
+        ),
+    }
 
 
 def _compute_latency_percentiles_sql(execution_id):
@@ -51,6 +76,7 @@ def _compute_latency_percentiles_sql(execution_id):
         ROUND(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY avg_agent_latency_ms)::numeric, 1) AS p99
     FROM simulate_call_execution
     WHERE test_execution_id = %s
+      AND deleted = false
       AND avg_agent_latency_ms IS NOT NULL
     """
     with connection.cursor() as cursor:
@@ -65,6 +91,36 @@ def _compute_latency_percentiles_sql(execution_id):
         "p95": float(row[1]),
         "p99": float(row[2]),
     }
+
+
+def _get_user_execution(execution_id, organization):
+    """Return one user-visible, non-deleted execution in ``organization``."""
+    return (
+        user_executions()
+        .select_related("run_test")
+        .get(
+            id=execution_id,
+            run_test__organization=organization,
+            run_test__deleted=False,
+        )
+    )
+
+
+def _get_user_call_execution(
+    call_execution_id,
+    organization,
+    *,
+    select_related=("test_execution__run_test",),
+):
+    """Return one call of a visible, non-deleted execution in ``organization``."""
+    visible_executions = user_executions().filter(
+        run_test__organization=organization,
+        run_test__deleted=False,
+    )
+    return CallExecution.objects.select_related(*select_related).get(
+        id=call_execution_id,
+        test_execution__in=visible_executions,
+    )
 
 
 class SimulationMetricsView(APIView):
@@ -128,10 +184,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization):
         try:
-            call = CallExecution.objects.select_related("test_execution__run_test").get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
-            )
+            call = _get_user_call_execution(call_execution_id, organization)
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
@@ -142,9 +195,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_execution(self, execution_id, organization):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -320,11 +371,10 @@ class SimulationRunsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization, eval_names):
         try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test", "scenario"
-            ).get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
+            call = _get_user_call_execution(
+                call_execution_id,
+                organization,
+                select_related=("test_execution__run_test", "scenario"),
             )
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
@@ -338,9 +388,7 @@ class SimulationRunsView(APIView):
         self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -387,10 +435,7 @@ class SimulationRunsView(APIView):
         }
 
         if include_summary:
-            result["eval_explanation_summary"] = execution.eval_explanation_summary
-            result["eval_explanation_summary_status"] = (
-                execution.eval_explanation_summary_status
-            )
+            result.update(_summary_fields(execution))
 
         return self._gm.success_response(result)
 
@@ -514,9 +559,7 @@ class SimulationAnalyticsView(APIView):
         self, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -570,11 +613,11 @@ class SimulationAnalyticsView(APIView):
         template_stats = _build_template_statistics(eval_configs, completed_calls)
         eval_results = _calculate_final_template_summaries(template_stats)
 
-        # Aggregated eval averages from SQL
-        eval_query, eval_params = get_kpi_eval_metrics_query(execution_id_str)
-        with connection.cursor() as cursor:
-            cursor.execute(eval_query, eval_params)
-            eval_rows = cursor.fetchall()
+        # Eval averages, each cell graded as run results grade it, over the
+        # same calls the system summary below reads.
+        eval_rows = kpi_eval_rows(
+            execution, CallExecution.objects.filter(test_execution=execution)
+        )
 
         eval_averages = self._build_eval_averages(eval_rows)
 
@@ -592,8 +635,8 @@ class SimulationAnalyticsView(APIView):
                 "total_calls": int(m.get("total_calls") or 0),
                 "completed_calls": int(m.get("completed_calls") or 0),
                 "failed_calls": int(m.get("failed_calls") or 0),
-                "avg_score": float(m.get("avg_score") or 0),
-                "avg_response_time_ms": float(m.get("avg_response") or 0),
+                "avg_score": finite_float(m.get("avg_score")) or 0,
+                "avg_response_time_ms": finite_float(m.get("avg_response")) or 0,
                 "total_duration_seconds": int(m.get("total_duration") or 0),
             }
 
@@ -607,15 +650,18 @@ class SimulationAnalyticsView(APIView):
         }
 
         if include_summary:
-            result["eval_explanation_summary"] = execution.eval_explanation_summary
-            result["eval_explanation_summary_status"] = (
-                execution.eval_explanation_summary_status
-            )
+            result.update(_summary_fields(execution))
 
         output = AnalyticsResponseSerializer(result).data
         return self._gm.success_response(output)
 
     def _build_eval_averages(self, eval_rows):
+        # Treat averages outside the JSON float range like SQL NULL, including
+        # when deciding which numeric choices need a response key.
+        eval_rows = [
+            (metric_id, name, output_type, finite_float(avg), choice, count)
+            for metric_id, name, output_type, avg, choice, count in eval_rows
+        ]
         metric_keys = {}
         for metric_id, name, output_type, avg_value, choice_value, _ in eval_rows:
             normalized_name = name.lower().replace(" ", "_")
@@ -659,7 +705,7 @@ class SimulationAnalyticsView(APIView):
                 metric_keys[metric] = key
                 used_keys.add(key)
 
-        eval_averages = {}
+        eval_averages: dict[str, Any] = {}
         for (
             _metric_id,
             metric_name,
@@ -670,7 +716,9 @@ class SimulationAnalyticsView(APIView):
         ) in eval_rows:
             if output_type in ("Pass/Fail", "score"):
                 field_name = metric_keys[(_metric_id, metric_name, output_type, "avg")]
-                eval_averages[field_name] = float(avg_value) if avg_value else 0
+                eval_averages[field_name] = (
+                    float(avg_value) if avg_value is not None else None
+                )
             elif output_type == "choices" and choice_value is not None:
                 base_name = metric_keys[
                     (_metric_id, metric_name, output_type, "choices")
@@ -680,5 +728,5 @@ class SimulationAnalyticsView(APIView):
                 eval_averages[base_name][choice_value.lower()] = choice_count
             elif output_type == "choices" and avg_value is not None:
                 field_name = metric_keys[(_metric_id, metric_name, output_type, "avg")]
-                eval_averages[field_name] = float(avg_value)
+                eval_averages[field_name] = avg_value
         return eval_averages

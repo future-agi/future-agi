@@ -6,6 +6,7 @@ from model_hub.serializers import skills_hub as legacy
 from model_hub.serializers import skills_hub_v11 as v11
 from model_hub.serializers import skills_hub_v12 as v12
 from model_hub.serializers.skills_workflows import IntakeComparison
+from model_hub.services.skills_hub import limits
 
 
 class LangfuseMember(v12.ContextSerializer):
@@ -19,7 +20,9 @@ class LangfuseExport(v12.ContextSerializer):
     format = s.ChoiceField(choices=["langfuse-skills-v1"])
     origin = s.CharField(max_length=255)
     project = s.CharField(max_length=200)
-    skills = LangfuseMember(many=True, min_length=1, max_length=50)
+    skills = LangfuseMember(
+        many=True, min_length=1, max_length=limits.MAX_IMPORT_SKILLS
+    )
 
 
 class MigrationReviewInput(v12.ContextSerializer):

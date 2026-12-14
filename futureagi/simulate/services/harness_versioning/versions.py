@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -86,6 +87,8 @@ MEMBER_FIELDS = (
     "negative_controls",
     # A must-pass case gates its run's verdict.
     "must_pass",
+    # Browser/desktop surface task specification (display + replay).
+    "surface_task",
 )
 
 
@@ -169,6 +172,20 @@ class DefaultPair(NamedTuple):
 
     environment: HarnessEnvironmentVersion
     suite: HarnessSuiteVersion
+
+
+def default_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """The agent version ``job`` runs: its pin, else, for one with a composition
+    (released parts, or a Build from scratch environment an agent was connected onto),
+    the version its binding was sealed for. Like its other defaults, that is read from
+    its composition, never written as a pointer."""
+    if job.agent_version_id is not None:
+        return job.agent_version_id
+    from simulate.services.harness_releases import composition_of
+
+    binding = (composition_of(job) or {}).get("binding") or {}
+    bound = (binding.get("agent") or {}).get("agent_version_id")
+    return uuid.UUID(bound) if bound else None
 
 
 def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
@@ -415,6 +432,29 @@ def prepare_pieces(
             one for one in outputs if one.get("kind") not in SUITE_OUTPUT_KINDS
         ],
         "authoring_revisions": [authoring_revision],
+    }
+    manifest = _json(split.sealed, SEALED_MANIFEST) or {}
+    uploaded = bool(
+        built
+        and (payload.get("metadata") or {}).get("provided_bundle")
+        and manifest.get("digest") == job.bundle_digest
+    )
+    from django.utils.dateparse import parse_datetime
+
+    manifest_metadata = manifest.get("metadata")
+    stamp = (
+        manifest_metadata.get("built_at")
+        if uploaded and isinstance(manifest_metadata, dict)
+        else None
+    )
+    try:
+        built_at = parse_datetime(stamp) if isinstance(stamp, str) else None
+    except ValueError:
+        built_at = None
+    environment_documents["bundle_provenance"] = {
+        "source_kind": "bundle" if uploaded else "platform",
+        "bundle_digest": manifest.get("digest") if built else None,
+        "built_at": stamp if built_at else None,
     }
     source_documents = _source_documents(split.environment)
     if source_documents is not None:
@@ -730,6 +770,7 @@ OPTIONAL_MEMBER_FIELDS = (
     "sources",
     "negative_controls",
     "must_pass",
+    "surface_task",
 )
 
 
@@ -746,6 +787,8 @@ def add_members(
     suite_version: HarnessSuiteVersion,
     paired: list[tuple[HostedHarnessScenario, dict[str, Any]]],
 ) -> None:
+    from simulate.services.harness_scenario_batches import record_suite_version_batches
+
     HarnessSuiteMember.no_workspace_objects.bulk_create(
         [
             HarnessSuiteMember(
@@ -757,6 +800,10 @@ def add_members(
             )
             for row, document in paired
         ]
+    )
+    record_suite_version_batches(
+        suite_version=suite_version,
+        paired_rows=[row for row, _ in paired],
     )
 
 
@@ -1075,13 +1122,14 @@ def _carried_proofs(
     proofs they already have.
     """
 
+    from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
+
     def proved(content: Mapping[str, Any]) -> dict[str, Any]:
-        # A rename keeps the key and what the proof checked; so does a grounding edit, which only
-        # its own resolution can break.
+        # Rename, grounding citations, and must_pass gating do not alter what the proof checked.
         return {
             field: value
             for field, value in content.items()
-            if field not in ("name", "sources")
+            if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
         }
 
     wanted = {
@@ -1435,6 +1483,13 @@ def record_authoring(
         locked.suite_version = suite_version
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=update_fields)
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -1626,53 +1681,53 @@ def _cached_sealed(
     return (files, bundle.object_key) if files is not None else (None, "")
 
 
-def pair_archive(
+def _kept_pair(
     job: HostedHarnessJob,
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
-    piece: str,
-) -> _Pair:
-    """The archive a run of this pair replays: one kept from when it was the default,
-    else composed with a cached bundle, else composed bare for runs to certify.
-    """
-    from simulate.services.harness_versioning import assembly
-    from simulate.services.hosted_harness_gateway import authoring_content_digest
-
+) -> _Pair | None:
+    """The archive kept from when this pair was the default, when it is this agent's to
+    replay and is still stored."""
     found = (metadata.get("default_pairs") or {}).get(
         _pair_name(environment_version, suite_version)
     )
     kept: dict[str, Any] = found if isinstance(found, dict) else {}
     # Only an archive under this job's own prefix is kept for it.
     kept_key = archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
-    pair = None
-    if (
+    if not (
         kept_key
         # A bundle sealed for another agent is not this agent's to replay.
         and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
         and archives.archive_exists(kept_key)
     ):
-        sealed_key = archives.own_key(
-            job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
-        )
-        if sealed_key and not archives.archive_exists(sealed_key):
-            # The pair still holds its bundle; only the copy an edit carries is gone.
-            sealed_key = ""
-        pair = _Pair(
-            key=kept_key,
-            revision=str(kept.get("revision") or ""),
-            sealed=kept.get("sealed") is not False,
-            sealed_key=sealed_key,
-        )
-        if pair.sealed:
-            return pair
-    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
-    if sealed is None:
-        # A bare pair is certified by a run, which needs the default agent's side row.
-        if not assembly.certify_enabled() or _default_runtime(job) is None:
-            raise _rollback_unavailable(piece)
-        if pair is not None:
-            return pair
+        return None
+    sealed_key = archives.own_key(
+        job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
+    )
+    if sealed_key and not archives.archive_exists(sealed_key):
+        # The pair still holds its bundle; only the copy an edit carries is gone.
+        sealed_key = ""
+    return _Pair(
+        key=kept_key,
+        revision=str(kept.get("revision") or ""),
+        sealed=kept.get("sealed") is not False,
+        sealed_key=sealed_key,
+    )
+
+
+def _composed_pair(
+    job: HostedHarnessJob,
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+    sealed: dict[str, bytes] | None,
+    sealed_key: str,
+) -> _Pair | None:
+    """The pair's two archives composed with ``sealed`` (none: bare, for runs to certify)
+    and stored. ``None`` when an archive of the pair is gone; a storage outage raises."""
+    from simulate.services.harness_versioning import assembly
+    from simulate.services.hosted_harness_gateway import authoring_content_digest
+
     try:
         # A backfilled combined archive may be gone.
         tree = archives.compose(
@@ -1687,9 +1742,9 @@ def pair_archive(
     except S3Error as exc:
         if assembly.is_transient(exc):
             raise
-        raise _rollback_unavailable(piece) from exc
-    except HostedHarnessError as exc:
-        raise _rollback_unavailable(piece) from exc
+        return None
+    except HostedHarnessError:
+        return None
     body = archives.pack_archive(tree)
     key = archives.pair_key(job.organization_id, job.id, body)
     archives.put_archive(key, body)
@@ -1699,6 +1754,54 @@ def pair_archive(
         sealed=sealed is not None,
         sealed_key=sealed_key,
     )
+
+
+def sealed_pair(
+    job: HostedHarnessJob,
+    metadata: Mapping[str, Any],
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+) -> _Pair | None:
+    """The archive of this pair that holds a sealed bundle the default agent replays, as a
+    rollback finds it: the one kept from when it was the default, else composed with a
+    cached bundle. ``None`` when the pair has none for this agent."""
+    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    if pair is not None and pair.sealed:
+        return pair
+    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    if sealed is None:
+        return None
+    return _composed_pair(job, environment_version, suite_version, sealed, sealed_key)
+
+
+def pair_archive(
+    job: HostedHarnessJob,
+    metadata: Mapping[str, Any],
+    environment_version: HarnessEnvironmentVersion,
+    suite_version: HarnessSuiteVersion,
+    piece: str,
+) -> _Pair:
+    """The archive a run of this pair replays: one kept from when it was the default,
+    else composed with a cached bundle, else composed bare for runs to certify.
+    """
+    from simulate.services.harness_versioning import assembly
+
+    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    if pair is not None and pair.sealed:
+        return pair
+    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    if sealed is None:
+        # A bare pair is certified by a run, which needs the default agent's side row.
+        if not assembly.certify_enabled() or _default_runtime(job) is None:
+            raise _rollback_unavailable(piece)
+        if pair is not None:
+            return pair
+    composed = _composed_pair(
+        job, environment_version, suite_version, sealed, sealed_key
+    )
+    if composed is None:
+        raise _rollback_unavailable(piece)
+    return composed
 
 
 def _default_outputs(
@@ -1999,6 +2102,14 @@ def set_defaults(
     locked.payload = payload
     locked.content_updated_at = timezone.now()
     locked.save(update_fields=update_fields)
+    if "environment" in pieces or "suite" in pieces:
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
     if agent_moved and locked.agent_version is not None:
         from simulate.services.harness_agent_versions import mirror_default_status
 
@@ -2064,8 +2175,19 @@ def move_agent_default(
     not yet, nothing moves now: the validation is returned and moves the default once
     it passes. Refusals are ``move_default``'s.
     """
+    from simulate.services.harness_releases import composition_of
+
     with transaction.atomic():
         locked = lock_environment(environment)
+        if composition_of(locked) is not None:
+            # Its agent is the version its binding was sealed for, which its runs use.
+            raise HostedHarnessError(
+                "version_not_pickable",
+                "This environment runs the agent version that was connected to it;"
+                " to change it, connect that version.",
+                status_code=422,
+                details={"piece": "agent"},
+            )
         require_not_busy(locked, "agent")
         return _move_agent_default(locked, version_id, expected_default_id, user)
 
@@ -2087,7 +2209,7 @@ def move_default(
     from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning.drafts import require_no_rebuild
-    from simulate.services.hosted_harness import not_pickable
+    from simulate.services.hosted_harness import PICK_OUT_OF_LINEAGE, not_pickable
 
     if piece == "agent":
         return move_agent_default(
@@ -2111,7 +2233,10 @@ def move_default(
         # Autosave moves defaults through set_defaults, not here.
         fix_runs.require_no_active_fix(locked)
         versions = model.no_workspace_objects.filter(
-            job=locked, id=version_id, status=VersionStatus.ACTIVE
+            job=locked,
+            id=version_id,
+            status=VersionStatus.ACTIVE,
+            evidence_import__isnull=True,
         )
         if piece == "suite":
             # A suite version private to a fix never becomes the default. The model is
@@ -2119,7 +2244,7 @@ def move_default(
             versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
         version = versions.first()
         if version is None:
-            raise not_pickable(piece)
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         current = getattr(locked, f"{piece}_version")
         # A repeated click after the move succeeded is the same no-op.
         if current is not None and current.id == version.id:
@@ -2144,7 +2269,8 @@ def move_default(
                 details={"piece": piece},
             )
         if environment_version is None:
-            raise not_pickable(piece)
+            # No environment version to pair the suite version with.
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         payload = dict(locked.payload or {})
         metadata = dict(payload.get("metadata") or {})
         pair = pair_archive(locked, metadata, environment_version, suite_version, piece)

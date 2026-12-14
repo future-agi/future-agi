@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A failed dead-letter write is counted once in DeadLetterWriteFailures and
@@ -141,6 +144,80 @@ func TestDeadLetterWriteSuccessCountsNoLoss(t *testing.T) {
 			}
 			if s := w.Snapshot(); s.RowsDeadLettered != 6 || s.DeadLetterWriteFailures != 0 || s.RowsLost != 0 {
 				t.Errorf("unavailable: stats %+v, want 6 dead-lettered, no failed write, no row lost", s)
+			}
+		})
+	}
+}
+
+// A batch's error keeps its first insert's failure and adds the first later
+// one whose rows were lost, and no other.
+func TestKeepInsertError(t *testing.T) {
+	refused := errors.New("refused")
+	later := errors.New("later refused")
+	lost := deadLetterWriteError{errors.New("lost")}
+	lostToo := deadLetterWriteError{errors.New("lost too")}
+	for _, tc := range []struct {
+		name      string
+		kept, err error
+		want      string
+	}{
+		{"no failure", nil, nil, ""},
+		{"first failure", nil, refused, "refused"},
+		{"later failure dropped", refused, later, "refused"},
+		{"later loss added", refused, lost, "refused\nlost"},
+		{"second loss dropped", errors.Join(refused, lost), lostToo, "refused\nlost"},
+		{"first is a loss", lost, lostToo, "lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ""
+			if err := keepInsertError(tc.kept, tc.err); err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("keepInsertError = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// When an insert of a batch fails and is dead-lettered, and a later insert
+// fails and its dead-letter write fails too, the batch's error reports the
+// loss. The second request waits for the first insert's dead-letter write,
+// then closes the file, so only the second insert's write fails.
+func TestLaterDeadLetterFailureIsReported(t *testing.T) {
+	for _, concurrent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("concurrent=%v", concurrent), func(t *testing.T) {
+			var w *Writer
+			var requests atomic.Int32
+			w, _ = newStubWriter(t, func(rw http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if requests.Add(1) == 2 {
+					deadline := time.Now().Add(5 * time.Second)
+					for w.Snapshot().RowsDeadLettered == 0 && time.Now().Before(deadline) {
+						time.Sleep(time.Millisecond)
+					}
+					w.dlMu.Lock()
+					if w.dlFile != nil {
+						_ = w.dlFile.Close()
+					}
+					w.dlMu.Unlock()
+				}
+				http.Error(rw, "Code: 27. DB::Exception: bad row", http.StatusBadRequest)
+			}, "")
+			w.SetMaxInsertBytes(1)
+			if concurrent {
+				w.SetMaxConcurrentInserts(2)
+			}
+			err := w.Insert(context.Background(), spanRows(2))
+			if !errors.Is(err, ErrDeadLetterWrite) {
+				t.Fatalf("err %v, want the later insert's lost rows reported", err)
+			}
+			// Sequential, the first insert's failure is the first error.
+			if !concurrent && !strings.HasPrefix(err.Error(), "chwriter: batch dead-lettered after") {
+				t.Errorf("err %v, want the first insert's failure first", err)
+			}
+			if s := w.Snapshot(); s.RowsDeadLettered != 1 || s.RowsLost != 1 {
+				t.Errorf("stats %+v, want 1 row dead-lettered and 1 lost", s)
 			}
 		})
 	}

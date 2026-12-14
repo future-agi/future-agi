@@ -26,6 +26,7 @@ export const mapScan = (raw) => ({
     confidence: a.confidence,
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
+    requiredEnvNames: a.required_env_names ?? [],
     estimates: a.estimates ?? null,
     connectedAgentId: a.connected_agent_id ?? null,
   })),
@@ -114,6 +115,7 @@ export function useConnectAgent() {
 export function useFoundCheck(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () =>
       unwrap(
         (await axios.post(endpoints.agentDefinitions.foundCheck(agentId), {}))
