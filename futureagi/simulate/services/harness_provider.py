@@ -1015,6 +1015,7 @@ def _public_metadata(value):
                 "build_source_selection",
                 "build_source_pin",
                 "source_review_documents",
+                "verify_held_back",
             }
             and not key.endswith("_object_key")
         }
@@ -1032,6 +1033,13 @@ def _public_metadata(value):
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
     return value
+
+
+def _source_for_read(source: Any) -> Any:
+    """Return a job source payload with inline environment values omitted."""
+    if not isinstance(source, dict):
+        return source
+    return {key: value for key, value in source.items() if key != "environment_values"}
 
 
 def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
@@ -1112,6 +1120,102 @@ def _retry_from(job: HostedHarnessJob) -> str | None:
     return resume_point(job) if retryable(job) else None
 
 
+def _scenario_doc_is_registered(
+    doc: Any,
+    *,
+    registered_keys: set[str],
+    registered_key_tokens: set[str],
+    registered_name_tokens: set[str],
+) -> bool:
+    """Whether a scenario stage-output entry already has a durable scenario row."""
+    if not isinstance(doc, Mapping):
+        return False
+    from simulate.services.hosted_harness_gateway import _scenario_token
+
+    raw_key = str(doc.get("scenario_key") or "").strip()
+    if raw_key:
+        if raw_key in registered_keys:
+            return True
+        key_token = _scenario_token(raw_key)
+        return bool(key_token and key_token in registered_key_tokens)
+    folder_token = _scenario_token(doc.get("folder"))
+    if folder_token and folder_token in registered_key_tokens:
+        return True
+    name_token = _scenario_token(doc.get("name"))
+    return bool(
+        name_token
+        and (
+            name_token in registered_name_tokens or name_token in registered_key_tokens
+        )
+    )
+
+
+def _filter_registered_scenario_stage_outputs(
+    job: HostedHarnessJob,
+    stage_outputs: list[Any],
+) -> list[Any]:
+    """Serve scenario stage-output documents only once durably registered.
+
+    Prevents job detail reads from exposing generated scenario documents before
+    a durable ``HostedHarnessScenario`` row exists with its creation timestamp.
+    """
+    has_scenario_docs = any(
+        isinstance(item, Mapping)
+        and item.get("kind") == "scenarios"
+        and bool(item.get("data"))
+        for item in stage_outputs
+    )
+    if not has_scenario_docs:
+        return stage_outputs
+
+    from simulate.services.hosted_harness_gateway import _scenario_token
+
+    scope_job_ids: list[uuid.UUID] = [job.id]
+    if job.environment_id is not None:
+        scope_job_ids.append(job.environment_id)
+    rows = list(
+        HostedHarnessScenario.all_objects.filter(job_id__in=scope_job_ids).values_list(
+            "scenario_key", "name"
+        )
+    )
+    registered_keys = {scenario_key for scenario_key, _ in rows if scenario_key}
+    registered_key_tokens = {
+        token for scenario_key, _ in rows if (token := _scenario_token(scenario_key))
+    }
+    registered_name_tokens = {
+        token for _, name in rows if (token := _scenario_token(name))
+    }
+
+    filtered_outputs: list[Any] = []
+    for item in stage_outputs:
+        if not (isinstance(item, Mapping) and item.get("kind") == "scenarios"):
+            filtered_outputs.append(item)
+            continue
+        data = item.get("data")
+        if not data:
+            filtered_outputs.append(item)
+            continue
+        if not isinstance(data, list) or not rows:
+            continue
+        registered_docs = [
+            doc
+            for doc in data
+            if _scenario_doc_is_registered(
+                doc,
+                registered_keys=registered_keys,
+                registered_key_tokens=registered_key_tokens,
+                registered_name_tokens=registered_name_tokens,
+            )
+        ]
+        if not registered_docs:
+            continue
+        if len(registered_docs) == len(data):
+            filtered_outputs.append(item)
+        else:
+            filtered_outputs.append({**item, "data": registered_docs})
+    return filtered_outputs
+
+
 def serialize_job(
     job: HostedHarnessJob,
     *,
@@ -1164,6 +1268,7 @@ def serialize_job(
             HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
                 stage_outputs=stage_outputs
             )
+    stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
@@ -1282,7 +1387,7 @@ def serialize_job(
         "job": {
             "job_id": str(job.id),
             "run_id": str(job.run_id),
-            "source": job.payload["source"],
+            "source": _source_for_read(job.payload["source"]),
             "metadata": public_metadata,
             **(
                 {"source_review": public_metadata["source_review"]}
@@ -2572,6 +2677,8 @@ def _refuse_paused_run(
     *,
     picks: Any = None,
     rerun_of: HostedHarnessJob | None = None,
+    fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a new Run of ``environment``, before anything is written, while the
     platform telephony its calls need is paused. Judged on the agent the Run would
@@ -2586,7 +2693,13 @@ def _refuse_paused_run(
     from simulate.services.hosted_harness import resolve_run_pins
 
     payload = copy.deepcopy(environment.payload or {})
-    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    resolved = resolve_run_pins(
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     runtime = resolved.runtime if resolved is not None else None
     if runtime is not None and own_credential_set(runtime):
         apply_agent_version(payload, runtime, environment_id=environment.id)
@@ -4544,6 +4657,7 @@ class HostedHarnessProvider:
                 coding_agent_key_id=str(coder.id) if coder is not None else None,
                 max_credits=request.validated_data.get("max_credits"),
                 apply_policy=True,
+                persona_id=request.validated_data.get("persona_id"),
             )
             retry_dispatch = False
             if not created:

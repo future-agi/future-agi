@@ -254,12 +254,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
     def _visible_label_queryset(self, label_ids):
         organization, workspace = self._request_org_workspace()
+        if not organization:
+            return AnnotationsLabels.all_objects.none()
         queryset = AnnotationsLabels.all_objects.filter(
             id__in=label_ids,
             deleted=False,
+            organization=organization,
         )
-        if organization:
-            queryset = queryset.filter(organization=organization)
         if workspace:
             queryset = queryset.filter(
                 self._workspace_visibility_q(organization, workspace)
@@ -280,16 +281,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
-            if self.instance:
+            if self.instance and organization:
                 attached_archived = self.instance.queue_labels.filter(
                     deleted=False,
                     label__deleted=True,
                     label_id__in=label_ids,
+                    label__organization=organization,
                 )
-                if organization:
-                    attached_archived = attached_archived.filter(
-                        label__organization=organization
-                    )
                 visible.update(
                     str(label_id)
                     for label_id in attached_archived.values_list("label_id", flat=True)
@@ -304,7 +302,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         annotator_ids = attrs.get("annotator_ids") or []
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
-            if getattr(self.instance, "organization_id", None):
+            if not organization:
+                visible = set()
+            elif getattr(self.instance, "organization_id", None):
                 # On update the queue's own workspace decides, not the
                 # workspace the request happens to be made from.
                 visible = {
@@ -313,7 +313,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .filter(id__in=annotator_ids)
                     .values_list("id", flat=True)
                 }
-            elif workspace or organization:
+            else:
                 # Same scope rule as the other queue paths: an active
                 # organization member with a workspace row or global
                 # workspace access.
@@ -329,8 +329,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .filter(id__in=annotator_ids)
                     .values_list("id", flat=True)
                 }
-            else:
-                visible = set()
 
             if requested - visible:
                 raise serializers.ValidationError(
@@ -709,6 +707,12 @@ class QueueItemSerializer(serializers.ModelSerializer):
                         source_obj, "id", None
                     )
                     validated_data[f"{fk_field}_id"] = source_pk
+                    if not validated_data.get("project") and not validated_data.get(
+                        "project_id"
+                    ):
+                        source_project_id = getattr(source_obj, "project_id", None)
+                        if source_project_id:
+                            validated_data["project_id"] = source_project_id
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
@@ -793,10 +797,30 @@ class SelectionSerializer(StrictInputSerializer):
 
 
 class AddQueueItemSerializer(StrictInputSerializer):
+    MAX_METADATA_BYTES = 64 * 1024
+
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     # Source ids are UUIDs for most source types, but observation spans use a
     # string primary key, so this stays a string and the resolver validates it.
     source_id = serializers.CharField(allow_blank=False)
+    metadata = serializers.DictField(required=False, allow_null=True, default=dict)
+
+    def validate_metadata(self, value):
+        if value is None:
+            return {}
+        import json as _json
+
+        try:
+            encoded = _json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(
+                "metadata must be JSON-serializable."
+            ) from exc
+        if len(encoded.encode("utf-8")) > self.MAX_METADATA_BYTES:
+            raise serializers.ValidationError(
+                f"metadata exceeds maximum size of {self.MAX_METADATA_BYTES} bytes."
+            )
+        return value
 
 
 class AddItemsSerializer(StrictInputSerializer):
@@ -1342,6 +1366,17 @@ class QueueRemoveLabelResponseSerializer(serializers.Serializer):
 class QueueRemoveMemberResultSerializer(serializers.Serializer):
     removed = serializers.BooleanField()
     member_id = serializers.UUIDField()
+
+
+class QueueArchiveResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    archived = serializers.BooleanField()
+    queue_id = serializers.UUIDField()
+
+
+class QueueArchiveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueArchiveResultSerializer()
 
 
 class QueueRemoveMemberResponseSerializer(serializers.Serializer):
@@ -2112,6 +2147,83 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             }
         return conditions
 
+    def _resolve_destination_scope(self):
+        """Return ``(organization_id, workspace)`` for the rule's destination queue."""
+        queue = self.context.get("queue")
+        if queue is None and self.instance is not None:
+            queue = getattr(self.instance, "queue", None)
+
+        request = self.context.get("request")
+        request_org = (
+            getattr(request, "organization", None)
+            or getattr(getattr(request, "user", None), "organization", None)
+            if request is not None
+            else None
+        )
+        request_workspace = (
+            getattr(request, "workspace", None) if request is not None else None
+        )
+
+        if queue is None:
+            view = self.context.get("view")
+            queue_id = getattr(view, "kwargs", {}).get("queue_id") if view else None
+            if queue_id is not None:
+                if request_org is None:
+                    return None, None
+                try:
+                    queue_uuid = uuid.UUID(str(queue_id))
+                except (TypeError, ValueError):
+                    return None, None
+                queue = (
+                    AnnotationQueue.objects.select_related("workspace")
+                    .filter(pk=queue_uuid, organization=request_org, deleted=False)
+                    .first()
+                )
+                if queue is None:
+                    return None, None
+
+        if queue is not None:
+            org_id = getattr(queue, "organization_id", None)
+            workspace = (
+                queue.workspace if getattr(queue, "workspace_id", None) else None
+            )
+            if workspace is None and request_workspace is not None:
+                ws_org_id = getattr(request_workspace, "organization_id", None)
+                if (
+                    org_id is not None
+                    and ws_org_id is not None
+                    and str(ws_org_id) == str(org_id)
+                ):
+                    workspace = request_workspace
+            return org_id, workspace
+
+        if request_org is not None:
+            return getattr(request_org, "pk", None), request_workspace
+        return None, None
+
+    def _validate_scope_dataset(self, conditions):
+        scope = (conditions or {}).get("scope")
+        if not isinstance(scope, dict):
+            return
+        dataset_id = scope.get("dataset_id")
+        if not dataset_id:
+            return
+
+        from model_hub.utils.annotation_queue_helpers import (
+            AUTOMATION_RULE_DATASET_SCOPE_ERROR,
+            dataset_in_queue_scope,
+        )
+
+        organization_id, workspace = self._resolve_destination_scope()
+        if not dataset_in_queue_scope(
+            dataset_id,
+            organization_id=organization_id,
+            workspace=workspace,
+        ):
+            raise serializers.ValidationError(
+                {"conditions": AUTOMATION_RULE_DATASET_SCOPE_ERROR}
+            )
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         source_type = attrs.get(
@@ -2140,4 +2252,16 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                         )
                     }
                 )
+        scope_conditions = attrs["conditions"] if "conditions" in attrs else conditions
+        should_validate_scope = (
+            self.instance is None
+            or "conditions" in attrs
+            or (
+                "source_type" in attrs
+                and attrs["source_type"] != getattr(self.instance, "source_type", None)
+            )
+            or attrs.get("enabled") is True
+        )
+        if should_validate_scope:
+            self._validate_scope_dataset(scope_conditions)
         return attrs
