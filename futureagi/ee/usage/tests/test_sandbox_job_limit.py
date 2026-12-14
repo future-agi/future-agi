@@ -89,3 +89,16 @@ def test_a_failed_entitlement_lookup_falls_to_the_floor(org, monkeypatch):
 
     monkeypatch.setattr(entitlements.Entitlements, "get_entitlement", fail)
     assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 2
+
+
+@pytest.mark.parametrize("plan,expected", [("payg", 4), ("startup", 4), ("scale", 8)])
+def test_with_no_rows_the_billing_config_sets_the_limit(
+    org, monkeypatch, plan, expected
+):
+    # A fresh deploy has no rows until someone runs sync_billing_config.
+    config = BillingConfig._empty()
+    config._schema.entitlements[FEATURE] = {"free": 3, "payg": 4, "scale": 8}
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
+    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: plan)
+    assert not PlanEntitlement.objects.filter(feature=FEATURE).exists()
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == expected
