@@ -113,17 +113,23 @@ export const QUICKSTART_GATEWAY = {
   snippets: [
     {
       label: "Python",
-      code: `import os
+      code: `# pip install openai
+# Save this as quickstart.py, then run: python quickstart.py
+import os
 from openai import OpenAI
+
+# Replace with your gateway API key (sk-agentcc-...)
+os.environ["AGENTCC_API_KEY"] = "YOUR_GATEWAY_API_KEY"
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
     api_key=os.environ["AGENTCC_API_KEY"],
 )
 response = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="openai/gpt-4o-mini",  # a model your gateway routes
     messages=[{"role": "user", "content": "What is the capital of France?"}],
-)`,
+)
+print(response.choices[0].message.content)`,
     },
   ],
   waiting: "Waiting for the first request…",

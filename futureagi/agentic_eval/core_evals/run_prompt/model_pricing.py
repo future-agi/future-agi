@@ -353,6 +353,60 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
 _PRICING_MODELS = [
     *AVAILABLE_MODELS,
     {
+        "model_name": "gpt-6.3-astra",
+        "providers": "openai",
+        "input_per_1M_tokens": 5.0,
+        "output_per_1M_tokens": 20.0,
+    },
+    {
+        "model_name": "gpt-6.2-astra-pro",
+        "providers": "openai",
+        "input_per_1M_tokens": 10.0,
+        "output_per_1M_tokens": 40.0,
+    },
+    {
+        "model_name": "gpt-6.2-astra",
+        "providers": "openai",
+        "input_per_1M_tokens": 5.0,
+        "output_per_1M_tokens": 20.0,
+    },
+    {
+        "model_name": "gpt-6.2-sol-pro",
+        "providers": "openai",
+        "input_per_1M_tokens": 6.0,
+        "output_per_1M_tokens": 24.0,
+    },
+    {
+        "model_name": "gpt-6.2-sol",
+        "providers": "openai",
+        "input_per_1M_tokens": 3.0,
+        "output_per_1M_tokens": 12.0,
+    },
+    {
+        "model_name": "gemini/gemini-4-neon",
+        "providers": "gemini",
+        "input_per_1M_tokens": 2.0,
+        "output_per_1M_tokens": 8.0,
+    },
+    {
+        "model_name": "gemini/gemini-4-carbon",
+        "providers": "gemini",
+        "input_per_1M_tokens": 3.0,
+        "output_per_1M_tokens": 12.0,
+    },
+    {
+        "model_name": "vertex_ai/gemini-4-neon",
+        "providers": "vertex_ai",
+        "input_per_1M_tokens": 2.0,
+        "output_per_1M_tokens": 8.0,
+    },
+    {
+        "model_name": "vertex_ai/gemini-4-carbon",
+        "providers": "vertex_ai",
+        "input_per_1M_tokens": 3.0,
+        "output_per_1M_tokens": 12.0,
+    },
+    {
         "model_name": "claude-opus-5-5",
         "providers": "anthropic",
         "pricing": {

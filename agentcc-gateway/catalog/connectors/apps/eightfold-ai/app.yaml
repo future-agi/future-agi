@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eightfold-ai"
+version: "1.0.1"
+name: "Eightfold AI"
+description: "Deep-learning Talent Intelligence platform for candidate matching and internal mobility."
+vendor:
+  name: "Eightfold AI"
+  domains:
+    - "eightfold.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "talent-intelligence"
+  - "recruiting-ai"
+  - "internal-mobility"
+tags:
+  - "eightfold"
+  - "skills-graph"
+  - "matching"
+  - "talent"
+docsUrl: "https://docs.eightfold.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.eightfold.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

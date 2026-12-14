@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
 
+from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
@@ -351,26 +352,46 @@ class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer
 
 
 class GatewayConfigPatchRequestSerializer(serializers.Serializer):
-    guardrails = serializers.DictField(child=JsonValueField(), required=False)
-    routing = serializers.DictField(child=JsonValueField(), required=False)
-    cache = serializers.DictField(child=JsonValueField(), required=False)
-    rate_limiting = serializers.DictField(child=JsonValueField(), required=False)
-    budgets = serializers.DictField(child=JsonValueField(), required=False)
-    cost_tracking = serializers.DictField(child=JsonValueField(), required=False)
-    ip_acl = serializers.DictField(child=JsonValueField(), required=False)
-    alerting = serializers.DictField(child=JsonValueField(), required=False)
-    privacy = serializers.DictField(child=JsonValueField(), required=False)
-    tool_policy = serializers.DictField(child=JsonValueField(), required=False)
-    mcp = serializers.DictField(child=JsonValueField(), required=False)
-    a2a = serializers.DictField(child=JsonValueField(), required=False)
-    audit = serializers.DictField(child=JsonValueField(), required=False)
+    guardrails = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    routing = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    cache = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    rate_limiting = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    budgets = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    cost_tracking = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    ip_acl = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    alerting = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    privacy = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    tool_policy = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    mcp = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    a2a = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    audit = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
     # Object values only, on purpose: the section's one key is the
     # `overrides` map (the gateway's ModelDatabaseOrgConfig, and
     # OrgConfigSerializer.validate_model_database requires an object).
     model_database = serializers.DictField(
-        child=serializers.JSONField(), required=False
+        child=serializers.JSONField(allow_null=True), required=False
     )
-    model_map = serializers.DictField(child=JsonValueField(), required=False)
+    model_map = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
@@ -450,6 +471,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()),
+        required=False,
+    )
+    tool_choice = JsonValueField(required=False, allow_null=True)
 
 
 class GatewayBudgetSetRequestSerializer(serializers.Serializer):
@@ -578,6 +604,10 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
     metadata = serializers.DictField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=["off", "log_only", "reject"], default="off"
+    )
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
 
 
@@ -648,3 +678,103 @@ class SpendSummaryResultSerializer(serializers.Serializer):
 class SpendSummaryResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = SpendSummaryResultSerializer()
+
+
+# --- Gateway V2 additive helpers ---
+class AgentccDecisionModelPricingSerializer(serializers.Serializer):
+    input_per_mtok = serializers.FloatField(help_text="USD per million input tokens.")
+    output_per_mtok = serializers.FloatField(help_text="USD per million output tokens.")
+
+
+class AgentccDecisionModelSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    object = serializers.CharField()
+    provider = serializers.CharField(help_text=PROVIDER_KEY_HELP_TEXT)
+    format = serializers.CharField()
+    pricing = AgentccDecisionModelPricingSerializer(
+        required=False,
+        help_text="Absent when the gateway has no price for the model.",
+    )
+
+
+class AgentccDecisionModelListSerializer(serializers.Serializer):
+    object = serializers.CharField()
+    data = AgentccDecisionModelSerializer(many=True)  # type: ignore[assignment]
+
+
+class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccDecisionModelListSerializer()
+
+
+class CapDailyQuerySerializer(serializers.Serializer):
+    # Optional here so a missing or malformed day is the view's one
+    # ``invalid_day`` answer, the same as the gateway's.
+    day = serializers.CharField(required=False, allow_blank=True)
+    organization_id = serializers.UUIDField(
+        required=False,
+        help_text="Admin token only: the organization to read.",
+    )
+
+
+class CapDailyLevelSerializer(serializers.Serializer):
+    level = serializers.CharField(help_text="agent:<id> or key_id:<id>.")
+    kind = serializers.ChoiceField(choices=("agent", "key"))
+    limit_micros = serializers.IntegerField(
+        allow_null=True,
+        help_text="The saved config's daily limit in micro-USD; null when the "
+        "level is no longer configured.",
+    )
+    admitted_micros = serializers.IntegerField(
+        help_text="Model spend the cap admitted on the day, in micro-USD."
+    )
+    held_micros = serializers.IntegerField(
+        help_text="Spend held by requests still in flight, in micro-USD."
+    )
+    activated_at = serializers.CharField(allow_null=True)
+    refusals = serializers.IntegerField(
+        help_text="Calls this org's request log shows refused at this level "
+        "(org_budget_exceeded) on the UTC day."
+    )
+    last_refusal_at = serializers.CharField(allow_null=True)
+
+
+class CapDailyResponseSerializer(serializers.Serializer):
+    day = serializers.CharField(help_text="The UTC day, YYYY-MM-DD.")
+    enabled = serializers.BooleanField()
+    revision = serializers.IntegerField(
+        help_text="The saved policy revision; 0 when none."
+    )
+    levels = CapDailyLevelSerializer(many=True)
+
+
+class GatewayMCPServedToolsQuerySerializer(serializers.Serializer):
+    vs = serializers.CharField(required=False, allow_blank=True)
+    key_id = serializers.CharField(required=False, allow_blank=True)
+    server_id = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayRequestLogVolumePointSerializer(serializers.Serializer):
+    bucket = serializers.CharField()
+    request_count = serializers.IntegerField()
+    error_count = serializers.IntegerField()
+
+
+class GatewayRequestLogVolumeResultSerializer(serializers.Serializer):
+    granularity = serializers.CharField()
+    time_zone = serializers.CharField(required=False)
+    series = GatewayRequestLogVolumePointSerializer(many=True)
+
+
+class GatewayRequestLogVolumeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayRequestLogVolumeResultSerializer()
+
+
+class GatewayRequestLogVolumeQuerySerializer(GatewayRequestLogQuerySerializer):
+    start = serializers.CharField(required=False, allow_blank=True)
+    end = serializers.CharField(required=False, allow_blank=True)
+    granularity = serializers.ChoiceField(
+        choices=["minute", "hour", "day"], required=False, default="hour"
+    )
+    tz = serializers.CharField(required=False, allow_blank=True)

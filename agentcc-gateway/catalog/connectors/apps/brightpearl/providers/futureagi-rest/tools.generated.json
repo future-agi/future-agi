@@ -1,0 +1,794 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.brightpearl.com/",
+    "sha256": "8c3cde41b97af0be121f6e7aa32db6ca5a1b614b70bd50c874d31f20f3f3e377"
+  },
+  "tools": [
+    {
+      "name": "list_bp_products",
+      "title": "List Brightpearl bp products",
+      "description": "Retrieve a paginated list of bp products from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/product-service/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bp products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bp_product",
+      "title": "Get Brightpearl bp product",
+      "description": "Fetch full details for one Brightpearl bp product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/product-service/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Brightpearl bp product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bp_product",
+      "title": "Create Brightpearl bp product",
+      "description": "Create a new bp product record in Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public-api/{account_code}/product-service/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "identity": {
+            "type": "object",
+            "description": "SKU and barcode identifiers"
+          },
+          "sales_channels": {
+            "type": "array",
+            "description": "Product title per channel",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "identity",
+          "sales_channels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bp_product",
+      "title": "Update Brightpearl bp product",
+      "description": "Update fields on an existing Brightpearl bp product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public-api/{account_code}/product-service/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Brightpearl bp product identifier"
+          },
+          "identity": {
+            "type": "object",
+            "description": "SKU and barcode identifiers"
+          },
+          "sales_channels": {
+            "type": "array",
+            "description": "Product title per channel",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bp_product",
+      "title": "Delete Brightpearl bp product",
+      "description": "Permanently delete a bp product from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public-api/{account_code}/product-service/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Brightpearl bp product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bp_orders",
+      "title": "List Brightpearl bp orders",
+      "description": "Retrieve a paginated list of bp orders from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/order-service/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bp orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bp_order",
+      "title": "Get Brightpearl bp order",
+      "description": "Fetch full details for one Brightpearl bp order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/order-service/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Brightpearl bp order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bp_order",
+      "title": "Create Brightpearl bp order",
+      "description": "Create a new bp order record in Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public-api/{account_code}/order-service/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "order_type_code": {
+            "type": "string",
+            "description": "SO or PO"
+          },
+          "parties": {
+            "type": "object",
+            "description": "Customer and delivery party"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "order_type_code",
+          "parties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bp_order",
+      "title": "Update Brightpearl bp order",
+      "description": "Update fields on an existing Brightpearl bp order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public-api/{account_code}/order-service/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Brightpearl bp order identifier"
+          },
+          "order_type_code": {
+            "type": "string",
+            "description": "SO or PO"
+          },
+          "parties": {
+            "type": "object",
+            "description": "Customer and delivery party"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_goods_out_notes",
+      "title": "List Brightpearl goods out notes",
+      "description": "Retrieve a paginated list of goods out notes from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/warehouse-service/goods-note/goods-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum goods out notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_goods_out_note",
+      "title": "Get Brightpearl goods out note",
+      "description": "Fetch full details for one Brightpearl goods out note by gon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/warehouse-service/goods-note/goods-out/{gon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "gon_id": {
+            "type": "string",
+            "description": "Brightpearl goods out note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "gon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_goods_out_note",
+      "title": "Create Brightpearl goods out note",
+      "description": "Create a new goods out note record in Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public-api/{account_code}/warehouse-service/goods-note/goods-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "order_id": {
+            "type": "integer",
+            "description": "Sales order ID"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Dispatch warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "order_id",
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_goods_out_note",
+      "title": "Delete Brightpearl goods out note",
+      "description": "Permanently delete a goods out note from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public-api/{account_code}/warehouse-service/goods-note/goods-out/{gon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "gon_id": {
+            "type": "string",
+            "description": "Brightpearl goods out note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "gon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_price_lists",
+      "title": "List Brightpearl price lists",
+      "description": "Retrieve a paginated list of price lists from Brightpearl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/product-service/price-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum price lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_price_list",
+      "title": "Get Brightpearl price list",
+      "description": "Fetch full details for one Brightpearl price list by price_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/product-service/price-list/{price_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "price_list_id": {
+            "type": "string",
+            "description": "Brightpearl price list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "price_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_price_list",
+      "title": "Create Brightpearl price list",
+      "description": "Create a new price list record in Brightpearl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public-api/{account_code}/product-service/price-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retail or wholesale price list"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "name",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_price_list",
+      "title": "Update Brightpearl price list",
+      "description": "Update fields on an existing Brightpearl price list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public-api/{account_code}/product-service/price-list/{price_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "price_list_id": {
+            "type": "string",
+            "description": "Brightpearl price list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retail or wholesale price list"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "price_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ship_brightpearl_gon",
+      "title": "Mark Brightpearl Goods-Out shipped",
+      "description": "Record dispatch timestamp and shipping reference on a Brightpearl Goods-Out Note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public-api/{account_code}/warehouse-service/goods-note/goods-out/{gon_id}/event"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "gon_id": {
+            "type": "integer",
+            "description": "Goods-Out Note ID"
+          },
+          "event_code": {
+            "type": "string",
+            "description": "SHW"
+          },
+          "shipping_reference": {
+            "type": "string",
+            "description": "Tracking code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "gon_id",
+          "event_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_brightpearl_stock",
+      "title": "Get Brightpearl product stock levels",
+      "description": "Retrieve in-stock, on-hand, and allocated inventory per Brightpearl warehouse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public-api/{account_code}/warehouse-service/product-availability/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_code": {
+            "type": "string",
+            "description": "Brightpearl account code parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID or range"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ws-use.brightpearl.com",
+        "required": [
+          "account_code",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

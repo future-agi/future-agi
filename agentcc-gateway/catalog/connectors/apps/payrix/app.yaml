@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "payrix"
+version: "1.0.1"
+name: "Payrix"
+description: "Embedded PayFac-as-a-Service platform providing merchant onboarding, underwriting, and payouts."
+vendor:
+  name: "Worldpay"
+  domains:
+    - "payrix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "payfac"
+  - "embedded-finance"
+tags:
+  - "payrix"
+  - "submerchants"
+  - "disbursements"
+  - "splits"
+docsUrl: "https://portal.payrix.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://portal.payrix.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

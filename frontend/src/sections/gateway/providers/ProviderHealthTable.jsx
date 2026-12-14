@@ -83,16 +83,18 @@ const ProviderHealthTable = ({ providerHealth, orgConfig }) => {
 
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
-      <TableContainer>
-        <Table>
+      <TableContainer sx={{ overflowX: "auto" }}>
+        <Table size="small" sx={{ minWidth: 680 }}>
           <TableHead>
             <TableRow>
-              <TableCell>Provider</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Models</TableCell>
-              <TableCell>Latency (P50)</TableCell>
-              <TableCell>Error Rate</TableCell>
-              <TableCell>Circuit Breaker</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Provider</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Status</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Models</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Latency (P50)</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Error Rate</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                Circuit Breaker
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>

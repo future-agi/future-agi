@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitwarden-enterprise"
+version: "1.0.1"
+name: "Bitwarden Enterprise"
+description: "Open-source enterprise password and secrets manager with organization collections and audit logs."
+vendor:
+  name: "Bitwarden"
+  domains:
+    - "bitwarden.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "secrets"
+  - "password-manager"
+  - "security"
+tags:
+  - "bitwarden"
+  - "collections"
+  - "orgs"
+docsUrl: "https://bitwarden.com/help/public-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://bitwarden.com/help/public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

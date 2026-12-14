@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "marinetraffic"
+version: "1.0.1"
+name: "MarineTraffic"
+description: "Track global merchant vessels via satellite AIS, port calls, voyage forecasts, and berth congestion."
+vendor:
+  name: "Kpler MarineTraffic"
+  domains:
+    - "marinetraffic.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "maritime"
+  - "ais"
+  - "geospatial-logistics"
+tags:
+  - "marinetraffic"
+  - "vessels"
+  - "ports"
+  - "imo"
+docsUrl: "https://www.marinetraffic.com/en/ais-api-services"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.marinetraffic.com/en/ais-api-services"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

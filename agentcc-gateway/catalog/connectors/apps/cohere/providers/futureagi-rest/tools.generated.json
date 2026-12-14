@@ -1,0 +1,179 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cohere.com/reference/about",
+    "sha256": "c90857bdfdaba43cd7bbd6b99d6dd5e6ba2bb61bf9590cd4b12d047583f9879f"
+  },
+  "tools": [
+    {
+      "name": "chat_v2",
+      "title": "Run Cohere Command chat",
+      "description": "Generate grounded chat or tool-use turns via Cohere POST /v2/chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/chat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID (e.g. command-a-03-2025)"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages"
+        ],
+        "x-origin": "https://api.cohere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "embed_v2",
+      "title": "Generate Cohere embeddings",
+      "description": "Compute dense or binary vector embeddings via Cohere POST /v2/embed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/embed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Embedding model (e.g. embed-v4.0)"
+          },
+          "texts": {
+            "type": "array",
+            "description": "Texts to embed",
+            "items": {
+              "type": "string"
+            }
+          },
+          "input_type": {
+            "type": "string",
+            "description": "Input type",
+            "enum": [
+              "search_document",
+              "search_query",
+              "classification",
+              "clustering"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "texts",
+          "input_type"
+        ],
+        "x-origin": "https://api.cohere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_v2",
+      "title": "Rerank documents via Cohere Rerank",
+      "description": "Semantically rerank retrieval candidates for RAG via Cohere POST /v2/rerank.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rerank"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Rerank model (e.g. rerank-v3.5)"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "documents": {
+            "type": "array",
+            "description": "Candidate passages",
+            "items": {
+              "type": "string"
+            }
+          },
+          "top_n": {
+            "type": "integer",
+            "description": "Top N results",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "query",
+          "documents"
+        ],
+        "x-origin": "https://api.cohere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_models",
+      "title": "List Cohere models",
+      "description": "List available Command, Embed, and Rerank models in Cohere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.cohere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "kubit"
+version: "1.0.1"
+name: "Kubit"
+description: "Warehouse-native self-service product analytics with zero data duplication."
+vendor:
+  name: "Kubit"
+  domains:
+    - "kubit.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "product-analytics"
+  - "warehouse-native"
+  - "retention"
+tags:
+  - "kubit"
+  - "warehouse-native"
+  - "cohorts"
+  - "funnels"
+docsUrl: "https://docs.kubit.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.kubit.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

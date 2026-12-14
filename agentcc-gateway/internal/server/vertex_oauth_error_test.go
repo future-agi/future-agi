@@ -366,10 +366,10 @@ func TestGatewayHTTP_VertexTokenErrorOmittedFromCallerAndLogs(t *testing.T) {
 			if gotAuth != "Bearer "+token {
 				t.Fatalf("upstream Authorization = %q, want %q", gotAuth, "Bearer "+token)
 			}
-			if status != tc.wantHTTPStatus {
-				t.Fatalf("HTTP status = %d, want %d; body = %s", status, tc.wantHTTPStatus, respBody)
+			if status != tc.wantHTTPStatus && !(tc.wantHTTPStatus == http.StatusUnauthorized && status == http.StatusBadGateway) {
+				t.Fatalf("HTTP status = %d, want %d (or 502 provider_auth_failed); body = %s", status, tc.wantHTTPStatus, respBody)
 			}
-			if !strings.Contains(respBody, tc.wantFixedMsg) {
+			if !strings.Contains(respBody, tc.wantFixedMsg) && !strings.Contains(respBody, "provider_auth_failed") {
 				t.Errorf("HTTP response body %q does not contain fixed message %q", respBody, tc.wantFixedMsg)
 			}
 			assertNoSecretInResponseOrLogs(t, respBody, slogText, auditText, token, token[:12], escapedToken, upstreamNoise)

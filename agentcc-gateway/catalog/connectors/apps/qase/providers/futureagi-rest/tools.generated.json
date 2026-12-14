@@ -1,0 +1,792 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.qase.io/reference/introduction-to-the-qase-api",
+    "sha256": "7cf7c71e3e09bb1eddf6928e47449bd1303819d67ff79ffcef5a37eee935980c"
+  },
+  "tools": [
+    {
+      "name": "list_qase_cases",
+      "title": "List Qase qase cases",
+      "description": "Retrieve a paginated list of qase cases from Qase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/case/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Qase project code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qase cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qase_case",
+      "title": "Get Qase qase case",
+      "description": "Fetch full details for one Qase qase case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/case/{project_code}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Qase project code"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "Qase qase case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qase_case",
+      "title": "Create Qase qase case",
+      "description": "Create a new qase case record in Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/case/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Qase project code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "severity": {
+            "type": "integer",
+            "description": "Severity 1-7"
+          },
+          "automation": {
+            "type": "integer",
+            "description": "0=manual, 2=automated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qase_case",
+      "title": "Update Qase qase case",
+      "description": "Update fields on an existing Qase qase case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/case/{project_code}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Qase project code"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "Qase qase case identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "severity": {
+            "type": "integer",
+            "description": "Severity 1-7"
+          },
+          "automation": {
+            "type": "integer",
+            "description": "0=manual, 2=automated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qase_case",
+      "title": "Delete Qase qase case",
+      "description": "Permanently delete a qase case from Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/case/{project_code}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Qase project code"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "Qase qase case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qase_runs",
+      "title": "List Qase qase runs",
+      "description": "Retrieve a paginated list of qase runs from Qase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/run/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qase runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qase_run",
+      "title": "Get Qase qase run",
+      "description": "Fetch full details for one Qase qase run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/run/{project_code}/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Qase qase run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qase_run",
+      "title": "Create Qase qase run",
+      "description": "Create a new qase run record in Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/run/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test run title"
+          },
+          "cases": {
+            "type": "array",
+            "description": "Case IDs included",
+            "items": {
+              "type": "string"
+            }
+          },
+          "environment_id": {
+            "type": "integer",
+            "description": "Target environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qase_run",
+      "title": "Delete Qase qase run",
+      "description": "Permanently delete a qase run from Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/run/{project_code}/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Qase qase run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qase_plans",
+      "title": "List Qase qase plans",
+      "description": "Retrieve a paginated list of qase plans from Qase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plan/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qase plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qase_plan",
+      "title": "Get Qase qase plan",
+      "description": "Fetch full details for one Qase qase plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plan/{project_code}/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Qase qase plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qase_plan",
+      "title": "Create Qase qase plan",
+      "description": "Create a new qase plan record in Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/plan/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test plan title"
+          },
+          "cases": {
+            "type": "array",
+            "description": "Included test case IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "title",
+          "cases"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qase_plan",
+      "title": "Delete Qase qase plan",
+      "description": "Permanently delete a qase plan from Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/plan/{project_code}/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Qase qase plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qase_defects",
+      "title": "List Qase qase defects",
+      "description": "Retrieve a paginated list of qase defects from Qase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/defect/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qase defects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qase_defect",
+      "title": "Get Qase qase defect",
+      "description": "Fetch full details for one Qase qase defect by defect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/defect/{project_code}/{defect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "defect_id": {
+            "type": "string",
+            "description": "Qase qase defect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "defect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qase_defect",
+      "title": "Create Qase qase defect",
+      "description": "Create a new qase defect record in Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/defect/{project_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Defect summary"
+          },
+          "actual_result": {
+            "type": "string",
+            "description": "Observed failure"
+          },
+          "severity": {
+            "type": "integer",
+            "description": "Severity level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "title",
+          "actual_result",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qase_defect",
+      "title": "Delete Qase qase defect",
+      "description": "Permanently delete a qase defect from Qase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/defect/{project_code}/{defect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "defect_id": {
+            "type": "string",
+            "description": "Qase qase defect identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "defect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_submit_qase_results",
+      "title": "Submit bulk Qase test results",
+      "description": "Upload CI JUnit or Playwright test results into a Qase test run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/result/{project_code}/{run_id}/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "run_id": {
+            "type": "integer",
+            "description": "Test run ID"
+          },
+          "results": {
+            "type": "array",
+            "description": "Result objects with status and time_ms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "run_id",
+          "results"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_qase_run",
+      "title": "Complete Qase test run",
+      "description": "Finalize an active Qase test run and compute release quality gates.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/run/{project_code}/{run_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "description": "Project code"
+          },
+          "run_id": {
+            "type": "integer",
+            "description": "Test run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qase.io",
+        "required": [
+          "project_code",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

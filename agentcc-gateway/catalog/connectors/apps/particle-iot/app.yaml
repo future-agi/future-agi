@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "particle-iot"
+version: "1.0.1"
+name: "Particle IoT"
+description: "Control Particle cellular and Wi-Fi edge fleets, OTA firmware rollouts, and device functions."
+vendor:
+  name: "Particle Industries"
+  domains:
+    - "particle.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "edge-hardware"
+  - "ota"
+tags:
+  - "particle"
+  - "cellular-iot"
+  - "firmware"
+  - "boron"
+docsUrl: "https://docs.particle.io/reference/cloud-apis/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.particle.io/reference/cloud-apis/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

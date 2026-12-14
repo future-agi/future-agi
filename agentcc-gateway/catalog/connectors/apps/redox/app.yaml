@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "redox"
+version: "1.0.1"
+name: "Redox"
+description: "Exchange normalized HL7v2, CDA, X12, and FHIR clinical feeds across hospital EHRs using Redox."
+vendor:
+  name: "Redox"
+  domains:
+    - "redoxengine.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "healthcare"
+  - "integration"
+  - "hl7"
+tags:
+  - "redox"
+  - "hl7v2"
+  - "adt"
+  - "interoperability"
+docsUrl: "https://docs.redoxengine.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.redoxengine.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

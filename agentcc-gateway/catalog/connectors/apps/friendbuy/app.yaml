@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "friendbuy"
+version: "1.0.1"
+name: "Friendbuy"
+description: "Enterprise referral and loyalty marketing platform powering advocate tracking and rewards."
+vendor:
+  name: "Friendbuy"
+  domains:
+    - "friendbuy.com"
+    - "fbot.me"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "referral-marketing"
+  - "loyalty"
+  - "ecommerce-marketing"
+tags:
+  - "referrals"
+  - "advocates"
+  - "widgets"
+  - "dtc"
+docsUrl: "https://developers.friendbuy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.friendbuy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

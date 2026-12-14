@@ -289,6 +289,10 @@ func TestOrdinaryCompatibilityR4EmbeddingSpeech(t *testing.T) {
 					if source == "static" {
 						staticName = "keyword-blocklist"
 					}
+					// Org and static guardrails now also protect /v1/embeddings and /v1/audio/speech*.
+					if source == "org" || source == "static" {
+						want = 403
+					}
 					gateway, wire := compatR4Server(t, org, staticName, config)
 					compatR4Send(t, gateway, wire, route.path, route.body, key, want)
 				})

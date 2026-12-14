@@ -67,12 +67,42 @@ def push_active_org_config(org, deliver) -> tuple[bool, int | None]:
 
 
 def _with_synced_checks(saved, checks):
-    """``checks`` plus the pipeline settings the saved section holds."""
+    """Merge policy-synced ``checks`` into ``saved`` without wiping org-wide rules.
+
+    Preserves:
+    - Pipeline settings (``_PIPELINE_SETTING_KEYS``).
+    - Org-wide rules stored in ``saved["rules"]`` (written by Add check /
+      ``update-guardrail``) so saving a key-scoped policy or syncing policies
+      never deletes org-wide rules.
+    - Direct (non-policy) org-wide entries stored in a ``saved["checks"]`` dict
+      (entries without ``_policy``) when no global policy checks exist.
+    """
     kept = saved if isinstance(saved, dict) else {}
     settings = {key: kept[key] for key in _PIPELINE_SETTING_KEYS if key in kept}
     if settings.get("timeout_ms") == "":
         del settings["timeout_ms"]
-    return {**settings, "checks": checks}
+
+    preserved: dict = {**settings}
+
+    # Always preserve org-wide rules added outside guardrail policies.
+    saved_rules = kept.get("rules")
+    if isinstance(saved_rules, list) and saved_rules:
+        preserved["rules"] = list(saved_rules)
+
+    # When global policies produce no checks (e.g. only key-scoped policies
+    # exist), keep any direct non-policy org-wide entries in a checks dict.
+    if not checks and isinstance(kept.get("checks"), dict):
+        direct_checks = {
+            name: entry
+            for name, entry in kept["checks"].items()
+            if not (isinstance(entry, dict) and entry.get("_policy"))
+        }
+        if direct_checks:
+            preserved["checks"] = direct_checks
+            return preserved
+
+    preserved["checks"] = checks
+    return preserved
 
 
 def sync_guardrail_policies(org, user=None, *, push=True):
@@ -174,3 +204,49 @@ def sync_guardrail_policies(org, user=None, *, push=True):
             policy_count=len(policies),
         )
     return synced
+
+
+# --- Gateway V2 additive helpers ---
+def policy_guardrails(org):
+    """The guardrails section a policy sync writes for ``org``, and the number
+    of policies it merged: the checks of the org's active global policies,
+    by priority, the last policy winning per check name, as a checks list
+    whose entries name their policy (``_policy``).
+
+    The Guardrails page's switch and edit on such a section write the version
+    they save with this section too (guardrail_policy_checks), so a later
+    sync keeps what they changed.
+    """
+    # Gather only SCOPE_GLOBAL active policies ordered by priority
+    policies = list(
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            organization=org,
+            is_active=True,
+            deleted=False,
+            scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        ).order_by("priority", "name")
+    )
+
+    # Merge checks — last policy wins per check name
+    merged_checks = {}
+    for policy in policies:
+        for check in policy.checks:
+            name = check.get("name")
+            if name:
+                merged_checks[name] = {
+                    **check,
+                    "_policy": str(policy.id),
+                    "_policy_name": policy.name,
+                    "_mode": policy.mode,
+                    "_scope": policy.scope,
+                }
+
+    # With no check left in any active global policy, the section is an empty
+    # checks list, which the push sends as an empty section, so the gateway
+    # stops running the checks it had. Earlier releases stored
+    # {"enabled": false, "checks": []} here, a push the gateway contract
+    # refused (release round 6B, fix (a)).
+    merged_guardrails = {"checks": list(merged_checks.values())}
+    if merged_checks:
+        merged_guardrails = {"enabled": True, **merged_guardrails}  # type: ignore[dict-item]
+    return merged_guardrails, len(policies)

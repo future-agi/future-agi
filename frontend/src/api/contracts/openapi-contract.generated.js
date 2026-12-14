@@ -4611,6 +4611,424 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/account-pools/": {
+      get: {
+        operationId: "agentcc_account-pools_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_account-pools_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/analytics/": {
+      get: {
+        operationId: "agentcc_account-pools_analytics_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          range: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "7d",
+            },
+          },
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "all",
+            },
+          },
+          account_pool_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          api_key_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          user_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsAnalyticsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/health/": {
+      get: {
+        operationId: "agentcc_account-pools_health_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsHealthResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/models/": {
+      get: {
+        operationId: "agentcc_account-pools_models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsModelsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/models/refresh/": {
+      post: {
+        operationId: "agentcc_account-pools_models_refresh_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolsModelsRefreshRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsModelsRefreshResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/client-config/": {
+      put: {
+        operationId: "agentcc_account-pools_oauth_client-config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthClientConfigRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/exchange/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_exchange_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthExchangeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/start/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_start_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthStartRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthStartResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/policy/": {
+      get: {
+        operationId: "agentcc_account-pools_policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_account-pools_policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolPolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/test/": {
+      post: {
+        operationId: "agentcc_account-pools_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolsTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsTestResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/{account_id}/": {
+      patch: {
+        operationId: "agentcc_account-pools_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_account-pools_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/{account_id}/oauth/refresh/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_refresh_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/agent-keys/{parent_id}/adopt/": {
+      post: {
+        operationId: "agentcc_agent-keys_adopt_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AdoptParentKeyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AdoptParentKeyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/agent-keys/{parent_id}/grants/": {
+      get: {
+        operationId: "agentcc_agent-keys_grants_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_agent-keys_grants_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/DeploymentGrantCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/DeploymentGrantCreateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/agent-keys/{parent_id}/grants/{grant_id}/": {
+      delete: {
+        operationId: "agentcc_agent-keys_grants_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/analytics/attribution/": {
+      get: {
+        operationId: "agentcc_analytics_attribution",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["count", "results"],
+            type: "object",
+            properties: {
+              count: {
+                type: "integer",
+              },
+              next: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              previous: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              results: {
+                type: "array",
+                items: {
+                  $ref: "#/definitions/AgentccRequestLog",
+                },
+              },
+            },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/analytics/cost-breakdown/": {
       get: {
         operationId: "agentcc_analytics_cost_breakdown",
@@ -5450,6 +5868,826 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/caps/daily/": {
+      get: {
+        operationId: "agentcc_caps_daily_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          day: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          organization_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/CapDailyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connect-links/": {
+      post: {
+        operationId: "agentcc_connect-links_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HostedConnectLinkRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HostedConnectLinkResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connect-links/{link_id}/confirm/": {
+      post: {
+        operationId: "agentcc_connect-links_confirm_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HostedConnectConfirmRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HostedConnectConfirmResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/apps/{app_id}/add/": {
+      post: {
+        operationId: "agentcc_connectors_apps_add_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorAddRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConnectorAddResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_connectors_apps_add_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorReplaceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorReplaceResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_connectors_apps_add_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorRemoveResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/apps/{app_id}/connection/": {
+      patch: {
+        operationId: "agentcc_connectors_apps_connection_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorConnectionScopeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorConnectionScopeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/apps/{app_id}/oauth/": {
+      get: {
+        operationId: "agentcc_connectors_apps_oauth_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPOAuthConfigurationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_connectors_apps_oauth_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPOAuthAppRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/MCPOAuthConfigurationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/apps/{app_id}/oauth/discovery/": {
+      post: {
+        operationId: "agentcc_connectors_apps_oauth_discovery_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPOAuthDiscoveryRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPOAuthDiscoveryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/apps/{app_id}/part-values/": {
+      put: {
+        operationId: "agentcc_connectors_apps_part-values_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorPartValuesRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorPartValuesResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/catalog/": {
+      get: {
+        operationId: "agentcc_connectors_catalog_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          category: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["vendor_mcp", "rest", "partner", "vendor_local"],
+            },
+          },
+          tier: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["listed", "verified", "optimized"],
+            },
+          },
+          connected: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["true", "false"],
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorCatalogListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/catalog/{app_id}/": {
+      get: {
+        operationId: "agentcc_connectors_catalog_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorCatalogAppResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/oauth-clients/": {
+      get: {
+        operationId: "agentcc_connectors_oauth-clients_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/OAuthClientListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_connectors_oauth-clients_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/OAuthClientCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/OAuthClientResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/oauth-clients/{credential_id}/": {
+      get: {
+        operationId: "agentcc_connectors_oauth-clients_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/OAuthClientResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_connectors_oauth-clients_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/OAuthClientResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/oauth-clients/{credential_id}/rotate/": {
+      post: {
+        operationId: "agentcc_connectors_oauth-clients_rotate_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/OAuthClientRotateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/OAuthClientResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/parity-summary/": {
+      get: {
+        operationId: "agentcc_connectors_parity-summary_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/router/": {
+      get: {
+        operationId: "agentcc_connectors_router_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/virtual-bundles/": {
+      get: {
+        operationId: "agentcc_connectors_virtual-bundles_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_connectors_virtual-bundles_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorVirtualBundleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorVirtualBundleResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/console-models/": {
+      get: {
+        operationId: "agentcc_console-models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            required: ["result"],
+            type: "object",
+            properties: {
+              status: {
+                title: "Status",
+                type: "boolean",
+                default: true,
+              },
+              result: {
+                $ref: "#/definitions/_ConsoleModelsResult",
+              },
+            },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/console-run/authorizations/": {
+      post: {
+        operationId: "agentcc_console-run_authorizations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ConsoleRunAuthorizationsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConsoleRunAuthorizationsRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/console-run/sign/": {
+      post: {
+        operationId: "agentcc_console-run_sign_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ConsoleRunSignRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConsoleRunSignRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/custom-properties/": {
       get: {
         operationId: "agentcc_custom-properties_list",
@@ -5595,6 +6833,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/decisions/models/": {
+      get: {
+        operationId: "agentcc_decisions_models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccDecisionModelListResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -5752,6 +7007,108 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/end-users/accounts/": {
+      get: {
+        operationId: "agentcc_end-users_accounts_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EndUserConnectionPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/end-users/accounts/{credential_id}/": {
+      delete: {
+        operationId: "agentcc_end-users_accounts_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EndUserConnectionsRevokedResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/end-users/{external_user_id}/accounts/": {
+      get: {
+        operationId: "agentcc_end-users_accounts_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EndUserConnectionPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_end-users_accounts_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EndUserConnectionsRevokedResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/": {
       get: {
         operationId: "agentcc_gateways_list",
@@ -5786,6 +7143,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/gateways/{gateway_id}/mcp-analytics/": {
+      get: {
+        operationId: "agentcc_gateways_mcp-analytics_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -5929,6 +7300,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentccListResultResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/gateways/{id}/mcp-served-tools/": {
+      get: {
+        operationId: "agentcc_gateways_mcp_served_tools",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          vs: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          key_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccListResultResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -6153,6 +7563,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{id}/test-playground-stream/": {
+      post: {
+        operationId: "agentcc_gateways_test_playground_stream",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayPlaygroundTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayPlaygroundTestResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/test-playground/": {
       post: {
         operationId: "agentcc_gateways_test_playground",
@@ -6221,7 +7653,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     "/agentcc/gateways/{id}/update-guardrail/": {
       post: {
-        operationId: "agentcc_gateways_update_guardrail",
+        operationId: "agentcc_gateways_update-guardrail_create",
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
@@ -6233,6 +7665,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayMutationResponse",
           },
           400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_gateways_update-guardrail_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayNameRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMutationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
@@ -6743,6 +8198,1703 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/hosted-connect-settings/": {
+      get: {
+        operationId: "agentcc_hosted-connect-settings_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HostedConnectSettingsResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_hosted-connect-settings_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HostedConnectSettings",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HostedConnectSettingsResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/managed-models/": {
+      get: {
+        operationId: "agentcc_managed-models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ManagedModelsStatusResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/managed-models/catalog/": {
+      get: {
+        operationId: "agentcc_managed-models_catalog",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ManagedCatalogResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/managed-tools/settings/": {
+      get: {
+        operationId: "agentcc_managed-tools_settings_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_managed-tools_settings_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ManagedToolSettingsUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ManagedToolSettingsUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/managed-tools/usage/": {
+      get: {
+        operationId: "agentcc_managed-tools_usage_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-oauth/consent/{request_id}/": {
+      get: {
+        operationId: "agentcc_mcp-oauth_consent_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConsentRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp-oauth_consent_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConsentDecisionRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConsentDecisionResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-oauth/consents/": {
+      get: {
+        operationId: "agentcc_mcp-oauth_consents_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["self", "organization"],
+              default: "self",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConsentListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-oauth/consents/{consent_id}/": {
+      delete: {
+        operationId: "agentcc_mcp-oauth_consents_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConsentRevokeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-registry/": {
+      get: {
+        operationId: "agentcc_mcp-registry_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp-registry_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRegistryCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-registry/{entry_id}/": {
+      get: {
+        operationId: "agentcc_mcp-registry_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "agentcc_mcp-registry_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRegistryPatchRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_mcp-registry_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryDeleteResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/analytics/": {
+      get: {
+        operationId: "agentcc_mcp_analytics_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/approvals/": {
+      get: {
+        operationId: "agentcc_mcp_approvals_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPApprovalListResult",
+          },
+          400: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          404: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          409: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          503: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/approvals/{approval_id}/": {
+      get: {
+        operationId: "agentcc_mcp_approvals_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPApprovalResult",
+          },
+          404: {
+            $ref: "#/definitions/MCPApprovalNotFound",
+          },
+          409: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          503: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/approvals/{approval_id}/decision/": {
+      post: {
+        operationId: "agentcc_mcp_approvals_decision_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPApprovalDecision",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPApprovalResult",
+          },
+          400: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/MCPApprovalNotFound",
+          },
+          409: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          503: {
+            $ref: "#/definitions/MCPApprovalMessage",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/connect/": {
+      get: {
+        operationId: "agentcc_mcp_connect_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPOwnConnectionListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/connect/{server_id}/": {
+      delete: {
+        operationId: "agentcc_mcp_connect_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {
+          mode: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["user", "shared"],
+              default: "user",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPDisconnectResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/connect/{server_id}/start/": {
+      get: {
+        operationId: "agentcc_mcp_connect_start_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp_connect_start_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPConnectStartRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPConnectStartResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/connect/{server_id}/tools/": {
+      get: {
+        operationId: "agentcc_mcp_connect_tools_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPAccountToolsResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/credentials/": {
+      get: {
+        operationId: "agentcc_mcp_credentials_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPCredentialListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp_credentials_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPCredentialCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/MCPCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/credentials/{credential_id}/": {
+      delete: {
+        operationId: "agentcc_mcp_credentials_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/credentials/{credential_id}/rotate/": {
+      post: {
+        operationId: "agentcc_mcp_credentials_rotate_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPCredentialRotateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/credentials/{server_id}/use-managed/": {
+      post: {
+        operationId: "agentcc_mcp_credentials_use-managed_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPUseManagedResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/keys/{key_id}/personal/": {
+      post: {
+        operationId: "agentcc_mcp_keys_personal_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPPersonalKeyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPPersonalKeyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/probe/": {
+      post: {
+        operationId: "agentcc_mcp_probe_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPProbeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPProbeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/revisions/": {
+      get: {
+        operationId: "agentcc_mcp_revisions_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["pending", "approved", "rejected", "superseded", "all"],
+              default: "pending",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRevisionListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/revisions/approve-baseline/": {
+      post: {
+        operationId: "agentcc_mcp_revisions_approve-baseline_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRevisionApproveBaselineRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRevisionBaselineResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/revisions/{revision_id}/approve/": {
+      post: {
+        operationId: "agentcc_mcp_revisions_approve_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRevisionDecisionResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/revisions/{revision_id}/reject/": {
+      post: {
+        operationId: "agentcc_mcp_revisions_reject_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRevisionDecisionResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/runs/{run_id}/guard/": {
+      get: {
+        operationId: "agentcc_mcp_runs_guard_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRunGuardState",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/runs/{run_id}/resume/": {
+      post: {
+        operationId: "agentcc_mcp_runs_resume_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRunGuardState",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/runs/{run_id}/stop/": {
+      post: {
+        operationId: "agentcc_mcp_runs_stop_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRunStopRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRunGuardState",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/agent-key-refusals/": {
+      post: {
+        operationId: "agentcc_mcp_service_agent-key-refusals_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RefusalsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RefusalsResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/agent-keys/": {
+      post: {
+        operationId: "agentcc_mcp_service_agent-keys_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EEMintAgentKeyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/EEMintAgentKeyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/EEMintConflictResponse",
+          },
+          422: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/agent-keys/{agent_key_id}/revoke/": {
+      post: {
+        operationId: "agentcc_mcp_service_agent-keys_revoke_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EERevokeAgentKeyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/agent-keys/{agent_key_id}/rotate/": {
+      post: {
+        operationId: "agentcc_mcp_service_agent-keys_rotate_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EEMintAgentKeyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/EERotateAgentKeyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/credential/": {
+      get: {
+        operationId: "agentcc_mcp_service_credential_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EEServiceCredentialResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp_service_credential_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/EEIssuedServiceCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/credential/revoke/": {
+      post: {
+        operationId: "agentcc_mcp_service_credential_revoke_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EERevokedServiceCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/credential/rotate/": {
+      post: {
+        operationId: "agentcc_mcp_service_credential_rotate_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EERotateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/EEIssuedServiceCredentialResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/virtual-servers/ensure/": {
+      post: {
+        operationId: "agentcc_mcp_service_virtual-servers_ensure_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EEEnsureRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EEEnsureResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/virtual-servers/{vs_id}/": {
+      delete: {
+        operationId: "agentcc_mcp_service_virtual-servers_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EEDetachResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/workspaces/{workspace_id}/agent-key-policy/": {
+      get: {
+        operationId: "agentcc_mcp_service_workspaces_agent-key-policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentKeyPolicyResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_mcp_service_workspaces_agent-key-policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentKeyPolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentKeyPolicyResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/service/workspaces/{workspace_id}/agent-keys/": {
+      get: {
+        operationId: "agentcc_mcp_service_workspaces_agent-keys_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          mint_idempotency_key: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentKeyUsageResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/tool-calls/": {
+      get: {
+        operationId: "agentcc_mcp_tool-calls_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/tool-calls/export/": {
+      get: {
+        operationId: "agentcc_mcp_tool-calls_export_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/tool-calls/{id}/": {
+      get: {
+        operationId: "agentcc_mcp_tool-calls_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/vendor-bindings/": {
+      post: {
+        operationId: "agentcc_mcp_vendor-bindings_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/VendorBindingRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/VendorBindingResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/vendor-bindings/{binding_id}/": {
+      patch: {
+        operationId: "agentcc_mcp_vendor-bindings_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/VendorBindingDisableRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VendorBindingDisabledResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_mcp_vendor-bindings_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/vendor-connections/": {
+      get: {
+        operationId: "agentcc_mcp_vendor-connections_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_mcp_vendor-connections_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/vendor-connections/{server_id}/connect/": {
+      post: {
+        operationId: "agentcc_mcp_vendor-connections_connect_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/VendorConnectRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VendorConnectResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/org-configs/": {
       get: {
         operationId: "agentcc_org-configs_list",
@@ -7167,6 +10319,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+          metadata_error: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -7198,6 +10356,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "string",
               maxLength: 255,
+            },
+          },
+          account_pool_id: {
+            required: false,
+            schema: {
+              type: "string",
             },
           },
           request_id: {
@@ -7585,6 +10749,236 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 },
               },
             },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/request-logs/volume/": {
+      get: {
+        operationId: "agentcc_request-logs_volume",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status_code: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          metadata_error: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          user_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          session_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          api_key_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+            },
+          },
+          account_pool_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          request_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          model: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          provider: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          min_status_code: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          max_status_code: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          is_error: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          cache_hit: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          fallback_used: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          guardrail_triggered: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          is_stream: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          started_after: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          started_before: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          min_latency: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          max_latency: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          min_cost: {
+            required: false,
+            schema: {
+              type: "number",
+            },
+          },
+          max_cost: {
+            required: false,
+            schema: {
+              type: "number",
+            },
+          },
+          min_tokens: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          max_tokens: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          ordering: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          start: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          end: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          granularity: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["minute", "hour", "day"],
+              default: "hour",
+            },
+          },
+          tz: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayRequestLogVolumeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -8215,6 +11609,349 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentccShadowResult",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/deliveries/": {
+      get: {
+        operationId: "agentcc_siem_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["pending", "delivered", "dead_letter", "discarded"],
+            },
+          },
+          destination_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDeliveryListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/deliveries/{id}/discard/": {
+      post: {
+        operationId: "agentcc_siem_deliveries_discard_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDeliveryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/deliveries/{id}/retry/": {
+      post: {
+        operationId: "agentcc_siem_deliveries_retry_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDeliveryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/destinations/": {
+      get: {
+        operationId: "agentcc_siem_destinations_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDestinationListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_siem_destinations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SIEMDestinationCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/SIEMDestinationSecretResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/destinations/test-connection/": {
+      post: {
+        operationId: "agentcc_siem_destinations_test-connection_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SIEMConnectionTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMConnectionTestResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/destinations/{id}/": {
+      get: {
+        operationId: "agentcc_siem_destinations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDestinationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "agentcc_siem_destinations_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SIEMDestinationUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDestinationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_siem_destinations_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDestinationDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/siem/destinations/{id}/rotate-secret/": {
+      post: {
+        operationId: "agentcc_siem_destinations_rotate-secret_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SIEMRotateSecretRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SIEMDestinationSecretResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -65352,6 +69089,590 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccountPoolCreateRequest: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        owner_user_id: {
+          title: "Owner user id",
+          type: "string",
+        },
+        credentials: {
+          title: "Credentials",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolMutationResponse: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        account: {
+          $ref: "#/definitions/AccountPoolItem",
+        },
+      },
+    },
+    AccountPoolOAuthClientConfigRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+        },
+        client_secret: {
+          title: "Client secret",
+          type: "string",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        auth_url: {
+          title: "Auth url",
+          type: "string",
+        },
+        token_url: {
+          title: "Token url",
+          type: "string",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AccountPoolOAuthClientConfigResponse: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolOAuthExchangeRequest: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        state: {
+          title: "State",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolOAuthStartRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        auth_url: {
+          title: "Auth url",
+          type: "string",
+        },
+        token_url: {
+          title: "Token url",
+          type: "string",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AccountPoolOAuthStartResponse: {
+      type: "object",
+      properties: {
+        authorization_url: {
+          title: "Authorization url",
+          type: "string",
+        },
+        state: {
+          title: "State",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolPolicyRequest: {
+      type: "object",
+      properties: {
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+        allow_personal_accounts: {
+          title: "Allow personal accounts",
+          type: "boolean",
+        },
+        allow_workspace_accounts: {
+          title: "Allow workspace accounts",
+          type: "boolean",
+        },
+        require_admin_approval: {
+          title: "Require admin approval",
+          type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+      },
+    },
+    AccountPoolPolicyResponse: {
+      type: "object",
+      properties: {
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+        allow_personal_accounts: {
+          title: "Allow personal accounts",
+          type: "boolean",
+        },
+        allow_workspace_accounts: {
+          title: "Allow workspace accounts",
+          type: "boolean",
+        },
+        require_admin_approval: {
+          title: "Require admin approval",
+          type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolUpdateRequest: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+          minimum: 0,
+        },
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolsAnalyticsResponse: {
+      required: [
+        "range",
+        "scope",
+        "summary",
+        "by_account",
+        "by_user",
+        "by_api_key",
+        "recent_logs",
+      ],
+      type: "object",
+      properties: {
+        range: {
+          title: "Range",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          $ref: "#/definitions/AccountPoolsAnalyticsSummary",
+        },
+        by_account: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByAccount",
+          },
+        },
+        by_user: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByUser",
+          },
+        },
+        by_api_key: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByApiKey",
+          },
+        },
+        recent_logs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsLog",
+          },
+        },
+      },
+    },
+    AccountPoolsHealthResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        accounts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolItem",
+          },
+          default: [],
+        },
+      },
+    },
+    AccountPoolsListResponse: {
+      type: "object",
+      properties: {
+        accounts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolItem",
+          },
+          default: [],
+        },
+        rehydrated: {
+          title: "Rehydrated",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolsModelsRefreshRequest: {
+      type: "object",
+      properties: {
+        account_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AccountPoolsModelsRefreshResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        refreshed: {
+          title: "Refreshed",
+          type: "integer",
+        },
+        live_model_count: {
+          title: "Live model count",
+          type: "integer",
+        },
+        static_model_count: {
+          title: "Static model count",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        skipped: {
+          title: "Skipped",
+          type: "integer",
+        },
+        model_count: {
+          title: "Model count",
+          type: "integer",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        accounts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    AccountPoolsModelsResponse: {
+      type: "object",
+      properties: {
+        models: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        accounts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsTestRequest: {
+      type: "object",
+      properties: {
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        account_id: {
+          title: "Account id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        prompt: {
+          title: "Prompt",
+          type: "string",
+        },
+        max_tokens: {
+          title: "Max tokens",
+          type: "integer",
+          maximum: 4096,
+          minimum: 1,
+        },
+      },
+    },
+    AccountPoolsTestResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        account_id: {
+          title: "Account id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+        },
+        content: {
+          title: "Content",
+          type: "string",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+      },
+    },
     AccountsAccessTokenResponse: {
       required: ["access"],
       type: "object",
@@ -66139,6 +70460,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/AdminPricingMutationResult",
+        },
+      },
+    },
+    AdoptParentKeyRequest: {
+      type: "object",
+      properties: {},
+    },
+    AdoptParentKeyResponse: {
+      required: ["agent_key_id", "owner"],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          minLength: 1,
+        },
+        owner: {
+          title: "Owner",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -69525,6 +73866,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentKeyPolicyRequest: {
+      required: ["budget_usd", "budget_period"],
+      type: "object",
+      properties: {
+        budget_usd: {
+          title: "Budget usd",
+          description:
+            "What each agent key of the workspace may spend per period, in USD.",
+          type: "string",
+          format: "decimal",
+        },
+        budget_period: {
+          title: "Budget period",
+          type: "string",
+          enum: ["daily", "weekly", "monthly"],
+        },
+      },
+    },
+    AgentKeyPolicyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentKeyPolicy",
+        },
+      },
+    },
+    AgentKeyUsageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentKeyUsageList",
+        },
+      },
+    },
     AgentPlaygroundErrorResponse: {
       type: "object",
       properties: {
@@ -70997,7 +75382,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["active", "revoked", "expired"],
+          enum: ["active", "revoked", "expired", "pending", "failed"],
           readOnly: true,
         },
         allowed_models: {
@@ -71011,6 +75396,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         metadata: {
           title: "Metadata",
           type: "object",
+        },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
         },
         last_used_at: {
           title: "Last used at",
@@ -71160,6 +75550,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+      },
+    },
+    AgentccDecisionModelListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentccDecisionModelList",
         },
       },
     },
@@ -76245,6 +80648,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CapDailyResponse: {
+      required: ["day", "enabled", "revision", "levels"],
+      type: "object",
+      properties: {
+        day: {
+          title: "Day",
+          description: "The UTC day, YYYY-MM-DD.",
+          type: "string",
+          minLength: 1,
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        revision: {
+          title: "Revision",
+          description: "The saved policy revision; 0 when none.",
+          type: "integer",
+        },
+        levels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CapDailyLevel",
+          },
+        },
+      },
+    },
     CapabilitiesResponse: {
       required: [
         "deployment_flavor",
@@ -77541,6 +81971,403 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           readOnly: true,
+        },
+      },
+    },
+    ConnectorAddRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["agent", "user"],
+          default: "agent",
+        },
+        url_variables: {
+          title: "Url variables",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {},
+        },
+        part_values: {
+          title: "Part values",
+          description:
+            "The value of each customer-set key part the provider declares (credential.customer_parts), by the part's name: 1-253 printable ASCII characters, no space. Stored as plain org server config, never in the vault; never echoed in a log or an error.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {},
+        },
+        credential: {
+          $ref: "#/definitions/_CredentialValue",
+        },
+      },
+    },
+    ConnectorAddResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorAddResult",
+        },
+      },
+    },
+    ConnectorCatalogAppResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorApp",
+        },
+      },
+    },
+    ConnectorCatalogListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "catalog",
+        "results",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        catalog: {
+          $ref: "#/definitions/ConnectorCatalogMeta",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConnectorApp",
+          },
+        },
+      },
+    },
+    ConnectorConnectionScopeRequest: {
+      required: ["connection_scope"],
+      type: "object",
+      properties: {
+        connection_scope: {
+          title: "Connection scope",
+          type: "string",
+          enum: ["personal", "workspace"],
+        },
+      },
+    },
+    ConnectorConnectionScopeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorConnectionScopeResult",
+        },
+      },
+    },
+    ConnectorPartValuesRequest: {
+      required: ["part_values"],
+      type: "object",
+      properties: {
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    ConnectorPartValuesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorPartValuesResult",
+        },
+      },
+    },
+    ConnectorRemoveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorRemoveResult",
+        },
+      },
+    },
+    ConnectorReplaceRequest: {
+      required: ["credential"],
+      type: "object",
+      properties: {
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {},
+        },
+        credential: {
+          $ref: "#/definitions/_CredentialValue",
+        },
+      },
+    },
+    ConnectorReplaceResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorReplaceResult",
+        },
+      },
+    },
+    ConnectorVirtualBundleRequest: {
+      required: ["slug", "connectors"],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          pattern: "^[a-z0-9][a-z0-9_-]{1,47}$",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 300,
+        },
+        connectors: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 32,
+          minItems: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["search", "direct", "router"],
+          default: "search",
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    ConnectorVirtualBundleResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorVirtualBundleResult",
+        },
+      },
+    },
+    ConsentDecisionRequest: {
+      required: ["decision"],
+      type: "object",
+      properties: {
+        decision: {
+          title: "Decision",
+          type: "string",
+          enum: ["approve", "deny"],
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    ConsentDecisionResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/_Redirect",
+        },
+      },
+    },
+    ConsentListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Consent",
+          },
+        },
+      },
+    },
+    ConsentRequestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConsentRequest",
+        },
+      },
+    },
+    ConsentRevokeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/_Revoked",
+        },
+      },
+    },
+    ConsoleRunAuthorizationsRequest: {
+      required: ["models"],
+      type: "object",
+      properties: {
+        models: {
+          description: "Models from the person's own Console model list.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 8,
+          minItems: 1,
+        },
+      },
+    },
+    ConsoleRunSignRequest: {
+      required: [
+        "run_authorization",
+        "route",
+        "method",
+        "body_sha256",
+        "model",
+      ],
+      type: "object",
+      properties: {
+        run_authorization: {
+          title: "Run authorization",
+          description:
+            "Run authorization issued for this agent service deployment.",
+          type: "string",
+          minLength: 1,
+        },
+        route: {
+          title: "Route",
+          type: "string",
+          enum: ["/-/delegated/v1/chat/completions"],
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["POST"],
+        },
+        body_sha256: {
+          title: "Body sha256",
+          description:
+            "Lowercase hexadecimal SHA-256 digest of the gateway request body.",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          maxLength: 64,
+          minLength: 64,
+        },
+        model: {
+          title: "Model",
+          description: "A model permitted by the run authorization.",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -80342,6 +85169,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DeploymentGrantCreateRequest: {
+      required: ["deployment"],
+      type: "object",
+      properties: {
+        deployment: {
+          title: "Deployment",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          "x-nullable": true,
+        },
+        spend_cap_micros: {
+          title: "Spend cap micros",
+          type: "integer",
+          "x-nullable": true,
+        },
+        ttl_seconds: {
+          title: "Ttl seconds",
+          type: "integer",
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        gateway_scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     DeploymentHeartbeat: {
       required: [
         "instance_id",
@@ -81714,6 +86580,271 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EEDetachResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EEDetachResult",
+        },
+      },
+    },
+    EEEnsureRequest: {
+      required: ["workspace", "connection_id", "servers", "mode"],
+      type: "object",
+      properties: {
+        workspace: {
+          title: "Workspace",
+          description: "Workspace id.",
+          type: "string",
+          minLength: 1,
+        },
+        connection_id: {
+          title: "Connection id",
+          description:
+            "EE's IntegrationConnection.id; with the workspace, the idempotency key.",
+          type: "string",
+          minLength: 1,
+        },
+        servers: {
+          description: "1 to 8 MCP server ids of the org.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 8,
+          minItems: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["agent"],
+        },
+        agent_key_id: {
+          title: "Agent key id",
+          description: "key_ and 24 hex digits.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EEEnsureResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EEEnsureResult",
+        },
+      },
+    },
+    EEIssuedServiceCredentialResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EEIssuedServiceCredential",
+        },
+      },
+    },
+    EEMintAgentKeyRequest: {
+      required: ["workspace"],
+      type: "object",
+      properties: {
+        workspace: {
+          title: "Workspace",
+          description: "Workspace id.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EEMintAgentKeyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EEMintAgentKeyResult",
+        },
+      },
+    },
+    EEMintConflictResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        agent_key_id: {
+          title: "Agent key id",
+          description: "agent_key_mint_replayed: the key the first mint made.",
+          type: "string",
+          pattern: "^key_[0-9a-f]{24}$",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        revoked: {
+          title: "Revoked",
+          description:
+            "True once the key is revoked: EE then mints with a new Idempotency-Key.",
+          type: "boolean",
+        },
+      },
+    },
+    EERevokeAgentKeyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EERevokeAgentKeyResult",
+        },
+      },
+    },
+    EERevokedServiceCredentialResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EERevokedServiceCredential",
+        },
+      },
+    },
+    EERotateAgentKeyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EERotateAgentKeyResult",
+        },
+      },
+    },
+    EERotateRequest: {
+      type: "object",
+      properties: {
+        overlap_seconds: {
+          title: "Overlap seconds",
+          description:
+            "Keep the old credential working this long (at most 24 hours); 0, the default, stops it at once.",
+          type: "integer",
+          default: 0,
+          maximum: 86400,
+          minimum: 0,
+        },
+      },
+    },
+    EEServiceCredentialResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EEServiceCredential",
+        },
+      },
+    },
     EditRunPromptColumn: {
       required: ["dataset_id", "column_id"],
       type: "object",
@@ -81766,6 +86897,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+    EndUserConnectionPageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EndUserConnectionPage",
+        },
+      },
+    },
+    EndUserConnectionsRevokedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EndUserConnectionsRevoked",
+        },
+      },
     },
     EnterpriseHeartbeatResponse: {
       required: ["status"],
@@ -86935,6 +92092,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86944,6 +92102,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86953,6 +92112,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86962,6 +92122,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86971,6 +92132,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86980,6 +92142,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86989,6 +92152,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -86998,6 +92162,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87007,6 +92172,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87016,6 +92182,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87025,6 +92192,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87034,6 +92202,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87043,6 +92212,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87052,6 +92222,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
         },
         model_map: {
@@ -87059,6 +92230,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -87359,6 +92531,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "System prompt",
           type: "string",
         },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+        },
+        tool_choice: {
+          title: "Tool choice",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
       },
     },
     GatewayPlaygroundTestResponse: {
@@ -87404,6 +92594,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/GatewayProvidersResult",
+        },
+      },
+    },
+    GatewayRequestLogVolumeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayRequestLogVolumeResult",
         },
       },
     },
@@ -97664,6 +102867,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       additionalProperties: false,
     },
+    HostedConnectConfirmRequest: {
+      required: ["external_user_id", "connect_proof"],
+      type: "object",
+      properties: {
+        external_user_id: {
+          title: "External user id",
+          description:
+            "The end user this link was minted for, as your backend signed them in. A different id is refused.",
+          type: "string",
+          maxLength: 256,
+        },
+        connect_proof: {
+          title: "Connect proof",
+          description:
+            "The one-time proof the opening browser carried to your app in the return URL's fragment. Spent by a successful confirm.",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+      },
+    },
+    HostedConnectConfirmResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/HostedConnectConfirmResult",
+        },
+      },
+    },
+    HostedConnectLinkRequest: {
+      required: ["external_user_id", "server_id", "return_url"],
+      type: "object",
+      properties: {
+        external_user_id: {
+          title: "External user id",
+          description:
+            "Your own id for your end user: 1-128 characters of A-Z a-z 0-9 . _ : @ -. Opaque to Future AGI.",
+          type: "string",
+          maxLength: 256,
+        },
+        server_id: {
+          title: "Server id",
+          description:
+            "One of the organization's MCP servers whose credential mode is per_user.",
+          type: "string",
+          maxLength: 64,
+        },
+        return_url: {
+          title: "Return url",
+          description:
+            "Where the hosted page sends the browser that opens the link, with the connect proof in the URL fragment. Its origin (scheme, host and port) must equal one of the organization's registered return origins.",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        success_redirect_uri: {
+          title: "Success redirect uri",
+          description:
+            "Where the hosted page sends the end user after connecting. Must equal one of the organization's allow-listed URLs.",
+          type: "string",
+          maxLength: 2048,
+        },
+      },
+    },
+    HostedConnectLinkResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/HostedConnectLinkResult",
+        },
+      },
+    },
+    HostedConnectSettings: {
+      required: ["return_origins"],
+      type: "object",
+      properties: {
+        return_origins: {
+          description:
+            "The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).",
+          type: "array",
+          items: {
+            type: "object",
+          },
+          maxItems: 20,
+        },
+        app: {
+          $ref: "#/definitions/HostedConnectAppProfile",
+        },
+      },
+    },
+    HostedConnectSettingsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/HostedConnectSettingsResult",
+        },
+      },
+    },
     HuggingFaceAddRowsRequest: {
       required: [
         "huggingface_dataset_name",
@@ -100687,6 +106003,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPAccountToolsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPAccountToolsResult",
+        },
+      },
+    },
     MCPAnalyticsSummaryResponse: {
       required: ["result"],
       type: "object",
@@ -100732,6 +106061,167 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/MCPUsageToolBreakdown",
           },
+        },
+      },
+    },
+    MCPApprovalDecision: {
+      required: ["decision"],
+      type: "object",
+      properties: {
+        decision: {
+          title: "Decision",
+          type: "string",
+          enum: ["approve", "deny"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 1024,
+        },
+        args_hash: {
+          title: "Args hash",
+          type: "string",
+          pattern: "^[a-f0-9]{64}$",
+          minLength: 1,
+        },
+      },
+    },
+    MCPApprovalListResult: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPApproval",
+          },
+        },
+      },
+    },
+    MCPApprovalMessage: {
+      required: ["message"],
+      type: "object",
+      properties: {
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPApprovalNotFound: {
+      required: ["message"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    MCPApprovalResult: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/MCPApproval",
+        },
+      },
+    },
+    MCPConnectStartRequest: {
+      type: "object",
+      properties: {
+        binding: {
+          title: "Binding",
+          description:
+            "The sealed binding of a gateway connect link, when the connect comes from one.",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          description:
+            "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
+          type: "string",
+          enum: ["user", "shared"],
+          default: "user",
+        },
+      },
+    },
+    MCPConnectStartResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPConnectStartResult",
         },
       },
     },
@@ -100946,6 +106436,164 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPCredentialCreateRequest: {
+      required: ["server_id", "kind", "value"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["bearer", "api_key"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+          default: "",
+          maxLength: 128,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["shared"],
+          default: "shared",
+        },
+        in: {
+          title: "In",
+          description:
+            "Where the key goes: header (the default), query or url_variable.",
+          type: "string",
+          enum: ["header", "query", "url_variable"],
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header, query parameter or URL variable the key goes in.",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    MCPCredentialListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPCredential",
+          },
+        },
+      },
+    },
+    MCPCredentialResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPCredentialWriteResult",
+        },
+      },
+    },
+    MCPCredentialRotateRequest: {
+      required: ["value"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        in: {
+          title: "In",
+          description:
+            "Where the key goes: header (the default), query or url_variable.",
+          type: "string",
+          enum: ["header", "query", "url_variable"],
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header, query parameter or URL variable the key goes in.",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    MCPDisconnectResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPDisconnectResult",
+        },
+      },
+    },
     MCPErrorResponse: {
       type: "object",
       properties: {
@@ -101035,6 +106683,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPOAuthAppRequest: {
+      required: ["discovery_url", "mode", "registration"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        discovery_url: {
+          title: "Discovery url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        url_variables: {
+          title: "Url variables",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {},
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["shared", "per_user"],
+        },
+        registration: {
+          title: "Registration",
+          type: "string",
+          enum: ["dcr", "manual"],
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        client_secret: {
+          title: "Client secret",
+          type: "string",
+        },
+        confirm_registration: {
+          title: "Confirm registration",
+          type: "boolean",
+          default: false,
+        },
+        registration_host: {
+          title: "Registration host",
+          type: "string",
+          maxLength: 253,
+          minLength: 1,
+        },
+      },
+    },
     MCPOAuthApproveInfoResponse: {
       required: ["result"],
       type: "object",
@@ -101087,6 +106793,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPOAuthConfigurationResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPOAuthConfiguration",
+        },
+      },
+    },
     MCPOAuthConsentRequest: {
       required: ["client_id", "redirect_uri"],
       type: "object",
@@ -101117,6 +106836,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           default: [],
+        },
+      },
+    },
+    MCPOAuthDiscoveryRequest: {
+      required: ["discovery_url"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        discovery_url: {
+          title: "Discovery url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        url_variables: {
+          title: "Url variables",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {},
+        },
+      },
+    },
+    MCPOAuthDiscoveryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPOAuthDiscovery",
         },
       },
     },
@@ -101212,6 +106971,355 @@ export const OPENAPI_CONTRACT = Object.freeze({
         scope: {
           title: "Scope",
           type: "string",
+        },
+      },
+    },
+    MCPOwnConnectionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPOwnConnectionListResult",
+        },
+      },
+    },
+    MCPPersonalKeyRequest: {
+      required: ["personal"],
+      type: "object",
+      properties: {
+        personal: {
+          title: "Personal",
+          description:
+            "Whether the key acts as you on MCP servers that connect each member's own account.",
+          type: "boolean",
+        },
+      },
+    },
+    MCPPersonalKeyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPPersonalKeyResult",
+        },
+      },
+    },
+    MCPProbeRequest: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["http", "sse"],
+        },
+        credential_id: {
+          title: "Credential id",
+          type: "string",
+          format: "uuid",
+        },
+        auth: {
+          $ref: "#/definitions/MCPProbeAuth",
+        },
+      },
+    },
+    MCPProbeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPProbeResult",
+        },
+      },
+    },
+    MCPRegistryCreateRequest: {
+      required: ["name", "version"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern:
+            "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          maxLength: 64,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 1000,
+        },
+        remote_url: {
+          title: "Remote url",
+          description:
+            "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          type: "string",
+          default: "",
+          maxLength: 2048,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["streamable-http", "sse"],
+          default: "streamable-http",
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+          default: "approved",
+        },
+      },
+      additionalProperties: false,
+    },
+    MCPRegistryDeleteResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRegistryDeleteResult",
+        },
+      },
+    },
+    MCPRegistryListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRegistryEntry",
+          },
+        },
+      },
+    },
+    MCPRegistryPatchRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern:
+            "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          maxLength: 64,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote_url: {
+          title: "Remote url",
+          description:
+            "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          type: "string",
+          maxLength: 2048,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["streamable-http", "sse"],
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+        },
+      },
+      additionalProperties: false,
+      minProperties: 1,
+    },
+    MCPRegistryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRegistryEntry",
+        },
+      },
+    },
+    MCPRevisionApproveBaselineRequest: {
+      required: ["server_id"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    MCPRevisionBaselineResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRevisionBaselineResult",
+        },
+      },
+    },
+    MCPRevisionDecisionResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRevisionDecisionResult",
+        },
+      },
+    },
+    MCPRevisionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRevisionListResult",
+        },
+      },
+    },
+    MCPRunGuardState: {
+      required: [
+        "org_id",
+        "run_id",
+        "stopped",
+        "stop_reason",
+        "calls",
+        "max_calls",
+        "on_breach",
+        "paused",
+      ],
+      type: "object",
+      properties: {
+        org_id: {
+          title: "Org id",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+        },
+        stopped: {
+          title: "Stopped",
+          type: "boolean",
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        max_calls: {
+          title: "Max calls",
+          type: "integer",
+          "x-nullable": true,
+        },
+        on_breach: {
+          title: "On breach",
+          type: "string",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+      },
+    },
+    MCPRunStopRequest: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          pattern: "^[A-Za-z0-9_.:-]{1,64}$",
+          minLength: 1,
         },
       },
     },
@@ -101334,6 +107442,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/MCPToolListResult",
+        },
+      },
+    },
+    MCPUseManagedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPUseManagedResult",
+        },
+      },
+    },
+    ManagedCatalogResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ManagedCatalogResult",
+        },
+      },
+    },
+    ManagedModelsStatusResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ManagedModelsStatusResult",
+        },
+      },
+    },
+    ManagedToolSettingsUpdateRequest: {
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        workspace_override: {
+          title: "Workspace override",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -102742,6 +108903,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Categories",
           type: "object",
           readOnly: true,
+        },
+      },
+    },
+    OAuthClientCreateRequest: {
+      required: ["client_id", "client_secret"],
+      type: "object",
+      properties: {
+        client_group: {
+          title: "Client group",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        client_secret: {
+          title: "Client secret",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+      },
+    },
+    OAuthClientListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OAuthClient",
+          },
+        },
+      },
+    },
+    OAuthClientResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/OAuthClient",
+        },
+      },
+    },
+    OAuthClientRotateRequest: {
+      required: ["client_secret"],
+      type: "object",
+      properties: {
+        client_secret: {
+          title: "Client secret",
+          type: "string",
         },
       },
     },
@@ -108097,6 +114358,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RefusalsRequest: {
+      required: ["events"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RefusalEvent",
+          },
+        },
+      },
+    },
+    RefusalsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RefusalsResult",
+        },
+      },
+    },
     Reliability: {
       required: [
         "trials",
@@ -110676,6 +116962,236 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/SDKStandaloneEvalV2Result",
+        },
+      },
+    },
+    SIEMConnectionTestRequest: {
+      required: ["url", "token"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+      },
+    },
+    SIEMConnectionTestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMConnectionTestResult",
+        },
+      },
+    },
+    SIEMDeliveryListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDeliveryListResult",
+        },
+      },
+    },
+    SIEMDeliveryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDelivery",
+        },
+      },
+    },
+    SIEMDestinationCreateRequest: {
+      required: ["name", "kind", "url", "streams"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          description: "HEC write-only token; never returned.",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          description:
+            "webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.",
+          type: "string",
+          enum: ["webhook", "otlp_http", "hec"],
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        streams: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["audit_events", "spans"],
+          },
+          maxItems: 2,
+          minItems: 1,
+        },
+        auth_header: {
+          title: "Auth header",
+          description: "otlp_http only: the header that carries auth_value.",
+          type: "string",
+          maxLength: 64,
+        },
+        auth_value: {
+          title: "Auth value",
+          description: "otlp_http only: the auth header's value. Write-only.",
+          type: "string",
+          maxLength: 1024,
+        },
+      },
+    },
+    SIEMDestinationDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDestinationDeletedResult",
+        },
+      },
+    },
+    SIEMDestinationListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDestinationListResult",
+        },
+      },
+    },
+    SIEMDestinationResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDestination",
+        },
+      },
+    },
+    SIEMDestinationSecretResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SIEMDestinationWithSecret",
+        },
+      },
+    },
+    SIEMDestinationUpdateRequest: {
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          description: "HEC write-only token; never returned.",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        streams: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["audit_events", "spans"],
+          },
+          maxItems: 2,
+          minItems: 1,
+        },
+        enabled: {
+          title: "Enabled",
+          description:
+            "Turning a destination on needs the deployment's SIEM export switch; both directions are audited.",
+          type: "boolean",
+        },
+        auth_header: {
+          title: "Auth header",
+          type: "string",
+          maxLength: 64,
+        },
+        auth_value: {
+          title: "Auth value",
+          type: "string",
+          maxLength: 1024,
+        },
+      },
+    },
+    SIEMRotateSecretRequest: {
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          description: "HEC write-only token; never returned.",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        auth_value: {
+          title: "Auth value",
+          description:
+            "otlp_http only: the new auth header value. A webhook gets a new signing secret instead.",
+          type: "string",
+          maxLength: 1024,
         },
       },
     },
@@ -124708,6 +131224,163 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    VendorBindingDisableRequest: {
+      required: ["enabled"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          enum: [false],
+        },
+      },
+    },
+    VendorBindingDisabledResponse: {
+      required: ["id", "enabled"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          enum: [false],
+        },
+      },
+    },
+    VendorBindingRequest: {
+      required: ["server_id", "vendor", "credential_id"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          minLength: 1,
+        },
+        vendor: {
+          title: "Vendor",
+          type: "string",
+          enum: ["pipedream", "composio"],
+        },
+        credential_id: {
+          title: "Credential id",
+          type: "string",
+          format: "uuid",
+        },
+        identity_policy: {
+          title: "Identity policy",
+          type: "string",
+          enum: ["member", "member_or_asserted"],
+          default: "member",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          pattern: "^[A-Za-z0-9_-]{1,128}$",
+          default: "",
+        },
+        environment: {
+          title: "Environment",
+          type: "string",
+          enum: ["development", "production"],
+          default: "development",
+        },
+        app_slug: {
+          title: "App slug",
+          type: "string",
+          pattern: "^[a-z0-9_-]{1,100}$",
+          default: "",
+        },
+        toolkits: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[a-z0-9_-]{1,100}$",
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 1,
+        },
+        tools: {
+          title: "Tools",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              pattern: "^[A-Za-z0-9_-]{1,128}$",
+              minLength: 1,
+            },
+            maxItems: 1000,
+            minItems: 1,
+          },
+          default: {},
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    VendorBindingResponse: {
+      required: ["id", "server_id", "vendor", "enabled"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        vendor: {
+          title: "Vendor",
+          type: "string",
+          enum: ["pipedream", "composio"],
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+      },
+    },
+    VendorConnectRequest: {
+      type: "object",
+      properties: {
+        binding: {
+          title: "Binding",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        asserted_id: {
+          title: "Asserted id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    VendorConnectResponse: {
+      required: ["connect_url"],
+      type: "object",
+      properties: {
+        connect_url: {
+          title: "Connect url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+        },
+      },
+    },
     VerifyApiKeyRequest: {
       required: ["provider"],
       type: "object",
@@ -125404,6 +132077,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    _ConsoleModelsResult: {
+      required: ["sources", "models", "attestation"],
+      type: "object",
+      properties: {
+        sources: {
+          title: "Sources",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        attestation: {
+          title: "Attestation",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
     _EvalTaskListResponse: {
       required: ["status", "result"],
       type: "object",
@@ -126005,6 +132703,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-nullable": true,
           },
         },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+          default: "off",
+        },
+        allowed_ips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         expires_at: {
           title: "Expires at",
           type: "string",
@@ -126027,6 +132738,388 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "email",
           minLength: 1,
+        },
+      },
+    },
+    AccountPoolItem: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        owner_user_id: {
+          title: "Owner user id",
+          type: "string",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+        owner_name: {
+          title: "Owner name",
+          type: "string",
+        },
+        owner_email: {
+          title: "Owner email",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+        },
+        needs_reconnect: {
+          title: "Needs reconnect",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      default: {
+        models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
+        created_at: null,
+      },
+    },
+    AccountPoolsAnalyticsByAccount: {
+      required: [
+        "account_pool_id",
+        "label",
+        "provider",
+        "scope",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "top_model",
+      ],
+      type: "object",
+      properties: {
+        account_pool_id: {
+          title: "Account pool id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        top_model: {
+          title: "Top model",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolsAnalyticsByApiKey: {
+      required: [
+        "api_key_id",
+        "name",
+        "key_prefix",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "account_count",
+      ],
+      type: "object",
+      properties: {
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        key_prefix: {
+          title: "Key prefix",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        account_count: {
+          title: "Account count",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsByUser: {
+      required: [
+        "user_id",
+        "email",
+        "name",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "account_count",
+      ],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          minLength: 1,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        account_count: {
+          title: "Account count",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsLog: {
+      required: [
+        "id",
+        "timestamp",
+        "account_pool_id",
+        "account_label",
+        "provider",
+        "model",
+        "user_id",
+        "api_key_id",
+        "status_code",
+        "total_tokens",
+        "cost_usd",
+        "latency_ms",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        timestamp: {
+          title: "Timestamp",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        account_pool_id: {
+          title: "Account pool id",
+          type: "string",
+          minLength: 1,
+        },
+        account_label: {
+          title: "Account label",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+        },
+        status_code: {
+          title: "Status code",
+          type: "integer",
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsSummary: {
+      required: [
+        "total_requests",
+        "total_tokens",
+        "cached_tokens",
+        "total_cost_usd",
+        "error_count",
+        "error_rate_pct",
+        "avg_latency_ms",
+        "unique_users",
+        "unique_api_keys",
+      ],
+      type: "object",
+      properties: {
+        total_requests: {
+          title: "Total requests",
+          type: "integer",
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "integer",
+        },
+        cached_tokens: {
+          title: "Cached tokens",
+          type: "integer",
+        },
+        total_cost_usd: {
+          title: "Total cost usd",
+          type: "number",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+        },
+        unique_users: {
+          title: "Unique users",
+          type: "integer",
+        },
+        unique_api_keys: {
+          title: "Unique api keys",
+          type: "integer",
         },
       },
     },
@@ -129325,6 +136418,77 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    AgentKeyPolicy: {
+      required: [
+        "workspace",
+        "budget_usd",
+        "budget_period",
+        "default",
+        "scopes",
+        "lifetime_days",
+        "org_cap",
+        "live_agent_keys",
+      ],
+      type: "object",
+      properties: {
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+        },
+        budget_usd: {
+          title: "Budget usd",
+          type: "string",
+          minLength: 1,
+        },
+        budget_period: {
+          title: "Budget period",
+          type: "string",
+          enum: ["daily", "weekly", "monthly"],
+        },
+        default: {
+          title: "Default",
+          description: "True when no Owner or Admin set one.",
+          type: "boolean",
+        },
+        scopes: {
+          title: "Scopes",
+          description: "What every agent key may call.",
+          type: "string",
+          minLength: 1,
+        },
+        lifetime_days: {
+          title: "Lifetime days",
+          type: "integer",
+        },
+        org_cap: {
+          title: "Org cap",
+          description: "Live agent keys the org may hold.",
+          type: "integer",
+        },
+        live_agent_keys: {
+          title: "Live agent keys",
+          type: "integer",
+        },
+      },
+    },
+    AgentKeyUsageList: {
+      required: ["workspace", "keys"],
+      type: "object",
+      properties: {
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+        },
+        keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentKeyUsage",
+          },
+        },
+      },
+    },
     AgentPromptOptimiserGraphSeries: {
       type: "object",
       properties: {
@@ -130587,6 +137751,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Provider key",
           type: "boolean",
           readOnly: true,
+        },
+      },
+    },
+    AgentccDecisionModelList: {
+      required: ["object", "data"],
+      type: "object",
+      properties: {
+        object: {
+          title: "Object",
+          type: "string",
+          minLength: 1,
+        },
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentccDecisionModel",
+          },
         },
       },
     },
@@ -133394,6 +140575,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CapDailyLevel: {
+      required: [
+        "level",
+        "kind",
+        "limit_micros",
+        "admitted_micros",
+        "held_micros",
+        "activated_at",
+        "refusals",
+        "last_refusal_at",
+      ],
+      type: "object",
+      properties: {
+        level: {
+          title: "Level",
+          description: "agent:<id> or key_id:<id>.",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["agent", "key"],
+        },
+        limit_micros: {
+          title: "Limit micros",
+          description:
+            "The saved config's daily limit in micro-USD; null when the level is no longer configured.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        admitted_micros: {
+          title: "Admitted micros",
+          description: "Model spend the cap admitted on the day, in micro-USD.",
+          type: "integer",
+        },
+        held_micros: {
+          title: "Held micros",
+          description: "Spend held by requests still in flight, in micro-USD.",
+          type: "integer",
+        },
+        activated_at: {
+          title: "Activated at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        refusals: {
+          title: "Refusals",
+          description:
+            "Calls this org's request log shows refused at this level (org_budget_exceeded) on the UTC day.",
+          type: "integer",
+        },
+        last_refusal_at: {
+          title: "Last refusal at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     CapabilityFeature: {
       required: [
         "display_name",
@@ -134699,6 +141941,796 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    _CredentialValue: {
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        parts: {
+          title: "Parts",
+          description:
+            "For a provider whose key is HTTP Basic's user and password (credential.parts in the card): the value of each part by its header name, sent instead of value.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 8192,
+            minLength: 1,
+          },
+        },
+      },
+    },
+    ConnectorAddResult: {
+      required: [
+        "app",
+        "provider",
+        "catalog_ref",
+        "server_id",
+        "mode",
+        "url",
+        "url_variables",
+        "credential",
+        "virtual_server",
+        "tools",
+        "mcp_enabled",
+        "mcp_turned_on",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        url_variables: {
+          title: "Url variables",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        part_values: {
+          title: "Part values",
+          description:
+            "The customer-set part values stored, present only for a provider that has such parts.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential: {
+          $ref: "#/definitions/_AddedCredential",
+        },
+        virtual_server: {
+          $ref: "#/definitions/_VirtualServerRef",
+        },
+        tools: {
+          description: "The tools the provider listed at add, with posture.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Tool",
+          },
+        },
+        baseline: {
+          $ref: "#/definitions/_Baseline",
+        },
+        start_url: {
+          title: "Start url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        mcp_enabled: {
+          title: "Mcp enabled",
+          type: "boolean",
+        },
+        mcp_turned_on: {
+          title: "Mcp turned on",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        auth_mode: {
+          title: "Auth mode",
+          type: "string",
+          minLength: 1,
+        },
+        managed_by_platform: {
+          title: "Managed by platform",
+          type: "boolean",
+        },
+        billing_model: {
+          title: "Billing model",
+          type: "string",
+        },
+        platform_key_source: {
+          title: "Platform key source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorApp: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "vendor",
+        "ee_category",
+        "group",
+        "categories",
+        "tags",
+        "docs_url",
+        "icon",
+        "lifecycle",
+        "default_provider",
+        "auth_kind",
+        "availability",
+        "providers",
+        "connected",
+        "servers",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+        vendor: {
+          $ref: "#/definitions/_Vendor",
+        },
+        ee_category: {
+          title: "Ee category",
+          type: "string",
+          minLength: 1,
+        },
+        group: {
+          title: "Group",
+          type: "string",
+          minLength: 1,
+        },
+        categories: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        docs_url: {
+          title: "Docs url",
+          type: "string",
+          minLength: 1,
+        },
+        icon: {
+          $ref: "#/definitions/_Icon",
+        },
+        lifecycle: {
+          title: "Lifecycle",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["coming_soon"],
+        },
+        unavailable_reason: {
+          title: "Unavailable reason",
+          description:
+            "Machine-readable reason why the connector is not currently connectable (e.g. endpoint_unreachable).",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        default_provider: {
+          title: "Default provider",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        auth_kind: {
+          title: "Auth kind",
+          description:
+            "How the default provider signs in: api_key, oauth_dcr (the vendor registers a client itself), oauth_client_needed (a pre-registered client) or none; null for a shape with no word here.",
+          type: "string",
+          enum: ["api_key", "oauth_dcr", "oauth_client_needed", "none"],
+          "x-nullable": true,
+        },
+        auth_modes: {
+          description:
+            "Ordered list of auth modes available across the app's providers (e.g. ['managed_vendor', 'api_key'] or ['oauth2', 'api_key']).",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        default_auth_mode: {
+          title: "Default auth mode",
+          description: "Canonical auth mode of the app's default provider.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        supports_platform_oauth: {
+          title: "Supports platform oauth",
+          description:
+            "True when 1-click Future AGI Platform OAuth or DCR/CIMD is configured and ready.",
+          type: "boolean",
+        },
+        supports_one_click_oauth: {
+          title: "Supports one click oauth",
+          description:
+            "True when 1-click OAuth sign-in is actually configured and reachable on this deployment.",
+          type: "boolean",
+        },
+        supports_managed_instant: {
+          title: "Supports managed instant",
+          description:
+            "True when Future AGI Managed Vendor (zero-key instant enable) is supported.",
+          type: "boolean",
+        },
+        supports_custom_oauth: {
+          title: "Supports custom oauth",
+          description:
+            "True when bringing an organization's own OAuth app is supported.",
+          type: "boolean",
+        },
+        supports_api_key: {
+          title: "Supports api key",
+          description:
+            "True when bringing an API key / PAT / Basic credential is supported.",
+          type: "boolean",
+        },
+        availability: {
+          title: "Availability",
+          description:
+            "This org's view: connected, available, needs_setup (the default provider's sign-in says a client or registration is required) or coming_soon.",
+          type: "string",
+          enum: ["connected", "available", "needs_setup", "coming_soon"],
+        },
+        providers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Provider",
+          },
+        },
+        connected: {
+          title: "Connected",
+          type: "boolean",
+        },
+        servers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Server",
+          },
+        },
+        disconnected: {
+          title: "Disconnected",
+          description:
+            "True for an app the org has no server of now whose stored key was deleted by a disconnect; absent otherwise.",
+          type: "boolean",
+        },
+      },
+    },
+    ConnectorCatalogMeta: {
+      required: ["version", "sha256", "source_commit"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        sha256: {
+          title: "Sha256",
+          type: "string",
+          minLength: 1,
+        },
+        source_commit: {
+          title: "Source commit",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorConnectionScopeResult: {
+      required: [
+        "app",
+        "server_id",
+        "connection_scope",
+        "credential_mode",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        connection_scope: {
+          title: "Connection scope",
+          type: "string",
+          enum: ["personal", "workspace"],
+        },
+        credential_mode: {
+          title: "Credential mode",
+          type: "string",
+          enum: ["per_user", "shared"],
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorPartValuesResult: {
+      required: [
+        "app",
+        "provider",
+        "catalog_ref",
+        "server_id",
+        "part_values",
+        "credential_detached",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential_detached: {
+          title: "Credential detached",
+          description:
+            "True when the edit changed a host selector, so the stored key was detached and must be entered again; false for an edit of organization IDs or slugs, which keeps it.",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorRemoveResult: {
+      required: [
+        "app",
+        "removed_servers",
+        "removed_virtual_servers",
+        "revoked_credentials",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        removed_servers: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        removed_virtual_servers: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        revoked_credentials: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorReplaceResult: {
+      required: [
+        "app",
+        "provider",
+        "catalog_ref",
+        "server_id",
+        "credential",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential: {
+          $ref: "#/definitions/_AddedCredential",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ConnectorVirtualBundleResult: {
+      required: [
+        "slug",
+        "endpoint_path",
+        "title",
+        "description",
+        "members",
+        "mode",
+        "require_approval_for_write",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_path: {
+          title: "Endpoint path",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        members: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+        },
+        approval: {
+          title: "Approval",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    _Redirect: {
+      required: ["redirect_to"],
+      type: "object",
+      properties: {
+        redirect_to: {
+          title: "Redirect to",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    Consent: {
+      required: [
+        "id",
+        "client_id",
+        "client_name",
+        "client_kind",
+        "organization",
+        "resource",
+        "scopes",
+        "granted_at",
+        "user",
+        "can_revoke",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        client_name: {
+          title: "Client name",
+          type: "string",
+          minLength: 1,
+        },
+        client_kind: {
+          title: "Client kind",
+          type: "string",
+          minLength: 1,
+        },
+        organization: {
+          $ref: "#/definitions/_ConsentOrg",
+        },
+        resource: {
+          title: "Resource",
+          type: "string",
+          minLength: 1,
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        granted_at: {
+          title: "Granted at",
+          type: "string",
+          format: "date-time",
+        },
+        user: {
+          $ref: "#/definitions/_ConsentUser",
+        },
+        can_revoke: {
+          title: "Can revoke",
+          type: "boolean",
+        },
+      },
+    },
+    ConsentRequest: {
+      required: [
+        "client",
+        "redirect_uri",
+        "redirect_host",
+        "resource",
+        "virtual_server",
+        "organizations",
+        "scopes",
+        "pre_approved",
+      ],
+      type: "object",
+      properties: {
+        client: {
+          $ref: "#/definitions/_Client",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+          minLength: 1,
+        },
+        redirect_host: {
+          title: "Redirect host",
+          type: "string",
+          minLength: 1,
+        },
+        resource: {
+          title: "Resource",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server: {
+          title: "Virtual server",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        organizations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Organization",
+          },
+        },
+        scopes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Scope",
+          },
+        },
+        pre_approved: {
+          title: "Pre approved",
+          type: "boolean",
+        },
+      },
+    },
+    _Revoked: {
+      required: ["revoked"],
+      type: "object",
+      properties: {
+        revoked: {
+          title: "Revoked",
+          type: "boolean",
         },
       },
     },
@@ -137912,6 +145944,376 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EEDetachResult: {
+      required: ["vs_id", "connection_id", "removed"],
+      type: "object",
+      properties: {
+        vs_id: {
+          title: "Vs id",
+          type: "string",
+          pattern: "^vs_[0-9A-HJKMNP-TV-Z]{26}$",
+          minLength: 1,
+        },
+        connection_id: {
+          title: "Connection id",
+          type: "string",
+          minLength: 1,
+        },
+        removed: {
+          title: "Removed",
+          type: "boolean",
+        },
+      },
+    },
+    EEEnsureResult: {
+      required: [
+        "vs_id",
+        "url",
+        "mode",
+        "workspace",
+        "connection_id",
+        "created",
+        "agent_key_expires_at",
+      ],
+      type: "object",
+      properties: {
+        vs_id: {
+          title: "Vs id",
+          type: "string",
+          pattern: "^vs_[0-9A-HJKMNP-TV-Z]{26}$",
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["agent"],
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          pattern:
+            "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          minLength: 1,
+        },
+        connection_id: {
+          title: "Connection id",
+          type: "string",
+          minLength: 1,
+        },
+        created: {
+          title: "Created",
+          type: "boolean",
+        },
+        agent_key_expires_at: {
+          title: "Agent key expires at",
+          description:
+            "When the bound agent key expires (90 days after it was minted). EE mints a new key and ensures with it before then (CN22c).",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    EEIssuedServiceCredential: {
+      required: [
+        "id",
+        "api_key",
+        "status",
+        "created_at",
+        "last_used_at",
+        "expires_at",
+        "overlap_until",
+        "secret_key",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        api_key: {
+          title: "Api key",
+          description: "Sent as X-Api-Key.",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          description:
+            "`expired` is an active credential past its 30-day lifetime: it is refused.",
+          type: "string",
+          enum: ["active", "rotated", "revoked", "expired"],
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        expires_at: {
+          title: "Expires at",
+          description:
+            "The credential is refused from this moment (30 days after it was issued).",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        overlap_until: {
+          title: "Overlap until",
+          description: "A rotated credential keeps working until this moment.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        secret_key: {
+          title: "Secret key",
+          description:
+            "Sent as X-Secret-Key. Shown this once; only its hash is kept.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EEMintAgentKeyResult: {
+      required: ["agent_key_id", "key", "workspace", "expires_at"],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          pattern: "^key_[0-9a-f]{24}$",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          description: "The raw key, returned this once.",
+          type: "string",
+          minLength: 1,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          pattern:
+            "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          minLength: 1,
+        },
+        expires_at: {
+          title: "Expires at",
+          description: "The key expires 90 days after it was minted (CN22c).",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    EERevokeAgentKeyResult: {
+      required: ["agent_key_id", "revoked"],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          minLength: 1,
+        },
+        revoked: {
+          title: "Revoked",
+          type: "boolean",
+        },
+      },
+    },
+    EERevokedServiceCredential: {
+      required: [
+        "id",
+        "api_key",
+        "status",
+        "created_at",
+        "last_used_at",
+        "expires_at",
+        "overlap_until",
+        "agent_keys_revoked",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        api_key: {
+          title: "Api key",
+          description: "Sent as X-Api-Key.",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          description:
+            "`expired` is an active credential past its 30-day lifetime: it is refused.",
+          type: "string",
+          enum: ["active", "rotated", "revoked", "expired"],
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        expires_at: {
+          title: "Expires at",
+          description:
+            "The credential is refused from this moment (30 days after it was issued).",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        overlap_until: {
+          title: "Overlap until",
+          description: "A rotated credential keeps working until this moment.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        agent_keys_revoked: {
+          description:
+            "Every live agent key EE held in this organization, revoked with the credential.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          description:
+            "False when the gateway could not be told yet; it drops those keys at its next key sync.",
+          type: "boolean",
+        },
+      },
+    },
+    EERotateAgentKeyResult: {
+      required: [
+        "agent_key_id",
+        "key",
+        "workspace",
+        "expires_at",
+        "previous_agent_key_id",
+        "previous_key_valid_until",
+      ],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          pattern: "^key_[0-9a-f]{24}$",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          description: "The new raw key, returned this once.",
+          type: "string",
+          minLength: 1,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          pattern:
+            "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          minLength: 1,
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        previous_agent_key_id: {
+          title: "Previous agent key id",
+          type: "string",
+          pattern: "^key_[0-9a-f]{24}$",
+          minLength: 1,
+        },
+        previous_key_valid_until: {
+          title: "Previous key valid until",
+          description: "The replaced key is revoked at this moment.",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    EEServiceCredential: {
+      required: [
+        "id",
+        "api_key",
+        "status",
+        "created_at",
+        "last_used_at",
+        "expires_at",
+        "overlap_until",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        api_key: {
+          title: "Api key",
+          description: "Sent as X-Api-Key.",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          description:
+            "`expired` is an active credential past its 30-day lifetime: it is refused.",
+          type: "string",
+          enum: ["active", "rotated", "revoked", "expired"],
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        expires_at: {
+          title: "Expires at",
+          description:
+            "The credential is refused from this moment (30 days after it was issued).",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        overlap_until: {
+          title: "Overlap until",
+          description: "A rotated credential keeps working until this moment.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     EmbeddingsResponseResult: {
       type: "object",
       properties: {
@@ -137924,6 +146326,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         embedding: {
           $ref: "#/definitions/EmbeddingProvider",
+        },
+      },
+    },
+    EndUserConnectionPage: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EndUserConnection",
+          },
+        },
+      },
+    },
+    EndUserConnectionsRevoked: {
+      required: ["revoked", "gateway_synced", "cleanup_pending"],
+      type: "object",
+      properties: {
+        revoked: {
+          title: "Revoked",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        cleanup_pending: {
+          title: "Cleanup pending",
+          type: "boolean",
         },
       },
     },
@@ -142517,6 +150961,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/GatewayProviderStatus",
+          },
+        },
+      },
+    },
+    GatewayRequestLogVolumeResult: {
+      required: ["granularity", "series"],
+      type: "object",
+      properties: {
+        granularity: {
+          title: "Granularity",
+          type: "string",
+          minLength: 1,
+        },
+        time_zone: {
+          title: "Time zone",
+          type: "string",
+          minLength: 1,
+        },
+        series: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayRequestLogVolumePoint",
           },
         },
       },
@@ -152502,6 +160968,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HostedConnectConfirmResult: {
+      required: ["confirmed"],
+      type: "object",
+      properties: {
+        confirmed: {
+          title: "Confirmed",
+          type: "boolean",
+        },
+      },
+    },
+    HostedConnectLinkResult: {
+      required: ["url", "link_id", "expires_at"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          description: "The hosted connect page for this end user. Single use.",
+          type: "string",
+          minLength: 1,
+        },
+        link_id: {
+          title: "Link id",
+          description:
+            "Names this link when your backend confirms the connection for the user it signed in.",
+          type: "string",
+          format: "uuid",
+        },
+        expires_at: {
+          title: "Expires at",
+          description:
+            "When the link stops working (10 minutes after minting).",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    HostedConnectAppProfile: {
+      description:
+        "The app's profile, shown on a vendor's consent page. Omitted: the stored profile stays. null or {}: it is cleared.",
+      type: "object",
+      properties: {
+        website: {
+          title: "Website",
+          description:
+            "The app's website: an absolute https URL on a public host, at most 2048 characters, no userinfo or fragment. Its client's client_uri.",
+          type: "string",
+          "x-nullable": true,
+        },
+        logo_png: {
+          title: "Logo png",
+          description:
+            "The app's logo: a base64 PNG of at most 64 KiB, 16 to 1024 pixels on each side. Served from Future AGI as its client's logo_uri.",
+          type: "string",
+          "x-nullable": true,
+        },
+        terms_url: {
+          title: "Terms url",
+          description:
+            "The app's terms of service page (its client's tos_uri), the same kind of URL as website.",
+          type: "string",
+          "x-nullable": true,
+        },
+        privacy_url: {
+          title: "Privacy url",
+          description:
+            "The app's privacy policy page (its client's policy_uri), the same kind of URL as website.",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HostedConnectSettingsResult: {
+      required: ["return_origins", "app"],
+      type: "object",
+      properties: {
+        return_origins: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        app: {
+          $ref: "#/definitions/HostedConnectAppProfileResult",
+        },
+      },
+    },
     HuggingFaceDatasetConfigResult: {
       required: ["message", "dataset_info"],
       type: "object",
@@ -154322,6 +162876,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPAccountToolsResult: {
+      required: ["server_id", "tools"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAccountTool",
+          },
+        },
+      },
+    },
     MCPUsageSummary: {
       required: [
         "total_calls",
@@ -154389,6 +162960,125 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error_rate: {
           title: "Error rate",
           type: "number",
+        },
+      },
+    },
+    MCPApproval: {
+      required: [
+        "approval_id",
+        "org_id",
+        "virtual_server_id",
+        "tool",
+        "args_hash",
+        "principal",
+        "status",
+        "requested_at",
+        "expires_at",
+      ],
+      type: "object",
+      properties: {
+        approval_id: {
+          title: "Approval id",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        org_id: {
+          title: "Org id",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          minLength: 1,
+        },
+        args_hash: {
+          title: "Args hash",
+          type: "string",
+          minLength: 1,
+        },
+        agent_run_id: {
+          title: "Agent run id",
+          type: "string",
+          minLength: 1,
+        },
+        principal: {
+          $ref: "#/definitions/MCPApprovalPrincipal",
+        },
+        end_user: {
+          title: "End user",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "approved", "denied", "used", "expired"],
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_by: {
+          title: "Decided by",
+          type: "string",
+          minLength: 1,
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          minLength: 1,
+        },
+        decided_by_name: {
+          title: "Decided by name",
+          type: "string",
+          minLength: 1,
+        },
+        call: {
+          $ref: "#/definitions/MCPApprovalCall",
+        },
+        requested_by: {
+          $ref: "#/definitions/MCPApprovalRequester",
+        },
+        used_call: {
+          $ref: "#/definitions/MCPApprovalCallResult",
+        },
+      },
+    },
+    MCPConnectStartResult: {
+      required: ["authorize_url", "expires_in"],
+      type: "object",
+      properties: {
+        authorize_url: {
+          title: "Authorize url",
+          description:
+            "Open in this browser to sign in to the server's account.",
+          type: "string",
+          minLength: 1,
+        },
+        expires_in: {
+          title: "Expires in",
+          description:
+            "Seconds the sign-in may take before it must start again.",
+          type: "integer",
         },
       },
     },
@@ -154604,6 +163294,238 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPCredential: {
+      required: [
+        "id",
+        "server_id",
+        "scope",
+        "kind",
+        "header_name",
+        "name",
+        "status",
+        "version",
+        "label",
+        "created_at",
+        "rotated_at",
+        "last_used_at",
+        "has_value",
+        "in",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header, query parameter or URL variable the key goes in.",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        rotated_at: {
+          title: "Rotated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        has_value: {
+          title: "Has value",
+          type: "boolean",
+        },
+        in: {
+          title: "In",
+          description: "Where the key goes: header, query or url_variable.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPCredentialWriteResult: {
+      required: [
+        "id",
+        "server_id",
+        "scope",
+        "kind",
+        "header_name",
+        "name",
+        "status",
+        "version",
+        "label",
+        "created_at",
+        "rotated_at",
+        "last_used_at",
+        "has_value",
+        "gateway_synced",
+        "in",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header, query parameter or URL variable the key goes in.",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        rotated_at: {
+          title: "Rotated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        has_value: {
+          title: "Has value",
+          type: "boolean",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        in: {
+          title: "In",
+          description: "Where the key goes: header, query or url_variable.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPDisconnectResult: {
+      required: [
+        "server_id",
+        "disconnected",
+        "gateway_synced",
+        "upstream_revocation",
+        "cleanup_pending",
+      ],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        disconnected: {
+          title: "Disconnected",
+          type: "boolean",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        upstream_revocation: {
+          title: "Upstream revocation",
+          description:
+            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+          type: "string",
+          enum: [
+            "pending",
+            "confirmed",
+            "unconfirmed",
+            "revocation_not_supported",
+          ],
+          "x-nullable": true,
+        },
+        cleanup_pending: {
+          title: "Cleanup pending",
+          description:
+            "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
+          type: "boolean",
+        },
+      },
+    },
     MCPHealthResult: {
       required: ["healthy", "tool_count", "version"],
       type: "object",
@@ -154700,6 +163622,93 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPOAuthConfiguration: {
+      required: [
+        "configured",
+        "mode",
+        "registration",
+        "has_secret",
+        "discovery_url",
+        "redirect_uri",
+      ],
+      type: "object",
+      properties: {
+        configured: {
+          title: "Configured",
+          type: "boolean",
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["shared", "per_user"],
+        },
+        registration: {
+          title: "Registration",
+          type: "string",
+          enum: ["dcr", "manual"],
+        },
+        has_secret: {
+          title: "Has secret",
+          type: "boolean",
+        },
+        discovery_url: {
+          title: "Discovery url",
+          type: "string",
+          minLength: 1,
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        mcp_enabled: {
+          title: "Mcp enabled",
+          type: "boolean",
+        },
+        mcp_turned_on: {
+          title: "Mcp turned on",
+          type: "boolean",
+        },
+      },
+    },
+    MCPOAuthDiscovery: {
+      required: ["issuer", "dcr_supported", "pkce_s256", "redirect_uri"],
+      type: "object",
+      properties: {
+        issuer: {
+          title: "Issuer",
+          type: "string",
+          minLength: 1,
+        },
+        dcr_supported: {
+          title: "Dcr supported",
+          type: "boolean",
+        },
+        pkce_s256: {
+          title: "Pkce s256",
+          type: "boolean",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+          minLength: 1,
+        },
+        registration_host: {
+          title: "Registration host",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     MCPOAuthRedirectResult: {
       required: ["redirect_url"],
       type: "object",
@@ -154708,6 +163717,364 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Redirect url",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    MCPOwnConnectionListResult: {
+      required: ["connections"],
+      type: "object",
+      properties: {
+        connections: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPOwnConnection",
+          },
+        },
+      },
+    },
+    MCPPersonalKeyResult: {
+      required: ["key_id", "personal"],
+      type: "object",
+      properties: {
+        key_id: {
+          title: "Key id",
+          type: "string",
+          minLength: 1,
+        },
+        personal: {
+          title: "Personal",
+          type: "boolean",
+        },
+      },
+    },
+    MCPProbeAuth: {
+      required: ["type", "value"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["bearer", "api_key"],
+        },
+        header: {
+          title: "Header",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+      },
+    },
+    MCPProbeResult: {
+      required: ["ok", "latency_ms", "error"],
+      type: "object",
+      properties: {
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        era: {
+          title: "Era",
+          type: "string",
+          minLength: 1,
+        },
+        server_info: {
+          $ref: "#/definitions/MCPProbeServerInfo",
+        },
+        tool_count: {
+          title: "Tool count",
+          type: "integer",
+          minimum: 0,
+        },
+        tools_hash: {
+          title: "Tools hash",
+          type: "string",
+          minLength: 1,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+          minimum: 0,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPRegistryDeleteResult: {
+      required: ["deleted", "id"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+      },
+    },
+    MCPRegistryEntry: {
+      required: [
+        "id",
+        "name",
+        "version",
+        "description",
+        "remote_url",
+        "transport",
+        "source",
+        "review_status",
+        "mirror",
+        "editable",
+        "server_json",
+        "probe",
+        "reviewed_at",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        remote_url: {
+          title: "Remote url",
+          type: "string",
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["official", "org", "futureagi"],
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+        },
+        mirror: {
+          title: "Mirror",
+          type: "boolean",
+        },
+        editable: {
+          title: "Editable",
+          type: "boolean",
+        },
+        server_json: {
+          title: "Server json",
+          type: "object",
+        },
+        probe: {
+          title: "Probe",
+          type: "object",
+          "x-nullable": true,
+        },
+        reviewed_at: {
+          title: "Reviewed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    MCPRevisionBaselineResult: {
+      required: ["server_id", "approved", "version", "gateway_synced"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        approved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRevision",
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPRevisionDecisionResult: {
+      required: [
+        "id",
+        "server_id",
+        "tool",
+        "revision",
+        "previous_revision",
+        "reason",
+        "status",
+        "definition",
+        "previous_definition",
+        "diff",
+        "first_seen_at",
+        "decided_by",
+        "decided_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          description: "The sha256 of the tool's canonical definition.",
+          type: "string",
+          minLength: 1,
+        },
+        previous_revision: {
+          title: "Previous revision",
+          description: "The accepted revision this one would replace.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          type: "string",
+          enum: ["changed", "new"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "approved", "rejected", "superseded"],
+        },
+        definition: {
+          title: "Definition",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        previous_definition: {
+          title: "Previous definition",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRevisionDiff",
+          },
+        },
+        first_seen_at: {
+          title: "First seen at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_by: {
+          title: "Decided by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPRevisionListResult: {
+      required: ["revisions", "gateway_synced"],
+      type: "object",
+      properties: {
+        revisions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRevision",
+          },
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          description:
+            "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
+          type: "boolean",
+        },
+        warnings: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
         },
       },
     },
@@ -154849,6 +164216,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Session id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPUseManagedResult: {
+      required: ["server_id", "version", "revoked", "gateway_synced"],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        revoked: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+      },
+    },
+    ManagedCatalogResult: {
+      required: ["providers", "models"],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          description:
+            "False when the gateway offers no managed models, as GET /agentcc/managed-models/ reports: providers and models are empty. Absent otherwise.",
+          type: "boolean",
+        },
+        providers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedCatalogProvider",
+          },
+        },
+        models: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedCatalogModel",
+          },
+        },
+      },
+    },
+    ManagedModelsStatusResult: {
+      required: ["available", "enabled", "balance_usd"],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          description:
+            "The gateway offers managed models (it has managed providers).",
+          type: "boolean",
+        },
+        enabled: {
+          title: "Enabled",
+          description:
+            "This organization has enabled managed models on its usage balance.",
+          type: "boolean",
+        },
+        balance_usd: {
+          title: "Balance usd",
+          type: "number",
           "x-nullable": true,
         },
       },
@@ -156403,6 +165843,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           readOnly: true,
+        },
+      },
+    },
+    OAuthClient: {
+      required: [
+        "id",
+        "client_group",
+        "server_id",
+        "client_id",
+        "label",
+        "status",
+        "version",
+        "created_at",
+        "rotated_at",
+        "has_secret",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        client_group: {
+          title: "Client group",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        rotated_at: {
+          title: "Rotated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        has_secret: {
+          title: "Has secret",
+          type: "boolean",
         },
       },
     },
@@ -159179,6 +168686,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Not before",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    RefusalEvent: {
+      required: [
+        "agent_key_id",
+        "code",
+        "method",
+        "path",
+        "count",
+        "first_at",
+        "last_at",
+      ],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["agent_key_budget_exhausted", "key_scope_denied"],
+        },
+        method: {
+          title: "Method",
+          description:
+            "An HTTP method, PIPELINE, or OTHER for any other method.",
+          type: "string",
+          maxLength: 16,
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          description: "Without control characters, at most 300 characters.",
+          type: "string",
+          maxLength: 300,
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 1,
+        },
+        first_at: {
+          title: "First at",
+          type: "string",
+          format: "date-time",
+        },
+        last_at: {
+          title: "Last at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    RefusalsResult: {
+      required: ["audited", "skipped", "invalid"],
+      type: "object",
+      properties: {
+        audited: {
+          title: "Audited",
+          type: "integer",
+        },
+        skipped: {
+          title: "Skipped",
+          description: "Events for a key that is not an agent key.",
+          type: "integer",
+        },
+        invalid: {
+          title: "Invalid",
+          description:
+            "Events that could not be read (an unknown code, a missing field); the batch's other events are audited.",
+          type: "integer",
         },
       },
     },
@@ -162294,6 +171877,353 @@ export const OPENAPI_CONTRACT = Object.freeze({
         result: {
           title: "Result",
           type: "object",
+        },
+      },
+    },
+    SIEMConnectionTestResult: {
+      required: ["connected", "message"],
+      type: "object",
+      properties: {
+        connected: {
+          title: "Connected",
+          type: "boolean",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    SIEMDeliveryListResult: {
+      required: ["deliveries"],
+      type: "object",
+      properties: {
+        deliveries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SIEMDelivery",
+          },
+        },
+      },
+    },
+    SIEMDelivery: {
+      required: [
+        "id",
+        "destination_id",
+        "destination_name",
+        "stream",
+        "event_count",
+        "status",
+        "attempts",
+        "max_attempts",
+        "last_response_code",
+        "last_error",
+        "last_attempt_at",
+        "next_retry_at",
+        "created_at",
+        "delivered_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        destination_id: {
+          title: "Destination id",
+          type: "string",
+          format: "uuid",
+        },
+        destination_name: {
+          title: "Destination name",
+          type: "string",
+          minLength: 1,
+        },
+        stream: {
+          title: "Stream",
+          type: "string",
+          enum: ["audit_events", "spans"],
+        },
+        event_count: {
+          title: "Event count",
+          type: "integer",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "delivered", "dead_letter", "discarded"],
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+        max_attempts: {
+          title: "Max attempts",
+          type: "integer",
+        },
+        last_response_code: {
+          title: "Last response code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        last_error: {
+          title: "Last error",
+          description:
+            "A status line or an error class only, never a response body.",
+          type: "string",
+        },
+        last_attempt_at: {
+          title: "Last attempt at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        next_retry_at: {
+          title: "Next retry at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        delivered_at: {
+          title: "Delivered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    SIEMDestinationDeletedResult: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+      },
+    },
+    SIEMDestinationListResult: {
+      required: ["can_manage", "export_available", "destinations"],
+      type: "object",
+      properties: {
+        can_manage: {
+          title: "Can manage",
+          type: "boolean",
+        },
+        export_available: {
+          title: "Export available",
+          description: "Whether this deployment's SIEM export switch is on.",
+          type: "boolean",
+        },
+        destinations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SIEMDestination",
+          },
+        },
+      },
+    },
+    SIEMDestination: {
+      required: [
+        "id",
+        "name",
+        "kind",
+        "url",
+        "streams",
+        "enabled",
+        "auth_header",
+        "has_secret",
+        "secret_hint",
+        "created_at",
+        "updated_at",
+        "last_delivered_at",
+        "last_failed_at",
+        "pending_count",
+        "dead_letter_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["webhook", "otlp_http", "hec"],
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        streams: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["audit_events", "spans"],
+          },
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        auth_header: {
+          title: "Auth header",
+          type: "string",
+        },
+        has_secret: {
+          title: "Has secret",
+          type: "boolean",
+        },
+        secret_hint: {
+          title: "Secret hint",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        last_delivered_at: {
+          title: "Last delivered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_failed_at: {
+          title: "Last failed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        pending_count: {
+          title: "Pending count",
+          type: "integer",
+        },
+        dead_letter_count: {
+          title: "Dead letter count",
+          type: "integer",
+        },
+      },
+    },
+    SIEMDestinationWithSecret: {
+      required: [
+        "id",
+        "name",
+        "kind",
+        "url",
+        "streams",
+        "enabled",
+        "auth_header",
+        "has_secret",
+        "secret_hint",
+        "created_at",
+        "updated_at",
+        "last_delivered_at",
+        "last_failed_at",
+        "pending_count",
+        "dead_letter_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["webhook", "otlp_http", "hec"],
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        streams: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["audit_events", "spans"],
+          },
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        auth_header: {
+          title: "Auth header",
+          type: "string",
+        },
+        has_secret: {
+          title: "Has secret",
+          type: "boolean",
+        },
+        secret_hint: {
+          title: "Secret hint",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        last_delivered_at: {
+          title: "Last delivered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_failed_at: {
+          title: "Last failed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        pending_count: {
+          title: "Pending count",
+          type: "integer",
+        },
+        dead_letter_count: {
+          title: "Dead letter count",
+          type: "integer",
+        },
+        signing_secret: {
+          title: "Signing secret",
+          description:
+            "A webhook's new signing secret (whsec_ + base64), in this answer only.",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -176876,6 +186806,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentKeyUsage: {
+      required: [
+        "agent_key_id",
+        "name",
+        "status",
+        "created_at",
+        "expires_at",
+        "last_used_at",
+        "budget_usd",
+        "budget_period",
+        "period_start",
+        "period_spend_usd",
+        "requests",
+        "mint_idempotency_key",
+      ],
+      type: "object",
+      properties: {
+        agent_key_id: {
+          title: "Agent key id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        budget_usd: {
+          title: "Budget usd",
+          type: "string",
+          minLength: 1,
+        },
+        budget_period: {
+          title: "Budget period",
+          type: "string",
+          minLength: 1,
+        },
+        period_start: {
+          title: "Period start",
+          type: "string",
+          format: "date-time",
+        },
+        period_spend_usd: {
+          title: "Period spend usd",
+          type: "string",
+          minLength: 1,
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        mint_idempotency_key: {
+          title: "Mint idempotency key",
+          description:
+            "CN22d: the Idempotency-Key (UUIDv7) EE minted the key with; null for a key minted before CN22d.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     AgentPromptOptimiserGraphEvaluation: {
       type: "object",
       properties: {
@@ -177268,6 +187281,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           readOnly: true,
+        },
+      },
+    },
+    AgentccDecisionModel: {
+      required: ["id", "object", "provider", "format"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        object: {
+          title: "Object",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          description:
+            "Provider key/name used by the gateway, not a database UUID.",
+          type: "string",
+          minLength: 1,
+        },
+        format: {
+          title: "Format",
+          type: "string",
+          minLength: 1,
+        },
+        pricing: {
+          $ref: "#/definitions/AgentccDecisionModelPricing",
         },
       },
     },
@@ -178687,6 +188731,535 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error localizer result",
           type: "object",
           "x-nullable": true,
+        },
+      },
+    },
+    _AddedCredential: {
+      required: [
+        "mode",
+        "kind",
+        "header_name",
+        "name",
+        "label",
+        "help",
+        "help_url",
+        "connected",
+        "in",
+      ],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["none", "shared", "per_user"],
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header (Authorization for a bearer), query parameter or URL variable the key goes in; empty with no credential.",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        help: {
+          title: "Help",
+          type: "string",
+        },
+        help_url: {
+          title: "Help url",
+          type: "string",
+        },
+        managed_by_platform: {
+          title: "Managed by platform",
+          type: "boolean",
+        },
+        managed_ready: {
+          title: "Managed ready",
+          type: "boolean",
+        },
+        managed_by: {
+          title: "Managed by",
+          type: "string",
+        },
+        billing_model: {
+          title: "Billing model",
+          type: "string",
+        },
+        requires_user_key: {
+          title: "Requires user key",
+          type: "boolean",
+        },
+        parts: {
+          description:
+            "The two secret parts of a key that is HTTP Basic's user and password, each sent in its own header; an add takes them as credential.parts. Present only for a provider that has them.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/_SecretPart",
+          },
+        },
+        customer_parts: {
+          description:
+            "The key parts each customer sets, which an add takes as part_values; present only for a provider that has some.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/_CustomerPart",
+          },
+        },
+        connected: {
+          title: "Connected",
+          type: "boolean",
+        },
+        in: {
+          title: "In",
+          description:
+            "Where the key goes: header, query or url_variable; empty with no credential.",
+          type: "string",
+          enum: ["", "header", "query", "url_variable"],
+        },
+      },
+    },
+    _Baseline: {
+      required: ["tool_count", "tools_hash"],
+      type: "object",
+      properties: {
+        tool_count: {
+          title: "Tool count",
+          type: "integer",
+          minimum: 0,
+        },
+        tools_hash: {
+          title: "Tools hash",
+          description:
+            "The gateway's hash of the listing (mcp-probe-v1 tools_hash).",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          minLength: 1,
+        },
+      },
+    },
+    _Tool: {
+      description: "The tools the provider listed at add, with posture.",
+      required: [
+        "name",
+        "title",
+        "description",
+        "read_only",
+        "destructive",
+        "idempotent",
+        "open_world",
+        "gateway_posture",
+        "reason",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        read_only: {
+          title: "Read only",
+          type: "boolean",
+        },
+        destructive: {
+          title: "Destructive",
+          type: "boolean",
+        },
+        idempotent: {
+          title: "Idempotent",
+          type: "boolean",
+        },
+        open_world: {
+          title: "Open world",
+          type: "boolean",
+        },
+        gateway_posture: {
+          title: "Gateway posture",
+          type: "string",
+          enum: ["allow", "deny"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    _VirtualServerRef: {
+      required: ["slug", "id"],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    _Icon: {
+      required: ["light", "dark", "color", "source"],
+      type: "object",
+      properties: {
+        light: {
+          title: "Light",
+          type: "string",
+          minLength: 1,
+        },
+        dark: {
+          title: "Dark",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source: {
+          $ref: "#/definitions/_IconSource",
+        },
+      },
+      "x-nullable": true,
+    },
+    _Provider: {
+      required: [
+        "id",
+        "version",
+        "catalog_ref",
+        "kind",
+        "publisher",
+        "vendor_status",
+        "tier",
+        "lifecycle",
+        "account_modes",
+        "transport",
+        "era",
+        "url_template",
+        "url_variables",
+        "credential",
+        "tools",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        publisher: {
+          title: "Publisher",
+          type: "string",
+          minLength: 1,
+        },
+        vendor_status: {
+          title: "Vendor status",
+          type: "string",
+          minLength: 1,
+        },
+        tier: {
+          title: "Tier",
+          type: "string",
+          minLength: 1,
+        },
+        lifecycle: {
+          title: "Lifecycle",
+          type: "string",
+          minLength: 1,
+        },
+        account_modes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          minLength: 1,
+        },
+        era: {
+          title: "Era",
+          type: "string",
+          minLength: 1,
+        },
+        url_template: {
+          title: "Url template",
+          type: "string",
+          minLength: 1,
+        },
+        url_variables: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_URLVariable",
+          },
+        },
+        credential: {
+          $ref: "#/definitions/_Credential",
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_Tool",
+          },
+        },
+        connect: {
+          $ref: "#/definitions/_ProviderConnect",
+        },
+        managed_ready: {
+          title: "Managed ready",
+          type: "boolean",
+        },
+      },
+    },
+    _Server: {
+      required: [
+        "server_id",
+        "catalog_ref",
+        "provider",
+        "version",
+        "credential_mode",
+        "enabled",
+        "connected",
+        "virtual_server",
+      ],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        credential_mode: {
+          title: "Credential mode",
+          type: "string",
+          minLength: 1,
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        connected: {
+          title: "Connected",
+          type: "boolean",
+        },
+        virtual_server: {
+          $ref: "#/definitions/_VirtualServerRef",
+        },
+        start_url: {
+          title: "Start url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        start: {
+          $ref: "#/definitions/_ServerStart",
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/_ServerTool",
+          },
+        },
+        part_values: {
+          title: "Part values",
+          description:
+            "The customer-set parts the server was added with (plain config, never a secret); present only when it has some.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        connected_by: {
+          title: "Connected by",
+          description:
+            "Who stored the server's shared key: their name, else their email; null when that person is gone.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        connected_at: {
+          title: "Connected at",
+          description: "When the server's shared key was stored.",
+          type: "string",
+          minLength: 1,
+        },
+        key_hint: {
+          title: "Key hint",
+          description:
+            "The last four characters of the stored key, never more; present only for a key of twelve characters or more.",
+          type: "string",
+          maxLength: 4,
+          minLength: 4,
+        },
+      },
+    },
+    _Vendor: {
+      required: ["name", "domains"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        domains: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    _ConsentOrg: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    _ConsentUser: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    _Client: {
+      required: ["client_id", "name", "kind", "verified", "first_party"],
+      type: "object",
+      properties: {
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        verified: {
+          title: "Verified",
+          type: "boolean",
+        },
+        first_party: {
+          title: "First party",
+          type: "boolean",
+        },
+      },
+    },
+    _Organization: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    _Scope: {
+      required: ["name", "description"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -180333,6 +190906,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/EmbeddingConfigOption",
           },
+        },
+      },
+    },
+    EndUserConnection: {
+      required: [
+        "id",
+        "external_user_id",
+        "server_id",
+        "status",
+        "connected_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        external_user_id: {
+          title: "External user id",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        connected_at: {
+          title: "Connected at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -183303,6 +193913,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error_rate: {
           title: "Error rate",
           type: "number",
+        },
+      },
+    },
+    GatewayRequestLogVolumePoint: {
+      required: ["bucket", "request_count", "error_count"],
+      type: "object",
+      properties: {
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          minLength: 1,
+        },
+        request_count: {
+          title: "Request count",
+          type: "integer",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
         },
       },
     },
@@ -187976,6 +198605,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HostedConnectAppProfileResult: {
+      required: ["website", "terms_url", "privacy_url", "has_logo"],
+      type: "object",
+      properties: {
+        website: {
+          title: "Website",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        terms_url: {
+          title: "Terms url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        privacy_url: {
+          title: "Privacy url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        has_logo: {
+          title: "Has logo",
+          description: "Whether a logo is set. Its bytes are never echoed.",
+          type: "boolean",
+        },
+      },
+    },
     HuggingFaceDatasetDetail: {
       required: ["id", "name", "description", "downloads", "likes", "tags"],
       type: "object",
@@ -189140,6 +199798,172 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPAccountTool: {
+      required: ["name", "title", "description", "read_only", "destructive"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "The tool's name on the app.",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        read_only: {
+          title: "Read only",
+          type: "boolean",
+        },
+        destructive: {
+          title: "Destructive",
+          type: "boolean",
+        },
+      },
+    },
+    MCPApprovalCall: {
+      required: ["recorded", "reason", "approvable"],
+      type: "object",
+      properties: {
+        recorded: {
+          title: "Recorded",
+          type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "recorded",
+            "not_recorded",
+            "not_matched",
+            "awaiting_record",
+            "too_large",
+          ],
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["fields"],
+        },
+        args_hash: {
+          title: "Args hash",
+          type: "string",
+          minLength: 1,
+        },
+        fields: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPApprovalArgument",
+          },
+        },
+        over_limit: {
+          title: "Over limit",
+          type: "boolean",
+        },
+        approvable: {
+          title: "Approvable",
+          type: "boolean",
+        },
+        size: {
+          title: "Size",
+          type: "integer",
+        },
+        call_id: {
+          title: "Call id",
+          type: "integer",
+        },
+      },
+    },
+    MCPApprovalCallResult: {
+      required: ["call_id", "outcome", "recorded"],
+      type: "object",
+      properties: {
+        call_id: {
+          title: "Call id",
+          type: "integer",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        recorded: {
+          title: "Recorded",
+          type: "boolean",
+        },
+        message_id: {
+          title: "Message id",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPApprovalPrincipal: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        key_id: {
+          title: "Key id",
+          type: "string",
+          minLength: 1,
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+          minLength: 1,
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPApprovalRequester: {
+      type: "object",
+      properties: {
+        key_name: {
+          title: "Key name",
+          type: "string",
+          minLength: 1,
+        },
+        key_owner: {
+          title: "Key owner",
+          type: "string",
+          minLength: 1,
+        },
+        user_name: {
+          title: "User name",
+          type: "string",
+          minLength: 1,
+        },
+        client_name: {
+          title: "Client name",
+          type: "string",
+          minLength: 1,
+        },
+        agent_name: {
+          title: "Agent name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     MCPToolGroupChoice: {
       required: ["slug", "name", "description"],
       type: "object",
@@ -189166,6 +199990,237 @@ export const OPENAPI_CONTRACT = Object.freeze({
         enabled: {
           title: "Enabled",
           type: "boolean",
+        },
+      },
+    },
+    MCPOwnConnection: {
+      required: [
+        "server_id",
+        "connected",
+        "status",
+        "cleanup_pending",
+        "upstream_revocation",
+        "connected_at",
+        "rotated_at",
+        "start",
+        "start_url",
+        "disconnect_url",
+      ],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        connected: {
+          title: "Connected",
+          description:
+            "Whether the gateway uses your account on this server for your calls.",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          description:
+            "Your connection's state; null when you never connected one.",
+          type: "string",
+          enum: ["active", "expired", "needs_reauth", "revoked"],
+          "x-nullable": true,
+        },
+        cleanup_pending: {
+          title: "Cleanup pending",
+          description:
+            "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
+          type: "boolean",
+        },
+        upstream_revocation: {
+          title: "Upstream revocation",
+          description:
+            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+          type: "string",
+          enum: [
+            "pending",
+            "confirmed",
+            "unconfirmed",
+            "revocation_not_supported",
+          ],
+          "x-nullable": true,
+        },
+        connected_at: {
+          title: "Connected at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        rotated_at: {
+          title: "Rotated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        start: {
+          $ref: "#/definitions/MCPOwnConnectionStart",
+        },
+        start_url: {
+          title: "Start url",
+          description:
+            "Where the console POSTs to start your sign-in; only when start.state is ready.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        disconnect_url: {
+          title: "Disconnect url",
+          description:
+            "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPProbeServerInfo: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    MCPRevision: {
+      required: [
+        "id",
+        "server_id",
+        "tool",
+        "revision",
+        "previous_revision",
+        "reason",
+        "status",
+        "definition",
+        "previous_definition",
+        "diff",
+        "first_seen_at",
+        "decided_by",
+        "decided_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          description: "The sha256 of the tool's canonical definition.",
+          type: "string",
+          minLength: 1,
+        },
+        previous_revision: {
+          title: "Previous revision",
+          description: "The accepted revision this one would replace.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          type: "string",
+          enum: ["changed", "new"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "approved", "rejected", "superseded"],
+        },
+        definition: {
+          title: "Definition",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        previous_definition: {
+          title: "Previous definition",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRevisionDiff",
+          },
+        },
+        first_seen_at: {
+          title: "First seen at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_by: {
+          title: "Decided by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPRevisionDiff: {
+      required: ["field"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        after: {
+          title: "After",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
         },
       },
     },
@@ -189200,6 +200255,116 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Input schema",
           type: "object",
           readOnly: true,
+        },
+      },
+    },
+    ManagedCatalogModel: {
+      required: ["id", "provider", "vendor"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        created: {
+          title: "Created",
+          type: "integer",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        vendor: {
+          title: "Vendor",
+          type: "string",
+        },
+        context_length: {
+          title: "Context length",
+          type: "integer",
+        },
+        max_output_tokens: {
+          title: "Max output tokens",
+          type: "integer",
+        },
+        input_modalities: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        output_modalities: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        supported_parameters: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        input_per_mtok: {
+          title: "Input per mtok",
+          type: "number",
+        },
+        output_per_mtok: {
+          title: "Output per mtok",
+          type: "number",
+        },
+        cache_read_per_mtok: {
+          title: "Cache read per mtok",
+          type: "number",
+        },
+        billed_input_per_mtok: {
+          title: "Billed input per mtok",
+          type: "number",
+        },
+        billed_output_per_mtok: {
+          title: "Billed output per mtok",
+          type: "number",
+        },
+        dynamic_price: {
+          title: "Dynamic price",
+          type: "boolean",
+        },
+      },
+    },
+    ManagedCatalogProvider: {
+      required: ["provider", "source", "fetched_at", "models"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        fetched_at: {
+          title: "Fetched at",
+          type: "string",
+          minLength: 1,
+        },
+        models: {
+          title: "Models",
+          type: "integer",
         },
       },
     },
@@ -202817,6 +213982,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentccDecisionModelPricing: {
+      description: "Absent when the gateway has no price for the model.",
+      required: ["input_per_mtok", "output_per_mtok"],
+      type: "object",
+      properties: {
+        input_per_mtok: {
+          title: "Input per mtok",
+          description: "USD per million input tokens.",
+          type: "number",
+        },
+        output_per_mtok: {
+          title: "Output per mtok",
+          description: "USD per million output tokens.",
+          type: "number",
+        },
+      },
+    },
     AskRate: {
       required: ["answered", "labels"],
       type: "object",
@@ -203087,6 +214269,308 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 128,
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    _CustomerPart: {
+      description:
+        "The key parts each customer sets, which an add takes as part_values; present only for a provider that has some.",
+      required: ["name", "label", "help", "help_url", "in"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "The key of the part in part_values.",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        help: {
+          title: "Help",
+          type: "string",
+        },
+        help_url: {
+          title: "Help url",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          description:
+            "host_selector: the value is the customer's own host, held to the vendor's domains; changing it detaches the stored key.",
+          type: "string",
+          enum: ["host_selector"],
+        },
+        hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        ports: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        host_match: {
+          title: "Host match",
+          description:
+            "How the host is named: exact is one of hosts as written, subdomain is the customer's own host under one of them. Absent, it is either.",
+          type: "string",
+          enum: ["exact", "subdomain"],
+        },
+        placeholder: {
+          title: "Placeholder",
+          description: "An example of the value, for its empty field.",
+          type: "string",
+          minLength: 1,
+        },
+        in: {
+          title: "In",
+          description: "Where the value goes: header, query or url_variable.",
+          type: "string",
+          enum: ["header", "query", "url_variable"],
+        },
+      },
+    },
+    _SecretPart: {
+      description:
+        "The two secret parts of a key that is HTTP Basic's user and password, each sent in its own header; an add takes them as credential.parts. Present only for a provider that has them.",
+      required: ["name", "role", "label", "help", "help_url"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "The header the part is sent in.",
+          type: "string",
+          minLength: 1,
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "password"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        help: {
+          title: "Help",
+          type: "string",
+        },
+        help_url: {
+          title: "Help url",
+          type: "string",
+        },
+      },
+    },
+    _IconSource: {
+      required: ["url", "license", "version", "fetched_at"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        license: {
+          title: "License",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        fetched_at: {
+          title: "Fetched at",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    _Credential: {
+      required: [
+        "mode",
+        "kind",
+        "header_name",
+        "name",
+        "label",
+        "help",
+        "help_url",
+        "in",
+      ],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["none", "shared", "per_user"],
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          description:
+            "The header (Authorization for a bearer), query parameter or URL variable the key goes in; empty with no credential.",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        help: {
+          title: "Help",
+          type: "string",
+        },
+        help_url: {
+          title: "Help url",
+          type: "string",
+        },
+        managed_by_platform: {
+          title: "Managed by platform",
+          type: "boolean",
+        },
+        managed_ready: {
+          title: "Managed ready",
+          type: "boolean",
+        },
+        managed_by: {
+          title: "Managed by",
+          type: "string",
+        },
+        billing_model: {
+          title: "Billing model",
+          type: "string",
+        },
+        requires_user_key: {
+          title: "Requires user key",
+          type: "boolean",
+        },
+        parts: {
+          description:
+            "The two secret parts of a key that is HTTP Basic's user and password, each sent in its own header; an add takes them as credential.parts. Present only for a provider that has them.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/_SecretPart",
+          },
+        },
+        customer_parts: {
+          description:
+            "The key parts each customer sets, which an add takes as part_values; present only for a provider that has some.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/_CustomerPart",
+          },
+        },
+        in: {
+          title: "In",
+          description:
+            "Where the key goes: header, query or url_variable; empty with no credential.",
+          type: "string",
+          enum: ["", "header", "query", "url_variable"],
+        },
+      },
+    },
+    _ProviderConnect: {
+      required: ["served"],
+      type: "object",
+      properties: {
+        served: {
+          title: "Served",
+          type: "boolean",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["ready", "registration_required", "unavailable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        own_app: {
+          $ref: "#/definitions/_OwnOAuthApp",
+        },
+        configure_oauth: {
+          title: "Configure oauth",
+          type: "boolean",
+        },
+        one_click_ready: {
+          title: "One click ready",
+          type: "boolean",
+        },
+      },
+    },
+    _URLVariable: {
+      required: ["name", "description", "pattern", "default"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+        pattern: {
+          title: "Pattern",
+          type: "string",
+          minLength: 1,
+        },
+        default: {
+          title: "Default",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    _ServerStart: {
+      required: ["state", "reason"],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["unavailable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["microsoft_coming_soon"],
+        },
+      },
+    },
+    _ServerTool: {
+      required: ["name", "access"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        access: {
+          title: "Access",
+          type: "string",
+          enum: ["allowed", "approval_required", "denied", "excluded"],
         },
       },
     },
@@ -205292,6 +216776,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "object",
           },
+        },
+      },
+    },
+    MCPApprovalArgument: {
+      required: ["name", "value", "type"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        value: {
+          title: "Value",
+          type: "string",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["string", "number", "boolean", "null", "object", "array"],
+        },
+        non_ascii: {
+          title: "Non ascii",
+          type: "boolean",
+        },
+      },
+    },
+    MCPOwnConnectionStart: {
+      required: ["state", "reason"],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          description:
+            "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
+          type: "string",
+          enum: ["ready", "needs_admin", "unknown", "unavailable"],
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+          type: "string",
+          enum: [
+            "org_oauth_app",
+            "platform_oauth_app",
+            "org_oauth_app_required",
+            "oauth_client_unreadable",
+            "client_not_confirmed",
+            "mcp_off",
+            "per_user_channel_off",
+            "server_changed",
+            "sign_in_not_served",
+            "server_disabled",
+            "cleanup_pending",
+            "microsoft_coming_soon",
+          ],
         },
       },
     },
@@ -207914,6 +219454,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/AgentPromptOptimiserComponentEvalResult",
           },
+        },
+      },
+    },
+    _OwnOAuthApp: {
+      required: ["client_group", "redirect_uri", "required"],
+      type: "object",
+      properties: {
+        client_group: {
+          title: "Client group",
+          type: "string",
+          minLength: 1,
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
         },
       },
     },

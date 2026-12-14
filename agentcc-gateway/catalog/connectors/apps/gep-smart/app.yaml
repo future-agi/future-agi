@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gep-smart"
+version: "1.0.0"
+name: "GEP SMART"
+description: "Cloud-native direct and indirect procurement software covering spend analytics, sourcing, and P2P."
+vendor:
+  name: "GEP"
+  domains:
+    - "gep.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "sourcing"
+  - "spend-mgmt"
+tags:
+  - "gep-smart"
+  - "s2p"
+  - "spend-analytics"
+  - "savings"
+docsUrl: "https://www.gep.com/software/gep-smart"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gep.com/software/gep-smart"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

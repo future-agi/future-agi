@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-postgres-mcp"
+version: "1.0.0"
+name: "PostgreSQL Local MCP"
+description: "Official stdio MCP server for read-only PostgreSQL schema inspection and SQL query execution."
+vendor:
+  name: "Model Context Protocol"
+  domains:
+    - "modelcontextprotocol.io"
+    - "github.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "databases"
+  - "mcp"
+tags:
+  - "postgres"
+  - "sql"
+  - "schema"
+  - "stdio"
+docsUrl: "https://github.com/modelcontextprotocol/servers"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/modelcontextprotocol/servers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

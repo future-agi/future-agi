@@ -4,9 +4,11 @@ import structlog
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
+from rest_framework.permissions import BasePermission
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from accounts.authentication import APIKeyAuthentication
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
@@ -165,3 +167,33 @@ class SpendSummaryView(APIView):
         except Exception as e:
             logger.exception("spend_summary_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")
+
+
+# --- Gateway V2 additive helpers ---
+
+
+class _AdminTokenOrSessionAuthentication(APIKeyAuthentication):
+    """The gateway's admin token is left to IsAdminToken and never decoded as
+    a user token; any other credential goes through the console's own
+    authenticator (which resolves and checks the request's organization)."""
+
+    def authenticate(self, request):
+        if IsAdminToken().has_permission(request, None):
+            return None
+        return super().authenticate(request)
+
+    def authenticate_header(self, request):
+        # No WWW-Authenticate challenge: a refused caller gets 403, as before.
+        return None
+
+
+class _OrganizationSession(BasePermission):
+    """A signed-in console user acting on an organization they belong to."""
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        return bool(
+            user is not None
+            and user.is_authenticated
+            and getattr(request, "organization", None) is not None
+        )

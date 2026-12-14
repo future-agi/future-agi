@@ -1,0 +1,778 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.kaleyra.io/",
+    "sha256": "5e385b1619f30f12ed253a9757c2a9257a05b263db4cd3a556ea65ec140e271f"
+  },
+  "tools": [
+    {
+      "name": "list_kal_messages",
+      "title": "List Kaleyra kal messages",
+      "description": "Retrieve a paginated list of kal messages from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kal messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kal_message",
+      "title": "Get Kaleyra kal message",
+      "description": "Fetch full details for one Kaleyra kal message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Kaleyra kal message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kal_message",
+      "title": "Create Kaleyra kal message",
+      "description": "Create a new kal message record in Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{sid}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient phone E.164"
+          },
+          "type": {
+            "type": "string",
+            "description": "OTP, TXN, or MKT"
+          },
+          "sender": {
+            "type": "string",
+            "description": "Registered Sender ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "to",
+          "type",
+          "sender",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kal_message",
+      "title": "Delete Kaleyra kal message",
+      "description": "Permanently delete a kal message from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{sid}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Kaleyra kal message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kal_calls",
+      "title": "List Kaleyra kal calls",
+      "description": "Retrieve a paginated list of kal calls from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/voice/outbound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kal calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kal_call",
+      "title": "Get Kaleyra kal call",
+      "description": "Fetch full details for one Kaleyra kal call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/voice/outbound/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "Kaleyra kal call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kal_call",
+      "title": "Create Kaleyra kal call",
+      "description": "Create a new kal call record in Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{sid}/voice/outbound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "bridge": {
+            "type": "string",
+            "description": "Caller phone"
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "bridge",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kal_call",
+      "title": "Delete Kaleyra kal call",
+      "description": "Permanently delete a kal call from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{sid}/voice/outbound/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "Kaleyra kal call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kal_verifications",
+      "title": "List Kaleyra kal verifications",
+      "description": "Retrieve a paginated list of kal verifications from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kal verifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kal_verification",
+      "title": "Get Kaleyra kal verification",
+      "description": "Fetch full details for one Kaleyra kal verification by verify_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/verify/{verify_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "verify_id": {
+            "type": "string",
+            "description": "Kaleyra kal verification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "verify_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kal_verification",
+      "title": "Create Kaleyra kal verification",
+      "description": "Create a new kal verification record in Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{sid}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Verification flow UUID"
+          },
+          "to": {
+            "type": "object",
+            "description": "Phone or email target"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "flow_id",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kal_verification",
+      "title": "Delete Kaleyra kal verification",
+      "description": "Permanently delete a kal verification from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{sid}/verify/{verify_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "verify_id": {
+            "type": "string",
+            "description": "Kaleyra kal verification identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "verify_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kal_templates",
+      "title": "List Kaleyra kal templates",
+      "description": "Retrieve a paginated list of kal templates from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/messages/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kal templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kal_template",
+      "title": "Get Kaleyra kal template",
+      "description": "Fetch full details for one Kaleyra kal template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/messages/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Kaleyra kal template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kal_template",
+      "title": "Create Kaleyra kal template",
+      "description": "Create a new kal template record in Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{sid}/messages/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "DLT/WhatsApp template title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Template body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kal_template",
+      "title": "Update Kaleyra kal template",
+      "description": "Update fields on an existing Kaleyra kal template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{sid}/messages/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Kaleyra kal template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "DLT/WhatsApp template title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Template body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kal_template",
+      "title": "Delete Kaleyra kal template",
+      "description": "Permanently delete a kal template from Kaleyra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{sid}/messages/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Kaleyra kal template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_kaleyra_otp",
+      "title": "Validate Kaleyra OTP code",
+      "description": "Verify a user-submitted 2FA code against an active Kaleyra Verify ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{sid}/verify/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "verify_id": {
+            "type": "string",
+            "description": "Verify ID"
+          },
+          "otp": {
+            "type": "string",
+            "description": "Submitted OTP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "verify_id",
+          "otp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kaleyra_number_lookup",
+      "title": "Lookup Kaleyra mobile carrier info",
+      "description": "Inspect HLR reachability, ported status, and carrier MCC/MNC for a phone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{sid}/lookup/{phone_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Kaleyra sid parameter"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "E.164 phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kaleyra.io",
+        "required": [
+          "sid",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.tidio.com/",
+    "sha256": "c097db62b59eb17fbcb8d46d71b247c7848c6bb1d801af77861065b5e652e625"
+  },
+  "tools": [
+    {
+      "name": "list_tidio_chats",
+      "title": "List Tidio tidio chats",
+      "description": "Retrieve a paginated list of tidio chats from Tidio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tidio chats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tidio_chat",
+      "title": "Get Tidio tidio chat",
+      "description": "Fetch full details for one Tidio tidio chat by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Tidio tidio chat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tidio_chat",
+      "title": "Create Tidio tidio chat",
+      "description": "Create a new tidio chat record in Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "Website visitor ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Widget, email, or Messenger"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tidio_chat",
+      "title": "Update Tidio tidio chat",
+      "description": "Update fields on an existing Tidio tidio chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Tidio tidio chat identifier"
+          },
+          "visitor_id": {
+            "type": "string",
+            "description": "Website visitor ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Widget, email, or Messenger"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tidio_chat",
+      "title": "Delete Tidio tidio chat",
+      "description": "Permanently delete a tidio chat from Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Tidio tidio chat identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lyro_knowledge_items",
+      "title": "List Tidio lyro knowledge items",
+      "description": "Retrieve a paginated list of lyro knowledge items from Tidio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lyro/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lyro knowledge items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lyro_knowledge_item",
+      "title": "Get Tidio lyro knowledge item",
+      "description": "Fetch full details for one Tidio lyro knowledge item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lyro/knowledge/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Tidio lyro knowledge item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lyro_knowledge_item",
+      "title": "Create Tidio lyro knowledge item",
+      "description": "Create a new lyro knowledge item record in Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lyro/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "Customer FAQ question"
+          },
+          "answer": {
+            "type": "string",
+            "description": "Approved AI answer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "question",
+          "answer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lyro_knowledge_item",
+      "title": "Update Tidio lyro knowledge item",
+      "description": "Update fields on an existing Tidio lyro knowledge item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lyro/knowledge/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Tidio lyro knowledge item identifier"
+          },
+          "question": {
+            "type": "string",
+            "description": "Customer FAQ question"
+          },
+          "answer": {
+            "type": "string",
+            "description": "Approved AI answer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lyro_knowledge_item",
+      "title": "Delete Tidio lyro knowledge item",
+      "description": "Permanently delete a lyro knowledge item from Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/lyro/knowledge/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Tidio lyro knowledge item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chat_visitors",
+      "title": "List Tidio chat visitors",
+      "description": "Retrieve a paginated list of chat visitors from Tidio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chat visitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat_visitor",
+      "title": "Get Tidio chat visitor",
+      "description": "Fetch full details for one Tidio chat visitor by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Tidio chat visitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_visitor",
+      "title": "Create Tidio chat visitor",
+      "description": "Create a new chat visitor record in Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Visitor email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Visitor name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chat_visitor",
+      "title": "Update Tidio chat visitor",
+      "description": "Update fields on an existing Tidio chat visitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Tidio chat visitor identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Visitor email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Visitor name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chat_operators",
+      "title": "List Tidio chat operators",
+      "description": "Retrieve a paginated list of chat operators from Tidio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/operators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chat operators per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat_operator",
+      "title": "Get Tidio chat operator",
+      "description": "Fetch full details for one Tidio chat operator by operator_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/operators/{operator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "description": "Tidio chat operator identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "operator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_operator",
+      "title": "Create Tidio chat operator",
+      "description": "Create a new chat operator record in Tidio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/operators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Support operator email"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chat_operator",
+      "title": "Update Tidio chat operator",
+      "description": "Update fields on an existing Tidio chat operator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/operators/{operator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "description": "Tidio chat operator identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Support operator email"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "operator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_tidio_chat_reply",
+      "title": "Send Tidio live chat message",
+      "description": "Deliver an operator response directly into an active Tidio web chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations/{conversation_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "conversation_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_tidio_chatbot",
+      "title": "Trigger Tidio chat flow",
+      "description": "Launch a Tidio support automation flow for an active visitor session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows/{flow_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "visitor_id": {
+            "type": "string",
+            "description": "Visitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidio.com",
+        "required": [
+          "flow_id",
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

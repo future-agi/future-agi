@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "worldpay"
+version: "1.0.0"
+name: "Worldpay"
+description: "Global payment acquiring API with network tokenization, 3DS2, and multi-currency settlement."
+vendor:
+  name: "Worldpay"
+  domains:
+    - "worldpay.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "acquiring"
+  - "enterprise"
+tags:
+  - "worldpay"
+  - "access-api"
+  - "network-tokens"
+docsUrl: "https://developer.worldpay.com/products/access"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.worldpay.com/products/access"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

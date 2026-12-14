@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "persona-idv-mcp"
+version: "1.0.0"
+name: "Persona Identities MCP"
+description: "Inspect identity inquiries, KYB business verifications, and watchlist hits via Persona MCP."
+vendor:
+  name: "Persona Identities"
+  domains:
+    - "withpersona.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "identity-verification"
+  - "kyb"
+  - "mcp"
+tags:
+  - "persona"
+  - "inquiries"
+  - "watchlists"
+  - "mcp"
+docsUrl: "https://docs.withpersona.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.withpersona.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

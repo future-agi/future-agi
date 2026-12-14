@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"io"
+	"net"
 	"net/url"
 )
 
@@ -65,6 +66,13 @@ type redactedCause struct {
 func (e *redactedCause) Error() string        { return e.text }
 func (e *redactedCause) Unwrap() error        { return e.next }
 func (e *redactedCause) Is(target error) bool { return errors.Is(e.target, target) }
+func (e *redactedCause) As(target any) bool {
+	switch target.(type) {
+	case **url.Error, **net.OpError, **net.DNSError, **net.AddrError:
+		return false
+	}
+	return errors.As(e.target, target)
+}
 
 // redactedMultiCause mirrors a multi-unwrap cause (Unwrap() []error) with each
 // child redacted so walking either Unwrap form never yields unredacted text.
@@ -101,7 +109,8 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 	if rawURL == "" {
 		return misread
 	}
-	_, pieces := redactURL(rawURL)
+	var pieces []string
+	redactURL(rawURL, 0, &pieces)
 	if len(pieces) == 0 {
 		return misread
 	}
@@ -116,7 +125,15 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 }
 
 func redactCauseText(message string, misread map[string]bool) string {
-	return removeMisreadUserinfo(RedactCredentials(message), misread)
+	redacted := RedactCredentials(message)
+	if len(misread) > 0 {
+		secrets := make([]string, 0, len(misread))
+		for s := range misread {
+			secrets = append(secrets, s)
+		}
+		redacted = redactPortEcho(redacted, secrets)
+	}
+	return removeMisreadUserinfo(redacted, misread)
 }
 
 func redactCause(cause error, misread map[string]bool, depth int) error {

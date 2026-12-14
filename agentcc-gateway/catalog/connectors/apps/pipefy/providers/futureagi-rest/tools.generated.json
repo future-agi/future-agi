@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.pipefy.com",
+    "sha256": "cac6cc772d189383c307ce5ed1355f5a104b0a0af6543c221c10b60654bae520"
+  },
+  "tools": [
+    {
+      "name": "list_pipefy_pipes",
+      "title": "List Pipefy pipefy pipes",
+      "description": "Retrieve a paginated list of pipefy pipes from Pipefy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipefy pipes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipefy_pipe",
+      "title": "Get Pipefy pipefy pipe",
+      "description": "Fetch full details for one Pipefy pipefy pipe by pipefy_pipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipes/{pipefy_pipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_pipe_id": {
+            "type": "string",
+            "description": "Pipefy pipefy pipe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_pipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipefy_pipe",
+      "title": "Create Pipefy pipefy pipe",
+      "description": "Create a new pipefy pipe record in Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Process pipe name"
+          },
+          "organization_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "name",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipefy_pipe",
+      "title": "Update Pipefy pipefy pipe",
+      "description": "Update fields on an existing Pipefy pipefy pipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pipes/{pipefy_pipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_pipe_id": {
+            "type": "string",
+            "description": "Pipefy pipefy pipe identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Process pipe name"
+          },
+          "organization_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_pipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pipefy_pipe",
+      "title": "Delete Pipefy pipefy pipe",
+      "description": "Permanently delete a pipefy pipe from Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pipes/{pipefy_pipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_pipe_id": {
+            "type": "string",
+            "description": "Pipefy pipefy pipe identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_pipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipefy_cards",
+      "title": "List Pipefy pipefy cards",
+      "description": "Retrieve a paginated list of pipefy cards from Pipefy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipefy cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipefy_card",
+      "title": "Get Pipefy pipefy card",
+      "description": "Fetch full details for one Pipefy pipefy card by pipefy_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{pipefy_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_card_id": {
+            "type": "string",
+            "description": "Pipefy pipefy card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipefy_card",
+      "title": "Create Pipefy pipefy card",
+      "description": "Create a new pipefy card record in Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Card title"
+          },
+          "fields_attributes": {
+            "type": "array",
+            "description": "Field ID and value entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipe_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipefy_card",
+      "title": "Update Pipefy pipefy card",
+      "description": "Update fields on an existing Pipefy pipefy card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{pipefy_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_card_id": {
+            "type": "string",
+            "description": "Pipefy pipefy card identifier"
+          },
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Card title"
+          },
+          "fields_attributes": {
+            "type": "array",
+            "description": "Field ID and value entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pipefy_card",
+      "title": "Delete Pipefy pipefy card",
+      "description": "Permanently delete a pipefy card from Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cards/{pipefy_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_card_id": {
+            "type": "string",
+            "description": "Pipefy pipefy card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipefy_phases",
+      "title": "List Pipefy pipefy phases",
+      "description": "Retrieve a paginated list of pipefy phases from Pipefy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipes/{pipe_id}/phases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipefy phases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipefy_phase",
+      "title": "Get Pipefy pipefy phase",
+      "description": "Fetch full details for one Pipefy pipefy phase by pipefy_phase_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipes/{pipe_id}/phases/{pipefy_phase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "pipefy_phase_id": {
+            "type": "string",
+            "description": "Pipefy pipefy phase identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipe_id",
+          "pipefy_phase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipefy_phase",
+      "title": "Create Pipefy pipefy phase",
+      "description": "Create a new pipefy phase record in Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pipes/{pipe_id}/phases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Phase stage name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipe_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipefy_phase",
+      "title": "Update Pipefy pipefy phase",
+      "description": "Update fields on an existing Pipefy pipefy phase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pipes/{pipe_id}/phases/{pipefy_phase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipe_id": {
+            "type": "integer",
+            "description": "Pipe ID"
+          },
+          "pipefy_phase_id": {
+            "type": "string",
+            "description": "Pipefy pipefy phase identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Phase stage name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipe_id",
+          "pipefy_phase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipefy_tables",
+      "title": "List Pipefy pipefy tables",
+      "description": "Retrieve a paginated list of pipefy tables from Pipefy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipefy tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipefy_table",
+      "title": "Get Pipefy pipefy table",
+      "description": "Fetch full details for one Pipefy pipefy table by pipefy_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables/{pipefy_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipefy_table_id": {
+            "type": "string",
+            "description": "Pipefy pipefy table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "pipefy_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipefy_table",
+      "title": "Create Pipefy pipefy table",
+      "description": "Create a new pipefy table record in Pipefy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Database table name"
+          },
+          "organization_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "name",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_pipefy_card",
+      "title": "Move Pipefy card to phase",
+      "description": "Advance a workflow card to a destination phase in its process pipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards/{card_id}/move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "description": "Card ID"
+          },
+          "destination_phase_id": {
+            "type": "integer",
+            "description": "Target phase ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "card_id",
+          "destination_phase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_pipefy_comment",
+      "title": "Comment on Pipefy card",
+      "description": "Append an audit or collaboration comment to a Pipefy process card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards/{card_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "description": "Card ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pipefy.com",
+        "required": [
+          "card_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

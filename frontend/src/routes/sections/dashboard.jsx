@@ -191,6 +191,12 @@ const GatewayKeys = lazyWithRetry(
 const GatewayProviders = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayProviders"),
 );
+const GatewayConnectedAccounts = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayConnectedAccounts"),
+);
+const GatewayIntegrations = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayIntegrations"),
+);
 const GatewayGuardrails = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayGuardrails"),
 );
@@ -1893,6 +1899,8 @@ export const dashboardRoutes = (
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
+            { path: "accounts", element: <GatewayConnectedAccounts /> },
+            { path: "connectors", element: <GatewayIntegrations /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

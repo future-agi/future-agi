@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "stoplight"
+version: "1.0.1"
+name: "Stoplight"
+description: "Manage Stoplight API design workspaces, projects, Spectral style guides, and OpenAPI nodes."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "stoplight.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-design"
+  - "openapi"
+  - "api-docs"
+tags:
+  - "stoplight"
+  - "spectral"
+  - "prism"
+  - "openapi"
+docsUrl: "https://docs.stoplight.io/docs/platform/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.stoplight.io/docs/platform/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

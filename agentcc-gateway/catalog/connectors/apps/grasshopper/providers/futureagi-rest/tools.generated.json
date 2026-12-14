@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.goto.com/",
+    "sha256": "e81387c3ba4fde9658317c659e3d03ca353938560d92152545c622f2a00a1f83"
+  },
+  "tools": [
+    {
+      "name": "list_gh_extensions",
+      "title": "List Grasshopper gh extensions",
+      "description": "Retrieve a paginated list of gh extensions from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/extensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh extensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_extension",
+      "title": "Get Grasshopper gh extension",
+      "description": "Fetch full details for one Grasshopper gh extension by extension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/extensions/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "Grasshopper gh extension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gh_extension",
+      "title": "Create Grasshopper gh extension",
+      "description": "Create a new gh extension record in Grasshopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/extensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Extension digits"
+          },
+          "name": {
+            "type": "string",
+            "description": "Department or person title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "number",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gh_extension",
+      "title": "Update Grasshopper gh extension",
+      "description": "Update fields on an existing Grasshopper gh extension.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/extensions/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "Grasshopper gh extension identifier"
+          },
+          "number": {
+            "type": "string",
+            "description": "Extension digits"
+          },
+          "name": {
+            "type": "string",
+            "description": "Department or person title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_messages",
+      "title": "List Grasshopper gh messages",
+      "description": "Retrieve a paginated list of gh messages from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_message",
+      "title": "Get Grasshopper gh message",
+      "description": "Fetch full details for one Grasshopper gh message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Grasshopper gh message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gh_message",
+      "title": "Create Grasshopper gh message",
+      "description": "Create a new gh message record in Grasshopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_number": {
+            "type": "string",
+            "description": "Grasshopper business line"
+          },
+          "to_number": {
+            "type": "string",
+            "description": "Customer phone"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "from_number",
+          "to_number",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gh_message",
+      "title": "Delete Grasshopper gh message",
+      "description": "Permanently delete a gh message from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Grasshopper gh message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_calls",
+      "title": "List Grasshopper gh calls",
+      "description": "Retrieve a paginated list of gh calls from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_call",
+      "title": "Get Grasshopper gh call",
+      "description": "Fetch full details for one Grasshopper gh call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Grasshopper gh call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gh_calls",
+      "title": "Search Grasshopper gh calls",
+      "description": "Search and filter Grasshopper gh calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gh calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gh_call",
+      "title": "Delete Grasshopper gh call",
+      "description": "Permanently delete a gh call from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Grasshopper gh call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gh_voicemails",
+      "title": "List Grasshopper gh voicemails",
+      "description": "Retrieve a paginated list of gh voicemails from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gh voicemails per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gh_voicemail",
+      "title": "Get Grasshopper gh voicemail",
+      "description": "Fetch full details for one Grasshopper gh voicemail by voicemail_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Grasshopper gh voicemail identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gh_voicemails",
+      "title": "Search Grasshopper gh voicemails",
+      "description": "Search and filter Grasshopper gh voicemails by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gh voicemails"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gh_voicemail",
+      "title": "Delete Grasshopper gh voicemail",
+      "description": "Permanently delete a gh voicemail from Grasshopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Grasshopper gh voicemail identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grasshopper_forwarding",
+      "title": "Update Grasshopper call forwarding",
+      "description": "Configure forwarding phone destinations and business-hours schedules on an extension.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/extensions/{extension_id}/forwarding"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "Extension ID"
+          },
+          "target_numbers": {
+            "type": "array",
+            "description": "Forwarding E.164 phones",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "extension_id",
+          "target_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grasshopper_vm_transcript",
+      "title": "Get Grasshopper voicemail transcript",
+      "description": "Fetch speech-to-text transcription for a customer voicemail recording.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voicemails/{voicemail_id}/transcription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Voicemail ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grasshopper.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

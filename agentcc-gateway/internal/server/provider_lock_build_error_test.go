@@ -142,6 +142,7 @@ func TestProviderLockOrgBuildErrorSyncHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "http://203.0.113.7:8080/v1",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -239,6 +240,7 @@ func TestProviderLockOrgBuildErrorAsyncWorkerHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "http://203.0.113.7:8080/v1",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -284,6 +286,21 @@ func TestProviderLockOrgBuildErrorAsyncWorkerHTTP(t *testing.T) {
 						"provider_locked":      "true",
 						"provider_lock_target": "a",
 					},
+					Exec: func(ctx context.Context) (*async.Execution, error) {
+						rc := &models.RequestContext{
+							Model: "backup-model",
+							Metadata: map[string]string{
+								"authorization":        "Bearer " + k.key,
+								"key_type":             k.keyType,
+								"key_org_id":           "synthetic-org",
+								"org_id":               "synthetic-org",
+								"provider_locked":      "true",
+								"provider_lock_target": "a",
+							},
+						}
+						_, _, err := srv.handlers.queuedOrgProvider(ctx, rc, "backup-model")
+						return nil, err
+					},
 					CreatedAt: now,
 					TTL:       time.Minute,
 					ExpiresAt: now.Add(time.Hour),
@@ -317,6 +334,7 @@ func TestQueuedOrgProviderPopulatesModelOnBuildError(t *testing.T) {
 		"a": {
 			Enabled:   true,
 			APIKey:    "synthetic-org-a",
+			BaseURL:   "http://203.0.113.7:8080/v1",
 			APIFormat: "unsupported-format",
 			Models:    []string{"backup-model"},
 		},

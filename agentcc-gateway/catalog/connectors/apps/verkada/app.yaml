@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "verkada"
+version: "1.0.1"
+name: "Verkada"
+description: "Manage physical security cameras, door badge access, guest sign-ins, and sensors in Verkada."
+vendor:
+  name: "Verkada"
+  domains:
+    - "verkada.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "cameras"
+tags:
+  - "verkada"
+  - "badges"
+  - "cctv"
+  - "environmental"
+docsUrl: "https://apidocs.verkada.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.verkada.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

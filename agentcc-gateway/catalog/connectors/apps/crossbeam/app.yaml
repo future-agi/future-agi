@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "crossbeam"
+version: "1.0.0"
+name: "Crossbeam"
+description: "Partner ecosystem platform powering account overlap mapping and co-selling deal intelligence."
+vendor:
+  name: "Reveal"
+  domains:
+    - "crossbeam.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "partner-ecosystem"
+  - "co-selling"
+  - "crm"
+tags:
+  - "elg"
+  - "account-mapping"
+  - "partners"
+  - "b2b"
+docsUrl: "https://developers.crossbeam.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.crossbeam.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -19,6 +19,10 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    GATEWAY_KEY_CREATED = "gateway_api_key.created"
+    GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
+    GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    MCP_HOST_SELECTOR_CHANGED = "mcp.host_selector_changed"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

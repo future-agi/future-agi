@@ -1,0 +1,68 @@
+# HeyGen's hosted MCP server (streamable HTTP), signed in through HeyGen's authorization server with dynamic client registration and PKCE. The authorization server publishes OpenID configuration only, so that document is the cited metadata. Pages cited (saved under /tmp/b19pages/heygen/):
+#   https://developers.heygen.com/mcp/overview.md
+#     sha256 ada450b1e5444be2749a5ff8274a2b9fc3821f8f688f7f5737a44b1e33821ece  (2026-11-21)
+#   https://mcp.heygen.com/.well-known/oauth-protected-resource/mcp/v1
+#     sha256 aae37b98308a4c3fe0de79fedff9b444c6952faeb66bb6381f4b8b1a4019ea49  (2026-11-21)
+#   https://api2.heygen.com/.well-known/openid-configuration
+#     sha256 9caae62c37edb7e218d9cb8892ada78ce9a1a68a853be6462e828d16749853dd  (2026-11-21)
+# EE reads a pre-registered client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: heygen
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.heygen.com/mcp/v1/
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://api2.heygen.com/v1/oauth/authorize
+    tokenUrl: https://api2.heygen.com/v1/oauth/token
+    scopes: [openid, profile, email]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.heygen.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.heygen.com/.well-known/oauth-protected-resource/mcp/v1
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://developers.heygen.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://api2.heygen.com/.well-known/openid-configuration
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

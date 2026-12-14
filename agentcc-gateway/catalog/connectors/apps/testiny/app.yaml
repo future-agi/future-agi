@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "testiny"
+version: "1.0.1"
+name: "Testiny"
+description: "Manage Testiny test cases, folders, manual and automated test runs, and release milestones."
+vendor:
+  name: "Testiny"
+  domains:
+    - "testiny.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "devtools"
+tags:
+  - "testiny"
+  - "test-cases"
+  - "test-runs"
+  - "milestones"
+docsUrl: "https://www.testiny.io/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.testiny.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

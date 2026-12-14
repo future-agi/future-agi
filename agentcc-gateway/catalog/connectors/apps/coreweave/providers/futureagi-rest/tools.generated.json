@@ -1,0 +1,756 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.coreweave.com/",
+    "sha256": "a0d049bc6be3a61ea08286527e2407ed6b9a4b73dc4ae5136748ba4124bea450"
+  },
+  "tools": [
+    {
+      "name": "list_cw_gpu_clusters",
+      "title": "List CoreWeave cw gpu clusters",
+      "description": "Retrieve a paginated list of cw gpu clusters from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cw gpu clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cw_gpu_cluster",
+      "title": "Get CoreWeave cw gpu cluster",
+      "description": "Fetch full details for one CoreWeave cw gpu cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CoreWeave cw gpu cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cw_gpu_cluster",
+      "title": "Create CoreWeave cw gpu cluster",
+      "description": "Create a new cw gpu cluster record in CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "region": {
+            "type": "string",
+            "description": "CoreWeave datacenter (e.g. ORD1)"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "H100, H200, or B200"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "name",
+          "region",
+          "gpu_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cw_gpu_cluster",
+      "title": "Update CoreWeave cw gpu cluster",
+      "description": "Update fields on an existing CoreWeave cw gpu cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CoreWeave cw gpu cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "region": {
+            "type": "string",
+            "description": "CoreWeave datacenter (e.g. ORD1)"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "H100, H200, or B200"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cw_gpu_cluster",
+      "title": "Delete CoreWeave cw gpu cluster",
+      "description": "Permanently delete a cw gpu cluster from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CoreWeave cw gpu cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cw_node_pools",
+      "title": "List CoreWeave cw node pools",
+      "description": "Retrieve a paginated list of cw node pools from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_id}/node-pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cw node pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cw_node_pool",
+      "title": "Get CoreWeave cw node pool",
+      "description": "Fetch full details for one CoreWeave cw node pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_id}/node-pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "pool_id": {
+            "type": "string",
+            "description": "CoreWeave cw node pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id",
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cw_node_pool",
+      "title": "Create CoreWeave cw node pool",
+      "description": "Create a new cw node pool record in CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_id}/node-pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "GPU pool name"
+          },
+          "instance_type": {
+            "type": "string",
+            "description": "GPU node SKU"
+          },
+          "node_count": {
+            "type": "integer",
+            "description": "Number of GPU nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id",
+          "name",
+          "instance_type",
+          "node_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cw_node_pool",
+      "title": "Update CoreWeave cw node pool",
+      "description": "Update fields on an existing CoreWeave cw node pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clusters/{cluster_id}/node-pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "pool_id": {
+            "type": "string",
+            "description": "CoreWeave cw node pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "GPU pool name"
+          },
+          "instance_type": {
+            "type": "string",
+            "description": "GPU node SKU"
+          },
+          "node_count": {
+            "type": "integer",
+            "description": "Number of GPU nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id",
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cw_node_pool",
+      "title": "Delete CoreWeave cw node pool",
+      "description": "Permanently delete a cw node pool from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_id}/node-pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "pool_id": {
+            "type": "string",
+            "description": "CoreWeave cw node pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id",
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cw_storage_vols",
+      "title": "List CoreWeave cw storage vols",
+      "description": "Retrieve a paginated list of cw storage vols from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/storage/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cw storage vols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cw_storage_vol",
+      "title": "Get CoreWeave cw storage vol",
+      "description": "Fetch full details for one CoreWeave cw storage vol by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/storage/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "CoreWeave cw storage vol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cw_storage_vol",
+      "title": "Create CoreWeave cw storage vol",
+      "description": "Create a new cw storage vol record in CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/storage/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "NVMe volume name"
+          },
+          "size_gib": {
+            "type": "integer",
+            "description": "Capacity in GiB"
+          },
+          "region": {
+            "type": "string",
+            "description": "Datacenter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "name",
+          "size_gib",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cw_storage_vol",
+      "title": "Delete CoreWeave cw storage vol",
+      "description": "Permanently delete a cw storage vol from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/storage/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "CoreWeave cw storage vol identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cw_object_buckets",
+      "title": "List CoreWeave cw object buckets",
+      "description": "Retrieve a paginated list of cw object buckets from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/object-storage/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cw object buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cw_object_bucket",
+      "title": "Get CoreWeave cw object bucket",
+      "description": "Fetch full details for one CoreWeave cw object bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/object-storage/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "CoreWeave cw object bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cw_object_bucket",
+      "title": "Create CoreWeave cw object bucket",
+      "description": "Create a new cw object bucket record in CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/object-storage/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "name",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cw_object_bucket",
+      "title": "Delete CoreWeave cw object bucket",
+      "description": "Permanently delete a cw object bucket from CoreWeave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/object-storage/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "CoreWeave cw object bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cordon_cw_gpu_node",
+      "title": "Cordon CoreWeave GPU node",
+      "description": "Mark a GPU worker node unschedulable prior to hardware diagnostics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_id}/nodes/{node_name}/cordon"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "node_name": {
+            "type": "string",
+            "description": "Node hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id",
+          "node_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_cw_gpu_telemetry",
+      "title": "Fetch CoreWeave GPU health",
+      "description": "Read DCGM temperature, ECC errors, and NVLink utilization for a cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_id}/gpu-health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coreweave.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

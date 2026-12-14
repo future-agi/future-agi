@@ -21247,6 +21247,10 @@
             "minLength": 1,
             "description": "Comma-separated HTTP status codes from 100 to 599."
           },
+          "metadata_error": {
+            "type": "boolean",
+            "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection."
+          },
           "page": {
             "type": "integer",
             "minimum": 1
@@ -21266,6 +21270,10 @@
             "type": "string",
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
+          },
+          "account_pool_id": {
+            "type": "string",
+            "description": "Comma-separated connected account pool IDs."
           },
           "request_id": {
             "type": "string"
@@ -21353,11 +21361,13 @@
           "path": [],
           "query": [
             "status_code",
+            "metadata_error",
             "page",
             "limit",
             "user_id",
             "session_id",
             "api_key_id",
+            "account_pool_id",
             "request_id",
             "model",
             "provider",

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bigcartel"
+version: "1.0.1"
+name: "Big Cartel"
+description: "Independent artist and maker ecommerce platform API managing products, orders, and discounts."
+vendor:
+  name: "Big Cartel"
+  domains:
+    - "bigcartel.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "indie-retail"
+  - "storefront"
+tags:
+  - "indie-makers"
+  - "storefront"
+  - "merch"
+  - "orders"
+docsUrl: "https://developers.bigcartel.com/api/v1"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.bigcartel.com/api/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

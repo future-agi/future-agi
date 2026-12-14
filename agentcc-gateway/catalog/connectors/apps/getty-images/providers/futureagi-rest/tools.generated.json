@@ -1,0 +1,554 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.gettyimages.com/docs/",
+    "sha256": "99c1b5a21aba78e942996f67488f895713a492c0dc0c1d813c2d031c6e8d6e1f"
+  },
+  "tools": [
+    {
+      "name": "list_editorial_photos",
+      "title": "List Getty Images editorial photos",
+      "description": "Retrieve a paginated list of editorial photos from Getty Images.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/editorial"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum editorial photos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_editorial_photo",
+      "title": "Get Getty Images editorial photo",
+      "description": "Fetch full details for one Getty Images editorial photo by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/editorial/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Getty Images editorial photo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_editorial_photos",
+      "title": "Search Getty Images editorial photos",
+      "description": "Search and filter Getty Images editorial photos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/editorial/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for editorial photos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_creative_photos",
+      "title": "List Getty Images creative photos",
+      "description": "Retrieve a paginated list of creative photos from Getty Images.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/creative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creative photos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creative_photo",
+      "title": "Get Getty Images creative photo",
+      "description": "Fetch full details for one Getty Images creative photo by creative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/creative/{creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "description": "Getty Images creative photo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_creative_photos",
+      "title": "Search Getty Images creative photos",
+      "description": "Search and filter Getty Images creative photos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/images/creative/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for creative photos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_getty_boards",
+      "title": "List Getty Images getty boards",
+      "description": "Retrieve a paginated list of getty boards from Getty Images.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum getty boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_getty_board",
+      "title": "Get Getty Images getty board",
+      "description": "Fetch full details for one Getty Images getty board by board_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Getty Images getty board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_getty_board",
+      "title": "Create Getty Images getty board",
+      "description": "Create a new getty board record in Getty Images.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Creative research board title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Board description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_getty_board",
+      "title": "Update Getty Images getty board",
+      "description": "Update fields on an existing Getty Images getty board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Getty Images getty board identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Creative research board title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Board description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_getty_board",
+      "title": "Delete Getty Images getty board",
+      "description": "Permanently delete a getty board from Getty Images.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Getty Images getty board identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_download_history",
+      "title": "List Getty Images download history",
+      "description": "Retrieve a paginated list of download history from Getty Images.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/downloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum download history per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_download_record",
+      "title": "Get Getty Images download record",
+      "description": "Fetch full details for one Getty Images download record by download_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/downloads/{download_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "download_id": {
+            "type": "string",
+            "description": "Getty Images download record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "download_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_getty_image",
+      "title": "Download licensed Getty image",
+      "description": "Generate a high-resolution rights-cleared download URI under an agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/downloads/images/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Getty image ID"
+          },
+          "file_type": {
+            "type": "string",
+            "description": "jpg or eps file format"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_getty_events",
+      "title": "Search Getty editorial events",
+      "description": "Find live news, sports, and entertainment event coverage collections.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phrase": {
+            "type": "string",
+            "description": "Event search keyword"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "phrase"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remove_board_asset",
+      "title": "Remove asset from Getty board",
+      "description": "Delete a shortlisted photo from a Getty Images research board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/boards/{board_id}/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gettyimages.com",
+        "required": [
+          "board_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

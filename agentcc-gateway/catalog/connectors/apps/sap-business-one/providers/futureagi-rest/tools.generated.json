@@ -1,0 +1,743 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/index.html",
+    "sha256": "da1e1d730b080e0740c14403784a93d5459025309447b225df0b4d48dfb4f2d9"
+  },
+  "tools": [
+    {
+      "name": "list_b1_ar_invoices",
+      "title": "List SAP Business One b1 ar invoices",
+      "description": "Retrieve a paginated list of b1 ar invoices from SAP Business One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/Invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b1 ar invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b1_ar_invoice",
+      "title": "Get SAP Business One b1 ar invoice",
+      "description": "Fetch full details for one SAP Business One b1 ar invoice by b1_ar_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/Invoices/{b1_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "b1_ar_invoice_id": {
+            "type": "string",
+            "description": "SAP Business One b1 ar invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b1_ar_invoice",
+      "title": "Create SAP Business One b1 ar invoice",
+      "description": "Create a new b1 ar invoice record in SAP Business One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b1s/v2/Invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "card_code": {
+            "type": "string",
+            "description": "Business partner code"
+          },
+          "doc_due_date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          },
+          "document_lines": {
+            "type": "array",
+            "description": "AR line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "card_code",
+          "doc_due_date",
+          "document_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_b1_ar_invoice",
+      "title": "Update SAP Business One b1 ar invoice",
+      "description": "Update fields on an existing SAP Business One b1 ar invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/b1s/v2/Invoices/{b1_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "b1_ar_invoice_id": {
+            "type": "string",
+            "description": "SAP Business One b1 ar invoice identifier"
+          },
+          "card_code": {
+            "type": "string",
+            "description": "Business partner code"
+          },
+          "doc_due_date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          },
+          "document_lines": {
+            "type": "array",
+            "description": "AR line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b1_ap_invoices",
+      "title": "List SAP Business One b1 ap invoices",
+      "description": "Retrieve a paginated list of b1 ap invoices from SAP Business One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/PurchaseInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b1 ap invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b1_ap_invoice",
+      "title": "Get SAP Business One b1 ap invoice",
+      "description": "Fetch full details for one SAP Business One b1 ap invoice by b1_ap_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/PurchaseInvoices/{b1_ap_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "b1_ap_invoice_id": {
+            "type": "string",
+            "description": "SAP Business One b1 ap invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_ap_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b1_ap_invoice",
+      "title": "Create SAP Business One b1 ap invoice",
+      "description": "Create a new b1 ap invoice record in SAP Business One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b1s/v2/PurchaseInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "card_code": {
+            "type": "string",
+            "description": "Vendor BP code"
+          },
+          "doc_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "document_lines": {
+            "type": "array",
+            "description": "AP expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "card_code",
+          "doc_date",
+          "document_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_b1_ap_invoice",
+      "title": "Update SAP Business One b1 ap invoice",
+      "description": "Update fields on an existing SAP Business One b1 ap invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/b1s/v2/PurchaseInvoices/{b1_ap_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_status": {
+            "type": "string",
+            "description": "bost_Open or bost_Close"
+          },
+          "b1_ap_invoice_id": {
+            "type": "string",
+            "description": "SAP Business One b1 ap invoice identifier"
+          },
+          "card_code": {
+            "type": "string",
+            "description": "Vendor BP code"
+          },
+          "doc_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "document_lines": {
+            "type": "array",
+            "description": "AP expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_ap_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b1_journal_entries",
+      "title": "List SAP Business One b1 journal entries",
+      "description": "Retrieve a paginated list of b1 journal entries from SAP Business One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/JournalEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memo": {
+            "type": "string",
+            "description": "Filter by memo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b1 journal entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b1_journal_entry",
+      "title": "Get SAP Business One b1 journal entry",
+      "description": "Fetch full details for one SAP Business One b1 journal entry by b1_journal_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/JournalEntries/{b1_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memo": {
+            "type": "string",
+            "description": "Filter by memo"
+          },
+          "b1_journal_entry_id": {
+            "type": "string",
+            "description": "SAP Business One b1 journal entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b1_journal_entry",
+      "title": "Create SAP Business One b1 journal entry",
+      "description": "Create a new b1 journal entry record in SAP Business One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b1s/v2/JournalEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memo": {
+            "type": "string",
+            "description": "Filter by memo"
+          },
+          "reference_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "journal_entry_lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "reference_date",
+          "journal_entry_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_b1_journal_entry",
+      "title": "Update SAP Business One b1 journal entry",
+      "description": "Update fields on an existing SAP Business One b1 journal entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/b1s/v2/JournalEntries/{b1_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memo": {
+            "type": "string",
+            "description": "Filter by memo"
+          },
+          "b1_journal_entry_id": {
+            "type": "string",
+            "description": "SAP Business One b1 journal entry identifier"
+          },
+          "reference_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "journal_entry_lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_b1_items",
+      "title": "List SAP Business One b1 items",
+      "description": "Retrieve a paginated list of b1 items from SAP Business One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/Items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "description": "itItems/itLabor"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum b1 items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_b1_item",
+      "title": "Get SAP Business One b1 item",
+      "description": "Fetch full details for one SAP Business One b1 item by b1_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/Items/{b1_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "description": "itItems/itLabor"
+          },
+          "b1_item_id": {
+            "type": "string",
+            "description": "SAP Business One b1 item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_b1_item",
+      "title": "Create SAP Business One b1 item",
+      "description": "Create a new b1 item record in SAP Business One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/b1s/v2/Items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "description": "itItems/itLabor"
+          },
+          "item_code": {
+            "type": "string",
+            "description": "SKU item code"
+          },
+          "item_name": {
+            "type": "string",
+            "description": "Item description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "item_code",
+          "item_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_b1_item",
+      "title": "Delete SAP Business One b1 item",
+      "description": "Permanently delete a b1 item from SAP Business One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/b1s/v2/Items/{b1_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "description": "itItems/itLabor"
+          },
+          "b1_item_id": {
+            "type": "string",
+            "description": "SAP Business One b1 item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "b1_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_b1_invoice",
+      "title": "Cancel SAP B1 Invoice",
+      "description": "Create a reversing cancellation document for an SAP B1 invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/b1s/v2/Invoices({doc_entry})/Cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_entry": {
+            "type": "string",
+            "description": "SAP B1 DocEntry integer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "doc_entry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_b1_sql_query",
+      "title": "Execute SAP B1 Named Query",
+      "description": "Execute a registered read-only Service Layer SQL query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/b1s/v2/SQLQueries('{sql_code}')/List"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql_code": {
+            "type": "string",
+            "description": "Registered query code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://b1.sap.com",
+        "required": [
+          "sql_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,548 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.developer.attomdata.com/docs",
+    "sha256": "57d527e75e16efeefd180acc537ccf6aa5fab484321af47b1d6bce3c47a1d62f"
+  },
+  "tools": [
+    {
+      "name": "list_attom_properties",
+      "title": "List ATTOM Property Data attom properties",
+      "description": "Retrieve a paginated list of attom properties from ATTOM Property Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/property/detail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum attom properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_attom_property",
+      "title": "Get ATTOM Property Data attom property",
+      "description": "Fetch full details for one ATTOM Property Data attom property by attom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/property/detail/{attom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attom_id": {
+            "type": "string",
+            "description": "ATTOM Property Data attom property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_attom_properties",
+      "title": "Search ATTOM Property Data attom properties",
+      "description": "Search and filter ATTOM Property Data attom properties by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/property/detail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for attom properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_avm_valuations",
+      "title": "List ATTOM Property Data avm valuations",
+      "description": "Retrieve a paginated list of avm valuations from ATTOM Property Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/attomavm/detail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avm valuations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avm_valuation",
+      "title": "Get ATTOM Property Data avm valuation",
+      "description": "Fetch full details for one ATTOM Property Data avm valuation by attom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/attomavm/detail/{attom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attom_id": {
+            "type": "string",
+            "description": "ATTOM Property Data avm valuation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_avm_valuations",
+      "title": "Search ATTOM Property Data avm valuations",
+      "description": "Search and filter ATTOM Property Data avm valuations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/attomavm/detail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for avm valuations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sale_histories",
+      "title": "List ATTOM Property Data sale histories",
+      "description": "Retrieve a paginated list of sale histories from ATTOM Property Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/saleshistory/detail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sale histories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sale_history",
+      "title": "Get ATTOM Property Data sale history",
+      "description": "Fetch full details for one ATTOM Property Data sale history by attom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/saleshistory/detail/{attom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attom_id": {
+            "type": "string",
+            "description": "ATTOM Property Data sale history identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sale_histories",
+      "title": "Search ATTOM Property Data sale histories",
+      "description": "Search and filter ATTOM Property Data sale histories by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/saleshistory/detail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sale histories"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tax_assessments",
+      "title": "List ATTOM Property Data tax assessments",
+      "description": "Retrieve a paginated list of tax assessments from ATTOM Property Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/assessment/detail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tax assessments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tax_assessment",
+      "title": "Get ATTOM Property Data tax assessment",
+      "description": "Fetch full details for one ATTOM Property Data tax assessment by attom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/assessment/detail/{attom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attom_id": {
+            "type": "string",
+            "description": "ATTOM Property Data tax assessment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tax_assessments",
+      "title": "Search ATTOM Property Data tax assessments",
+      "description": "Search and filter ATTOM Property Data tax assessments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/assessment/detail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tax assessments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_property_comps",
+      "title": "Fetch ATTOM sales comparables",
+      "description": "Return recent nearby residential sale comps adjusted for square footage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/sale/snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "description": "Subject latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Subject longitude"
+          },
+          "radius": {
+            "type": "number",
+            "description": "Search radius in miles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "latitude",
+          "longitude",
+          "radius"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mortgage_liens",
+      "title": "Inspect ATTOM mortgage liens",
+      "description": "Retrieve open first/second mortgages, lender name, and estimated equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/property/detailmortgage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attomid": {
+            "type": "string",
+            "description": "ATTOM property ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attomid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_school_district",
+      "title": "Fetch ATTOM neighborhood schools",
+      "description": "List assigned public schools and ratings near a residential address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/school/snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "description": "Property latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Property longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_home_equity",
+      "title": "Estimate ATTOM homeowner equity",
+      "description": "Calculate loan-to-value ratio and tappable home equity estimate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/propertyapi/v1.0.0/valuation/homeequity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attomid": {
+            "type": "string",
+            "description": "ATTOM property ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gateway.attomdata.com",
+        "required": [
+          "attomid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

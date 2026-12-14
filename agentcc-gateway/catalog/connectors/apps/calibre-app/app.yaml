@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "calibre-app"
+version: "1.0.1"
+name: "Calibre"
+description: "Automate Calibre site performance snapshots, Core Web Vitals metric budgets, and test profiles."
+vendor:
+  name: "Calibre"
+  domains:
+    - "calibreapp.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "web-performance"
+  - "synthetic-monitoring"
+  - "observability"
+tags:
+  - "calibre"
+  - "cwv"
+  - "budgets"
+  - "snapshots"
+docsUrl: "https://calibreapp.com/docs/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://calibreapp.com/docs/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

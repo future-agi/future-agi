@@ -1,6 +1,7 @@
 import structlog
 from celery import shared_task
 
+from agentcc.approval_tasks import reconcile_mcp_approvals  # noqa: F401
 from agentcc.services.webhook_delivery import deliver_webhook_events
 
 logger = structlog.get_logger(__name__)
@@ -31,3 +32,21 @@ def check_gateway_health():
 @shared_task(name="agentcc.process_webhook_events")
 def process_webhook_events():
     return deliver_webhook_events(limit=100)
+
+
+@shared_task(name="agentcc.revoke_lapsed_ee_credentials")
+def revoke_lapsed_ee_credentials():
+    """CN-3: revoke every EE service credential whose rotation overlap has
+    ended, on a schedule rather than only when one is presented."""
+    from agentcc.services import mcp_service_provisioning
+
+    return mcp_service_provisioning.revoke_lapsed_credentials()
+
+
+@shared_task(name="agentcc.revoke_rotated_ee_agent_keys")
+def revoke_rotated_ee_agent_keys():
+    """Revoke every EE agent key a rotation replaced once its overlap has
+    ended, and retry a revoke the gateway did not take (it alerts)."""
+    from agentcc.services import mcp_service_provisioning
+
+    return mcp_service_provisioning.revoke_rotated_keys()

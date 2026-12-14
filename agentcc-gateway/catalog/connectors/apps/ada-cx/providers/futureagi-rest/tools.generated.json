@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ada.cx/",
+    "sha256": "de29c9efe2f335f4c8b20727177780fcbe9fea5ba8392cf94e95c2b5c6014341"
+  },
+  "tools": [
+    {
+      "name": "list_knowledge_sources",
+      "title": "List Ada knowledge sources",
+      "description": "Retrieve a paginated list of knowledge sources from Ada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_source",
+      "title": "Get Ada knowledge source",
+      "description": "Fetch full details for one Ada knowledge source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Ada knowledge source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_source",
+      "title": "Create Ada knowledge source",
+      "description": "Create a new knowledge source record in Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/knowledge/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge base source title"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "URL, API, or helpcenter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_source",
+      "title": "Update Ada knowledge source",
+      "description": "Update fields on an existing Ada knowledge source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/knowledge/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Ada knowledge source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge base source title"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "URL, API, or helpcenter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_knowledge_source",
+      "title": "Delete Ada knowledge source",
+      "description": "Permanently delete a knowledge source from Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/knowledge/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Ada knowledge source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_knowledge_articles",
+      "title": "List Ada knowledge articles",
+      "description": "Retrieve a paginated list of knowledge articles from Ada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_article",
+      "title": "Get Ada knowledge article",
+      "description": "Fetch full details for one Ada knowledge article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Ada knowledge article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_article",
+      "title": "Create Ada knowledge article",
+      "description": "Create a new knowledge article record in Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/knowledge/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Knowledge article heading"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown content"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "title",
+          "content",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_article",
+      "title": "Update Ada knowledge article",
+      "description": "Update fields on an existing Ada knowledge article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/knowledge/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Ada knowledge article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Knowledge article heading"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown content"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_knowledge_article",
+      "title": "Delete Ada knowledge article",
+      "description": "Permanently delete a knowledge article from Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/knowledge/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Ada knowledge article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_end_user_sessions",
+      "title": "List Ada end user sessions",
+      "description": "Retrieve a paginated list of end user sessions from Ada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum end user sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_end_user_session",
+      "title": "Get Ada end user session",
+      "description": "Fetch full details for one Ada end user session by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Ada end user session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_end_user_sessions",
+      "title": "Search Ada end user sessions",
+      "description": "Search and filter Ada end user sessions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for end user sessions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_end_user_session",
+      "title": "Delete Ada end user session",
+      "description": "Permanently delete a end user session from Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Ada end user session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guidance_rules",
+      "title": "List Ada guidance rules",
+      "description": "Retrieve a paginated list of guidance rules from Ada.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/coaching/guidance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guidance rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guidance_rule",
+      "title": "Get Ada guidance rule",
+      "description": "Fetch full details for one Ada guidance rule by guidance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/coaching/guidance/{guidance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guidance_id": {
+            "type": "string",
+            "description": "Ada guidance rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "guidance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guidance_rule",
+      "title": "Create Ada guidance rule",
+      "description": "Create a new guidance rule record in Ada.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/coaching/guidance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "AI behavioral guidance rule"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Policy instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "title",
+          "instructions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guidance_rule",
+      "title": "Update Ada guidance rule",
+      "description": "Update fields on an existing Ada guidance rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/coaching/guidance/{guidance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guidance_id": {
+            "type": "string",
+            "description": "Ada guidance rule identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "AI behavioral guidance rule"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Policy instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "guidance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ada_knowledge_sync",
+      "title": "Trigger Ada knowledge sync",
+      "description": "Force an immediate re-index of an Ada AI knowledge source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/knowledge/sources/{source_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ada_resolution_metrics",
+      "title": "Get Ada AI resolution metrics",
+      "description": "Retrieve automated resolution rate, containment, and CSAT scores.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/analytics/resolution"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ada.cx",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

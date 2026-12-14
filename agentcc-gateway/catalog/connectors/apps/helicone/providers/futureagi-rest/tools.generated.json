@@ -1,0 +1,632 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.helicone.ai",
+    "sha256": "53ef6ba4a7913315268ad2204d12e0c221b42cec6f24df6324a94b812e448e7a"
+  },
+  "tools": [
+    {
+      "name": "list_helicone_prompts",
+      "title": "List Helicone helicone prompts",
+      "description": "Retrieve a paginated list of helicone prompts from Helicone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/prompt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helicone prompts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helicone_prompt",
+      "title": "Get Helicone helicone prompt",
+      "description": "Fetch full details for one Helicone helicone prompt by helicone_prompt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/prompt/{helicone_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "helicone_prompt_id": {
+            "type": "string",
+            "description": "Helicone helicone prompt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "helicone_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helicone_prompt",
+      "title": "Create Helicone helicone prompt",
+      "description": "Create a new helicone prompt record in Helicone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/prompt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_defined_id": {
+            "type": "string",
+            "description": "Prompt slug ID"
+          },
+          "prompt_body": {
+            "type": "object",
+            "description": "Prompt messages template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "user_defined_id",
+          "prompt_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_helicone_prompt",
+      "title": "Update Helicone helicone prompt",
+      "description": "Update fields on an existing Helicone helicone prompt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/prompt/{helicone_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "helicone_prompt_id": {
+            "type": "string",
+            "description": "Helicone helicone prompt identifier"
+          },
+          "user_defined_id": {
+            "type": "string",
+            "description": "Prompt slug ID"
+          },
+          "prompt_body": {
+            "type": "object",
+            "description": "Prompt messages template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "helicone_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_helicone_prompt",
+      "title": "Delete Helicone helicone prompt",
+      "description": "Permanently delete a helicone prompt from Helicone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/prompt/{helicone_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "helicone_prompt_id": {
+            "type": "string",
+            "description": "Helicone helicone prompt identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "helicone_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_llm_sessions",
+      "title": "List Helicone llm sessions",
+      "description": "Retrieve a paginated list of llm sessions from Helicone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/session"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Session ID prefix"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum llm sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_llm_session",
+      "title": "Get Helicone llm session",
+      "description": "Fetch full details for one Helicone llm session by llm_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/session/{llm_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Session ID prefix"
+          },
+          "llm_session_id": {
+            "type": "string",
+            "description": "Helicone llm session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "llm_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_llm_sessions",
+      "title": "Search Helicone llm sessions",
+      "description": "Search and filter Helicone llm sessions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/session/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Session ID prefix"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for llm sessions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eval_datasets",
+      "title": "List Helicone eval datasets",
+      "description": "Retrieve a paginated list of eval datasets from Helicone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/helicone-dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eval datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eval_dataset",
+      "title": "Get Helicone eval dataset",
+      "description": "Fetch full details for one Helicone eval dataset by eval_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/helicone-dataset/{eval_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eval_dataset_id": {
+            "type": "string",
+            "description": "Helicone eval dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "eval_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eval_dataset",
+      "title": "Create Helicone eval dataset",
+      "description": "Create a new eval dataset record in Helicone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/helicone-dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_name": {
+            "type": "string",
+            "description": "Eval dataset name"
+          },
+          "request_ids": {
+            "type": "array",
+            "description": "Captured trace request IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "dataset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eval_dataset",
+      "title": "Update Helicone eval dataset",
+      "description": "Update fields on an existing Helicone eval dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/helicone-dataset/{eval_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eval_dataset_id": {
+            "type": "string",
+            "description": "Helicone eval dataset identifier"
+          },
+          "dataset_name": {
+            "type": "string",
+            "description": "Eval dataset name"
+          },
+          "request_ids": {
+            "type": "array",
+            "description": "Captured trace request IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "eval_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_score_feedbacks",
+      "title": "List Helicone score feedbacks",
+      "description": "Retrieve a paginated list of score feedbacks from Helicone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/request/{request_id}/score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Helicone request UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum score feedbacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_score_feedback",
+      "title": "Get Helicone score feedback",
+      "description": "Fetch full details for one Helicone score feedback by score_feedback_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/request/{request_id}/score/{score_feedback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Helicone request UUID"
+          },
+          "score_feedback_id": {
+            "type": "string",
+            "description": "Helicone score feedback identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "request_id",
+          "score_feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_score_feedback",
+      "title": "Create Helicone score feedback",
+      "description": "Create a new score feedback record in Helicone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/request/{request_id}/score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Helicone request UUID"
+          },
+          "scores": {
+            "type": "object",
+            "description": "Key-value numeric eval scores"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "request_id",
+          "scores"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_helicone_requests",
+      "title": "Query Helicone LLM traces",
+      "description": "Filter and retrieve logged LLM requests with latency and USD cost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/request/query-clickhouse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "description": "ClickHouse filter tree"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_helicone_cost_metrics",
+      "title": "Fetch Helicone LLM cost metrics",
+      "description": "Aggregate total spend, token count, and p95 latency by model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/metrics/cost"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time_filter": {
+            "type": "object",
+            "description": "Start and end timestamps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helicone.ai",
+        "required": [
+          "time_filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
