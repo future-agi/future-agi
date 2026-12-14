@@ -527,8 +527,12 @@ def monitor_test_execution_for_chat(test_execution_id: str):
     try:
         try:
             cache.delete(_chat_monitor_pending_key(str(test_execution_id)))
-        except Exception:  # noqa: BLE001 - cache clear is best-effort
-            pass
+        except Exception as e:  # noqa: BLE001 - cache clear is best-effort
+            logger.warning(
+                "chat_monitor_debounce_clear_failed",
+                test_execution_id=str(test_execution_id),
+                error=str(e),
+            )
 
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
