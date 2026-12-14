@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from "react";
-import { Box, Stack, Typography, useTheme } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
@@ -15,7 +15,7 @@ import { hasCallRecording } from "./callRecording";
 import useStereoChannels from "src/hooks/use-stereo-channels";
 import RecordingFailure from "src/components/multi-track-audio-player/RecordingFailure";
 import { UNAVAILABLE } from "src/components/multi-track-audio-player/failureVariants";
-import { statusColors } from "src/utils/runStatus";
+import useSpeakerColors from "src/components/VoiceDetailDrawerV2/useSpeakerColors";
 
 const isUpdatedWithinTwoMinutes = (timestamp) => {
   if (!timestamp) return false;
@@ -88,16 +88,10 @@ export const StereoMultiTrackPlayer = ({
   isInbound = false,
   provider = null,
 }) => {
-  const theme = useTheme();
-  // Speaker palette — matches the TranscriptView timeline strip / talk
-  // ratio bar so the same role reads the same color across the two UIs.
-  const primary =
-    theme.palette.mode === "dark"
-      ? theme.palette.primary.light
-      : theme.palette.primary.main;
-  const assistantColor = primary;
-  // The caller is info, as in the transcript and talk ratio.
-  const customerColor = statusColors(theme, "info").fg;
+  // Same speaker colours as the transcript and talk ratio bar.
+  const speakerColors = useSpeakerColors();
+  const assistantColor = speakerColors.assistant;
+  const customerColor = speakerColors.user;
 
   const {
     assistantUrl: stereoAssistant,
