@@ -48,3 +48,24 @@ export const useKnowledgeBaseList = (search_text, options, newPayload = {}) => {
     ...options,
   });
 };
+
+export const useKnowledgeBaseDropdownList = (search_text, options) => {
+  const params = {};
+  const queryKey = ["knowledge-base", "dropdown"];
+
+  if (search_text?.length) {
+    params.search = search_text;
+    queryKey.push(search_text);
+  }
+
+  return useQuery({
+    queryKey,
+    queryFn: () =>
+      axios.get(endpoints.knowledge.dropdownList, {
+        params,
+      }),
+    select: (d) => d?.data?.result?.table_data,
+    staleTime: 1 * 60 * 1000,
+    ...options,
+  });
+};

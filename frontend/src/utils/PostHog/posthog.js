@@ -9,6 +9,7 @@ import {
   AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
   maskReplayInput,
+  REPLAY_BLOCK_CLASS,
   REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
@@ -519,6 +520,7 @@ export const initPostHog = () => {
         // pages replay must not show, is masked. This is the SDK default
         // class, so a project-level text mask selector still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
