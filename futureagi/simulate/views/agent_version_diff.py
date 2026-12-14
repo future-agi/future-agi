@@ -13,6 +13,8 @@ GET /simulate/agent-definitions/<agent_id>/versions/changelog/
 
 from __future__ import annotations
 
+import uuid
+
 import structlog
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -37,6 +39,14 @@ logger = structlog.get_logger(__name__)
 
 def _get_org(request):
     return getattr(request, "organization", None) or request.user.organization
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
 
 
 class AgentVersionDiffView(APIView):
@@ -103,6 +113,11 @@ class AgentVersionDiffView(APIView):
                     "Both 'base_version_id' and 'target_version_id' are required."
                 )
 
+            if not _is_uuid(base_id) or not _is_uuid(target_id):
+                return self._gm.bad_request(
+                    "'base_version_id' and 'target_version_id' must be valid UUIDs."
+                )
+
             try:
                 base_version = AgentVersion.objects.get(
                     id=base_id,
@@ -133,7 +148,7 @@ class AgentVersionDiffView(APIView):
                 error=str(e),
             )
             return self._gm.internal_server_error_response(
-                f"Failed to calculate version diff: {str(e)}"
+                "Failed to calculate version diff."
             )
 
 
@@ -175,5 +190,5 @@ class AgentVersionChangelogView(APIView):
                 error=str(e),
             )
             return self._gm.internal_server_error_response(
-                f"Failed to fetch agent changelog: {str(e)}"
+                "Failed to fetch agent changelog."
             )

@@ -314,3 +314,45 @@ def test_agent_version_changelog_api_success(org_and_user, agent_with_two_versio
     assert changelog[0]["is_active"] is True
     assert changelog[1]["version_number"] == 1
     assert changelog[1]["changes_summary"] == ["Initial release"]
+
+
+@pytest.mark.django_db
+def test_agent_version_diff_api_invalid_uuid_returns_400(org_and_user, agent_with_two_versions):
+    org, user, _ = org_and_user
+    agent, v1, _ = agent_with_two_versions
+
+    factory = APIRequestFactory()
+    url = f"/simulate/agent-definitions/{agent.id}/versions/diff/?base_version_id={v1.id}&target_version_id=not-a-uuid"
+    request = factory.get(url)
+    force_authenticate(request, user=user)
+    request.organization = org
+
+    view = AgentVersionDiffView.as_view()
+    response = view(request, agent_id=agent.id)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "not-a-uuid" not in str(response.data)
+
+
+@pytest.mark.django_db
+def test_agent_changelog_skips_soft_deleted_prior_version(agent_with_two_versions):
+    agent, v1, v2 = agent_with_two_versions
+
+    agent.description = "Version 3 prompt: You are a concise support agent."
+    agent.save()
+    v3 = agent.create_version(
+        description="Version 3 prompt: You are a concise support agent.",
+        commit_message="Tightened prompt",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+
+    # Soft-delete the middle version; v3 must be compared against v1,
+    # not labelled as the initial release.
+    v2.deleted = True
+    v2.save()
+
+    changelog = get_agent_changelog(agent)
+
+    assert [e["version_number"] for e in changelog] == [v3.version_number, 1]
+    assert changelog[0]["changes_summary"] != ["Initial release"]
+    assert changelog[1]["changes_summary"] == ["Initial release"]

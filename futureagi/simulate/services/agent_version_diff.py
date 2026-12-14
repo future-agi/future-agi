@@ -348,12 +348,13 @@ def get_agent_changelog(agent_definition: AgentDefinition) -> list[dict[str, Any
     if not versions:
         return []
 
-    # Map version_number -> version object for quick lookup of prior version
-    version_map = {v.version_number: v for v in versions}
     changelog_entries = []
 
-    for v in versions:
-        prior_version = version_map.get(v.version_number - 1)
+    # ``versions`` is newest first, so the prior version is the next entry.
+    # Using the next older live entry (not ``version_number - 1``) keeps the
+    # comparison correct when an intermediate version was soft-deleted.
+    for idx, v in enumerate(versions):
+        prior_version = versions[idx + 1] if idx + 1 < len(versions) else None
 
         changes_summary: list[str] = []
         if prior_version:
