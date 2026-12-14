@@ -352,7 +352,14 @@ services:
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
+      # 1/true -> force on, 0/false -> force off) and optional Console URL.
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
+      # set when layering deploy/docker-compose.omega.standalone.yml).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
     security_opt:
