@@ -12,8 +12,9 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from evaluations.engine.refusals import input_too_large_refusal
+from evaluations.engine.refusals import MODEL_CALL_FAILED, input_too_large_refusal
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 import structlog
 import litellm
@@ -26,6 +27,16 @@ from ee.agent_opt.utils.template_variables import (
 from model_hub.utils.scoring import score_eval_output
 
 logger = structlog.get_logger(__name__)
+
+
+class ExecutionModelCallFailed(Exception):
+    """The execution model call failed, so there is no output to grade.
+
+    Not an ``EvaluationDenied``: a provider outage, rate limit or missing key
+    may pass on a retry, so the run activity is left to retry it.
+    """
+
+    code = MODEL_CALL_FAILED
 
 
 def _not_measured_reason(entry: dict[str, Any]) -> str:
@@ -147,15 +158,23 @@ class DirectEvaluator:
                 return await self._evaluate_single_input_impl(idx, input_data)
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - external eval boundary
                 # A refused input is not measured; scoring it 0.0 would steer
                 # the optimiser with a grade nobody gave, and raising it would
                 # fail the whole pass into a retry that grades every row again.
                 refused = input_too_large_refusal(e)
                 if refused:
                     return self._row_not_measured(input_data, refused)
-                logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
-                return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                logger.error(
+                    "Evaluation failed for input",
+                    input_idx=idx,
+                    **error_log_fields(e),
+                )
+                return EvaluationResult(
+                    score=0.0,
+                    reason=f"Evaluation failed: {reason}",
+                )
 
     async def _evaluate_single_input_impl(
         self, idx: int, input_data: Dict[str, Any]
@@ -213,7 +232,10 @@ class DirectEvaluator:
                 if filled_prompt
                 else "(empty)",
             )
-            llm_output = await self._call_llm_async(filled_prompt)
+            try:
+                llm_output = await self._call_llm_async(filled_prompt)
+            except ExecutionModelCallFailed as failed:
+                return self._row_not_measured(input_data, failed)
 
             loop = asyncio.get_event_loop()
             # One (score, reason) pair per eval config, in order: the stored
@@ -235,7 +257,7 @@ class DirectEvaluator:
                     eval_scores.append((score, reason))
                 except EvaluationDenied:
                     raise
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - eval boundary
                     refused = input_too_large_refusal(e)
                     if refused:
                         entry = {
@@ -246,8 +268,11 @@ class DirectEvaluator:
                         not_measured.append(entry)
                         eval_scores.append((None, _not_measured_reason(entry)))
                         continue
-                    logger.warning(f"Eval failed: {e}", exc_info=True)
-                    eval_scores.append((0.0, str(e)))
+                    reason = neutral_provider_error_reason(
+                        e, default="evaluation failed"
+                    )
+                    logger.warning("Eval failed", **error_log_fields(e))
+                    eval_scores.append((0.0, reason))
 
             metadata = {
                 "input": input_vars,
@@ -277,16 +302,15 @@ class DirectEvaluator:
                     "; ".join(reasons) if reasons else "Evaluated successfully"
                 )
             else:
-                if llm_output and not llm_output.startswith("Error:"):
+                # A failed model call is not measured and never gets here.
+                if llm_output:
                     final_score = 0.5
                     reason_text = (
                         "No evals configured - LLM output generated successfully"
                     )
                 else:
                     final_score = 0.0
-                    reason_text = (
-                        f"No evals configured and LLM call failed: {llm_output}"
-                    )
+                    reason_text = "No evals configured and the model returned nothing"
 
             logger.info(
                 f"Evaluation complete for input {idx}",
@@ -303,15 +327,25 @@ class DirectEvaluator:
 
         except EvaluationDenied:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external eval boundary
             refused = input_too_large_refusal(e)
             if refused:
                 return self._row_not_measured(input_data, refused)
-            logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
-            return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+            reason = neutral_provider_error_reason(e, default="evaluation failed")
+            logger.error(
+                "Evaluation failed for input",
+                input_idx=idx,
+                **error_log_fields(e),
+            )
+            return EvaluationResult(score=0.0, reason=f"Evaluation failed: {reason}")
 
     def _row_not_measured(self, input_data, refused) -> EvaluationResult:
-        """A row refused as a whole: every eval keeps its place, unmeasured."""
+        """A row not measured as a whole: every eval keeps its place, unmeasured.
+
+        ``refused`` is a refusal before anything was sent, or the failed model
+        call. Its code is kept, so a baseline that measured nothing stops for
+        the right reason.
+        """
         not_measured = [
             {
                 "eval": self._eval_name(eval_config),
@@ -328,6 +362,8 @@ class DirectEvaluator:
                 "input": input_data.get("input", {}),
                 "individual_scores": [(None, reason) for reason in reasons],
                 "not_measured": not_measured,
+                # On the row, not the entries: with no evals there are none.
+                "not_measured_code": refused.code,
             },
             measured=False,
         )
@@ -396,6 +432,8 @@ class DirectEvaluator:
                 seed=47,
                 model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
+                # Reasoning models reject a fixed temperature or seed.
+                drop_params=True,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -403,9 +441,18 @@ class DirectEvaluator:
                 output_len=len(output) if output else 0,
             )
             return output
+        except EvaluationDenied:
+            raise
         except Exception as e:
-            logger.error(f"LLM call failed: {e}", exc_info=True)
-            return f"Error: {e}"
+            reason = neutral_provider_error_reason(e)
+            logger.error(
+                "LLM call failed",
+                model=self.execution_model,
+                **error_log_fields(e),
+            )
+            # Error text must never be graded as if the model had said it,
+            # and provider exception text must not reach row reasons or steps.
+            raise ExecutionModelCallFailed(f"model call failed: {reason}") from e
 
     def _run_eval_with_config(
         self,
@@ -429,8 +476,16 @@ class DirectEvaluator:
         """
         from model_hub.views.utils.evals import run_eval_func
         from model_hub.models.evals_metric import EvalTemplate
+        from model_hub.services.optimiser_eval_template import (
+            model_for_optimiser_eval,
+            template_for_optimiser_eval,
+        )
 
-        eval_template = eval_config.eval_template
+        # The template every line below reads: the saved row as of its version
+        # when building from saved versions, else the one held. A failed lookup
+        # is this evaluation's error.
+        optimiser_template = template_for_optimiser_eval(eval_config.eval_template)
+        eval_template = optimiser_template.template
 
         # Skip only when the template is a labeled-choices eval AND no
         # choice_scores mapping is configured — score_eval_output has nothing
@@ -494,12 +549,24 @@ class DirectEvaluator:
             else:
                 updated_mapping[key] = value
 
-        # Try to get template from DB for full run_eval_func support
-        try:
-            db_template = EvalTemplate.objects.get(id=eval_template.id)
-            eval_template_for_runner = db_template
-        except Exception:
+        run_kwargs: dict[str, Any] = {}
+        if optimiser_template.built_from_row:
+            # Already read from the row; not read again.
             eval_template_for_runner = eval_template
+            model = model_for_optimiser_eval(
+                binding_model=getattr(eval_config, "model", None),
+                template=eval_template,
+                fallback_model=self.execution_model,
+            )
+            run_kwargs["resolved_version"] = optimiser_template.version
+        else:
+            # Try to get template from DB for full run_eval_func support
+            try:
+                db_template = EvalTemplate.objects.get(id=eval_template.id)
+                eval_template_for_runner = db_template
+            except Exception:
+                eval_template_for_runner = eval_template
+            model = eval_template.model or self.execution_model
 
         # Prepare config
         config = eval_config.config.copy() if eval_config.config else {}
@@ -508,9 +575,7 @@ class DirectEvaluator:
         try:
             logger.info(
                 "Calling run_eval_func",
-                config=config,
-                mappings_keys=list(updated_mapping.keys()),
-                mappings_preview={k: str(v)[:100] for k, v in updated_mapping.items()},
+                mapping_count=len(updated_mapping),
                 template_id=str(eval_template.id)
                 if hasattr(eval_template, "id")
                 else None,
@@ -522,19 +587,15 @@ class DirectEvaluator:
                 mappings=updated_mapping,
                 template=eval_template_for_runner,
                 org=self.organization,
-                model=eval_template.model or self.execution_model,
+                model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                **run_kwargs,
             )
 
-            # DEBUG: Log the full eval result
             logger.info(
                 "run_eval_func returned",
                 eval_result_type=type(eval_result).__name__,
-                eval_result=eval_result,
-                eval_result_keys=list(eval_result.keys())
-                if isinstance(eval_result, dict)
-                else None,
             )
 
             # Extract score from result
@@ -553,7 +614,6 @@ class DirectEvaluator:
                 logger.warning(
                     "eval_result is not a dict",
                     eval_result_type=type(eval_result).__name__,
-                    eval_result=eval_result,
                 )
                 return 0.0, f"Unexpected result type: {type(eval_result)}"
 
@@ -563,7 +623,7 @@ class DirectEvaluator:
             # The fallback would only run the refused eval again.
             if input_too_large_refusal(e):
                 raise
-            logger.warning(f"run_eval_func failed: {e}", exc_info=True)
+            logger.warning("run_eval_func failed", **error_log_fields(e))
             # Fallback: direct eval class instantiation
             return self._run_eval_direct(eval_template, updated_mapping)
 
@@ -604,5 +664,5 @@ class DirectEvaluator:
         except Exception as e:
             if input_too_large_refusal(e):
                 raise
-            logger.error(f"Direct eval failed: {e}", exc_info=True)
-            return 0.0, str(e)
+            logger.error("Direct eval failed", **error_log_fields(e))
+            return 0.0, neutral_provider_error_reason(e, default="evaluation failed")

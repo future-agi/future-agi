@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import structlog
 from minio.error import S3Error
 
 from simulate.models import (
@@ -31,6 +32,35 @@ from simulate.services.harness_versioning.versions import (
 from simulate.services.hosted_harness import HostedHarnessError
 
 DRAFT_PIECES = ("environment", "suite")
+_MISSING_ARCHIVE_CODES = frozenset({"NoSuchKey", "NoSuchBucket"})
+logger = structlog.get_logger(__name__)
+
+
+def _is_missing_archive_error(exc: S3Error) -> bool:
+    return exc.code in _MISSING_ARCHIVE_CODES
+
+
+def _missing_archive_error(
+    environment: HostedHarnessJob,
+    piece: str,
+    archive_key: str,
+    exc: S3Error,
+    *,
+    fallback_key: str = "",
+) -> HostedHarnessError:
+    logger.warning(
+        "harness_version_archive_missing",
+        environment_id=str(environment.id),
+        piece=piece,
+        archive_object_key=archive_key,
+        fallback_object_key=fallback_key,
+        error_code=exc.code,
+    )
+    return HostedHarnessError(
+        "version_archive_missing",
+        f"The {piece} version archive is missing from storage.",
+        status_code=409,
+    )
 
 
 def piece_model(piece: str) -> Any:
@@ -83,9 +113,20 @@ def piece_files(
     )
     if not archive_key:
         if fallback:
-            return piece_side(
-                archives.read_archive(archives.get_archive(fallback)), piece
-            )
+            try:
+                return piece_side(
+                    archives.read_archive(archives.get_archive(fallback)), piece
+                )
+            except S3Error as exc:
+                if not _is_missing_archive_error(exc):
+                    raise
+                from simulate.services.public_benchmarks import (
+                    is_public_benchmark_environment,
+                )
+
+                if is_public_benchmark_environment(environment):
+                    return {}
+                raise _missing_archive_error(environment, piece, fallback, exc) from exc
         if version is None:
             return {}
         from simulate.services.public_benchmarks import (
@@ -104,10 +145,30 @@ def piece_files(
             archives.read_archive(archives.get_archive(archive_key)),
             piece,
         )
-    except (S3Error, HostedHarnessError):
-        if not fallback:
-            raise
-        return piece_side(archives.read_archive(archives.get_archive(fallback)), piece)
+    except (S3Error, HostedHarnessError) as exc:
+        missing_exc = (
+            exc if isinstance(exc, S3Error) and _is_missing_archive_error(exc) else None
+        )
+        if fallback and fallback != archive_key:
+            try:
+                return piece_side(
+                    archives.read_archive(archives.get_archive(fallback)), piece
+                )
+            except S3Error as fallback_exc:
+                if missing_exc is not None and _is_missing_archive_error(fallback_exc):
+                    raise _missing_archive_error(
+                        environment,
+                        piece,
+                        archive_key,
+                        fallback_exc,
+                        fallback_key=fallback,
+                    ) from fallback_exc
+                raise exc from fallback_exc
+        if missing_exc is not None:
+            raise _missing_archive_error(
+                environment, piece, archive_key, missing_exc
+            ) from missing_exc
+        raise
 
 
 def document_token(document: Mapping[str, Any]) -> str:
@@ -232,7 +293,11 @@ def active_twin(
     """The newest active version of the piece with this content, to reuse rather than make another. A suite
     version private to a fix's check runs is never reused for the environment."""
     versions = model.no_workspace_objects.filter(
-        job=locked, hash=content_hash, hash_kind=hash_kind, status=VersionStatus.ACTIVE
+        job=locked,
+        hash=content_hash,
+        hash_kind=hash_kind,
+        status=VersionStatus.ACTIVE,
+        evidence_import__isnull=True,
     )
     if model is HarnessSuiteVersion:
         versions = versions.filter(fix_run__isnull=True)

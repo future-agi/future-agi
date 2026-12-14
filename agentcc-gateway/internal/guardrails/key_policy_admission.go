@@ -168,6 +168,7 @@ func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *t
 	p.recordKeyOutcome(result, rc, pol, c, &CheckResult{Message: message}, false)
 	storeGuardrailResults(rc, result)
 	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
 	rc.Metadata["guardrail_name"] = c.name
 	rc.Metadata["guardrail_action"] = "blocked"
 	return pipeline.ResultError(models.ErrGuardrailBlocked(unsupported.code, message))
@@ -188,11 +189,12 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 	}
 	resolved := keyPolicyResolutionFromContext(ctx, orgID, keyID)
 	if resolved == nil {
-		org := p.tenantStore.Get(orgID)
-		if org == nil || org.Guardrails == nil {
+		// The request's snapshot of the org, as everywhere key policies are read.
+		cfg := p.orgSnapshotFor(rc, orgID).guardrailConfig()
+		if cfg == nil {
 			return pipeline.ResultContinue()
 		}
-		resolved = p.resolveKeyPolicies(orgID, keyID, org.Guardrails)
+		resolved = p.resolveKeyPolicies(orgID, keyID, cfg)
 	}
 	for _, entry := range resolved.policies {
 		if strings.EqualFold(entry.policy.Mode, "monitor") {
@@ -207,6 +209,7 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 			p.recordKeyOutcome(result, rc, entry.policy, c, &CheckResult{Message: message}, false)
 			storeGuardrailResults(rc, result)
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = c.name
 			rc.Metadata["guardrail_action"] = "blocked"
 			return pipeline.ResultError(models.ErrGuardrailBlocked("stream_guardrail_unsupported", message))

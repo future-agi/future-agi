@@ -1002,6 +1002,7 @@ def _m10_sample(store, mode, index, diagnostics):
             diagnostics.append(sample)
 
 
+@pytest.mark.exclusive
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("days", "deltas"), [(1, 4), (7, 4), (30, 4), (90, 4), (90, 19)]

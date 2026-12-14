@@ -13,8 +13,11 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useUpdateGuardrail } from "../providers/hooks/useGatewayConfig";
+import {
+  CHECK_ACTIONS,
+  MASK_ACTION_WARNING,
+} from "../settings/guardrailChecks";
 
-const ACTIONS = ["block", "warn", "log"];
 const STAGES = ["pre", "post", "both"];
 
 const storedThreshold = (guardrail) =>
@@ -99,9 +102,14 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
             fullWidth
             value={action}
             onChange={(e) => setAction(e.target.value)}
+            helperText={action === "mask" ? MASK_ACTION_WARNING : undefined}
           >
-            {ACTIONS.map((item) => (
-              <MenuItem key={item} value={item}>
+            {/* A saved Mask is shown and kept, never offered. */}
+            {(action === "mask"
+              ? [...CHECK_ACTIONS, "mask"]
+              : CHECK_ACTIONS
+            ).map((item) => (
+              <MenuItem key={item} value={item} disabled={item === "mask"}>
                 {item}
               </MenuItem>
             ))}

@@ -10,6 +10,7 @@ from rest_framework.test import APIRequestFactory
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services import hosted_harness_ingress as ingress
+from simulate.services import hosted_sandbox
 from simulate.views.hosted_harness import HostedHarnessIngressProxyView
 
 
@@ -30,7 +31,9 @@ def active_callback(settings, monkeypatch):
     provider.create_preview_url.return_value = SimpleNamespace(
         url="https://sandbox.invalid", headers={}
     )
-    monkeypatch.setattr(ingress, "get_sandbox_provider", Mock(return_value=provider))
+    monkeypatch.setattr(
+        hosted_sandbox, "get_sandbox_provider", Mock(return_value=provider)
+    )
     relay = Mock(
         return_value=SimpleNamespace(status_code=200, content=b"OK", headers={})
     )
@@ -59,7 +62,7 @@ def test_callback_forwards_original_bytes(
 
 def test_callback_bounds_read_before_relay(active_callback, monkeypatch):
     token, relay = active_callback
-    monkeypatch.setattr(ingress, "_MAX_REQUEST_BYTES", 3)
+    monkeypatch.setattr(ingress, "MAX_REQUEST_BYTES", 3)
     request = APIRequestFactory().generic("POST", "/", "12345678", "text/plain")
     read = Mock(wraps=request.read)
     monkeypatch.setattr(request, "read", read)

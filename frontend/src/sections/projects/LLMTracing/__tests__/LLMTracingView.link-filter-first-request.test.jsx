@@ -257,8 +257,8 @@ const setSearch = (search) => {
   window.history.replaceState({}, "", search ? `/?${search}` : "/");
 };
 
-const linkSearch = (items) =>
-  `tab=traces&${OBSERVE_LINK_FILTER_PARAM}=${encodeURIComponent(
+const linkSearch = (items, tab = "traces") =>
+  `tab=${tab}&${OBSERVE_LINK_FILTER_PARAM}=${encodeURIComponent(
     JSON.stringify(items),
   )}`;
 
@@ -319,6 +319,20 @@ describe("LLMTracingView trace list first request with a link scope", () => {
     await renderView();
 
     expect(renders().length).toBeGreaterThan(0);
+    expect(renders().every((entry) => parsedFilters(entry).length === 0)).toBe(
+      true,
+    );
+  });
+
+  it("seeds no link rows on the first request when a saved view-<id> tab is active", async () => {
+    // A readable item: without the saved-view check it would scope the list,
+    // so an unscoped list here comes from the saved-view tab alone.
+    setSearch(linkSearch([versionItem()], "view-saved-1"));
+    await renderView();
+
+    expect(renders().length).toBeGreaterThan(0);
+    expect(renders().some((entry) => entry.enabled)).toBe(true);
+    expect(parsedFilters(renders()[0])).toEqual([]);
     expect(renders().every((entry) => parsedFilters(entry).length === 0)).toBe(
       true,
     );

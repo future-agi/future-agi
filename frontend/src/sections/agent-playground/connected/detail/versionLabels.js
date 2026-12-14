@@ -8,6 +8,7 @@ export const ORIGIN_LABEL = {
   prompt: "Prompt edited",
   agent_payload: "Settings changed",
   credentials: "Credentials changed",
+  skills: "Skills changed",
   provider_sync: "Provider synced",
   backfill: "Recorded",
 };
@@ -35,8 +36,13 @@ export const checkLabel = (v) => {
   return CHECK_LABEL[v.check] ?? null;
 };
 
-export const environmentsLabel = (count) =>
-  count ? `Running in ${count} environment${count === 1 ? "" : "s"}` : null;
+export const environmentsLabel = (count, check) => {
+  if (!count) return null;
+  const noun = `environment${count === 1 ? "" : "s"}`;
+  return check === "failed"
+    ? `Linked to ${count} ${noun}`
+    : `Running in ${count} ${noun}`;
+};
 
 // Whether a checked version may be made production, retried or discarded.
 export const canPromote = (v) =>
@@ -53,8 +59,26 @@ export const isStalled = (v, now = Date.now()) => {
   );
   return started > 0 && now - started >= CHECK_WAIT_LIMIT_MS;
 };
+// Reading failures that are marked non-retryable for automatic Temporal retries
+// (so the platform doesn't automatically burn another call budget), while still
+// allowing a user to trigger a manual Retry read from the UI.
+const MANUAL_RETRY_READING_CODES = new Set([
+  "agent_reading_call_limit",
+  "agent_reading_timed_out",
+  "agent_reading_incomplete",
+  "agent_reading_model_error",
+  "agent_reading_crashed",
+  "agent_reading_invalid",
+  "agent_reading_unavailable",
+]);
+
+export const canRetryFailure = (failure) =>
+  !failure ||
+  failure.retryable !== false ||
+  Boolean(failure.code && MANUAL_RETRY_READING_CODES.has(failure.code));
+
 export const canRetry = (v, now = Date.now()) =>
-  (v.check === "failed" && v.checkFailure?.retryable !== false) ||
+  (v.check === "failed" && canRetryFailure(v.checkFailure)) ||
   isStalled(v, now);
 
 export const missingCredentials = (failure) =>
@@ -69,6 +93,8 @@ export const FAILURE_TEXT = {
   subfolder_not_found: "The folder named isn't in the repository.",
   channel_changed:
     "This version changed from chat to voice or back; connect it as a new agent.",
+  agent_reading_call_limit:
+    "Reading this agent took too many steps and was stopped before anything was saved.",
   agent_reading_unavailable: "The reading couldn't run. Try again in a moment.",
   agent_reading_timed_out: "Reading the agent took too long and was stopped.",
   agent_reading_crashed: "Reading the agent stopped before it finished.",
@@ -86,7 +112,20 @@ export const FAILURE_TEXT = {
     "The reading couldn't start because of a problem on our side.",
 };
 
+export const isReadingFailure = (failure) =>
+  Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
+
 export const failureText = (failure) => {
   if (!failure) return "";
-  return FAILURE_TEXT[failure.code] || failure.message || failure.code;
+  const base = FAILURE_TEXT[failure.code] || failure.message || failure.code;
+  if (
+    failure.code === "agent_reading_call_limit" &&
+    Number.isInteger(failure.calls) &&
+    failure.calls > 0 &&
+    Number.isInteger(failure.limit) &&
+    failure.limit > 0
+  ) {
+    return `${base} (${failure.calls}/${failure.limit} model calls)`;
+  }
+  return base;
 };

@@ -6,6 +6,7 @@ Each entry must be stored, alerted on and metered under its own org.
 from unittest.mock import patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from accounts.models import Organization
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
@@ -13,7 +14,7 @@ from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.log_ingestion import ingest_request_logs
 
 
-def _entry(request_id, key_id=None, **fields):
+def _entry(request_id, key_id=None, *, org=None, **fields):
     entry = {
         "request_id": request_id,
         "model": "gpt-4o-mini",
@@ -23,6 +24,8 @@ def _entry(request_id, key_id=None, **fields):
     }
     if key_id:
         entry["auth_key_id"] = key_id
+    if org is not None:
+        entry["metadata"] = {**(entry.get("metadata") or {}), "org_id": str(org.id)}
     return entry
 
 
@@ -55,9 +58,9 @@ class TestMixedOrgBatch:
     def test_each_entry_is_stored_under_its_own_org(self, organization, other_org):
         count = ingest_request_logs(
             [
-                _entry("owner-1", "key-owner"),
-                _entry("other-1", "key-other"),
-                _entry("owner-2", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
+                _entry("owner-2", "key-owner", org=organization),
             ]
         )
 
@@ -84,7 +87,10 @@ class TestMixedOrgBatch:
         }
 
         ingest_request_logs(
-            [_entry("owner-1", "key-owner"), _entry("other-1", "key-other")]
+            [
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
+            ]
         )
 
         for org, request_id in ((organization, "owner-1"), (other_org, "other-1")):
@@ -101,9 +107,9 @@ class TestMixedOrgBatch:
     ):
         ingest_request_logs(
             [
-                _entry("owner-1", "key-owner"),
-                _entry("owner-2", "key-owner"),
-                _entry("other-1", "key-other"),
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("owner-2", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
             ]
         )
 
@@ -115,7 +121,10 @@ class TestMixedOrgBatch:
 
     def test_an_entry_with_no_known_org_is_skipped(self, organization):
         count = ingest_request_logs(
-            [_entry("unknown-1", "key-unknown"), _entry("owner-1", "key-owner")]
+            [
+                _entry("unknown-1", "key-unknown"),
+                _entry("owner-1", "key-owner", org=organization),
+            ]
         )
 
         assert count == 1
@@ -127,7 +136,7 @@ class TestMixedOrgBatch:
         count = ingest_request_logs(
             [
                 _entry("other-1", metadata={"org_id": str(other_org.id)}),
-                _entry("owner-1", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
             ]
         )
 
@@ -141,7 +150,7 @@ class TestMixedOrgBatch:
         count = ingest_request_logs(
             [
                 _entry("bad-1", metadata={"org_id": "not-an-org"}),
-                _entry("owner-1", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
             ]
         )
 
@@ -150,7 +159,10 @@ class TestMixedOrgBatch:
 
     def test_a_single_org_batch_is_unchanged(self, organization):
         count = ingest_request_logs(
-            [_entry("owner-1", "key-owner"), _entry("owner-2", "key-owner")]
+            [
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("owner-2", "key-owner", org=organization),
+            ]
         )
 
         assert count == 2
@@ -158,3 +170,36 @@ class TestMixedOrgBatch:
             "owner-1": organization.id,
             "owner-2": organization.id,
         }
+
+    @pytest.mark.parametrize(
+        "refused_fields",
+        [
+            {"model": "m" * 300},
+            {"response_body": {"text": "before\u0000after"}},
+        ],
+        ids=["value-longer-than-its-column", "nul-in-json"],
+    )
+    def test_a_row_the_database_refuses_drops_alone(self, organization, refused_fields):
+        with capture_logs() as logs:
+            count = ingest_request_logs(
+                [
+                    _entry("owner-1", "key-owner", org=organization),
+                    _entry(
+                        "refused-1", "key-owner", org=organization, **refused_fields
+                    ),
+                    _entry("owner-2", "key-owner", org=organization),
+                ]
+            )
+
+        assert count == 2
+        assert _stored_orgs() == {
+            "owner-1": organization.id,
+            "owner-2": organization.id,
+        }
+        refused = [log for log in logs if log["event"] == "request_log_row_refused"]
+        assert len(refused) == 1
+        # The log names the database error (class 22, data exception) by its
+        # code, never the refused value.
+        assert refused[0]["sqlstate"].startswith("22")
+        assert "m" * 300 not in str(logs)
+        assert "before" not in str(logs)

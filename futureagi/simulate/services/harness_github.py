@@ -90,7 +90,15 @@ def short_ref(ref: str | None) -> str | None:
     return text if text and text != "HEAD" else None
 
 
-def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | None:
+def _workspace_installation(
+    organization_id: Any, workspace_id: Any = None
+) -> str | None:
+    """Return an active GitHub App installation id for ``organization_id``.
+
+    GitHub connections are scoped to the organization (shared across all
+    workspaces); ``workspace_id`` is accepted for caller compatibility.
+    """
+    del workspace_id
     if not organization_id:
         return None
     from integrations.models import (
@@ -102,10 +110,10 @@ def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | No
     installation_id = (
         IntegrationConnection.no_workspace_objects.filter(
             organization_id=organization_id,
-            workspace_id=workspace_id,
             platform=IntegrationPlatform.GITHUB,
             status=ConnectionStatus.ACTIVE,
         )
+        .order_by("-created_at", "id")
         .values_list("external_project_name", flat=True)
         .first()
     )
@@ -298,7 +306,11 @@ def github_get(
             error=type(exc).__name__,
         )
         return GitHubResponse("error")
-    _note_remaining(response, credential, purpose)
+    # Quota telemetry is best effort; a cache write must not hide GitHub's answer.
+    try:
+        _note_remaining(response, credential, purpose)
+    except Exception as exc:  # noqa: BLE001 - quota telemetry is best effort
+        logger.warning("harness_github_quota_not_recorded", error=type(exc).__name__)
     code = response.status_code
     if code == 401:
         if credential.anonymous_public:

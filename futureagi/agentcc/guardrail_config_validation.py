@@ -249,6 +249,186 @@ def duplicate_check_identity(checks):
     return False
 
 
+def colliding_check_names(names):
+    """Pairs ``(first, later)`` of names that are one check, in order.
+
+    Two names are one check when both resolve to the same catalog name: the
+    catalog name and an accepted alias, or two aliases. The same name twice
+    collides too, as it can in a list. Empty and non-string names are skipped.
+    """
+    first_seen: dict[str, str] = {}
+    pairs = []
+    for name in names:
+        if not isinstance(name, str) or not name:
+            continue
+        canonical = canonical_check_name(name)
+        if canonical in first_seen:
+            pairs.append((first_seen[canonical], name))
+        else:
+            first_seen[canonical] = name
+    return pairs
+
+
+def guardrail_check_collisions(guardrails):
+    """Collisions in an org guardrails section, as ``(section, first, later)``.
+
+    Both the ``checks`` section (a map keyed by name, or a list) and the
+    ``rules`` list are read, so a stored document is described whichever of
+    them a push would use.
+    """
+    if not isinstance(guardrails, dict):
+        return []
+    found: list[tuple[str, str, str]] = []
+    for section in ("checks", "rules"):
+        entries = guardrails.get(section)
+        if isinstance(entries, dict):
+            names = list(entries)
+        elif isinstance(entries, list):
+            names = [e.get("name") for e in entries if isinstance(e, dict)]
+        else:
+            continue
+        found.extend((section, a, b) for a, b in colliding_check_names(names))
+    return found
+
+
+def check_collision_error(guardrails, path="guardrails"):
+    """Reason an org guardrails section names one check twice, or None."""
+    reasons = []
+    for section, first, later in guardrail_check_collisions(guardrails):
+        if first == later:
+            reasons.append(
+                f"{path}.{section} names the check '{first}' more than once; "
+                "keep one entry."
+            )
+        else:
+            reasons.append(
+                f"{path}.{section} names one check twice, as '{first}' and "
+                f"'{later}'; keep only one of them."
+            )
+    return " ".join(reasons) or None
+
+
+_GATEWAY_ACTIONS = frozenset({"block", "warn", "log"})
+
+
+def gateway_check_action(action):
+    """The action the gateway runs for a pushed ``action`` value.
+
+    The gateway reads exactly block, warn or log; a missing, empty, unknown or
+    differently cased value runs as log.
+    """
+    if isinstance(action, str) and action in _GATEWAY_ACTIONS:
+        return action
+    return "log"
+
+
+def runtime_check_actions(guardrails):
+    """The action the gateway runs for each check of a guardrails section.
+
+    Keyed by the stored check name. A checks-map entry is pushed as saved, so
+    one with no action runs as log. A rule or list check with no action is
+    pushed as block.
+    """
+    if not isinstance(guardrails, dict):
+        return {}
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict) and checks:
+        return {
+            name: gateway_check_action(entry.get("action"))
+            for name, entry in checks.items()
+            if isinstance(name, str) and isinstance(entry, dict)
+        }
+    entries: object
+    if isinstance(checks, list) and checks:
+        entries = checks
+    else:
+        entries = guardrails.get("rules")
+    if not isinstance(entries, list):
+        return {}
+    return {
+        entry["name"]: gateway_check_action(
+            entry["action"] if "action" in entry else "block"
+        )
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+
+
+# The gateway's PII leaf reads exactly these (case-insensitively); any other
+# value leaves detected content as is.
+REMEDIATION_MODES = ("mask", "redact", "hash")
+
+
+def remediation_error(name, config):
+    """Reason a builtin check's ``config.remediation`` is unusable, or None.
+
+    A missing remediation is allowed (the gateway default applies). Custom
+    check names keep their own factory contract and are not checked.
+    """
+    if name not in BUILTIN_CONFIG_NAMES or not isinstance(config, dict):
+        return None
+    if "remediation" not in config:
+        return None
+    value = config["remediation"]
+    if isinstance(value, str) and value.lower() in REMEDIATION_MODES:
+        return None
+    return (
+        f"Check '{name}': remediation must be one of: {', '.join(REMEDIATION_MODES)}."
+    )
+
+
+def _remediation_rows_error(entries, path):
+    """First remediation reason in a checks map or a checks/rules list, or None."""
+    if isinstance(entries, dict):
+        rows = list(entries.items())
+    elif isinstance(entries, list):
+        rows = [(row.get("name"), row) for row in entries if isinstance(row, dict)]
+    else:
+        return None
+    for name, row in rows:
+        if not isinstance(row, dict) or row.get("enabled") is False:
+            continue
+        config = row.get("config")
+        if isinstance(config, list):
+            try:
+                config = dict(config)  # Rule projection accepts key/value pairs.
+            except (TypeError, ValueError):
+                continue
+        if isinstance(name, str) and (reason := remediation_error(name, config)):
+            return f"{path}: {reason}"
+    return None
+
+
+def guardrails_remediation_error(guardrails, path="guardrails"):
+    """First remediation reason in an org guardrails section, or None.
+
+    Reads the same list or map the push would use (a non-empty ``checks``
+    map or list, else ``rules``), then the checks of each inline key policy
+    (``key_policies`` or ``keyPolicies``). Checks turned off are not checked.
+    """
+    if not isinstance(guardrails, dict):
+        return None
+    checks = guardrails.get("checks")
+    if not (isinstance(checks, dict | list) and checks):
+        rules = guardrails.get("rules")
+        checks = rules if isinstance(rules, list) else None
+    if reason := _remediation_rows_error(checks, path):
+        return reason
+    for section in ("key_policies", "keyPolicies"):
+        policies = guardrails.get(section)
+        if not isinstance(policies, list):
+            continue
+        for index, policy in enumerate(policies):
+            if not isinstance(policy, dict):
+                continue
+            reason = _remediation_rows_error(
+                policy.get("checks"), f"{path}.{section}[{index}]"
+            )
+            if reason:
+                return reason
+    return None
+
+
 def _finite_number(value):
     try:
         return (

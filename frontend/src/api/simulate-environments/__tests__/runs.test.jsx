@@ -18,7 +18,12 @@ const { paths } = await import("src/routes/paths");
 const { MOCK_RUNS } = await import("../_fixtures/runs");
 const {
   useEnvironmentRuns,
+  useRunFilterIndex,
+  listRunFilterIndex,
+  RUN_INDEX_PAGE_SIZE,
   executionToRun,
+  mapExecutions,
+  baselineRunOf,
   runSimulationTarget,
   refreshAfterRunStart,
 } = await import("../runs");
@@ -263,6 +268,28 @@ describe("executionToRun", () => {
     expect(state("Cancelled")).toBe("cancelled");
   });
 
+  it("maps an all-errored completed run with zero connected calls to error, matching runDetail", () => {
+    const erroredRun = executionToRun({
+      id: "ex-err",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 0,
+    });
+    expect(erroredRun.runState).toBe("error");
+
+    const connectedErroredRun = executionToRun({
+      id: "ex-err-connected",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 2,
+    });
+    expect(connectedErroredRun.runState).toBe("finished");
+  });
+
   it("marks only a pending or running run as stoppable", () => {
     const stoppable = (status) =>
       executionToRun({ id: "x", status, total_chats: 1 }).stoppable;
@@ -325,6 +352,28 @@ describe("executionToRun", () => {
     });
   });
 
+  it("reads the scenario counts from the flat scenarios_* fields, with the scored ones", () => {
+    const run = executionToRun({
+      id: "ex-scenarios",
+      scenarios_passed: 2,
+      scenarios_flaky: 1,
+      scenarios_failed: 1,
+      scenarios_running: 2,
+      scenarios_not_scored: 3,
+      scenario_pass_rate: 50,
+    });
+    expect(run.scenarioPassRate).toBe(50);
+    expect(run.scenarioCounts).toEqual({
+      passed: 2,
+      flaky: 1,
+      failed: 1,
+      running: 2,
+      not_scored: 3,
+      scored: 4,
+    });
+    expect(executionToRun({ id: "ex-old" }).scenarioCounts).toBeNull();
+  });
+
   it("uses scenario verdicts rather than successful transport calls", () => {
     const run = executionToRun({
       id: "ex-outcomes",
@@ -365,13 +414,94 @@ describe("executionToRun", () => {
     const absent = executionToRun({ id: "ex-clean", status: "Completed" });
     expect(absent.unfinished).toBeNull();
   });
+
+  it("maps status_reason timed_out on Failed and Cancelled runs ahead of stop", () => {
+    expect(
+      executionToRun({
+        id: "ex-timeout-failed",
+        status: "Failed",
+        stop: null,
+        status_reason: "timed_out",
+      }).runState,
+    ).toBe("timed_out");
+
+    expect(
+      executionToRun({
+        id: "ex-timeout-cancelled",
+        status: "Cancelled",
+        stop: { status: "confirmed" },
+        status_reason: "timed_out",
+      }).runState,
+    ).toBe("timed_out");
+  });
+
+  it("prefers server run_number in mapExecutions and maps default_baseline via baselineRunOf", () => {
+    expect(baselineRunOf(null)).toBeNull();
+    expect(baselineRunOf({})).toBeNull();
+    expect(
+      baselineRunOf({
+        id: "ex-1",
+        run_number: 1,
+        graded_pass_rate: 62.5,
+        scenario_pass_rate: 50,
+        scenarios_flaky: 2,
+      }),
+    ).toEqual({
+      id: "ex-1",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 62.5,
+      scenarioPassRate: 50,
+      scenarioCounts: { flaky: 2 },
+    });
+
+    const mapped = mapExecutions({
+      count: 2,
+      results: [
+        {
+          id: "ex-4",
+          status: "Completed",
+          run_number: 4,
+          default_baseline: {
+            id: "ex-1",
+            run_number: 1,
+            graded_pass_rate: 50,
+            scenario_pass_rate: 40,
+            scenarios_flaky: 1,
+          },
+        },
+        {
+          id: "ex-2",
+          status: "Completed",
+          run_number: 2,
+          default_baseline: null,
+        },
+      ],
+    });
+    expect(mapped.map((r) => [r.ordinal, r.label])).toEqual([
+      [4, "Run 4"],
+      [2, "Run 2"],
+    ]);
+    expect(mapped[0].defaultBaseline).toMatchObject({
+      id: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 1 },
+    });
+    expect(mapped[1].defaultBaseline).toBeNull();
+  });
 });
 
 describe("useEnvironmentRuns", () => {
-  it("invalidates the partial history KPI when its run settles", async () => {
+  it("invalidates the partial history KPI and filter index when its run settles", async () => {
     const client = new QueryClient();
     const kpiKey = ["test-execution-detail", "KPIS", "ex-mid"];
+    const indexKey = ["run-test-executions", "rt1", "filter-index"];
     client.setQueryData(kpiKey, { total_calls: 1 });
+    client.setQueryData(indexKey, { runs: [], count: 3 });
     const env = { platform: { runTestId: "rt1" } };
     const { result } = renderHook(() => useEnvironmentRuns(env), {
       wrapper: makeWrapper(["/"], client),
@@ -383,6 +513,7 @@ describe("useEnvironmentRuns", () => {
     axios.get.mockResolvedValueOnce({ data: final });
     await result.current.refetch();
     expect(client.getQueryState(kpiKey).isInvalidated).toBe(true);
+    expect(client.getQueryState(indexKey).isInvalidated).toBe(true);
   });
 
   it("keeps a cold history failure distinct from a successful zero", async () => {
@@ -651,6 +782,127 @@ describe("useEnvironmentRuns", () => {
 
     expect(axios.get).not.toHaveBeenCalled();
     expect(result.current.runs).toEqual(MOCK_RUNS);
+  });
+
+  it("slices ids per page and keeps count equal to ids.length", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        count: 1,
+        results: [
+          {
+            id: "ex-3",
+            status: "Completed",
+            run_number: 7,
+          },
+        ],
+      },
+    });
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(
+      () =>
+        useEnvironmentRuns(
+          env,
+          { runs: [] },
+          { page: 1, pageSize: 2, ids: ["ex-1", "ex-2", "ex-3"] },
+        ),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    expect(axios.get).toHaveBeenCalledWith(
+      endpoints.runTests.detailExecutions("rt1"),
+      { params: { page: 1, limit: 2, ids: "ex-3" } },
+    );
+    expect(result.current.count).toBe(3);
+    expect(result.current.runs[0].label).toBe("Run 7");
+  });
+
+  it("returns an empty slice without fetching when page is past the end of ids", () => {
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(
+      () =>
+        useEnvironmentRuns(
+          env,
+          { runs: [] },
+          { page: 1, pageSize: 2, ids: ["ex-1", "ex-2"] },
+        ),
+      { wrapper: makeWrapper() },
+    );
+
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(result.current.runs).toEqual([]);
+    expect(result.current.count).toBe(2);
+    expect(result.current.isLoading).toBe(false);
+  });
+});
+
+describe("listRunFilterIndex and useRunFilterIndex", () => {
+  it("concatenates multi-page summary fetches at 500 runs per page", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          count: 502,
+          total_pages: 2,
+          results: [
+            { id: "r3", status: "Completed", agent_version: "v2" },
+            { id: "r2", status: "Failed", status_reason: "timed_out" },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          count: 502,
+          total_pages: 2,
+          results: [{ id: "r1", status: "Completed", agent_version: "v1" }],
+        },
+      });
+
+    const index = await listRunFilterIndex("rt1");
+
+    expect(axios.get).toHaveBeenNthCalledWith(
+      1,
+      endpoints.runTests.detailExecutions("rt1"),
+      { params: { page: 1, limit: RUN_INDEX_PAGE_SIZE, summary: true } },
+    );
+    expect(axios.get).toHaveBeenNthCalledWith(
+      2,
+      endpoints.runTests.detailExecutions("rt1"),
+      { params: { page: 2, limit: RUN_INDEX_PAGE_SIZE, summary: true } },
+    );
+    expect(RUN_INDEX_PAGE_SIZE).toBe(500);
+    expect(index.count).toBe(502);
+    expect(index.runs.map((r) => [r.id, r.runState])).toEqual([
+      ["r3", "finished"],
+      ["r2", "timed_out"],
+      ["r1", "finished"],
+    ]);
+  });
+
+  it("surfaces index fetch errors and supports refetch recovery", async () => {
+    const failure = new Error("index unavailable");
+    axios.get.mockRejectedValueOnce(failure);
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(
+      () => useRunFilterIndex(env, { runs: [] }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.error).toBe(failure);
+    expect(result.current.runs).toEqual([]);
+    expect(result.current.count).toBeNull();
+
+    axios.get.mockResolvedValueOnce({
+      data: {
+        count: 1,
+        total_pages: 1,
+        results: [{ id: "r1", status: "Completed", agent_version: "v2" }],
+      },
+    });
+    await result.current.refetch();
+    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    expect(result.current.error).toBeNull();
+    expect(result.current.count).toBe(1);
   });
 });
 

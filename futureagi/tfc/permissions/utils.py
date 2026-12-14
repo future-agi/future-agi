@@ -110,6 +110,14 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     return max(org_level, ws_level)
 
 
+def is_workspace_admin(user, workspace) -> bool:
+    """Workspace Admin in ``workspace``, or Org Admin+ of its organization."""
+    level = get_effective_workspace_level(
+        user, workspace.id, organization=workspace.organization
+    )
+    return level is not None and level >= Level.WORKSPACE_ADMIN
+
+
 def can_invite_at_level(actor_level, target_level):
     """
     Check if an actor can invite someone at a given level.

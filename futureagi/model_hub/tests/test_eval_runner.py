@@ -1686,7 +1686,12 @@ class TestTestEvaluationTemplateAPIView(EvalRunnerBaseTestCase):
             "criteria": "",
         }
 
-        prepared = prepare_user_eval_config(payload, bypass=True)
+        prepared = prepare_user_eval_config(
+            payload,
+            True,
+            organization=self.organization,
+            workspace=self.workspace,
+        )
         configuration = prepared.get("configuration", {})
         assert configuration.get("function_eval") is True
         assert configuration.get("config", {}).get("keywords") == ["hello", "world"]

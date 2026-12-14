@@ -28,6 +28,10 @@ R2P_BUFFER_MAX_SECONDS = 30
 R2P_BUFFER_MAX_FRAMES = R2P_BUFFER_MAX_SECONDS * FRAMES_PER_SECOND
 
 
+class MaxDurationReached(Exception):
+    """Raised when the configured max call duration elapses (a normal end)."""
+
+
 @activity.defn(name="run_bridge")
 async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
     """Join our LiveKit room, connect to provider, pipe audio until done."""
@@ -51,6 +55,14 @@ async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
     connector_cls = get_connector_registry().get(input.connection_type)
     if not connector_cls:
         raise RuntimeError(f"Unsupported connection_type: {input.connection_type}")
+
+    if input.connection_type == "web_livekit_bridge":
+        from simulate.services.livekit_url_policy import validate_livekit_call_url
+
+        await asyncio.to_thread(
+            validate_livekit_call_url,
+            input.customer_livekit_url,
+        )
 
     config = ConnectorConfig(
         api_key=input.customer_api_key,
@@ -174,7 +186,13 @@ async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
         input.call_id,
         input.connection_type,
     )
-    await connector.connect()
+    connector_connected = False
+    try:
+        await connector.connect()
+        connector_connected = True
+    finally:
+        if not connector_connected:
+            await room.disconnect()
     activity.logger.info("bridge.connector_connected call_id=%s", input.call_id)
 
     # --- Shared state ---
@@ -363,6 +381,14 @@ async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
 
     async def _max_duration():
         await asyncio.sleep(input.max_duration_seconds)
+        activity.logger.info(
+            "bridge.max_duration_reached call_id=%s seconds=%s",
+            input.call_id,
+            input.max_duration_seconds,
+        )
+        # A task that returns does not cancel its siblings in a TaskGroup,
+        # so raise to tear the bridge down and run the disconnects.
+        raise MaxDurationReached()
 
     async def _wait_for_room_disconnect():
         """Raise as soon as our LiveKit room is closed externally so the

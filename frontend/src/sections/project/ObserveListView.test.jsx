@@ -17,6 +17,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// The SDK URLs come from their own shared query; keep it out of the call
+// counts below.
+vi.mock("src/hooks/useSdkUrls", () => ({ useSdkUrls: () => null }));
+
 vi.mock("./TagEditor", () => ({
   // eslint-disable-next-line react/prop-types
   default: ({ projectId, projectName, tags, variant }) => (

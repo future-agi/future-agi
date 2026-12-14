@@ -26,7 +26,11 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_completed_predicate,
     eval_logger_source,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder, _parse_dt
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _parse_dt,
+    _utc_isoformat,
+)
 
 # Eval output type constants (mirrors EvalOutputType from Django models)
 SCORE = "SCORE"
@@ -62,8 +66,8 @@ def normalize_eval_output_type(value: Any) -> str:
     return aliases.get(token, SCORE)
 
 
-class EvalMetricsQueryBuilder(BaseQueryBuilder):
-    """Build time-series eval metric queries.
+class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
+    """Build time-series eval metric queries against the configured raw logger.
 
     The output matches the shape produced by ``_aggregate_for_standard_view``::
 
@@ -86,12 +90,9 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
         eval_name: Human-readable name of the eval config (for output).
         choices: List of choice strings (required when ``eval_output_type``
             is ``"CHOICES"``).
-        use_preaggregated: Whether to attempt reading from the pre-aggregated
-            table.  Defaults to ``True``; set ``False`` when specific filters
-            prevent using the aggregate table.
+        use_preaggregated: Accepted for compatibility; raw builders ignore it.
     """
 
-    AGG_TABLE = "eval_metrics_hourly"
     _EVAL_LOGGER_SOURCE = staticmethod(eval_logger_source)
     _EVAL_TRACE_ID_EXPR = "trace_id"
 
@@ -105,7 +106,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
         eval_output_type: str = SCORE,
         eval_name: str = "",
         choices: list[str] | None = None,
-        use_preaggregated: bool = True,
+        use_preaggregated: bool = False,
         filters: list[dict] | None = None,
         **kwargs: Any,
     ) -> None:
@@ -124,10 +125,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
         self.eval_name = eval_name or "Unknown"
         self.choices = choices or []
         self.filters = filters or []
-        # Pre-aggregated eval rows do not carry arbitrary trace/span filter
-        # dimensions. If filters are present, force the raw logger path so the
-        # graph reflects the filtered result set.
-        self.use_preaggregated = use_preaggregated and not self.filters
+        self.use_preaggregated = False
 
         # Graph endpoints historically default to a compact 7-day window.
         # BaseQueryBuilder's list-view fallback is intentionally much wider,
@@ -219,27 +217,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
 
     def _build_score_query(self) -> tuple[str, dict[str, Any]]:
         """Build query for SCORE eval type: ``avg(output_float) * 100``."""
-        if self.use_preaggregated:
-            return self._build_score_agg()
         return self._build_score_raw()
-
-    def _build_score_agg(self) -> tuple[str, dict[str, Any]]:
-        """Score query against the pre-aggregated table."""
-        bucket_fn = self.time_bucket_expr(self.interval)
-        query = f"""
-        SELECT
-            {bucket_fn}(hour) AS time_bucket,
-            (sum(float_sum) / greatest(sum(float_count), 1)) * 100
-                AS value
-        FROM {self.AGG_TABLE}
-        WHERE project_id = %(project_id)s
-          AND custom_eval_config_id = toUUID(%(eval_config_id)s)
-          AND hour >= %(start_date)s
-          AND hour < %(end_date)s
-        GROUP BY time_bucket
-        ORDER BY time_bucket
-        """
-        return query, self.params
 
     def _build_score_raw(self) -> tuple[str, dict[str, Any]]:
         """Score query against the configured raw eval-logger table."""
@@ -276,27 +254,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
 
     def _build_pass_fail_query(self) -> tuple[str, dict[str, Any]]:
         """Build query for PASS_FAIL eval type: pass rate as percentage."""
-        if self.use_preaggregated:
-            return self._build_pass_fail_agg()
         return self._build_pass_fail_raw()
-
-    def _build_pass_fail_agg(self) -> tuple[str, dict[str, Any]]:
-        """Pass/Fail query against the pre-aggregated table."""
-        bucket_fn = self.time_bucket_expr(self.interval)
-        query = f"""
-        SELECT
-            {bucket_fn}(hour) AS time_bucket,
-            (sum(bool_pass) * 100.0)
-                / greatest(sum(bool_pass) + sum(bool_fail), 1) AS value
-        FROM {self.AGG_TABLE}
-        WHERE project_id = %(project_id)s
-          AND custom_eval_config_id = toUUID(%(eval_config_id)s)
-          AND hour >= %(start_date)s
-          AND hour < %(end_date)s
-        GROUP BY time_bucket
-        ORDER BY time_bucket
-        """
-        return query, self.params
 
     def _build_pass_fail_raw(self) -> tuple[str, dict[str, Any]]:
         """Pass/Fail query against the configured raw eval-logger table."""
@@ -425,7 +383,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
                 timestamp = _parse_dt(timestamp)
             if timestamp is None:
                 continue
-            bucket = self._normalize_timestamp(timestamp, self.interval).isoformat()
+            bucket = _utc_isoformat(self._normalize_timestamp(timestamp, self.interval))
             if value is None:
                 null_buckets.add(bucket)
             else:
@@ -490,3 +448,89 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
             )
 
         return results
+
+
+class EvalMetricsQueryBuilder(EvalMetricsRawQueryBuilder):
+    """Use the hourly rollup for unfiltered score and pass/fail queries by default."""
+
+    AGG_TABLE = "eval_metrics_hourly"
+
+    def __init__(
+        self,
+        custom_eval_config_id: str,
+        project_id: str,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        interval: str = "hour",
+        eval_output_type: str = SCORE,
+        eval_name: str = "",
+        choices: list[str] | None = None,
+        use_preaggregated: bool = True,
+        filters: list[dict] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            custom_eval_config_id=custom_eval_config_id,
+            project_id=project_id,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            eval_output_type=eval_output_type,
+            eval_name=eval_name,
+            choices=choices,
+            filters=filters,
+            **kwargs,
+        )
+        # Pre-aggregated eval rows do not carry arbitrary trace/span filter
+        # dimensions. If filters are present, force the raw logger path so the
+        # graph reflects the filtered result set.
+        self.use_preaggregated = use_preaggregated and not self.filters
+
+    def _build_score_query(self) -> tuple[str, dict[str, Any]]:
+        if self.use_preaggregated:
+            return self._build_score_agg()
+        return super()._build_score_query()
+
+    def _build_pass_fail_query(self) -> tuple[str, dict[str, Any]]:
+        if self.use_preaggregated:
+            return self._build_pass_fail_agg()
+        return super()._build_pass_fail_query()
+
+    def _build_score_agg(self) -> tuple[str, dict[str, Any]]:
+        """Score query against the pre-aggregated table."""
+        bucket_fn = self.time_bucket_expr(self.interval)
+        query = f"""
+        SELECT
+            {bucket_fn}(hour) AS time_bucket,
+            (sum(float_sum) / greatest(sum(float_count), 1)) * 100
+                AS value
+        FROM {self.AGG_TABLE}
+        WHERE project_id = %(project_id)s
+          AND custom_eval_config_id = toUUID(%(eval_config_id)s)
+          AND hour >= %(start_date)s
+          AND hour < %(end_date)s
+        GROUP BY time_bucket
+        ORDER BY time_bucket
+        """
+        return query, self.params
+
+    def _build_pass_fail_agg(self) -> tuple[str, dict[str, Any]]:
+        """Pass/Fail query against the pre-aggregated table."""
+        bucket_fn = self.time_bucket_expr(self.interval)
+        # A bucket with no verdict is a gap (NULL), not 0%, to match the raw
+        # reader. The rollup still counts errored rows that carry a verdict;
+        # splitting those out needs a rollup schema change and backfill.
+        query = f"""
+        SELECT
+            {bucket_fn}(hour) AS time_bucket,
+            (sum(bool_pass) * 100.0)
+                / nullIf(sum(bool_pass) + sum(bool_fail), 0) AS value
+        FROM {self.AGG_TABLE}
+        WHERE project_id = %(project_id)s
+          AND custom_eval_config_id = toUUID(%(eval_config_id)s)
+          AND hour >= %(start_date)s
+          AND hour < %(end_date)s
+        GROUP BY time_bucket
+        ORDER BY time_bucket
+        """
+        return query, self.params

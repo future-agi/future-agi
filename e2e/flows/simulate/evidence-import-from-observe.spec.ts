@@ -6,6 +6,7 @@ import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { titleOf } from './evidence-import-drafts.payload';
 import { stubDrafting } from './evidence-import-drafts.stubs';
 
@@ -29,7 +30,7 @@ const UI_READY = 60_000;
 // Bulk action, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js.
 const ACTION = 'Create environment test';
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts and importCopy.ts.
-const CREATE = 'Create 2 drafts · reproduce the failure';
+const CREATE = 'Create 2 drafts';
 const READY = '2 drafts ready';
 // The import route, pinned from simulate/views/harness_environment.py (`evidence-imports/`).
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -73,7 +74,7 @@ test(
     // SPAN_VISIBLE 15 s + seven UI_READY browser steps (grid, menu, hand-off, picker,
     // settings, drafting, review) + seeding.
     test.setTimeout(540_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const projectName = `e2e-sim3-${suffix}`;
     const sessions = [`e2e-sim3-a-${suffix}`, `e2e-sim3-b-${suffix}`];
     const asks = [`e2e-ask-a-${suffix}`, `e2e-ask-b-${suffix}`];

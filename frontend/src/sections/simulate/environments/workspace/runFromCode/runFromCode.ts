@@ -1,15 +1,11 @@
 /*
   What Run from code shows, built from the clients that exist today: the
-  Python and TypeScript SDKs (`client.simulation`), the `fagi` CLI's Epoch
-  commands and the MCP server's tools. Every command and method here is real;
-  the design's placeholders (`fi sim …`, `fi api fix-runs …`) are not used.
-
-  Left out until a client has them: the CLI run steps and CI (no `fagi sim`
-  command yet) and Environment release. Adding the CLI later is one more entry
-  in `RUN_FROM_CODE_TABS` with `kind: "steps"` and a builder like `improveSteps`.
+  `fagi` CLI (`fagi sim run` / `fagi epoch`), the Python and TypeScript SDKs
+  (`client.simulation`), and the MCP server's tools. Every command and method
+  here is real.
 */
 
-export type RunFromCodeTabId = "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
 
 export interface RunFromCodeStep {
   title: string;
@@ -23,11 +19,20 @@ export interface RunFromCodeBlock {
   code: string;
 }
 
+// useSdkUrls(): this install's API and trace collector, off Future AGI Cloud.
+export interface SdkUrls {
+  apiUrl: string;
+  tracesUrl: string;
+}
+
 export interface RunFromCodeInput {
   envId: string;
   envName?: string;
   trials: number;
   epochs: boolean;
+  // Null on Future AGI Cloud, where the SDKs' default API is right.
+  sdkUrls?: SdkUrls | null;
+  maxCredits?: number | null;
 }
 
 interface TabBase {
@@ -57,13 +62,29 @@ export type RunFromCodeTab = TabBase &
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
   );
 
-// The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`. Write the released numbers here when they ship.
-export const CLIENT_NEEDS = Object.freeze({
-  python: "the futureagi Python SDK release after 0.8.1",
-  node: "the @future-agi/sdk release after 0.3.1",
-  cli: "@future-agi/cli 0.3.0 or later",
+// Concrete published client versions that carry `client.simulation.environments.run`,
+// `client.simulation.epochs`, and the `fagi sim` / `fagi epoch` CLI commands.
+// Both the Needs line and copyable install commands are built from these versions.
+export const CLIENT_FIRST_WITH = Object.freeze({
+  python: "0.9.0",
+  node: "0.4.0",
+  cli: "0.3.1",
 });
+
+export const CLIENT_NEEDS = Object.freeze({
+  python: `futureagi ${CLIENT_FIRST_WITH.python} or later`,
+  node: `@future-agi/sdk ${CLIENT_FIRST_WITH.node} or later`,
+  cli: `@future-agi/cli ${CLIENT_FIRST_WITH.cli} or later`,
+});
+
+// Quoted so shells read >= as part of the version constraint rather than redirection.
+export const CLIENT_INSTALL = Object.freeze({
+  python: `pip install --upgrade "futureagi>=${CLIENT_FIRST_WITH.python}"`,
+  node: `npm install "@future-agi/sdk@>=${CLIENT_FIRST_WITH.node}"`,
+  cli: `npm install -g "@future-agi/cli@>=${CLIENT_FIRST_WITH.cli}"`,
+});
+
+const CLI_INSTALL_AND_SIGN_IN = `${CLIENT_INSTALL.cli} && fagi auth login`;
 
 export const RUN_FROM_CODE_COPY = Object.freeze({
   title: "Run from code",
@@ -84,31 +105,78 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   mcpLink: "Settings → MCP Server",
 });
 
-const PY_SETUP = `# pip install --upgrade futureagi
-# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+// The SDKs default to Future AGI Cloud: off it, the setup also names this
+// install's API.
+const baseUrlExport = (comment: string, sdkUrls?: SdkUrls | null) =>
+  sdkUrls ? `\n${comment} export FI_BASE_URL="${sdkUrls.apiUrl}"` : "";
+
+const pySetup = (sdkUrls?: SdkUrls | null) => `# ${CLIENT_INSTALL.python}
+# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("#", sdkUrls)}
 from fi import Client
 
 client = Client()`;
 
-const JS_SETUP = `// npm install @future-agi/sdk
-// export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+const jsSetup = (sdkUrls?: SdkUrls | null) => `// ${CLIENT_INSTALL.node}
+// export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("//", sdkUrls)}
 import { Client } from "@future-agi/sdk";
 
 const client = new Client();`;
+
+export function cliSteps({
+  envId,
+  trials,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeStep[] {
+  const maxCreditsFlag =
+    maxCredits != null ? ` --max-credits ${maxCredits}` : "";
+  return [
+    {
+      title: "Install and sign in",
+      body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
+    },
+    {
+      title: "Preview and estimate cost",
+      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
+      hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
+    },
+    {
+      title: "Run this environment",
+      body:
+        maxCredits != null
+          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
+      hint:
+        maxCredits != null
+          ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."
+          : "Omit --max-credits to inherit the workspace maximum if one is configured.",
+    },
+    {
+      title: "Read the results",
+      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      cmd: "fagi sim runs results <run-id>",
+    },
+  ];
+}
 
 export function pythonBlocks({
   envId,
   trials,
   epochs,
+  sdkUrls,
+  maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const run = `${PY_SETUP}
+  const maxCreditsArg = maxCredits != null ? `, max_credits=${maxCredits}` : "";
+  const run = `${pySetup(sdkUrls)}
 
 env_id = "${envId}"
 
 plan = client.simulation.environments.run_plan(env_id)
 print(plan.runnable, plan.warnings)  # whether it can start; nothing runs
 
-started = client.simulation.environments.run(env_id, trials=${trials})
+started = client.simulation.environments.run(env_id, trials=${trials}${maxCreditsArg})
 run_id = started.test_execution_id  # the run's ID, as on its page here
 
 run = client.simulation.wait_for_run(started.job_id, test_execution_id=run_id)
@@ -143,8 +211,12 @@ export function nodeBlocks({
   envId,
   trials,
   epochs,
+  sdkUrls,
+  maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const run = `${JS_SETUP}
+  const maxCreditsLine =
+    maxCredits != null ? `\n  max_credits: ${maxCredits},` : "";
+  const run = `${jsSetup(sdkUrls)}
 
 const envId = "${envId}";
 
@@ -153,7 +225,7 @@ const plan = await client.simulation.environments.runPlan(envId);
 console.log(plan.runnable, plan.warnings);
 
 const started = await client.simulation.environments.run(envId, {
-  trials: ${trials},
+  trials: ${trials},${maxCreditsLine}
 });
 const runId = started.test_execution_id; // the run's ID, as on its page here
 
@@ -195,7 +267,7 @@ export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
     {
       title: "Install and sign in",
       body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
-      cmd: "npm install -g @future-agi/cli && fagi auth login",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
       title: "Start an Epoch",
@@ -225,6 +297,13 @@ export function agentPrompt({ envName, epochs }: RunFromCodeInput): string {
 }
 
 export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
+  {
+    id: "cli",
+    label: "CLI",
+    needs: CLIENT_NEEDS.cli,
+    kind: "steps",
+    steps: cliSteps,
+  },
   {
     id: "python",
     label: "Python",

@@ -284,7 +284,7 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization):
+        def register(environment_dir, suite_dir, *, organization, expected_design=None):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
                 digest="sha256:" + "c" * 64,
@@ -495,9 +495,9 @@ def test_the_gateway_settles_a_copy_from_its_design_output(submit):
     ).encode()
 
     class Files:
-        def download_file(self, path, timeout):
+        def download_file_stream(self, path, timeout):
             packed.append(path)
-            return _targz({"result.json": stopped})
+            yield _targz({"result.json": stopped})
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -567,8 +567,8 @@ def _sandbox(files_by_path):
     from simulate.tests.test_harness_compositions import _Gone
 
     class Files:
-        def download_file(self, path, timeout):
-            return files_by_path[path]
+        def download_file_stream(self, path, timeout):
+            yield files_by_path[path]
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -673,7 +673,7 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization):
+    def register(environment_dir, suite_dir, *, organization, expected_design=None):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,
@@ -921,8 +921,8 @@ def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
         )
 
     class Files:
-        def download_file(self, path, timeout):
-            return _targz({"result.json": WAITING})
+        def download_file_stream(self, path, timeout):
+            yield _targz({"result.json": WAITING})
 
     sandbox = SimpleNamespace(fs=Files(), process=SimpleNamespace(exec=run))
     client = _Gone()
@@ -938,6 +938,74 @@ def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
     assert store == {}
     attempt.refresh_from_db()
     assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+
+
+# Archives are read up to this many bytes in the tests below.
+_READ_LIMIT = 64 * 1024
+
+
+def _streamed_past_the_limit(submit, monkeypatch, bodies):
+    """Reconcile a copy whose sandbox exited 0 and streams `bodies` by path, and any
+    other archive past the read limit: the settled copy, its attempt, each path read,
+    and the provider's lifecycle."""
+    from simulate.services import hosted_harness_gateway
+    from simulate.tests.test_harness_compositions import _attempted
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
+
+    monkeypatch.setattr(hosted_harness_gateway, "_ADAPTATION_MAX_BYTES", _READ_LIMIT)
+    submit()
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    attempt = _attempted(job)
+    client = _Daytona()
+    streamed = []
+
+    def download_file_stream(path, timeout=None):
+        streamed.append(path)
+        # Any other archive is larger than the size checked when it was packed.
+        yield bodies.get(path, b"\0" * (_READ_LIMIT + 1))
+
+    client.sandbox.fs.download_file_stream = download_file_stream
+    settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+    attempt.refresh_from_db()
+    return settled, attempt, streamed, client.lifecycle
+
+
+@pytest.mark.django_db
+def test_a_copy_whose_output_streams_past_the_limit_fails_and_its_sandbox_is_deleted(
+    submit, store, monkeypatch
+):
+    settled, attempt, streamed, lifecycle = _streamed_past_the_limit(
+        submit, monkeypatch, {}
+    )
+
+    assert streamed == ["/tmp/design.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "design_result_missing"
+    assert store == {}
+    assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+    assert attempt.cleanup_verified_at is not None
+    assert lifecycle == ["delete"]
+
+
+@pytest.mark.django_db
+def test_a_paused_design_streaming_past_the_limit_fails_the_copy(
+    submit, store, monkeypatch
+):
+    from simulate.tests.test_harness_compositions import _targz
+
+    settled, attempt, streamed, lifecycle = _streamed_past_the_limit(
+        submit, monkeypatch, {"/tmp/design.tar.gz": _targz({"result.json": WAITING})}
+    )
+
+    # Paused, but its workspace can't be kept: the copy ends for good.
+    assert streamed == ["/tmp/design.tar.gz", "/tmp/design-checkpoint.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "design_checkpoint_too_large"
+    assert harness_releases.parked_checkpoint(settled) is None
+    assert store == {}
+    assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+    assert attempt.cleanup_verified_at is not None
+    assert lifecycle == ["delete"]
 
 
 @pytest.mark.django_db
@@ -1000,3 +1068,142 @@ def _checkpoint() -> bytes:
     from simulate.tests.test_harness_compositions import _targz
 
     return _targz({"design.json": b"{}"})
+
+
+@pytest.mark.django_db
+def test_copy_launch_fences_the_design_to_its_registered_attempt(submit, monkeypatch):
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    monkeypatch.setattr(harness_releases, "_download", lambda key: b"archive")
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *args, **kwargs: SandboxCapacity("selected", 6, 12288, 20, 1),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda *args: None,
+    )
+    assert submit().status_code == 202
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+    assert dispatched["metadata"]["design"]["attempt_id"] == str(attempt.id)
+    job.refresh_from_db()
+    assert "attempt_id" not in job.payload["metadata"]["design"]
+
+
+@pytest.mark.django_db
+class TestTimedOutCopy:
+    @pytest.fixture
+    def failed(self, submit, store):
+        from simulate.models import HostedHarnessConversation
+
+        submit()
+        job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+        job.state = HostedHarnessJob.State.FAILED
+        job.failure = {
+            "code": "design_unfinished",
+            "message": "the design did not finish in time",
+        }
+        job.save(update_fields=["state", "failure"])
+        conversation, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={
+                "organization": job.organization,
+                "workspace_id": job.workspace_id,
+            },
+        )
+        conversation.latest_workspace_object_key = "saved-approved-design"
+        conversation.save(update_fields=["latest_workspace_object_key"])
+        store["saved-approved-design"] = _checkpoint()
+        return job
+
+    def test_continue_restores_checkpoint_and_clears_failure(
+        self, failed, auth_client, store
+    ):
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
+        assert response.status_code == 202, response.content
+        failed.refresh_from_db()
+        assert failed.state == HostedHarnessJob.State.QUEUED
+        assert failed.failure is None
+        assert failed.terminal_at is None
+        launch = customization_launch_for(failed)
+        checkpoint = dict(launch.uploads)[harness_releases.DESIGN_CHECKPOINT_PATH]
+        import io
+        import tarfile
+
+        with tarfile.open(fileobj=io.BytesIO(checkpoint)) as archive:
+            assert archive.extractfile("design.json").read() == b"{}"
+
+    def test_without_a_checkpoint_cannot_continue(self, failed, auth_client):
+        from simulate.models import HostedHarnessConversation
+
+        HostedHarnessConversation.no_workspace_objects.filter(job=failed).update(
+            latest_workspace_object_key=None
+        )
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
+        assert response.status_code == 409
+
+    def test_still_running_workflow_cannot_overlap(self, failed, auth_client, submit):
+        submit.workflow_running = lambda _: True
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
+        assert response.status_code == 409
+        failed.refresh_from_db()
+        assert failed.state == HostedHarnessJob.State.FAILED
+
+    @pytest.mark.parametrize("reason", ["design_stopped", "design_invalid"])
+    def test_other_failures_do_not_offer_resume(self, failed, reason):
+        failed.failure = {"code": reason}
+        assert not harness_releases.recoverable_customization(failed)
+
+    def test_cancellation_wins(self, failed):
+        from django.utils import timezone
+
+        failed.cancel_requested_at = timezone.now()
+        assert not harness_releases.recoverable_customization(failed)
+
+
+@pytest.mark.parametrize(
+    "change,selection,valid",
+    [
+        ("", None, False),
+        ("  ", None, False),
+        ("A rule change", None, True),
+        ("", {}, False),
+        ("", {"document_ids": [str(uuid.uuid4())]}, True),
+        ("A rule change", {"document_ids": [str(uuid.uuid4())]}, True),
+    ],
+)
+def test_customization_accepts_changes_or_sources(change, selection, valid):
+    from simulate.serializers.harness_release import (
+        HarnessReleaseCustomizeRequestSerializer,
+    )
+
+    data = {
+        "suite_id": str(uuid.uuid4()),
+        "name": "My copy",
+        "change": change,
+        "idempotency_key": "sources-validation",
+    }
+    if selection is not None:
+        data["source_selection"] = selection
+    serializer = HarnessReleaseCustomizeRequestSerializer(data=data)
+    assert serializer.is_valid() is valid, serializer.errors

@@ -1116,7 +1116,7 @@ def test_conversation_runtime_lease_starts_once_and_reuses_warm_sandbox(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
 
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -1762,6 +1762,77 @@ def test_recovery_abandons_old_commands_without_redelivering_on_resend(
         f"{BASE}/{conversation.id}/commands/?after=0", **_headers(capability)
     )
     assert [row["message_id"] for row in response.json()["commands"]] == [str(retry.id)]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("quiet", "lease_left", "lost"),
+    [
+        # The sandbox's callback tunnel died: its lease still holds, nothing arrives.
+        (timedelta(minutes=16), timedelta(hours=1), "platform_unreachable"),
+        # Its lease ran out and every callback gets "conversation lease has expired".
+        (timedelta(minutes=16), -timedelta(minutes=1), "conversation_lease_lost"),
+        # A short silence is still restarted, as before.
+        (timedelta(minutes=5), timedelta(hours=1), None),
+    ],
+)
+def test_recovery_fails_a_build_that_stopped_reaching_the_platform(
+    organization, settings, quiet, lease_left, lost
+):
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=f"lost-{lost}")
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-1"
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_stage="generating_scenarios"
+    )
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-1",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Restarts keep giving it fresh STARTING leases; the guest's own contact is what counts.
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state="starting",
+        heartbeat_at=now - timedelta(minutes=20),
+        expires_at=now + lease_left,
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - quiet, updated_at=now - timedelta(minutes=5)
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    if lost is None:
+        assert scheduled == [str(conversation.id)]
+        assert attempt.terminal_failure is None
+        return
+    assert scheduled == []
+    assert counts["lost"] == 1
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure["code"] == lost
+    assert attempt.terminal_failure["stage"] == "generating_scenarios"
+    assert attempt.terminal_failure["details"] == {"set_by": "platform"}
+    # The next sweep neither fails it again nor restarts it while its poll deletes the sandbox.
+    assert recover_stalled_conversations(scheduled.append)["restarted"] == 0
+    assert scheduled == []
 
 
 def _started_turn(organization, key, *, queued_ago, polled_ago):
@@ -2658,6 +2729,24 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
     message = job.conversation.messages.get(client_request_id="spoof")
     assert "from_platform" not in message.payload
     assert message.payload["note"] == "kept"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("run_id", ["latest", "z" * 64])
+def test_chat_run_lookup_returns_not_found_for_malformed_ids(organization, run_id):
+    _, conversation, _, capability = _post_build_turn(organization, "chat-lookup")
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/runs/",
+        {"run_id": run_id},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "error": "no Run with that id belongs to this environment",
+    }
 
 
 @pytest.mark.django_db
@@ -3583,7 +3672,7 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
     gateway.client = Client()
@@ -3609,3 +3698,36 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     sent = sandbox.all_envs()
     assert len(sent) == len(handed_all)
     assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provided_bundle", [False, True])
+def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
+    organization, settings, provided_bundle
+):
+    """Recovery restarts an environment's harness while it builds; an uploaded bundle builds
+    nothing, so its idle conversation is settled and no builder turn ever starts."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    payload = _payload()
+    if provided_bundle:
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "provided_bundle": True,
+            "bundle_digest": "sha256:" + "a" * 64,
+        }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"recover-build-{provided_bundle}"
+    )
+    assert job.environment_id is None
+    conversation = ensure_conversation(job)
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    assert scheduled == ([] if provided_bundle else [str(conversation.id)])
+    assert counts["restarted"] == (0 if provided_bundle else 1)

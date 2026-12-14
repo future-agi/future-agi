@@ -322,14 +322,26 @@ export default function BuilderConsole({
     lastScrollRef.current = { top: scrollTop, height: scrollHeight };
   };
 
-  // Frozen === the env is not Live yet, so the builder can't accept edits. It
-  // blocks the composer exactly like `running`, but persists across turns.
+  // Frozen === the env is not Live yet, so the builder can't accept edits.
+  // Keep typing enabled while building so users can draft messages; block send
+  // with an inline note without clearing the draft.
   const locked = frozen || !canEdit;
+  const hardLocked = !canEdit || answerWithOptions;
+  const buildingBlocked = !hardLocked && (frozen || running);
   // An open question that takes only its options holds the composer too, saying so.
-  const blocked = running || locked || answerWithOptions;
+  const blocked = hardLocked || buildingBlocked;
   const reason = !canEdit
     ? WORKSPACE_COPY.viewer.chat
     : frozenReason || CONSOLE_COPY.frozen;
+  const blockedSendMessage =
+    frozenReason && frozenReason !== CONSOLE_COPY.frozen
+      ? frozenReason
+      : CONSOLE_COPY.blockedWhileBuilding;
+  const [blockedSendNote, setBlockedSendNote] = useState(null);
+
+  useEffect(() => {
+    if (!buildingBlocked) setBlockedSendNote(null);
+  }, [buildingBlocked]);
 
   const hasContent = draft.trim() || scaffolds.length > 0 || files.length > 0;
 
@@ -350,7 +362,13 @@ export default function BuilderConsole({
     const combined = [scaffoldText, text]
       .filter(Boolean)
       .join(scaffoldText && text ? ". " : "");
-    if ((!combined && !files.length) || blocked) return;
+    if (!combined && !files.length) return;
+    if (buildingBlocked) {
+      setBlockedSendNote(blockedSendMessage);
+      return;
+    }
+    if (hardLocked) return;
+    setBlockedSendNote(null);
     dispatch({ type: "clear" });
     if (canChooseFilePurpose && files.length)
       onSend?.(combined, files, state.policyFiles);
@@ -478,7 +496,8 @@ export default function BuilderConsole({
                     maxWidth: 320,
                   }}
                 >
-                  {emptyMessage || CONSOLE_COPY.empty}
+                  {emptyMessage ||
+                    (frozen ? CONSOLE_COPY.emptyFrozen : CONSOLE_COPY.empty)}
                 </Typography>
               </Stack>
             ) : (
@@ -697,7 +716,7 @@ export default function BuilderConsole({
                   : CONSOLE_COPY.placeholder
             }
             value={draft}
-            disabled={blocked}
+            disabled={hardLocked}
             onChange={(e) => dispatch({ type: "draft", value: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -797,7 +816,7 @@ export default function BuilderConsole({
               <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.chat}>
                 <IconButton
                   aria-label="Send"
-                  disabled={!hasContent || blocked}
+                  disabled={!hasContent || hardLocked}
                   onClick={send}
                   size="small"
                   sx={{
@@ -822,6 +841,17 @@ export default function BuilderConsole({
               </ViewerLock>
             )}
           </Stack>
+          {blockedSendNote && (
+            <Typography
+              data-testid="builder-send-blocked-note"
+              role="status"
+              variant="s2"
+              color="text.secondary"
+              sx={{ mt: 0.5, px: 0.5 }}
+            >
+              {blockedSendNote}
+            </Typography>
+          )}
         </Box>
       </Box>
     </Stack>

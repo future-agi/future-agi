@@ -11,6 +11,7 @@ import Iconify from "src/components/iconify";
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
 import { getLoadingStateWithRespectiveStatus } from "../common";
 import { normalizeRecordings } from "src/utils/utils";
+import { hasCallRecording } from "./callRecording";
 import useStereoChannels from "src/hooks/use-stereo-channels";
 import RecordingFailure from "src/components/multi-track-audio-player/RecordingFailure";
 import { UNAVAILABLE } from "src/components/multi-track-audio-player/failureVariants";
@@ -238,13 +239,7 @@ const AudioPlayerCustom = ({ data, onInstance }) => {
     const normalizedRecordings = normalizeRecordings(data?.recording);
     // The drawer only mounts this once the detail response has arrived, so a
     // call that still has no URL here has none to play.
-    const hasAnyUrl = Boolean(
-      normalizedRecordings.stereo ||
-        normalizedRecordings.combined ||
-        normalizedRecordings.assistant ||
-        normalizedRecordings.customer,
-    );
-    if (!hasAnyUrl) {
+    if (!hasCallRecording(data)) {
       return (
         <Box sx={{ position: "relative", height: 200 }}>
           <RecordingFailure variant={UNAVAILABLE} />
@@ -270,12 +265,7 @@ const AudioPlayerCustom = ({ data, onInstance }) => {
     combined:
       data?.recordings?.combined || data?.audio_url || data?.audioUrl || "",
   });
-  const hasRecordingData =
-    (data?.audio_url ?? data?.audioUrl) ||
-    recordings?.assistant ||
-    recordings?.customer ||
-    recordings?.stereo ||
-    recordings?.combined;
+  const hasRecordingData = hasCallRecording(data);
 
   if (
     data?.status === "completed" &&

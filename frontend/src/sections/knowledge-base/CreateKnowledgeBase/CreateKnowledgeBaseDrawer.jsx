@@ -1,7 +1,8 @@
+import SideDrawer from "src/components/side-drawer";
 import {
+  Alert,
   Box,
   Button,
-  Drawer,
   IconButton,
   Tab,
   Tabs,
@@ -24,12 +25,12 @@ import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import SdkInfoDialog from "./SdkInfoDialog";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDebounce } from "src/hooks/use-debounce";
 import { RESPONSE_CODES } from "src/utils/constants";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const tabItems = [
   { label: "Upload", value: "Upload", disabled: false },
@@ -64,6 +65,8 @@ const CreateKnowledgeBaseDrawerChild = ({
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   const [showSdkInfo, setShowSdkInfo] = useState(false);
 
@@ -291,6 +294,14 @@ const CreateKnowledgeBaseDrawerChild = ({
               gap: "16px",
             }}
           >
+            {indexingUnavailable && (
+              <Alert
+                severity="warning"
+                data-testid="kb-indexing-readiness-notice"
+              >
+                {readiness.message}
+              </Alert>
+            )}
             <Box sx={{ display: "flex", gap: "16px", flexDirection: "column" }}>
               {!knowledgeId && (
                 // All fields Here
@@ -524,20 +535,16 @@ const CreateKnowledgeBaseDrawer = ({
       handleClose();
     }
   };
-
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleConfirmCLose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "640px",
           borderRadius: "8px",
           backgroundColor: "background.paper",
         },
@@ -563,7 +570,7 @@ const CreateKnowledgeBaseDrawer = ({
         handleConfirmCLose={handleConfirmCLose}
         handleClose={handleClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -121,14 +121,14 @@ def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(silent_r
 
 @pytest.mark.django_db
 def test_key_creation_returns_credentials_when_redis_does_not_reply(
-    auth_client, short_redis_timeouts, django_capture_on_commit_callbacks
+    signed_in_client, short_redis_timeouts, django_capture_on_commit_callbacks
 ):
     # Load the URLconf first: the first request of a process imports every
     # view module, which is not what this test times.
     assert get_resolver().url_patterns
     started = time.monotonic()
     with django_capture_on_commit_callbacks(execute=True):
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Key With Redis Not Replying"},
             format="json",

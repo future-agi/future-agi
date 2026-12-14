@@ -214,6 +214,65 @@ def test_every_compose_variable_is_documented() -> None:
     )
 
 
+def test_admin_token_reference_covers_configuration_and_retirement() -> None:
+    row = next(
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
+    )
+    assert set(row["setups"]) == {"S", "D"}
+    for detail in (
+        "backend reads both tokens only from its process environment",
+        "`admin.token`",
+        "`admin.previous_token`",
+        "unset environment variable preserves",
+        "explicitly empty value clears",
+        "repo:INSTALLATION.md#rotating-the-gateway-admin-token",
+    ):
+        assert detail in row["text"]
+
+    guide = (ROOT / "INSTALLATION.md").read_text(encoding="utf-8")
+    section = guide.split("#### Rotating the gateway admin token\n", 1)[1]
+    section = section.split("\n#", 1)[0].replace("\\\n", " ")
+    setup, steps = " ".join(section.split()).split("1. **Enable overlap.**", 1)
+    before_recreation = setup.split("docker compose", 1)[0]
+    for detail in (
+        "stores batches in memory rather than Redis",
+        "pause batch submissions, finish outstanding work and collect results",
+        "idempotency records, even with an explicit owner",
+    ):
+        assert detail in before_recreation
+
+    assert "Recreate the affected containers after each step's edits" in setup
+    root, production = setup.split("**Production overlay:**", 1)
+    assert "Set both tokens in the repository-root `.env`" in root
+    assert "`docker compose up -d`" in root
+    for detail in (
+        "Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`",
+        "Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`",
+        "container environment file for both `backend` and `agentcc-gateway`",
+        "At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`",
+        "at every step:",
+        "docker compose --env-file deploy/.env.production "
+        "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+        "up -d --no-build --wait --wait-timeout 1200",
+    ):
+        assert detail in production
+
+    for detail in (
+        "On every replica",
+        "GET /-/config",
+        "GET /agentcc/api-keys/bulk/",
+        "current bearer returns 200",
+        "retired bearer returns 401 on the gateway and 403 on the backend",
+        "`X-Agentcc-Batch-Owner`",
+        "reads, cancellations and idempotent retries with the submitting token",
+        "carry a Redis-backed batch across gateway recreation and the token switch, "
+        "send the same explicit owner on the initial submission",
+    ):
+        assert detail in steps
+
+
 def test_every_env_example_key_is_documented() -> None:
     missing = sorted(env_example_keys() - documented_keys())
     assert not missing, (

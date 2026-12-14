@@ -1,5 +1,7 @@
 """Public filters for gateway request logs and overview analytics."""
 
+import re
+
 from rest_framework import serializers
 
 from agentcc.models.request_log import AgentccRequestLog
@@ -32,7 +34,27 @@ class GatewayOverviewQuerySerializer(serializers.Serializer):
     api_key_id = _api_key_id_field()
 
 
-class GatewayRequestLogQuerySerializer(serializers.Serializer):
+class _StatusCodeListField(serializers.CharField):
+    def get_value(self, dictionary):
+        # An explicit ?status_code= is invalid, not an omitted optional filter.
+        return dictionary.get(self.field_name, serializers.empty)
+
+
+class GatewayRequestLogStatusQuerySerializer(serializers.Serializer):
+    status_code = _StatusCodeListField(
+        required=False, help_text="Comma-separated HTTP status codes from 100 to 599."
+    )
+
+    def validate_status_code(self, value):
+        codes = [token.strip() for token in value.split(",")]
+        if not all(re.fullmatch(r"[1-5][0-9]{2}", code) for code in codes):
+            raise serializers.ValidationError(
+                "Enter comma-separated HTTP status codes from 100 to 599."
+            )
+        return [int(code) for code in codes]
+
+
+class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     page = serializers.IntegerField(required=False, min_value=1)
     # The list never capped `limit`; documenting it must not start rejecting
     # callers that already passed values above 100.
@@ -46,9 +68,6 @@ class GatewayRequestLogQuerySerializer(serializers.Serializer):
     )
     provider = serializers.CharField(
         required=False, help_text="Comma-separated provider names."
-    )
-    status_code = serializers.CharField(
-        required=False, help_text="Comma-separated HTTP status codes."
     )
     min_status_code = serializers.IntegerField(required=False)
     max_status_code = serializers.IntegerField(required=False)

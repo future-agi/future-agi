@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import textwrap
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
@@ -184,6 +185,36 @@ class TerminalTest(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 checker.check_terminals(expected, rows)
+
+    def test_a_retry_replaces_only_a_failed_row_once(self):
+        expected = [["a", "test_a", "pass"], ["b", "test_b", "pass"]]
+        passed = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        failed = [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]
+        rows = [["a", "test_a", failed], ["b", "test_b", passed]]
+        retry = ["a", "test_a", passed]
+        checker.check_terminals(expected, checker.apply_retries(rows, [retry]))
+        # Without its retry, or failing again, the failed row stays and fails.
+        for retries in ([], [["a", "test_a", failed]]):
+            with self.assertRaises(ValueError):
+                checker.check_terminals(expected, checker.apply_retries(rows, retries))
+        # A run-time skip alone passes check_terminals, so a failed test that
+        # skips on its retry must be refused before it.
+        skipped = [
+            ["setup", "passed"],
+            ["call", "runtime-skip", "no key"],
+            ["teardown", "passed"],
+        ]
+        checker.check_terminals(expected, [["a", "test_a", skipped], rows[1]])
+        # A retry of a test that passed, of an unknown test, a second retry, or
+        # a retry that skipped at run time.
+        for retries in (
+            [["b", "test_b", passed]],
+            [["c", "test_c", passed]],
+            [retry, retry],
+            [["a", "test_a", skipped]],
+        ):
+            with self.assertRaises(ValueError):
+                checker.apply_retries(rows, retries)
 
     def test_runtime_skip_reporting_never_waives_parity(self):
         expected = [["a", "test_a", "pass"]]
@@ -368,9 +399,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
-        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
-        # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 284)
+        # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
+        # change-discovery tests added later, plus four ready-copy source cases
+        # measured on 9 Dec. Each is under an exact, ticketed,
+        # owned and expiring rule.
+        self.assertEqual(self.MEASURED["total"], 290)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -445,7 +478,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
         # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 251)
+        self.assertEqual(sum(rules[0]["files"].values()), 253)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
@@ -861,6 +894,49 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(checker.malformed_inventory(bad), bad)
 
 
+@unittest.skipUnless(plugin, "the plugin needs pytest")
+class WorkerNeutralReasonTest(unittest.TestCase):
+    """Under pytest-xdist a skip reason must match the rule one process matches."""
+
+    REASON = (
+        "Skipped: refusing to run outside the ch_rehearsal harness "
+        "(CH25_DATABASE={!r}); set CH25_DATABASE=ch_rehearsal"
+    )
+    WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
+
+    def rehearsal_rule(self):
+        (rule,) = [
+            rule
+            for rule in checker.read_runtime_skip_rules(
+                today=datetime.date(2026, 12, 9)
+            )
+            if "tracer/tests/test_ch25_session_trace_ids_sliceD.py" in rule["files"]
+        ]
+        return rule["pattern"]
+
+    def test_a_worker_s_database_reads_as_the_one_process_database(self):
+        raw = self.REASON.format("test_tfc_gw2")
+        neutral = plugin.worker_neutral_reason(raw, self.WORKER)
+        self.assertEqual(neutral, self.REASON.format("test_tfc"))
+        # The committed rule stays exact: it matches the one-process words only.
+        self.assertTrue(self.rehearsal_rule().search(neutral))
+        self.assertFalse(self.rehearsal_rule().search(raw))
+
+    def test_one_process_reasons_are_unchanged(self):
+        for environ in (
+            {},
+            {"CH25_DATABASE": "test_tfc"},
+            {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc"},
+        ):
+            with self.subTest(environ=environ):
+                reason = self.REASON.format("test_tfc_gw2")
+                self.assertEqual(plugin.worker_neutral_reason(reason, environ), reason)
+
+    def test_another_worker_s_database_is_not_rewritten(self):
+        reason = self.REASON.format("test_tfc_gw1")
+        self.assertEqual(plugin.worker_neutral_reason(reason, self.WORKER), reason)
+
+
 class JobPrefixTest(unittest.TestCase):
     """The shard job names a run's receipts are looked up under."""
 
@@ -887,6 +963,90 @@ class JobPrefixTest(unittest.TestCase):
         for bad in ("retarget-backend", " / ", "a / b / ", "x/ ", "x\n / "):
             with self.subTest(prefix=bad), self.assertRaises(ValueError):
                 checker.job_prefix({**env, "BACKEND_JOB_PREFIX": bad})
+
+    def test_gce_shards_keep_the_hosted_merge_group_names(self):
+        queue = {"GITHUB_EVENT_NAME": "merge_group"}
+        # Unset, empty and hosted: today's names, unchanged.
+        for value in (None, "", "hosted"):
+            env = dict(queue)
+            if value is not None:
+                env["BACKEND_SHARD_RUNNER"] = value
+            with self.subTest(runner=value):
+                self.assertEqual(checker.shard_prefix(env), "backend / ")
+        # The GCE shard run's job "backend" calls the trusted workflow: the
+        # same "backend / <suite> shard <n>" names as hosted in a merge group.
+        self.assertEqual(
+            checker.shard_prefix({**queue, "BACKEND_SHARD_RUNNER": "gce"}),
+            "backend / ",
+        )
+        self.assertEqual(
+            checker.shard_prefix(
+                {"GITHUB_EVENT_NAME": "pull_request", "BACKEND_SHARD_RUNNER": "hosted"}
+            ),
+            "",
+        )
+        # Only the enumerated values; a caller cannot choose a free-form name.
+        for bad in ("GCE", "gce / ", "self-hosted", "a / b", "gce\n"):
+            with self.subTest(runner=bad), self.assertRaises(ValueError):
+                checker.shard_prefix({**queue, "BACKEND_SHARD_RUNNER": bad})
+        # GCE shards serve upstream merge groups only: never a pull request,
+        # a push, or a caller with its own prefix (Retarget proof).
+        for env in (
+            {"GITHUB_EVENT_NAME": "pull_request"},
+            {"GITHUB_EVENT_NAME": "push"},
+            {**queue, "BACKEND_JOB_PREFIX": "retarget-backend / "},
+        ):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                checker.shard_prefix({**env, "BACKEND_SHARD_RUNNER": "gce"})
+
+    def test_gce_receipts_come_from_the_named_gce_run(self):
+        own = {
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "2",
+        }
+        # Hosted: this run and attempt, as before.
+        self.assertEqual(checker.shard_run(own), ("100", 2))
+        hosted = {**own, "BACKEND_SHARD_RUNNER": "hosted"}
+        self.assertEqual(checker.shard_run(hosted), ("100", 2))
+        gce = {**own, "BACKEND_SHARD_RUNNER": "gce"}
+
+        def named(run_id, attempt):
+            return checker.shard_run(
+                {
+                    **gce,
+                    "BACKEND_SHARD_RUN_ID": run_id,
+                    "BACKEND_SHARD_RUN_ATTEMPT": attempt,
+                }
+            )
+
+        self.assertEqual(named("200", "1"), ("200", 1))
+        for run_id, attempt in (
+            ("", "1"),
+            ("200", ""),
+            ("0", "1"),
+            ("2x", "1"),
+            ("200", "0"),
+            ("100", "1"),
+        ):
+            with (
+                self.subTest(run_id=run_id, attempt=attempt),
+                self.assertRaises(ValueError),
+            ):
+                named(run_id, attempt)
+
+    def test_the_workflow_names_the_gce_run_only_for_the_gce_leg(self):
+        parity = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)[1]
+        for line in (
+            "BACKEND_SHARD_RUNNER: ${{ needs.gce.outputs.leg == 'gce' && 'gce' || 'hosted' }}",
+            "BACKEND_SHARD_RUN_ID: ${{ needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id || '' }}",
+            "BACKEND_SHARD_RUN_ATTEMPT: ${{ needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_attempt || '' }}",
+        ):
+            self.assertIn(line, parity)
+        gce = (ROOT / ".github/workflows/backend-queue-gce.yml").read_text()
+        self.assertIn('\n  backend:\n    # Named "backend"', gce)
+        self.assertIn("    name: backend\n", gce.split("\n  backend:\n", 1)[1])
+        self.assertEqual(checker.GCE_SHARD_PREFIX, "backend / ")
 
 
 class ProducerIdentityTest(unittest.TestCase):
@@ -1000,7 +1160,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(
                     ValueError,
-                    "after 90 s of reading, the run's listings still do not show"
+                    "after 180 s of reading, the run's listings still do not show"
                     " job 'pytest shard 2', artifact collected-ids-main-2",
                 ),
             ):
@@ -1069,6 +1229,302 @@ class ProducerIdentityTest(unittest.TestCase):
             artifacts.pop()
             with self.assertRaises(ValueError):
                 checker.verify_run()
+
+    def test_gce_leg_reads_the_gce_run_and_requires_its_receipts(self):
+        # Constructed payloads (no GCE run exists yet): merge group run 100,
+        # attempt 3; its GCE shard run 200, attempt 1, with the hosted names.
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "SHARDS": matrix,
+            "BACKEND_SHARD_RUNNER": "gce",
+            "BACKEND_SHARD_RUN_ID": "200",
+            "BACKEND_SHARD_RUN_ATTEMPT": "1",
+        }
+        jobs = [
+            {
+                "name": f"backend / pytest shard {n}",
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": f"2026-11-22T10:0{n}:00Z",
+                "completed_at": f"2026-11-22T10:1{n}:00Z",
+            }
+            for n in (1, 2)
+        ]
+        artifacts = [
+            {"name": f"collected-ids-main-{n}", "id": n, "digest": "sha256:fixture"}
+            for n in (1, 2)
+        ]
+        receipts = [
+            {
+                "sha": env["GITHUB_SHA"],
+                "run": "200",
+                "attempt": 1,
+                "suite": "main",
+                "group": n,
+                "ee": "oss",
+                "db": "schema",
+                "durations": "0" * 64,
+                "temporal": "1" * 64,
+                "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+            }
+            for n in (1, 2)
+        ]
+        rows = [
+            [
+                str(n),
+                f"test_{n}",
+                [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+            ]
+            for n in (1, 2)
+        ]
+        endpoints = []
+
+        def pages(endpoint, field):
+            endpoints.append(endpoint)
+            return jobs if field == "jobs" else artifacts
+
+        def artifact(a, repo):
+            n = a["id"]
+            return (
+                receipts[n - 1],
+                [rows[n - 1]],
+                "same-order",
+                [r[:2] + ["pass"] for r in rows] if n == 1 else None,
+            )
+
+        superseded = "absent or superseded producer"
+        with (
+            patch.dict(os.environ, env),
+            patch.object(checker, "pages", side_effect=pages),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(
+                checker, "run_date", return_value=datetime.date(2026, 11, 22)
+            ) as dated,
+            patch.object(checker.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.verify_run()
+            # Listings come from the GCE run; the rule date from this run.
+            self.assertTrue(endpoints)
+            gce_root = "repos/fixture/repo/actions/runs/200/"
+            self.assertTrue(all(e.startswith(gce_root) for e in endpoints))
+            dated.assert_called_with("repos/fixture/repo/actions/runs/100")
+            # A receipt of this run (or any other) is not the GCE producer's.
+            for run in ("100", "201"):
+                with self.subTest(run=run), patch.dict(receipts[1], run=run):
+                    with self.assertRaisesRegex(ValueError, superseded):
+                        checker.verify_run()
+            # The jobs of the GCE run carry no extra name segment.
+            for job in jobs:
+                job["name"] = job["name"].replace("backend / ", "backend / gce / ")
+            with self.assertRaises(ValueError):
+                checker.verify_run()
+
+    def test_a_preempted_gce_shard_is_read_from_its_hosted_rerun(self):
+        # Constructed payloads: merge group run 100, attempt 3; its GCE shard
+        # run 200, attempt 1. Shard 2's GCE runner was lost (spot preemption):
+        # it ran again in run 100 as "backend / pytest shard 2 (hosted rerun)".
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        rerun = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": 2}]}
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "SHARDS": matrix,
+            "BACKEND_SHARD_RUNNER": "gce",
+            "BACKEND_SHARD_RUN_ID": "200",
+            "BACKEND_SHARD_RUN_ATTEMPT": "1",
+            "BACKEND_SHARD_RERUN": rerun,
+        }
+
+        def job(name, attempt, conclusion="success"):
+            return {
+                "name": name,
+                "run_attempt": attempt,
+                "conclusion": conclusion,
+                "started_at": "2026-11-22T10:01:00Z",
+                "completed_at": "2026-11-22T10:11:00Z",
+            }
+
+        gce_jobs = [
+            job("backend / pytest shard 1", 1),
+            job("backend / pytest shard 2", 1, "failure"),
+        ]
+        own_jobs = [job("backend / pytest shard 2 (hosted rerun)", 3)]
+        gce_artifacts = [
+            {"name": "collected-ids-main-1", "id": 1, "digest": "sha256:fixture"}
+        ]
+        own_artifacts = [
+            {"name": "collected-ids-main-2", "id": 2, "digest": "sha256:fixture"}
+        ]
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "suite": "main",
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        receipts = {
+            1: dict(common, run="200", attempt=1, group=1),
+            2: dict(common, run="100", attempt=3, group=2),
+        }
+        rows = [
+            [
+                str(n),
+                f"test_{n}",
+                [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+            ]
+            for n in (1, 2)
+        ]
+        endpoints = []
+        own_listing = {"jobs": own_jobs, "artifacts": own_artifacts}
+        own_reads = []
+
+        def pages(endpoint, field):
+            # The GCE run's listings: read with retries, as for a hosted run.
+            endpoints.append(endpoint)
+            return gce_jobs if field == "jobs" else gce_artifacts
+
+        def own_api(args, **kwargs):
+            # This run's listings after the rerun: CappedPages, one page each.
+            own_reads.append((args[0], kwargs))
+            field = "jobs" if "/jobs?" in args[0] else "artifacts"
+            rows_listed = own_listing[field]
+            return {"total_count": len(rows_listed), field: rows_listed}
+
+        def artifact(a, repo):
+            n = a["id"]
+            return (
+                receipts[n],
+                [rows[n - 1]],
+                "same-order",
+                [r[:2] + ["pass"] for r in rows] if n == 1 else None,
+            )
+
+        own_root = "repos/fixture/repo/actions/runs/100"
+        superseded = "absent or superseded producer"
+        with (
+            patch.dict(os.environ, env),
+            patch.object(checker, "pages", side_effect=pages),
+            patch.object(checker, "gh_api", side_effect=own_api),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker.time, "sleep") as slept,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.verify_run()
+            # Shard 1 from the GCE run, shard 2 from this run's rerun job.
+            gce_root = "repos/fixture/repo/actions/runs/200/"
+            self.assertTrue(endpoints)
+            self.assertTrue(all(e.startswith(gce_root) for e in endpoints))
+            # This run's listings are read once after a rerun, no settle
+            # rounds (each is REST calls only a routed group spends), after
+            # a fixed wait that costs no call: one try per page, never retried.
+            self.assertEqual(
+                own_reads,
+                [
+                    (f"{own_root}/jobs?filter=all&per_page=30&page=1", {"once": True}),
+                    (f"{own_root}/artifacts?per_page=100&page=1", {"once": True}),
+                ],
+            )
+            self.assertEqual(checker.RERUN_SETTLE_PAUSES, ())
+            self.assertEqual(checker.RERUN_PAGE_CAP, 4)
+            waits = [c.args[0] for c in slept.call_args_list if c.args]
+            self.assertEqual(waits, [checker.RERUN_LISTING_WAIT])
+            # The rerun's receipt must be this run's, at this attempt.
+            for field, value in (("run", "200"), ("attempt", 1)):
+                with self.subTest(field=field), patch.dict(receipts[2], {field: value}):
+                    with self.assertRaisesRegex(ValueError, superseded):
+                        checker.verify_run()
+            # The lost GCE shard never qualifies in place of a missing rerun,
+            # and the read is not repeated.
+            own_reads.clear()
+            with (
+                patch.dict(own_listing, jobs=[], artifacts=[]),
+                self.assertRaisesRegex(ValueError, "shard 2 \\(hosted rerun\\)"),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(own_reads), 2)
+            # A listing that needs more pages than the cap allows (a later
+            # attempt lists every attempt's jobs) is refused after one page.
+            own_reads.clear()
+            with (
+                patch.dict(own_listing, jobs=own_jobs * 124),
+                self.assertRaisesRegex(ValueError, "past the 4-page read budget"),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(own_reads), 1)
+            # A failed rerun is an unsuccessful producer.
+            with (
+                patch.dict(own_jobs[0], conclusion="failure"),
+                self.assertRaisesRegex(ValueError, "unsuccessful producer for main/2"),
+            ):
+                checker.verify_run()
+            # A rerun only follows the GCE leg, and only of planned shards.
+            three = {"include": [{"suite": "main", "name": "pytest", "group": 3}]}
+            invalid = "invalid hosted rerun plan"
+            for changes, message in (
+                ({"BACKEND_SHARD_RUNNER": "hosted"}, "follows the GCE leg only"),
+                ({"BACKEND_SHARD_RERUN": json.dumps(three)}, invalid),
+                ({"BACKEND_SHARD_RERUN": json.dumps({"include": []})}, invalid),
+            ):
+                with self.subTest(changes=changes), patch.dict(os.environ, changes):
+                    with self.assertRaisesRegex(ValueError, message):
+                        checker.verify_run()
+        # A 403 or 429 on this run's listing stops the read at once: one try,
+        # no pause, and the verdict fails.
+        for stderr in (b"gh: HTTP 429: rate limit exceeded", b"gh: HTTP 403"):
+            tries = []
+
+            def refused(cmd, stderr=stderr, tries=tries, **_):
+                tries.append(cmd)
+                return subprocess.CompletedProcess(cmd, 1, b"", stderr)
+
+            with (
+                self.subTest(stderr=stderr),
+                patch.dict(os.environ, env),
+                patch.object(checker, "pages", side_effect=pages),
+                patch.object(checker.subprocess, "run", side_effect=refused),
+                patch.object(
+                    checker, "run_date", return_value=datetime.date(2026, 11, 22)
+                ),
+                patch.object(checker.time, "sleep") as slept,
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(checker.GhApiError),
+            ):
+                checker.verify_run()
+            self.assertEqual(len(tries), 1)
+            waits = [c.args[0] for c in slept.call_args_list if c.args]
+            self.assertEqual(waits, [checker.RERUN_LISTING_WAIT])
 
     def test_a_rerun_of_failed_jobs_qualifies_on_carried_over_receipts(self):
         # Attempt 2 re-ran shard 2 only. Shard 1 appears again as a copy (same
@@ -1444,7 +1900,7 @@ class ListingSettleTest(unittest.TestCase):
             ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
         )
         self.assertEqual(pauses, list(checker.SETTLE_PAUSES))
-        self.assertEqual(sum(pauses), 90)
+        self.assertEqual(sum(pauses), 180)
         self.assertEqual(len(reads), 2 * (len(checker.SETTLE_PAUSES) + 1))
 
     def test_only_a_finished_job_of_this_attempt_counts(self):
@@ -1696,7 +2152,7 @@ class GhApiRetryTest(unittest.TestCase):
             "        verify_run()\n",
             source.split('if __name__ == "__main__":\n', 1)[1],
         )
-        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60)
         clock = FakeClock()
         run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
         with (
@@ -1718,14 +2174,27 @@ class GhApiRetryTest(unittest.TestCase):
     def test_the_qualification_job_outlasts_the_retry_cutoff(self):
         match = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)
         job = match.group(1)
-        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
-        self.assertEqual(minutes, 15)
-        # The last pause ends by the cutoff, one try may then run its 60 s, the
-        # downloads and checks after recovery take about 60 s and the job's
-        # other steps about 60 s: 12 minutes, 3 short of the timeout.
-        cutoff = checker.API_RETRY_CUTOFF_SECONDS
-        worst = cutoff + checker.API_ATTEMPT_TIMEOUT_SECONDS + 60 + 60
-        self.assertLessEqual(worst + 180, minutes * 60)
+        # 15 minutes, as before the GCE route, unless the shards ran on the
+        # GCE pool; only that leg can add the read after a hosted rerun.
+        found = re.search(
+            r"(?m)^    timeout-minutes: \$\{\{ needs\.gce\.outputs\.leg == 'gce'"
+            r" && (\d+) \|\| (\d+) \}\}$",
+            job,
+        )
+        gce_minutes, minutes = int(found.group(1)), int(found.group(2))
+        self.assertEqual((gce_minutes, minutes), (17, 15))
+        # The last pause ends by the cutoff, one try may then run its 60 s and
+        # the downloads and checks after recovery take about 60 s. After a
+        # hosted rerun, this run's listings are read once more: the wait before
+        # that read, then one try per page, each up to its 60 s, never retried.
+        # The job's other steps take about 60 s.
+        attempt = checker.API_ATTEMPT_TIMEOUT_SECONDS
+        recovered = checker.API_RETRY_CUTOFF_SECONDS + attempt + 60
+        self.assertLessEqual(recovered + 60, minutes * 60)
+        rerun = checker.RERUN_LISTING_WAIT + checker.RERUN_PAGE_CAP * attempt
+        worst = recovered + rerun + 60
+        self.assertEqual(checker.RERUN_SETTLE_PAUSES, ())
+        self.assertLessEqual(worst, gce_minutes * 60)
 
     def test_the_verdict_s_reads_go_through_the_retry(self):
         run, calls = self.runner(
@@ -1866,6 +2335,49 @@ class PluginProtocolTest(unittest.TestCase):
                     if "test_probe.py::" in line
                 ]
                 self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
+
+    def test_failed_ids_are_full_and_written_only_when_the_session_ends(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            long = "x" * (plugin.SHOWN_ID_LENGTH + 50)
+            (root / "test_mixed.py").write_text(
+                "import pytest\n\n"
+                f"@pytest.mark.parametrize('v', ['ok', 'a b', {long!r}])\n"
+                "def test_value(v):\n    assert v == 'ok'\n\n"
+                "@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+                "def test_teardown(broken): pass\n"
+            )
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root, f"--ci-failed-ids={failed}", "test_mixed.py", check=False
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(
+                failed.read_text().splitlines(),
+                [
+                    "test_mixed.py::test_value[a b]",
+                    f"test_mixed.py::test_value[{long}]",
+                    "test_mixed.py::test_teardown",
+                ],
+            )
+            # The retry reads the same file as its arguments (pytest's @file).
+            retry = self.pytest_run(root, f"@{failed}", check=False)
+            # Exactly those three: the teardown error counts its passed call too.
+            self.assertIn("2 failed, 1 passed, 1 error", retry.stdout)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            failed.unlink()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-failed-ids={failed}",
+                "test_hang.py",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(failed.exists())
 
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -2108,6 +2620,196 @@ class PluginProtocolTest(unittest.TestCase):
             for row in skips:
                 self.assertIn("missing", str(row["skips"]))
 
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_xdist_receipts_match_one_process(self):
+        # Backend CI's BACKEND_PYTEST_WORKERS runs the shard with -n. The
+        # workers and the controller all load this plugin: each receipt must
+        # still hold every test once, as in one process.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_cases.py").write_text(
+                textwrap.dedent("""\
+                    import os
+                    import pytest
+                    import unittest
+
+                    # As tfc/settings/xdist_isolation.py names each worker's
+                    # ClickHouse database.
+                    worker = os.environ.get("PYTEST_XDIST_WORKER")
+                    os.environ["CH25_DATABASE"] = (
+                        f"test_tfc_{worker}" if worker else "test_tfc"
+                    )
+                    if worker:
+                        os.environ["FI_XDIST_BASE_CH_DATABASE"] = "test_tfc"
+
+                    def test_names_its_database():
+                        database = os.environ["CH25_DATABASE"]
+                        pytest.skip(f"outside the harness (CH25_DATABASE={database!r})")
+
+                    @pytest.mark.parametrize("value", range(6))
+                    def test_value(value): pass
+
+                    @pytest.mark.skip(reason="declared")
+                    def test_declared(): pass
+
+                    def test_runtime(): pytest.skip("missing service")
+
+                    @pytest.mark.xfail(strict=True)
+                    def test_expected_failure(): assert False
+
+                    class Cases(unittest.TestCase):
+                        def test_sub(self):
+                            for value in (1, 2):
+                                with self.subTest(value=value):
+                                    self.assertGreater(value, 0)
+                    """)
+            )
+            inventory = root / "expected.json"
+            self.pytest_run(root, "--collect-only", f"--ci-eligible-ids={inventory}")
+            expected = json.loads(inventory.read_text())
+            receipts = {}
+            for workers in ("0", "3"):
+                collected = root / f"collected-{workers}.txt"
+                terminal = root / f"terminal-{workers}.jsonl"
+                failed = root / f"failed-{workers}.txt"
+                self.pytest_run(
+                    root,
+                    "-p",
+                    "xdist",
+                    "-n",
+                    workers,
+                    "--max-worker-restart=0",
+                    "--dist",
+                    "worksteal",
+                    f"--ci-collected-ids={collected}",
+                    f"--ci-terminal-ids={terminal}",
+                    f"--ci-failed-ids={failed}",
+                )
+                rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+                checker.check_terminals(expected, rows)
+                self.assertEqual(failed.read_text(), "")
+                receipts[workers] = (
+                    collected.read_text(),
+                    sorted(map(json.dumps, rows)),
+                )
+            self.assertEqual(len(receipts["3"][1]), len(expected))
+            # A skip that names the worker's database reads as in one process.
+            terminal = "".join(receipts["3"][1])
+            self.assertIn("CH25_DATABASE='test_tfc')", terminal)
+            self.assertNotIn("test_tfc_gw", terminal)
+            self.assertEqual(receipts["3"], receipts["0"])
+
+    # One xdist worker running one test under the run's test lock.
+    HOLDER = textwrap.dedent("""\
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("collected_ids", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lock, name, exclusive, seconds, log = sys.argv[2:]
+        with module.hold_test_lock(lock, exclusive=exclusive == "1"):
+            with open(log, "a") as out:
+                out.write(name + "-start\\n")
+            time.sleep(float(seconds))
+            with open(log, "a") as out:
+                out.write(name + "-end\\n")
+        """)
+
+    def hold(self, lock, name, exclusive, seconds, log):
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                self.HOLDER,
+                str(CI / "collected_ids.py"),
+                str(lock),
+                name,
+                "1" if exclusive else "0",
+                str(seconds),
+                str(log),
+            ]
+        )
+
+    def lock_order(self, *tests):
+        """Start each (name, exclusive, seconds) once the previous one waits or runs."""
+        with tempfile.TemporaryDirectory() as temp:
+            lock, log = pathlib.Path(temp) / "run.lock", pathlib.Path(temp) / "log"
+            log.touch()
+            workers = []
+            for test in tests:
+                workers.append(self.hold(lock, *test, log))
+                time.sleep(0.4)
+            for worker in workers:
+                self.assertEqual(worker.wait(timeout=30), 0)
+            return log.read_text().split()
+
+    def test_shared_tests_run_together(self):
+        self.assertEqual(
+            self.lock_order(("a", False, 1.5), ("b", False, 0.1)),
+            ["a-start", "b-start", "b-end", "a-end"],
+        )
+
+    def test_an_exclusive_test_waits_for_running_tests_and_goes_before_new_ones(self):
+        # c asks while a runs and x waits: without the gate flock lets c in at
+        # once, and x could wait for as long as other tests keep coming.
+        self.assertEqual(
+            self.lock_order(("a", False, 2.0), ("x", True, 1.0), ("c", False, 0.1)),
+            ["a-start", "a-end", "x-start", "x-end", "c-start", "c-end"],
+        )
+
+    def test_the_lock_of_a_worker_that_died_is_released(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lock = pathlib.Path(temp) / "run.lock"
+            dead = self.hold(lock, "a", True, 60, os.devnull)
+            time.sleep(0.4)
+            dead.kill()
+            dead.wait()
+            with plugin.hold_test_lock(str(lock), exclusive=True):
+                pass
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_exclusive_test_runs_alone_under_xdist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            log = root / "log"
+            (root / "pytest.ini").write_text(
+                "[pytest]\nmarkers =\n    exclusive: runs alone\n"
+            )
+            (root / "test_cases.py").write_text(
+                textwrap.dedent(f"""\
+                    import time
+                    import pytest
+
+                    def log(event):
+                        with open({str(log)!r}, "a") as out:
+                            out.write(event + "\\n")
+
+                    @pytest.mark.exclusive
+                    def test_alone():
+                        log("x-start")
+                        time.sleep(1)
+                        log("x-end")
+
+                    @pytest.mark.parametrize("value", range(9))
+                    def test_busy(value):
+                        log(f"b{{value}}-start")
+                        time.sleep(0.3)
+                        log(f"b{{value}}-end")
+                    """)
+            )
+            self.pytest_run(root, "-p", "xdist", "-n", "3", "--dist", "worksteal")
+            events = log.read_text().split()
+            alone = events.index("x-start")
+            self.assertEqual(events[alone + 1], "x-end")
+            # Every busy test that started before it had ended.
+            for event in events[:alone]:
+                if event.endswith("-start"):
+                    self.assertIn(event[: -len("start")] + "end", events[:alone])
+            # In one process the marker changes nothing and nothing waits.
+            log.unlink()
+            self.pytest_run(root)
+            self.assertEqual(len(log.read_text().split()), 20)
+
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -2202,13 +2904,117 @@ class WorkflowTest(unittest.TestCase):
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
         )
+        # Failed tests are re-run once, with a receipt of their own.
+        self.assertIn('--ci-failed-ids="$retry/failed-ids.txt"', shard)
+        self.assertIn('"@$retry/failed-ids.txt"', shard)
+        self.assertIn("retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl", shard)
+        self.assertIn(
+            "            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json\n",
+            shard,
+        )
+
+    @staticmethod
+    def evaluate(expression, event, test="success", leg=""):
+        """A GitHub `if:` or strategy expression over the contexts these use."""
+        values = {
+            "github.event_name": event,
+            "needs.test.result": test,
+            "needs.gce.outputs.leg": leg,
+        }
+        # An unknown context raises KeyError, so a new term fails the test.
+        python = re.sub(
+            r"\b[a-z_]+(?:\.[a-z_-]+)+", lambda m: repr(values[m.group(0)]), expression
+        )
+        python = python.replace("!cancelled()", "True")
+        python = python.replace("&&", " and ").replace("||", " or ")
+        return eval(re.sub(r"!(?!=)", " not ", python))  # noqa: S307
+
+    def test_a_merge_group_stops_at_its_first_red_shard(self):
+        # Both matrices run the shard steps (backend_shard_steps), whose Run
+        # shard exits red only after the failed tests' one retry. Pull requests
+        # and pushes run every shard, for the full list of failures.
+        jobs = {
+            "test": WORKFLOW.split("\n  test:\n", 1)[1].split(
+                "\n  saml-multiworker:\n"
+            )[0],
+            "gce-rerun": WORKFLOW.split("\n  gce-rerun:\n", 1)[1].split(
+                "\n  gce-records:\n"
+            )[0],
+        }
+        self.assertEqual(WORKFLOW.count("fail-fast:"), len(jobs))
+        for name, job in jobs.items():
+            with self.subTest(name):
+                self.assertIn("    steps: ", job)
+                found = re.search(r"^      fail-fast: \$\{\{ (.*) \}\}$", job, re.M)
+                self.assertIsNotNone(found)
+                for event, stops in (
+                    ("merge_group", True),
+                    ("pull_request", False),
+                    ("push", False),
+                    ("workflow_dispatch", False),
+                ):
+                    self.assertIs(self.evaluate(found.group(1), event), stops, event)
+
+    def test_the_comparison_is_skipped_only_for_a_red_merge_group(self):
+        # Collection and terminal parity run whenever the shards ran, except in
+        # a merge group whose hosted shards failed or were cancelled: fail-fast
+        # left records missing, and the gate is red without them (it needs
+        # both to succeed). The GCE leg (hosted test skipped) always runs them.
+        cases = [
+            (event, test, leg, ran)
+            for event in ("pull_request", "push", "merge_group")
+            for test, leg, ran in (
+                ("success", "", True),
+                ("failure", "", event != "merge_group"),
+                ("cancelled", "", event != "merge_group"),
+                ("skipped", "gce", True),
+                ("skipped", "", False),
+            )
+        ]
+        for name in ("collection", "terminal-parity"):
+            job = WORKFLOW.split(f"\n  {name}:\n", 1)[1]
+            found = re.search(r"^    if: \$\{\{ (.*) \}\}$", job, re.M)
+            for event, test, leg, ran in cases:
+                with self.subTest(name, event=event, test=test, leg=leg):
+                    self.assertIs(self.evaluate(found.group(1), event, test, leg), ran)
 
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
-        self.assertIn("    needs: [changes, test]\n", job)
-        # Never skipped while the shards ran: the gate passes a skipped job.
+        # queue-pool only picks the runner pool (hosted unless opted in). The
+        # shards ran as the hosted test job, or on the GCE pool (gce leg, read
+        # to the end by gce-result before the records are compared), with any
+        # shard whose GCE runner was lost re-run hosted (gce-rerun). The GCE
+        # run's records reach it through gce-records (a copy into this run).
+        collection = job.split("  terminal-parity:\n", 1)[0]
         self.assertIn(
-            "    if: ${{ !cancelled() && needs.test.result != 'skipped' }}\n", job
+            "    needs: [changes, test, queue-pool, gce, gce-records, gce-result,"
+            " gce-rerun]\n",
+            collection,
+        )
+        # No permissions block of its own (the workflow's contents: read):
+        # every download reads this run's own artifacts.
+        self.assertNotIn("\n    permissions:", collection)
+        self.assertNotIn("run-id:", collection)
+        self.assertNotIn("github-token:", collection)
+        # When it runs: test_the_comparison_is_skipped_only_for_a_red_merge_group.
+        # The GCE leg's records come from the GCE shard run, and only then.
+        self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", collection)
+        self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", collection)
+        self.assertIn(
+            "          name: gce-shard-records-${{ needs.gce.outputs.run_id }}\n",
+            collection,
+        )
+        # The reruns' records replace the lost GCE shards' records.
+        self.assertIn("          path: ${{ runner.temp }}/rerun-collected\n", job)
+        after_rerun = (
+            "        if: needs.gce.outputs.leg == 'gce'"
+            " && needs.gce-rerun.result != 'skipped'\n"
+        )
+        self.assertEqual(job.count(after_rerun), 2)
+        strict_job = job.split("  terminal-parity:\n", 1)[1]
+        self.assertIn(
+            "    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]\n",
+            strict_job,
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
         strict = job.split("  terminal-parity:\n", 1)[1]
@@ -2229,7 +3035,10 @@ class WorkflowTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_the_gate_requires_the_check_whenever_the_shards_ran(self):
         gate = WORKFLOW.split("  backend-tests:\n", 1)[1]
-        script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
+        # The verdict step only: the step after it fails a draft's run.
+        script = textwrap.dedent(
+            gate.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+        )
         jobs = (
             "plan",
             "test",
@@ -2240,6 +3049,9 @@ class WorkflowTest(unittest.TestCase):
             "agentic-eval",
             "slim-smoke",
         )
+        legs = [{"suite": "main", "name": "pytest", "group": n} for n in (1, 2)] + [
+            {"suite": "metrics", "name": "metrics", "group": 1}
+        ]
         for selected, internal in itertools.product((True, False), repeat=2):
             value = str(selected).lower()
             wanted = "success" if selected else "skipped"
@@ -2254,11 +3066,17 @@ class WorkflowTest(unittest.TestCase):
                             "internal": str(internal).lower(),
                             "executor_base": "false",
                             "update_safety": "true",
+                            "shards": json.dumps({"include": legs if selected else []}),
                         },
                     },
                     "policy-self-test": {"result": "success"},
                     "update-safety": {"result": "success"},
                     "code-executor-base-pin": {"result": "skipped"},
+                    # Routing off: the GCE watchdog, its result reader and the
+                    # hosted rerun of preempted GCE shards skipped.
+                    "gce": {"result": "skipped", "outputs": {}},
+                    "gce-result": {"result": "skipped", "outputs": {}},
+                    "gce-rerun": {"result": "skipped"},
                 }
             )
 
@@ -2273,6 +3091,13 @@ class WorkflowTest(unittest.TestCase):
                 )
 
             self.assertTrue(passed())
+            if selected:
+                # A red merge group skips both comparisons: still red.
+                red = json.loads(json.dumps(needs))
+                red["test"]["result"] = "failure"
+                red["collection"]["result"] = "skipped"
+                red["terminal-parity"]["result"] = "skipped"
+                self.assertFalse(passed(red))
             for job in list(needs):
                 previous = needs[job]["result"]
                 for wrong in {"skipped", "cancelled", "success", "failure"} - {
@@ -2286,6 +3111,614 @@ class WorkflowTest(unittest.TestCase):
                 needs["changes"]["outputs"][flag] = ""
                 self.assertFalse(passed(), flag)
                 needs["changes"]["outputs"][flag] = previous
+            if not selected:
+                continue
+            for case, expected in self.shard_leg_cases(needs, legs):
+                with self.subTest(case=case, internal=internal):
+                    self.assertEqual(passed(case), expected, case)
+
+    @staticmethod
+    def shard_leg_cases(hosted, legs):
+        """(needs, passes) for the GCE routing truth table: every planned shard
+        needs exactly one leg that ran and succeeded."""
+        keys = [f"{leg['suite']}/{leg['group']}" for leg in legs]
+
+        def variant(test, gce, result, shards=None, rerun=None, again="skipped"):
+            needs = json.loads(json.dumps(hosted))
+            needs["test"] = {"result": test}
+            needs["gce"] = gce
+            needs["gce-result"] = (
+                {"result": result, "outputs": {"shards": json.dumps(shards)}}
+                if shards is not None
+                else {"result": result, "outputs": {}}
+            )
+            if rerun is not None:
+                rerun_legs = [
+                    leg for leg in legs if f"{leg['suite']}/{leg['group']}" in rerun
+                ]
+                outputs = needs["gce-result"]["outputs"]
+                outputs["rerun"] = json.dumps({"include": rerun_legs})
+            needs["gce-rerun"] = {"result": again}
+            return needs
+
+        def watchdog(result, **outputs):
+            return {"result": result, "outputs": outputs}
+
+        def watched(leg, run="200"):
+            attempt = "1" if run else ""
+            return watchdog("success", leg=leg, run_id=run, run_attempt=attempt)
+
+        every = dict.fromkeys(keys, "success")
+        none = dict.fromkeys(keys, "none")
+        one = {**none, keys[0]: "success"}
+        pool, fallback = watched("gce"), watched("hosted")
+        unfound = watched("hosted", run="")
+        off = watchdog("skipped")
+        cases = [
+            # The pool ran every shard, and nothing ran hosted.
+            (variant("skipped", pool, "success", every), True),
+            # Fallback to hosted after the pool picked up nothing.
+            (variant("success", fallback, "success", none), True),
+            # Fallback with no GCE run at all (never dispatched or found).
+            (variant("success", unfound, "skipped"), True),
+            # Routing off: the hosted leg alone.
+            (variant("success", off, "skipped"), True),
+        ]
+        # A GCE shard that ran (any verdict, or still running) after a
+        # fallback: both legs ran it. Never a pass.
+        for outcome in ("success", "failure", "running"):
+            ran = {**none, keys[1]: outcome}
+            cases.append((variant("success", fallback, "success", ran), False))
+        # On the pool leg, any shard without a successful GCE verdict.
+        for outcome in ("failure", "running", "none"):
+            short = {**every, keys[2]: outcome}
+            cases.append((variant("skipped", pool, "success", short), False))
+        undecided = watchdog("success", leg="", run_id="")
+        both = watchdog("success", leg="both", run_id="")
+        missing = {k: every[k] for k in keys[:-1]}
+        extra = {**every, "other/9": "success"}
+        misread = {**every, keys[0]: "passed"}
+        cases += [
+            # A skipped GCE leg standing alone, and both legs skipped.
+            (variant("skipped", off, "skipped"), False),
+            (variant("skipped", fallback, "success", none), False),
+            (variant("skipped", pool, "skipped"), False),
+            # Both legs ran every shard.
+            (variant("success", pool, "success", every), False),
+            (variant("success", fallback, "success", one), False),
+            # The hosted leg failed or was cancelled after a fallback.
+            (variant("failure", fallback, "success", none), False),
+            (variant("cancelled", fallback, "success", none), False),
+            # A failed, cancelled or undecided watchdog.
+            (variant("success", watchdog("failure"), "skipped"), False),
+            (variant("success", watchdog("cancelled"), "skipped"), False),
+            (variant("success", undecided, "skipped"), False),
+            (variant("success", both, "skipped"), False),
+            # The pool leg without a run, or with its run unread or misread.
+            (variant("skipped", watched("gce", run=""), "skipped"), False),
+            (variant("skipped", pool, "failure", every), False),
+            (variant("skipped", pool, "cancelled"), False),
+            (variant("skipped", pool, "success"), False),
+            (variant("skipped", pool, "success", "not an object"), False),
+            (variant("skipped", pool, "success", missing), False),
+            (variant("skipped", pool, "success", extra), False),
+            (variant("skipped", pool, "success", misread), False),
+            # A found GCE run must be read to the end, even after a fallback.
+            (variant("success", fallback, "skipped"), False),
+            # Reading a run that was never found.
+            (variant("success", unfound, "success", none), False),
+        ]
+        # Spot preemption: a shard whose GCE runner was proven lost passes
+        # only through its hosted rerun, which lists exactly the preempted
+        # shards and runs only when there is one.
+        lost = {**every, keys[1]: "preempted"}
+        failed = {**every, keys[1]: "failure"}
+        preempted_after_fallback = {**none, keys[1]: "preempted"}
+        cases += [
+            (variant("skipped", pool, "success", lost, [keys[1]], "success"), True),
+            (variant("skipped", pool, "success", lost, [keys[1]], "failure"), False),
+            (variant("skipped", pool, "success", lost, [keys[1]], "cancelled"), False),
+            (variant("skipped", pool, "success", lost, [keys[1]], "skipped"), False),
+            (variant("skipped", pool, "success", lost, None, "skipped"), False),
+            (variant("skipped", pool, "success", lost, [keys[0]], "success"), False),
+            (variant("skipped", pool, "success", lost, keys[:2], "success"), False),
+            # A rerun without a preempted shard, and a real GCE failure.
+            (variant("skipped", pool, "success", every, [], "success"), False),
+            (variant("skipped", pool, "success", failed, None, "skipped"), False),
+            (variant("skipped", pool, "success", failed, [keys[1]], "success"), False),
+            # Preempted after a fallback: the hosted leg ran it too.
+            (variant("success", fallback, "success", preempted_after_fallback), False),
+        ]
+        return cases
+
+
+# A small repository for the impact recorder: futureagi/ is pytest's rootdir.
+IMPACT_FILES = {
+    "futureagi/pytest.ini": "[pytest]\n",
+    "futureagi/conftest.py": (
+        "import pytest\n"
+        "from app import boot\n\n"
+        "boot.start()\n\n\n"
+        "@pytest.fixture(scope='session')\n"
+        "def shared():\n"
+        "    from app import session_helper\n"
+        "    return session_helper.make()\n"
+    ),
+    "futureagi/app/__init__.py": "VALUE = 1\n",
+    "futureagi/app/boot.py": "def start():\n    return 1\n",
+    "futureagi/app/session_helper.py": "def make():\n    return 2\n",
+    "futureagi/app/logic.py": "def f():\n    return 3\n",
+    "futureagi/app/data.json": "{}\n",
+    "futureagi/app/fixtures/one.txt": "x\n",
+    "futureagi/app/tests/test_a.py": (
+        "import json, os, pathlib\n"
+        "from app import logic\n\n"
+        "HERE = pathlib.Path(__file__).parents[1]\n\n\n"
+        "def test_a(shared):\n"
+        "    assert logic.f() == 3\n"
+        "    json.load(open(HERE / 'data.json'))\n"
+        "    os.listdir(HERE / 'fixtures')\n"
+    ),
+    "futureagi/app/tests/test_b.py": (
+        "import subprocess, sys\n\n\n"
+        "def test_b():\n"
+        "    subprocess.run([sys.executable, '-c', 'pass'], check=True)\n\n\n"
+        "def test_b_fails():\n"
+        "    assert False\n"
+    ),
+    "futureagi/other/views.py": (
+        "from app.logic import f\n\n\n"
+        "def view():\n    return f()\n\n\n"
+        "def ping():\n    return 0\n"
+    ),
+    "futureagi/other/tests/test_c.py": (
+        "from other import views\n\n\ndef test_c():\n    assert views.ping() == 0\n"
+    ),
+    "futureagi/third/tests/test_d.py": "def test_d():\n    pass\n",
+}
+A, B, C, D = (
+    "futureagi/app/tests/test_a.py",
+    "futureagi/app/tests/test_b.py",
+    "futureagi/other/tests/test_c.py",
+    "futureagi/third/tests/test_d.py",
+)
+
+
+@unittest.skipUnless(plugin, "run with the shard pytest installation")
+class ImpactRecorderTest(unittest.TestCase):
+    """--ci-impact-map from a pytest run, through merge_impact_map, to the arms."""
+
+    def run_pytest(self, *args):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path, text in IMPACT_FILES.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text)
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "collected_ids", *args],
+            cwd=root / "futureagi",
+            env={
+                **os.environ,
+                "PYTHONPATH": str(CI),
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_ADDOPTS": "",
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return root, result
+
+    def record(self):
+        root, result = self.run_pytest("--ci-impact-map=piece.json")
+        piece = json.loads((root / "futureagi/piece.json").read_text())
+        return root, result, piece
+
+    def test_each_test_file_keeps_what_it_ran_read_and_listed(self):
+        _root, result, piece = self.record()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        paths = piece["paths"]
+
+        def named(record):
+            return {
+                kind: {paths[i] for i in record[kind]}
+                for kind in ("ran", "read", "listed")
+            } | {"opaque": record["opaque"]}
+
+        self.assertEqual(set(piece["tests"]), {A, B, C, D})
+        a, b, c = (named(piece["tests"][key]) for key in (A, B, C))
+        self.assertEqual(a["ran"], {"futureagi/app/logic.py", A})
+        self.assertEqual(a["read"], {"futureagi/app/data.json"})
+        self.assertEqual(a["listed"], {"futureagi/app/fixtures"})
+        self.assertFalse(a["opaque"])
+        self.assertTrue(b["opaque"])
+        self.assertEqual(c["ran"], {C, "futureagi/other/views.py"})
+        session = named(piece["session"])
+        # The root conftest's import-time call, and the session fixture.
+        self.assertLessEqual(
+            {
+                "futureagi/app/boot.py",
+                "futureagi/app/session_helper.py",
+                "futureagi/conftest.py",
+            },
+            session["ran"],
+        )
+        # Module bodies (app/__init__.py) never count as ran.
+        every = set().union(session["ran"], *(x["ran"] for x in (a, b, c)))
+        self.assertNotIn("futureagi/app/__init__.py", every)
+
+    def test_without_the_option_nothing_is_recorded_and_outcomes_are_the_same(self):
+        root, result = self.run_pytest()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        self.assertFalse((root / "futureagi/piece.json").exists())
+
+    def test_without_sys_monitoring_the_recorder_does_not_start(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        with patch.object(plugin.sys, "monitoring", None):
+            self.assertFalse(recorder.start())
+        self.assertFalse(recorder.active)
+
+    def test_a_hook_error_never_raises_and_is_reported_once(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        recorder.active = True
+        recorder.disable = None
+        recorder._started(None, 0)
+        recorder._audit("open", ())
+        self.assertEqual(recorder.faults, 2)
+        recorder.tool = recorder.TOOL_IDS[0]
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stderr(stderr),
+            patch.object(plugin.sys, "monitoring", MagicMock()),
+            patch.object(recorder, "write"),
+        ):
+            recorder.pytest_sessionfinish(None, 0)
+        self.assertEqual(stderr.getvalue().count("ci-impact: 2 recorder errors"), 1)
+        self.assertIn("AttributeError", stderr.getvalue())
+
+    def test_a_relative_name_follows_the_current_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp).resolve()
+            for name in ("a", "b"):
+                (root / name).mkdir()
+            recorder = plugin.ImpactRecorder("piece.json", root)
+            for name in ("a", "b"):
+                with contextlib.chdir(root / name):
+                    self.assertEqual(recorder.relative("x.json"), f"{name}/x.json")
+            self.assertEqual(recorder.relative("<frozen os>"), "")
+            self.assertEqual(recorder.relative(str(root / ".venv/lib/m.py")), "")
+
+    def test_the_merged_map_drives_arms_one_and_two(self):
+        root, _result, piece = self.record()
+        merger = load("merge_impact_map")
+        impact = runpy.run_path(str(ROOT / ".github/scripts/ci_impact.py"))
+        files = {path for path in IMPACT_FILES if path.endswith(".py")}
+        document = merger.build(
+            [piece],
+            merger.importer_table(files, lambda path: (root / path).read_bytes()),
+            "a" * 40,
+            datetime.datetime(2026, 12, 8, tzinfo=datetime.UTC),
+        )
+        found = impact["Impact"](document)
+        seconds = {A: 10.0, B: 10.0, C: 100.0, D: 100.0}
+
+        def arm(number, *paths):
+            return impact["select"](
+                number,
+                set(paths),
+                {A, B, C, D},
+                seconds,
+                found,
+                on_base=lambda path: True,
+                changed_declaration=lambda path: True,
+            )
+
+        # Ran it: test_a. Opaque, on any backend Python change: test_b.
+        logic = arm(1, "futureagi/app/logic.py")
+        self.assertEqual(logic["skipped"], [C, D])
+        self.assertEqual(logic["why"], {A: "executed", B: "opaque"})
+        # Read it (and its app): test_a and test_b. Listed above it: test_a.
+        self.assertEqual(arm(1, "futureagi/app/data.json")["skipped"], [C, D])
+        self.assertEqual(arm(1, "futureagi/app/fixtures/two.txt")["why"][A], "read")
+        # Ran before any test: every test runs.
+        self.assertEqual(
+            arm(1, "futureagi/app/boot.py")["full"],
+            "session input: futureagi/app/boot.py",
+        )
+        # Arm 2: other/views.py imports app/logic.py, and test_c ran a
+        # function in views.py (not in logic.py).
+        self.assertEqual(
+            document["importers"]["futureagi/app/logic.py"],
+            [A, "futureagi/other/views.py"],
+        )
+        two = arm(2, "futureagi/app/logic.py")
+        self.assertEqual(two["skipped"], [D])
+        self.assertEqual(two["why"][C], "importer")
+
+
+class HybridAndPerSuiteParityTest(unittest.TestCase):
+    def _line(self, nodeid: str) -> str:
+        digest = hashlib.sha256(nodeid.encode("utf-8")).hexdigest()[:24]
+        return f"{digest} {nodeid}"
+
+    def _write_shard(
+        self,
+        root: pathlib.Path,
+        suite: str,
+        group: int,
+        lines: list[str],
+        *,
+        shared_lines: list[str] | None = None,
+        plan_sha: str | None = None,
+    ) -> str:
+        shard_dir = root / f"collected-ids-{suite}-{group}"
+        shard_dir.mkdir(parents=True, exist_ok=True)
+        record = shard_dir / "collected-ids.txt"
+        record.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if shared_lines is not None:
+            (shard_dir / "collected-ids-shared.txt").write_text(
+                ("\n".join(shared_lines) + "\n") if shared_lines else "",
+                encoding="utf-8",
+            )
+        if plan_sha is not None:
+            (shard_dir / "shard-plan.sha256").write_text(
+                plan_sha + "\n", encoding="utf-8"
+            )
+        return str(record)
+
+    def test_per_suite_mode_b_main_plus_mode_a_metrics_passes_and_catches_overlaps(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            plan_sha = "a" * 64
+            s1, s2 = self._line("heavy.py::test_1"), self._line("heavy.py::test_2")
+            o1, o2 = self._line("a.py::test_1"), self._line("b.py::test_1")
+            m1 = self._line("tracer/tests/test_metric_x.py::test_m")
+
+            p_main_1 = self._write_shard(
+                root, "main", 1, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, o2], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_metrics_1 = self._write_shard(root, "metrics", 1, [m1])
+            p_metrics_2 = self._write_shard(root, "metrics", 2, [m1])
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 0, out.getvalue())
+
+            # Duplicate owned test across Mode B shards fails closed.
+            p_dup = self._write_shard(
+                root, "main", 2, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_dup])
+            self.assertEqual(rc, 1)
+            self.assertIn("duplicate owned test", out.getvalue())
+
+            # Mixed Mode A + Mode B within the same suite fails closed.
+            (root / "collected-ids-main-2/shard-plan.sha256").unlink()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_main_2])
+            self.assertEqual(rc, 1)
+            self.assertIn("mixed shard-plan", out.getvalue())
+
+            # Cross-suite overlap fails closed.
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, m1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("Suites collected overlapping tests", out.getvalue())
+
+    def test_verify_artifact_mode_b_returns_plan_identity_and_requires_inventory_on_every_shard(
+        self,
+    ):
+        plan_sha = "b" * 64
+        shared_bytes = b"shared-1\n"
+        shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+
+        def make_zip(*, include_inventory: bool, group: int):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr(
+                    "receipt.json", json.dumps({"group": group, "suite": "main"})
+                )
+                archive.writestr("terminal.jsonl", "[]\n")
+                archive.writestr("collected-ids.txt", "shared-1\nowned-1\n")
+                archive.writestr("shard-plan.sha256", plan_sha + "\n")
+                archive.writestr("collected-ids-shared.txt", shared_bytes)
+                if include_inventory:
+                    archive.writestr("eligible.json", json.dumps([["h1", "t1", None]]))
+                    archive.writestr("inventory-exit.txt", b"0\n")
+            raw = buf.getvalue()
+            return raw, {
+                "id": group,
+                "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            }
+
+        # Shard 2 in Mode B MUST carry eligible.json + inventory-exit.txt == 0.
+        raw_ok, art_ok = make_zip(include_inventory=True, group=2)
+        done_ok = subprocess.CompletedProcess([], 0, stdout=raw_ok, stderr=b"")
+        with patch.object(checker.subprocess, "run", return_value=done_ok):
+            receipt, _records, collection, inventory = checker.verify_artifact(
+                art_ok, "repo"
+            )
+        self.assertEqual(receipt["group"], 2)
+        self.assertEqual(collection, ("plan", plan_sha, shared_sha))
+        self.assertEqual(inventory, [["h1", "t1", None]])
+
+        raw_missing, art_missing = make_zip(include_inventory=False, group=2)
+        done_missing = subprocess.CompletedProcess(
+            [], 0, stdout=raw_missing, stderr=b""
+        )
+        with (
+            patch.object(checker.subprocess, "run", return_value=done_missing),
+            self.assertRaises((ValueError, KeyError)),
+        ):
+            checker.verify_artifact(art_missing, "repo")
+
+    def test_verify_run_mode_b_concatenates_per_shard_inventories_and_rejects_mixed_modes(
+        self,
+    ):
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": 1},
+                    {"suite": "main", "name": "pytest", "group": 2},
+                    {"suite": "metrics", "name": "metrics", "group": 1},
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ID": "200",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "d" * 40,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "SHARDS": matrix,
+        }
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "run": "200",
+            "attempt": 1,
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        jobs = [
+            {
+                "name": name,
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": "2026-12-09T10:00:00Z",
+                "completed_at": "2026-12-09T10:05:00Z",
+            }
+            for name in ("pytest shard 1", "pytest shard 2", "metrics shard 1")
+        ]
+        artifacts = [
+            {
+                "name": "collected-ids-main-1",
+                "id": 1,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-main-2",
+                "id": 2,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-metrics-1",
+                "id": 3,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+        ]
+        plan_col = ("plan", "a" * 64, "b" * 64)
+        ok_phases = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        by_id = {
+            1: (
+                {**common, "suite": "main", "group": 1},
+                [
+                    ["s1", "heavy.py::test_1", ok_phases],
+                    ["o1", "a.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [
+                    ["s1", "heavy.py::test_1", "pass"],
+                    ["s2", "heavy.py::test_2", "pass"],
+                    ["o1", "a.py::test_1", "pass"],
+                ],
+            ),
+            2: (
+                {**common, "suite": "main", "group": 2},
+                [
+                    ["s2", "heavy.py::test_2", ok_phases],
+                    ["o2", "b.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [["o2", "b.py::test_1", "pass"]],
+            ),
+            3: (
+                {**common, "suite": "metrics", "group": 1},
+                [["m1", "tracer/tests/test_metric_x.py::test_m", ok_phases]],
+                "c" * 64,
+                [["m1", "tracer/tests/test_metric_x.py::test_m", "pass"]],
+            ),
+        }
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(
+                checker,
+                "pages",
+                side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
+            ),
+            patch.object(
+                checker, "verify_artifact", side_effect=lambda a, _r: by_id[a["id"]]
+            ),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 12, 9)),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            # Mode B main (2 shards) + Mode A metrics (1 shard) qualifies cleanly.
+            checker.verify_run()
+
+            # Mixed Mode A + Mode B inside main fails closed.
+            mixed = {**by_id, 2: (by_id[2][0], by_id[2][1], "e" * 64, by_id[2][3])}
+            with (
+                patch.object(
+                    checker, "verify_artifact", side_effect=lambda a, _r: mixed[a["id"]]
+                ),
+                self.assertRaisesRegex(
+                    ValueError, "disagree on inputs or collection order"
+                ),
+            ):
+                checker.verify_run()
+
+            # Missing Mode B shard 2 inventory fails closed.
+            missing_inv = {**by_id, 2: (by_id[2][0], by_id[2][1], plan_col, None)}
+            with (
+                patch.object(
+                    checker,
+                    "verify_artifact",
+                    side_effect=lambda a, _r: missing_inv[a["id"]],
+                ),
+                self.assertRaisesRegex(ValueError, "expected 2 shard inventories"),
+            ):
+                checker.verify_run()
 
 
 if __name__ == "__main__":
