@@ -384,3 +384,104 @@ def test_backfill_scores_null_annotator_multi_span_same_trace_avoids_constraint_
     assert str(s2.tracer_project_id) == str(project.id)
     assert s1.trace_id is None
     assert s2.trace_id is None
+
+
+def _no_tenant_resolution(monkeypatch):
+    """Force the Postgres fallback: the tenant-scoped resolver finds nothing
+    (no ClickHouse copy, or a swallowed ClickHouse read error)."""
+    monkeypatch.setattr(
+        annotation_queue_helpers,
+        "resolve_source_object",
+        lambda *args, **kwargs: None,
+    )
+
+
+def test_queue_import_does_not_stamp_trace_from_another_projects_span_row(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    """Item pinned to P1; the span id exists in Postgres only under P2."""
+    _no_tenant_resolution(monkeypatch)
+    project1, _trace1, _ = _make_project_trace_spans(organization, workspace)
+    _project2, _trace2, [span_p2] = _make_project_trace_spans(organization, workspace)
+    label = _make_text_label(organization, workspace)
+    queue, item = _make_span_queue_item(
+        organization, workspace, user, project1, span_p2, label
+    )
+
+    resp = auth_client.post(
+        f"/model-hub/annotation-queues/{queue.id}/items/{item.id}/annotations/import/",
+        {"annotations": [{"label_id": str(label.id), "value": "imported span label"}]},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    score = Score.no_workspace_objects.get(
+        observation_span_id=span_p2.id, label=label, deleted=False
+    )
+    assert score.trace_id is None
+    assert str(score.tracer_project_id) == str(project1.id)
+
+
+def test_span_locators_without_item_project_ignore_span_row_in_other_workspace(
+    organization, workspace, user, monkeypatch
+):
+    from accounts.models.workspace import Workspace
+
+    _no_tenant_resolution(monkeypatch)
+    other_workspace = Workspace.objects.create(
+        name=f"Other Ws {uuid.uuid4().hex[:6]}",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    _other_project, _other_trace, [span] = _make_project_trace_spans(
+        organization, other_workspace
+    )
+    project, _trace, _ = _make_project_trace_spans(organization, workspace)
+    label = _make_text_label(organization, workspace)
+    _, item = _make_span_queue_item(
+        organization, workspace, user, project, span, label, set_item_project=False
+    )
+
+    assert annotation_queue_helpers.span_locators_for_queue_item(
+        item, organization=organization, workspace=workspace
+    ) == (None, None)
+
+
+def test_span_locators_without_item_project_ignore_row_with_other_cached_trace(
+    organization, workspace, user, monkeypatch
+):
+    _no_tenant_resolution(monkeypatch)
+    project, _trace, [span] = _make_project_trace_spans(organization, workspace)
+    label = _make_text_label(organization, workspace)
+    cached_trace_id = str(uuid.uuid4())
+    _, item = _make_span_queue_item(
+        organization,
+        workspace,
+        user,
+        project,
+        span,
+        label,
+        source_preview={"type": "observation_span", "trace_id": cached_trace_id},
+        set_item_project=False,
+    )
+
+    assert annotation_queue_helpers.span_locators_for_queue_item(
+        item, organization=organization, workspace=workspace
+    ) == (cached_trace_id, None)
+
+
+def test_span_locators_without_item_project_fill_from_same_workspace_span_row(
+    organization, workspace, user, monkeypatch
+):
+    _no_tenant_resolution(monkeypatch)
+    project, trace, [span] = _make_project_trace_spans(organization, workspace)
+    label = _make_text_label(organization, workspace)
+    _, item = _make_span_queue_item(
+        organization, workspace, user, project, span, label, set_item_project=False
+    )
+
+    trace_id, tracer_project_id = annotation_queue_helpers.span_locators_for_queue_item(
+        item, organization=organization, workspace=workspace
+    )
+    assert trace_id == str(trace.id)
+    assert str(tracer_project_id) == str(project.id)
