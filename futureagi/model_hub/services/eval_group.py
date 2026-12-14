@@ -73,7 +73,7 @@ def _filter_global_params_for_template(eval_template, global_params):
 def _accessible_eval_template_filter(organization, workspace):
     user_filter = Q(owner=OwnerChoices.USER.value, organization=organization)
     if workspace:
-        user_filter &= Q(workspace=workspace) | Q(workspace__isnull=True)
+        user_filter &= workspace_filter(workspace)
     return Q(owner=OwnerChoices.SYSTEM.value) | user_filter
 
 

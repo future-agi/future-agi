@@ -7,6 +7,7 @@ import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { val } from "../utils/analyticsHelpers";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 const CacheStatusView = ({ config, gatewayId }) => {
   const cache = config?.cache;
@@ -115,29 +116,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         {!cache?.enabled && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
-              <Iconify
-                icon="solar:refresh-linear"
-                width={40}
-                sx={{ color: "text.disabled" }}
-              />
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                textAlign="center"
-              >
-                Cache is not enabled. Configure cache to reduce latency and
-                costs by caching repeated LLM responses.
-              </Typography>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => setEditorOpen(true)}
-                startIcon={<Iconify icon="solar:add-linear" width={20} />}
-              >
-                Enable Cache
-              </Button>
-            </Stack>
+            <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
           </>
         )}
       </Section>
@@ -195,6 +174,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab={editorTab}
+        gatewayCacheEnabled={Boolean(cache?.enabled)}
       />
     </Stack>
   );

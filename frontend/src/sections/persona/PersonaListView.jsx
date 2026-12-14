@@ -33,6 +33,7 @@ import PersonaInfoDrawer from "./PersonaInfo/PersonaInfoDrawer";
 import PersonasBulkActionsBar from "./components/PersonasBulkActionsBar";
 import PersonasBulkDeleteDialog from "./components/PersonasBulkDeleteDialog";
 import PersonasColumnsPopover from "./components/PersonasColumnsPopover";
+import UsePersonaInEnvironmentDialog from "./components/UsePersonaInEnvironmentDialog";
 import { extractTagsFromPersona } from "./common";
 
 const getInitials = (name) => {
@@ -97,6 +98,7 @@ const PersonaListView = ({
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
 
   const [infoDrawer, setInfoDrawer] = useState({ open: false, persona: null });
+  const [useDialog, setUseDialog] = useState({ open: false, persona: null });
   const [editDrawer, setEditDrawer] = useState({
     mode: null,
     persona: null,
@@ -375,43 +377,61 @@ const PersonaListView = ({
               id: "actions",
               accessorKey: "id",
               header: "",
-              size: 88,
+              size: 112,
               enableSorting: false,
               cell: ({ row }) => {
                 const persona = row.original;
                 const canEdit = !persona?.isDefault && canCreate;
-                if (!canCreate) return null;
                 return (
                   <Box
                     sx={{ display: "flex", alignItems: "center", gap: 0.25 }}
                   >
-                    <IconButton
-                      size="small"
-                      aria-label={`Duplicate persona ${persona?.name || ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDuplicateDialog({ open: true, persona });
-                      }}
-                      sx={{ color: "text.secondary" }}
-                    >
-                      <Iconify icon="solar:copy-linear" width={16} />
-                    </IconButton>
-                    {canEdit && (
+                    <Tooltip title="Use in environment">
                       <IconButton
                         size="small"
-                        aria-label={`Edit persona ${persona?.name || ""}`}
+                        aria-label={`Use persona ${persona?.name || ""} in environment`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setEditDrawer({
-                            mode: "edit",
-                            persona,
-                            personaCreateEditType: persona?.simulationType,
-                          });
+                          setUseDialog({ open: true, persona });
                         }}
                         sx={{ color: "text.secondary" }}
                       >
-                        <Iconify icon="solar:pen-linear" width={16} />
+                        <Iconify icon="solar:play-linear" width={16} />
                       </IconButton>
+                    </Tooltip>
+                    {canCreate && (
+                      <Tooltip title="Duplicate persona">
+                        <IconButton
+                          size="small"
+                          aria-label={`Duplicate persona ${persona?.name || ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDuplicateDialog({ open: true, persona });
+                          }}
+                          sx={{ color: "text.secondary" }}
+                        >
+                          <Iconify icon="solar:copy-linear" width={16} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                    {canEdit && (
+                      <Tooltip title="Edit persona">
+                        <IconButton
+                          size="small"
+                          aria-label={`Edit persona ${persona?.name || ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditDrawer({
+                              mode: "edit",
+                              persona,
+                              personaCreateEditType: persona?.simulationType,
+                            });
+                          }}
+                          sx={{ color: "text.secondary" }}
+                        >
+                          <Iconify icon="solar:pen-linear" width={16} />
+                        </IconButton>
+                      </Tooltip>
                     )}
                   </Box>
                 );
@@ -732,7 +752,18 @@ const PersonaListView = ({
         open={infoDrawer.open}
         persona={infoDrawer.persona || {}}
         onClose={() => setInfoDrawer({ open: false, persona: null })}
+        onUseInEnvironment={(selectedPersona) => {
+          setInfoDrawer({ open: false, persona: null });
+          setUseDialog({ open: true, persona: selectedPersona });
+        }}
       />
+      {useDialog.open && useDialog.persona ? (
+        <UsePersonaInEnvironmentDialog
+          open={useDialog.open}
+          persona={useDialog.persona}
+          onClose={() => setUseDialog({ open: false, persona: null })}
+        />
+      ) : null}
     </Box>
   );
 };

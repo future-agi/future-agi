@@ -79,8 +79,16 @@ class AnalyzeErrorClusterTool(BaseTool):
         db = TraceErrorAnalysisDB()
 
         # ── Cluster lookup with access check ────────────────────────
+        organization_id = (
+            str(context.organization_id) if context.organization is not None else None
+        )
+        workspace_id = (
+            str(context.workspace_id) if context.workspace is not None else None
+        )
         cluster = db.get_cluster_with_access_check(
-            params.cluster_id, str(context.organization_id)
+            params.cluster_id,
+            organization_id,
+            workspace_id=workspace_id,
         )
         if not cluster:
             return ToolResult.not_found("Error cluster", params.cluster_id)
@@ -309,7 +317,7 @@ class AnalyzeErrorClusterTool(BaseTool):
             trace_link = dashboard_link(
                 "trace",
                 tid_str,
-                str(context.workspace_id) if context.workspace_id else None,
+                workspace_id,
                 label=tid_str[:8],
             )
             # Pick the top root cause for this trace's errors

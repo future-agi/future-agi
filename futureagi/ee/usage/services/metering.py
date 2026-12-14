@@ -237,9 +237,15 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
     r.setex(key, QUOTA_KEY_TTL, str(limit_native))
 
 
-def publish_quotas_for_org(org_id: str) -> None:
+def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
-    plan = _get_cached_plan(org_id)
+    if plan is None:
+        plan = _get_cached_plan(org_id)
+    else:
+        try:
+            get_redis().setex(f"plan:{org_id}", 300, plan)
+        except RedisError:
+            logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
 
     for dim_key, dim_config in config.get_all_dimensions().items():

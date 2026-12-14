@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import socket
 from typing import Any
@@ -14,6 +15,7 @@ logger = structlog.get_logger(__name__)
 
 BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
+SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
 # or vLLM, a service on the Docker network) for model discovery and saving
@@ -137,6 +139,89 @@ def ensure_public_http_url(
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
     )
+
+
+def resolve_public_smtp_target(
+    host: Any,
+    port: Any = 587,
+    error_message: str = SMTP_PRIVATE_HOST_ERROR,
+) -> tuple[str, int, list[str]]:
+    """Validate an SMTP host and port under the webhook private-network policy.
+
+    Returns ``(clean_host, port_int, addresses)`` where every resolved IP is
+    public and ``port_int`` is in ``1..65535`` and not in ``BLOCKED_PORTS``.
+    """
+    if not isinstance(host, str):
+        raise ValueError(error_message)
+
+    clean_host = host.strip()
+    if not clean_host:
+        raise ValueError(error_message)
+
+    if clean_host.startswith("[") and clean_host.endswith("]"):
+        clean_host = clean_host[1:-1]
+        try:
+            ipaddress.IPv6Address(clean_host)
+        except ValueError:
+            raise ValueError(error_message) from None
+
+    if any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?#@\\[]%"
+        for ch in clean_host
+    ):
+        raise ValueError(error_message)
+
+    if ":" in clean_host:
+        try:
+            ipaddress.IPv6Address(clean_host)
+        except ValueError:
+            raise ValueError(error_message) from None
+
+    if port is None:
+        port_int = 587
+    elif isinstance(port, bool):
+        raise ValueError(error_message)
+    elif isinstance(port, int):
+        port_int = port
+    elif isinstance(port, str):
+        stripped_port = port.strip()
+        if not stripped_port.isascii() or not stripped_port.isdigit():
+            raise ValueError(error_message)
+        port_int = int(stripped_port)
+    else:
+        raise ValueError(error_message)
+
+    if port_int < 1 or port_int > 65535:
+        raise ValueError(error_message)
+
+    authority = f"[{clean_host}]" if ":" in clean_host else clean_host
+    try:
+        addresses = _checked_addresses(
+            f"http://{authority}:{port_int}",
+            error_message,
+            ValueError,
+            allow_private=False,
+        )
+    except ValueError:
+        raise ValueError(error_message) from None
+
+    if not addresses:
+        raise ValueError(error_message)
+    return clean_host, port_int, addresses
+
+
+def ensure_public_smtp_host_port(
+    host: Any,
+    port: Any = 587,
+    error_message: str = SMTP_PRIVATE_HOST_ERROR,
+) -> tuple[str, int]:
+    """Raise ``ValueError`` unless ``(host, port)`` passes the public SMTP policy."""
+    clean_host, port_int, _ = resolve_public_smtp_target(
+        host,
+        port,
+        error_message=error_message,
+    )
+    return clean_host, port_int
 
 
 def ensure_provider_base_url_allowed(
