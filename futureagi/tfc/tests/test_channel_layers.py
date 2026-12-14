@@ -114,6 +114,35 @@ def rabbitmq_installed(monkeypatch):
         ),
         ({"CELERY_BROKER_URL": "amqp://u:p@rabbitmq:5672//"}, False, "memory"),
         ({"CHANNEL_LAYER_AMQP_URL": "amqp://u:p@mq:5672/%2F"}, True, "rabbitmq"),
+        ({"REDIS_URL": "redis://cache:6379/0"}, False, "redis"),
+        ({"CHANNEL_REDIS_URL": "redis://cache:6379/3"}, False, "redis"),
+        (
+            {"CHANNEL_LAYER_BACKEND": "auto", "REDIS_URL": "redis://cache:6379/0"},
+            False,
+            "redis",
+        ),
+        (
+            {"CHANNEL_LAYER_BACKEND": "memory", "REDIS_URL": "redis://cache:6379/0"},
+            False,
+            "memory",
+        ),
+        (
+            {
+                "DJANGO_SETTINGS_MODULE": "tfc.settings.test",
+                "REDIS_URL": "redis://cache:6379/0",
+            },
+            False,
+            "memory",
+        ),
+        (
+            {
+                "DJANGO_SETTINGS_MODULE": "tfc.settings.test",
+                "CHANNEL_LAYER_BACKEND": "redis",
+                "REDIS_URL": "redis://cache:6379/0",
+            },
+            False,
+            "redis",
+        ),
     ],
 )
 def test_auto_picks_the_layer(env, cloud, expected, rabbitmq_installed):

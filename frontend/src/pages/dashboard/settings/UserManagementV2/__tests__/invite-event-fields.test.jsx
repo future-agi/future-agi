@@ -6,23 +6,18 @@ import { endpoints } from "src/utils/axios";
 import { Events } from "src/utils/Mixpanel";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     get: vi.fn(),
     post: vi.fn(),
     enqueueSnackbar: vi.fn(),
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: mocks.get, post: mocks.post },
@@ -86,7 +81,7 @@ describe("workspace invite event fields", () => {
       org_level: 1,
       workspace_access: [{ workspace_id: "ws-synthetic-1", level: 3 }],
     });
-    const events = mocks.mixpanel.track.mock.calls.filter(
+    const events = mocks.posthog.capture.mock.calls.filter(
       ([eventName]) => eventName === Events.workspaceSendInviteClicked,
     );
     expect(events).toHaveLength(1);
@@ -95,7 +90,7 @@ describe("workspace invite event fields", () => {
       invite_count: 2,
       orgLevel: 1,
     });
-    const tracked = JSON.stringify(mocks.mixpanel.track.mock.calls);
+    const tracked = JSON.stringify(mocks.posthog.capture.mock.calls);
     invitees.forEach((email) => expect(tracked).not.toContain(email));
   });
 });

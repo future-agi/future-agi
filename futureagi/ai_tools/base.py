@@ -59,6 +59,12 @@ class ToolContext:
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )
+    # Set when the session's credential is bound to one organization. A plain
+    # id copied from the transport, never the credential itself.
+    scoped_organization_id: UUID | None = field(default=None, kw_only=True)
+    # The session is one support started for the user, not the user's own sign-in.
+    # None means not known: the member and key tools refuse unless it is False.
+    support_session: bool | None = field(default=None, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an
@@ -90,12 +96,15 @@ class ToolResult:
     data: Optional structured data dict (for programmatic use).
     is_error: Whether this result represents an error.
     error_code: Optional structured error code (e.g. NOT_FOUND, VALIDATION_ERROR).
+    one_time_display: Optional text shown once to the requesting user only. It
+        is never sent to the model or saved with the conversation.
     """
 
     content: str
     data: Optional[dict] = None
     is_error: bool = False
     error_code: Optional[str] = None
+    one_time_display: str | None = field(default=None, repr=False)
 
     @classmethod
     def error(

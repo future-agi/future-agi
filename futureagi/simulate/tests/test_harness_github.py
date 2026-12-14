@@ -1,7 +1,6 @@
 """The GitHub reader: the token each read carries, GitHub's own limits, the errors a
 person sees, the workspace limit and name checks."""
 
-import json
 import time
 import uuid
 from unittest.mock import MagicMock, patch
@@ -72,6 +71,35 @@ class TestGet:
         assert result.status == "not_connected"
         get.assert_not_called()
 
+    def test_public_repository_can_be_read_without_an_installation(self):
+        with (
+            patch.object(github, "_workspace_installation", return_value=None),
+            patch(
+                "integrations.services.github_app.fallback_read_token",
+                return_value=None,
+            ),
+            read_credential("org", "ws", allow_public=True) as credential,
+            _get(_response(body={"id": 123, "private": False})) as get,
+        ):
+            result = github_get(
+                "/repos/acme/agent",
+                accept="application/vnd.github+json",
+                credential=credential,
+                purpose="create",
+            )
+        assert result.body["id"] == 123
+        assert "Authorization" not in get.call_args.kwargs["headers"]
+
+    def test_private_branch_without_installation_never_uses_public_reader(self):
+        from simulate.services.agent_versions import branch_head_of
+
+        with _get() as get, pytest.raises(HostedHarnessError) as error:
+            branch_head_of(
+                "org", "ws", {"visibility": "private", "repository": "acme/agent"}
+            )
+        assert error.value.code == "github_installation_not_connected"
+        get.assert_not_called()
+
     def test_etag_is_sent_and_304_is_not_modified(self):
         with _get(_response(304)) as get:
             result = github_get(
@@ -112,6 +140,43 @@ class TestGet:
             result = github_get("/x", accept="a", credential=CRED, purpose="t")
         assert result.status == "rate_limited"
         assert result.reset_at > time.time() + 100
+
+    def test_a_429_without_a_wait_backs_off_a_minute_not_to_the_quota_reset(self):
+        quota_reset = int(time.time()) + 3000
+        throttled = _response(
+            429,
+            headers={
+                "X-RateLimit-Remaining": "15",
+                "X-RateLimit-Reset": str(quota_reset),
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_secondary_limit_403_without_headers_backs_off_a_minute(self):
+        throttled = _response(
+            403,
+            body={
+                "message": "You have exceeded a secondary rate limit. Please wait"
+                " a few minutes before you try again.",
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_forbidden_for_another_reason_is_not_a_rate_limit(self):
+        with _get(_response(403, body={"message": "Resource not accessible"})):
+            result = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert result.status == "error"
+        assert waiting_until(CRED) is None
 
     def test_a_forbidden_without_rate_headers_is_an_error(self):
         with _get(_response(403)):
@@ -322,21 +387,37 @@ class TestCredentialNeverReachesSentry:
         self, settings, workspace_owned
     ):
         import sentry_sdk
-        from sentry_sdk.transport import Transport
+        from sentry_sdk.utils import iter_event_frames
 
         from integrations.services import github_app
         from tfc.logging.sentry import _event_scrubber, _get_before_send
+        from tfc.tests.sentry_capture import MemoryWire
 
-        secret = "ghs_" + "s3cr3tV4lue" * 3
-        events = []
+        marker = "s3cr3tV4lue"
+        secret = "ghs_" + marker * 3
+        wire = MemoryWire()
+        saw_credential = False
 
-        class Capture(Transport):
-            def capture_envelope(self, envelope):
-                events.append(envelope.get_event())
+        def is_read_frame(frame):
+            return (
+                frame.get("module") == github.__name__
+                and frame.get("function") == "github_get"
+            )
+
+        def observe_locals(event, _hint):
+            # Scope processors see SDK-captured locals before the client scrubs them.
+            # Keep only the proof, not the frame that the SDK will mutate in place.
+            nonlocal saw_credential
+            for frame in iter_event_frames(event):
+                if is_read_frame(frame):
+                    fields = frame.get("vars") or {}
+                    authorization = fields.get("headers", {}).get("Authorization", "")
+                    saw_credential = "credential" in fields and secret in authorization
+            return event
 
         client = sentry_sdk.Client(
             dsn="https://key@sentry.example.com/1",
-            transport=Capture,
+            transport=wire,
             include_local_variables=True,
             send_default_pii=True,
             event_scrubber=_event_scrubber(),
@@ -359,20 +440,25 @@ class TestCredentialNeverReachesSentry:
             sentry_sdk.isolation_scope() as scope,
         ):
             scope.set_client(client)
+            scope.add_event_processor(observe_locals)
             try:
                 with read_credential("org", "ws") as credential:
+                    assert credential.workspace_owned is workspace_owned
                     github_get("/x", accept="a", credential=credential, purpose="t")
             except RuntimeError:
                 sentry_sdk.capture_exception()
 
-        [event] = events
-        frames = [
-            frame
-            for value in event["exception"]["values"]
-            for frame in value["stacktrace"]["frames"]
-        ]
-        assert any("credential" in (frame.get("vars") or {}) for frame in frames)
-        assert secret not in json.dumps(event, default=str)
+        assert saw_credential, "SDK did not capture the credential-bearing read frame"
+        [packet] = wire.raw
+        leaked = any(value.encode() in packet for value in (secret, marker))
+        assert not leaked, "Serialized Sentry envelope contains credential material"
+
+        [(_, item_type, event)] = wire.items
+        assert item_type == "event"
+        assert event["exception"]["values"][-1]["type"] == "RuntimeError"
+        frames = list(iter_event_frames(event))
+        assert any(is_read_frame(f) and f.get("lineno", 0) > 0 for f in frames)
+        assert all("vars" not in f for f in frames)
 
 
 class TestNames:
@@ -406,3 +492,56 @@ class TestNames:
         assert short_ref("HEAD") is None
         assert short_ref(None) is None
         assert short_ref("") is None
+
+
+class TestOrgInstallationLookup:
+    def test_looks_up_active_github_installation_at_organization_level(self):
+        from integrations.models import (
+            ConnectionStatus,
+            IntegrationConnection,
+            IntegrationPlatform,
+        )
+
+        seen_filters = []
+        seen_order_by = []
+
+        class _FakeValues:
+            def first(self):
+                return "42"
+
+        class _FakeQS:
+            def order_by(self, *fields):
+                seen_order_by.append(fields)
+                return self
+
+            def values_list(self, field, flat=False):
+                assert field == "external_project_name"
+                assert flat is True
+                return _FakeValues()
+
+        def _fake_filter(**kwargs):
+            seen_filters.append(kwargs)
+            return _FakeQS()
+
+        with patch.object(
+            IntegrationConnection.no_workspace_objects,
+            "filter",
+            side_effect=_fake_filter,
+        ):
+            assert github._workspace_installation("org-1", "ws-other") == "42"
+            assert github._workspace_installation("org-1") == "42"
+            assert github._workspace_installation(None, "ws-other") is None
+
+        assert seen_filters == [
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+        ]
+        assert seen_order_by == [("-created_at", "id"), ("-created_at", "id")]

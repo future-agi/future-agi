@@ -45,6 +45,7 @@ import FeedbackSummaryCard from "./FeedbackSummaryCard";
 import GuardrailConfigTab from "../settings/GuardrailConfigTab";
 import PoliciesTab from "./PoliciesTab";
 import { writableOrgConfig } from "../utils/orgConfig";
+import { MASK_ACTION_WARNING } from "../settings/guardrailChecks";
 
 // Tab slug <-> index mapping
 const CHIP_ROLE = {
@@ -242,6 +243,15 @@ const OverviewTab = ({ guardrails, gatewayId }) => {
                       label={String(getGuardrailAction(g))}
                       role={CHIP_ROLE[getModeColor(getGuardrailAction(g))]}
                     />
+                    {getGuardrailAction(g) === "mask" && (
+                      <Typography
+                        variant="caption"
+                        color="status.warning.fg"
+                        sx={{ display: "block", mt: 0.5, maxWidth: 240 }}
+                      >
+                        {MASK_ACTION_WARNING}
+                      </Typography>
+                    )}
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2" color="text.secondary">

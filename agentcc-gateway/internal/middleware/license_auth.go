@@ -53,9 +53,10 @@ type modelRequest struct {
 	Model string `json:"model"`
 }
 
-func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore) func(http.Handler) http.Handler {
+func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, keyAuthEnabled ...bool) func(http.Handler) http.Handler {
 	cfg = withLicenseAuthDefaults(cfg)
 	keys := buildLicensePublicKeyMap(cfg)
+	allowNonJWT := len(keyAuthEnabled) > 0 && keyAuthEnabled[0]
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,10 +79,12 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore) f
 				return
 			}
 
-			// Only attempt license verification if the token looks like a JWT.
-			// Internal API keys (e.g. fi-internal-...) should pass through to
-			// the pipeline auth plugin.
+			// Managed endpoints may delegate opaque tokens only when API-key auth is enabled.
 			if !looksLikeJWT(rawToken) {
+				if isManagedEndpoint(r) && !allowNonJWT {
+					models.WriteError(w, models.ErrUnauthorized("Invalid or missing managed service token"))
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}

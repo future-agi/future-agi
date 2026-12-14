@@ -26,6 +26,7 @@ import clickhouse_connect
 import psycopg
 import pytest
 
+from tfc.settings.xdist_isolation import worker_neutral_param_id
 from tracer.services.clickhouse import oss_cdc_bootstrap as core
 from tracer.services.clickhouse import oss_cdc_install as cli
 from tracer.services.clickhouse import oss_native_bootstrap as native
@@ -239,7 +240,9 @@ def test_the_packaged_dictionary_sites_are_all_covered():
     assert sum(site.startswith("schema.py:") for site in sites) == 12
 
 
-@pytest.mark.parametrize("site,sql", list(_packaged_dictionaries()))
+@pytest.mark.parametrize(
+    "site,sql", list(_packaged_dictionaries()), ids=worker_neutral_param_id
+)
 def test_every_packaged_dictionary_gets_the_credentials(site, sql):
     # The credentials fingerprint is the dictionary's only COMMENT.
     assert "COMMENT" not in (token.upper() for token in core._tokens(sql))
@@ -975,6 +978,7 @@ def test_outbox_install_passes_its_connection_credentials(monkeypatch, password)
         "advisory_lock": lock,
         "writer": writer,
         "install_capture": lambda pg, tables: {"armed": [], "new_state": list(tables)},
+        "landing_definitions": lambda source, **_: {},
         "ensure_landing_tables": lambda ch, source, **_: ([], []),
         "_ch_max_version": lambda ch, tables: 0,
         "_reset_snapshots": lambda pg, tables: None,

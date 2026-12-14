@@ -68,7 +68,10 @@ const VENDOR_CHUNKS = {
   ],
   // @sentry/browser re-exports Replay. Claim its modules separately so the
   // sentry group's automatic dependency collection cannot pull them into startup.
-  "sentry-replay": ["@sentry-internal/replay", "@sentry-internal/replay-canvas"],
+  "sentry-replay": [
+    "@sentry-internal/replay",
+    "@sentry-internal/replay-canvas",
+  ],
   grid: ["ag-grid-enterprise", "ag-grid-community", "ag-grid-react"],
 };
 const VENDOR_CHUNK_BY_PACKAGE = Object.fromEntries(
@@ -94,12 +97,18 @@ export default defineConfig({
   base: "/",
   plugins: [
     react(),
-    checker({
-      overlay: false,
-      eslint: {
-        lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
-      },
-    }),
+    // Vitest starts a Vite server per run; nothing reads the lint result
+    // there, and Frontend Develop lints separately.
+    ...(process.env.VITEST
+      ? []
+      : [
+          checker({
+            overlay: false,
+            eslint: {
+              lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
+            },
+          }),
+        ]),
     sentryVitePlugin({
       org: "future-agi",
       project: "frontend",
@@ -124,6 +133,9 @@ export default defineConfig({
     // entry graph, which forces the browser to download 5MB+ of JS upfront
     // (including AG Grid 2.1MB, charts 543KB) even if the page doesn't need them.
     modulePreload: false,
+    // Skip per-chunk gzip reporting (750+ chunks): nginx compresses at serve
+    // time and nothing reads Vite's terminal gzip column.
+    reportCompressedSize: false,
     // Enable file hashing for better caching
     rollupOptions: {
       output: {
@@ -144,8 +156,9 @@ export default defineConfig({
         // See VENDOR_CHUNKS above for which libraries get their own chunk.
         manualChunks: vendorChunkFor,
       },
-      // Reduce memory usage during build
-      maxParallelFileOps: 2,
+      // Bound concurrent file ops below Rollup's default (20) to cap peak
+      // memory on 16 GiB CI runners without starving SWC across 11k+ modules.
+      maxParallelFileOps: 10,
     },
     // Disable source maps in production to save memory unless needed for debugging
     sourcemap: false,

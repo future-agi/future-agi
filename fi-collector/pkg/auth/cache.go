@@ -125,11 +125,31 @@ func (c *cache) addProjectsScoped(key string, expected *ResolveResult, projects 
 	return c.projectEntry(key, expected) == e
 }
 
+// addTypedProjectsScoped mirrors the projects of each name by trace_type into
+// a cache entry under the same scope check as addProjectsScoped.
+func (c *cache) addTypedProjectsScoped(key string, expected *ResolveResult, typed map[string]map[string]string) bool {
+	e := c.projectEntry(key, expected)
+	if e == nil || !expected.SetTypedProjectsInWorkspace(expected.WorkspaceID, typed) {
+		return false
+	}
+	return c.projectEntry(key, expected) == e
+}
+
 // addProjectTypesScoped mirrors project trace_types into a cache entry under
 // the same scope check as addProjectsScoped.
 func (c *cache) addProjectTypesScoped(key string, expected *ResolveResult, types map[string]string) bool {
 	e := c.projectEntry(key, expected)
 	if e == nil || !expected.SetProjectTypesInWorkspace(expected.WorkspaceID, types) {
+		return false
+	}
+	return c.projectEntry(key, expected) == e
+}
+
+// addProjectPIIRedactionScoped mirrors project PII redaction settings into a
+// cache entry under the same scope check as addProjectsScoped.
+func (c *cache) addProjectPIIRedactionScoped(key string, expected *ResolveResult, settings map[string]bool) bool {
+	e := c.projectEntry(key, expected)
+	if e == nil || !expected.SetProjectPIIRedactionInWorkspace(expected.WorkspaceID, settings) {
 		return false
 	}
 	return c.projectEntry(key, expected) == e

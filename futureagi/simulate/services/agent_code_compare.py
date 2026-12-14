@@ -40,6 +40,9 @@ MAX_DIFF_BYTES = 500 * 1024
 DIFF_BUDGET_SECONDS = 5.0
 CONTEXT_LINES = 3
 TOO_LARGE: dict[str, Any] = {"too_large": True}
+# A side the index sniffed as text that fails a full UTF-8 decode: shown as binary,
+# as the file viewer does, and never diffed against an empty string or cached.
+UNDECODABLE: dict[str, Any] = {"undecodable": True}
 
 ADDED = "added"
 REMOVED = "removed"
@@ -116,8 +119,10 @@ def _counted(hunks: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _patch_key(before: Entry | None, after: Entry | None) -> str:
+    # v2: entries written before undecodable sides were caught can hold hunks
+    # diffed against an empty string, so they are never read.
     return (
-        f"agent-code:patch:{before.sha256 if before else ''}"
+        f"agent-code:patch:v2:{before.sha256 if before else ''}"
         f":{after.sha256 if after else ''}"
     )
 
@@ -241,8 +246,17 @@ def _computed(
     texts_after = _texts(
         code, [path for path, _o, _s, _old, new in missing if new is not None]
     )
-    for index, (path, old_path, _status, old, new) in enumerate(missing):
-        if index and monotonic() > deadline:
+    # The budget starts before the archives are read, so the first file actually
+    # diffed always runs: each call caches at least one patch and repeat opens
+    # make progress. Rows that are never diffed do not count.
+    diffed = False
+    for path, old_path, _status, old, new in missing:
+        if (old is not None and (old_path or path) not in texts_before) or (
+            new is not None and path not in texts_after
+        ):
+            computed[path] = UNDECODABLE
+            continue
+        if diffed and monotonic() > deadline:
             computed[path] = None
             continue
         before = texts_before.get(old_path or path, "") if old is not None else ""
@@ -251,6 +265,7 @@ def _computed(
             computed[path] = TOO_LARGE
             continue
         patch = _patch(before, after)
+        diffed = True
         cache.set(_patch_key(old, new), patch["hunks"], _CACHE_SECONDS)
         computed[path] = patch
     return computed
@@ -263,7 +278,9 @@ def compare(version: AgentVersion, against: AgentVersion | None) -> dict[str, An
     assert against is not None
     code, base, before, after = _sides(version, against)
     pair = f"{base.identity}:{code.identity}:{code.subfolder}"
-    key = f"agent-code:compare:{hashlib.sha256(pair.encode()).hexdigest()}"
+    # v2: summaries cached before undecodable files were reported as binary
+    # can show such a file as wholly added or deleted, so they are not read.
+    key = f"agent-code:compare:v2:{hashlib.sha256(pair.encode()).hexdigest()}"
     flags = {
         "same_code": base.identity == code.identity,
         "env_changed": _env_changed(version, against),
@@ -276,7 +293,7 @@ def compare(version: AgentVersion, against: AgentVersion | None) -> dict[str, An
     computed = _computed(code, base, shown, deadline=monotonic() + DIFF_BUDGET_SECONDS)
     files = []
     additions = deletions = 0
-    deferred = False
+    deferred = undecodable = False
     for path, old_path, status, old, new in shown:
         row: dict[str, Any] = {
             "path": path,
@@ -296,6 +313,9 @@ def compare(version: AgentVersion, against: AgentVersion | None) -> dict[str, An
             deferred = True
         elif patch is TOO_LARGE:
             row["kind"] = KIND_TOO_LARGE
+        elif patch is UNDECODABLE:
+            row["kind"] = KIND_BINARY
+            undecodable = True
         else:
             changed = patch["additions"] + patch["deletions"]
             size = sum(
@@ -314,7 +334,7 @@ def compare(version: AgentVersion, against: AgentVersion | None) -> dict[str, An
         "deletions": deletions,
         "truncated": len(pairs) > len(shown),
     }
-    if not deferred:
+    if not (deferred or undecodable):
         cache.set(key, summary, _CACHE_SECONDS)
     return {"against": str(against.id), **flags, **summary}
 
@@ -363,6 +383,14 @@ def patches(
         else {}
     )
     for path, patch in computed.items():
+        if patch is UNDECODABLE:
+            found[path] = {
+                "path": path,
+                "kind": KIND_BINARY,
+                "unchanged": False,
+                "hunks": [],
+            }
+            continue
         shown = patch is not None and patch is not TOO_LARGE
         found[path] = {
             "path": path,

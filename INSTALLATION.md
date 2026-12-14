@@ -78,7 +78,7 @@ branch other than `main`, add `--from-source`; see
    [deployment telemetry](#telemetry-and-outbound-connections) sends and how
    to opt out.
 
-The first boot sets up the databases and takes a few minutes (on a slow or busy
+The first boot sets up the databases and typically takes 10–15 minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
 <http://localhost:3000> meanwhile shows a **Future AGI is starting** page with the
 current phase, and the API answers `503` with
@@ -101,7 +101,7 @@ Useful flags:
 | `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
 | `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
 | `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
-| `--no-telemetry`       | Turn deployment telemetry off: writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts. See [Telemetry](#telemetry-and-outbound-connections).                                                                                                                                 |
+| `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
 `-FromSource`, `-Force`, `-SkipUserCreation`, `-NoUp`, `-WipeVolumes`,
@@ -349,6 +349,46 @@ docker compose --profile sandbox rm -sf code-executor   # after turning sandbox 
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
 
+#### Memory limits per container (optional)
+
+By default the Standalone containers have no memory limit, so on a small host
+one busy container can take memory the others need. To give each its own
+limit on an 8 GB host, use the tested example
+`deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
+1 GB, ClickHouse 4 GB):
+
+```bash
+cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
+./bin/install                                    # or: docker compose up -d
+```
+
+If you already have a `docker-compose.override.yml`, merge the file's three
+`mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
+installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
+not load `docker-compose.override.yml`; add the file to that list instead, keeping
+the files already in it:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+```
+
+On native Windows, Compose separates the files with `;` instead of `:`.
+
+ClickHouse sizes its own memory budget to three quarters of its limit. The
+values were tested with a fresh install and steady trace ingestion, not with
+heavy query loads or large data volumes. If a process is killed for memory,
+raise that container's limit. The `app` container restarts a killed process
+inside it, so `docker compose ps` alone can miss it; check each container's
+memory events instead (cgroup v2, the default on current Docker hosts; on an
+older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
+means something was killed:
+
+```bash
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+```
+
+Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
+
 #### Code evals and the sandbox
 
 Custom code evals run user-written Python or JavaScript. In Standalone without
@@ -384,10 +424,11 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. Like Distributed's
-`code-executor`, nsjail still allows network access, so keep code-eval
-authorship to people you trust with the databases on any install that holds
-sensitive data.
+the filesystem. It needs privileged containers. nsjail still allows network
+access, and in Standalone the sandbox shares the Compose network with Postgres
+and ClickHouse, so keep code-eval authorship to people you trust with the
+databases on any install that holds sensitive data. (Distributed's
+`code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 
@@ -414,6 +455,31 @@ code-executor and the data stores on `127.0.0.1` (see
 [Host ports](https://docs.futureagi.com/docs/self-hosting/configuration/reference#host-ports)). Put a reverse proxy in front for HTTPS in
 any non-laptop deployment. For production on Compose, layer the
 [production overlay](deploy/README.md) on this file.
+
+`code-executor` runs on its own Compose network, `executor`
+(`<project>_executor`), which only the backend and the Temporal workers join
+besides it. Temporal and the data stores are only on the default network,
+which `code-executor` is not on. Code evals keep outbound access, so they can
+still fetch URLs, and reach whatever is published on the host's interfaces
+(the UI, API and gateway ports) as any other client would. On Linux Docker
+Engine the loopback-only ports (Temporal and the data stores) are not
+reachable from containers. On Docker Desktop and Colima the host can be
+reached from containers. `code-executor` maps `host.docker.internal` and
+`gateway.docker.internal` to itself, which only stops those names resolving
+to the host; it does not block the host's address, so Docker Desktop and
+Colima installs are not isolated this way. Run production on Linux Docker
+Engine, where the loopback ports stay host-only.
+
+Outbound access from code evals is not restricted: they can reach cloud
+metadata endpoints, listeners the host publishes on all interfaces
+(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
+host or network level if your environment needs it.
+
+Upgrade note: code evals that called `host.docker.internal` (for example a
+model server on the host) now reach the `code-executor` container itself and
+fail; give them the host's address explicitly if they need it. A service you add
+in `docker-compose.override.yml` that sends code evals to `code-executor` must
+list `networks: [default, executor]`.
 
 An install made before Standalone existed ran this stack from
 `docker-compose.yml`. `./bin/install` recognises one by its volumes (MinIO,
@@ -718,12 +784,13 @@ Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
 services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
-means `latest`, a release such as `v1.42.0` pins it, and `local` means images
-built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
+means the release pinned in the checked-out `docker-compose.yml` for Standalone
+(`latest` for Distributed), a release such as `v1.42.0` pins it, and `local`
+means images built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
-`SLACK_WEBHOOK_CHANNEL`, `MIX_PANEL_TOKEN`, `POSTHOG_API_KEY`, ...) stay empty
+`SLACK_WEBHOOK_CHANNEL`, `POSTHOG_API_KEY`, ...) stay empty
 on a self-hosted install: empty means the feature is skipped and nothing is
 sent. See [Telemetry and outbound connections](#telemetry-and-outbound-connections).
 
@@ -759,6 +826,52 @@ password that is already set changes the same way, with the same caveat on
 Distributed, but removing one is not supported: the bootstrap re-creates the
 dictionaries only with a password, so they would keep the old one. No `<`,
 `>` or `&` in it: ClickHouse reads it into its XML configuration.
+
+#### Rotating the gateway admin token
+
+**Before step 1:** If the gateway stores batches in memory rather than Redis,
+pause batch submissions, finish outstanding work and collect results before
+recreating the gateway. Recreation discards both the batches and their
+idempotency records, even with an explicit owner. A retry can submit the work
+again. Keep submissions paused until rotation is complete.
+
+Apply each step to both the backend and the gateway. Recreate the affected
+containers after each step's edits; a restart keeps the old environment.
+Wait for every replica of both services to pick up the change before checking it
+and moving on. Use the command for your deployment each time:
+
+- **Root `.env` installs:** Set both tokens in the repository-root `.env` and
+  run `docker compose up -d` with the install's existing Compose file selection.
+- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
+  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
+  the container environment file for both `backend` and `agentcc-gateway`.
+  The overlay passes the current token from `--env-file`, not the previous one.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
+  do not delete the entry. Run the production command from the repository root
+  at every step:
+
+  ```bash
+  docker compose --env-file deploy/.env.production \
+    -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+    up -d --no-build --wait --wait-timeout 1200
+  ```
+
+1. **Enable overlap.** Keep `AGENTCC_ADMIN_TOKEN` set to the old token and
+   set `AGENTCC_ADMIN_TOKEN_PREVIOUS` to the new one. Verify that both tokens
+   work before switching any caller.
+2. **Switch callers.** Swap the values so the new token is current and the
+   old one remains accepted. Move callers to the new token. Direct batch
+   clients that omitted `X-Agentcc-Batch-Owner` must finish outstanding
+   reads, cancellations and idempotent retries with the submitting token
+   before retiring it. To carry a Redis-backed batch across gateway recreation
+   and the token switch, send the same explicit owner on the initial submission
+   and on every read, cancel and retry.
+3. **Retire the old token.** Leave the new token current and explicitly set
+   `AGENTCC_ADMIN_TOKEN_PREVIOUS=`. On every replica, check a protected route
+   directly: `GET /-/config` on each gateway and `GET /agentcc/api-keys/bulk/`
+   on each backend. Check only the status, not the response body. Retirement
+   is complete when the current bearer returns 200 on both routes and the
+   retired bearer returns 401 on the gateway and 403 on the backend.
 
 ### Ports reference
 
@@ -808,6 +921,16 @@ same way and set `FI_COLLECTOR_PUBLIC_URL` to its URL: the in-app SDK snippet
 and the setup screen then show it as `FI_TRACES_URL`, next to the API's URL
 (`BASE_URL`, else `VITE_HOST_API`) as `FI_BASE_URL`.
 
+The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP
+transport accepts all use one address: `MCP_SERVER_BASE_URL` when set on the
+backend, else the backend's `MCP_SERVER_HOST` Django setting, else the API's
+public URL (`BASE_URL`, else `VITE_HOST_API`, else
+`http://localhost:<BACKEND_PORT>`; `BASE_URL` alone on Future AGI Cloud). If
+MCP is served at a different address, set `MCP_SERVER_BASE_URL` to that base
+URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
+must use HTTPS. HTTP is supported for sign-in only on `localhost` or
+`127.0.0.1`. The consent page stays on `FRONTEND_URL`.
+
 ---
 
 ## Telemetry and outbound connections
@@ -818,17 +941,19 @@ administrator accounts, and then sends usage counts on a schedule. It never
 sends traces, prompts, completions, datasets or any other content. To opt
 out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
 set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
+the setting send nothing, no registration included; running containers keep
+their settings until they are recreated with the same files and environment,
+and a value set in your shell or a compose override can still turn it back on,
+which the installer reports. The installer shows what telemetry sends before
+it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
+and schedule, how the opt-out works, how to see what your install
 sent, and every other outbound connection, with what an install that allows
 no outbound traffic must also set.
 
@@ -869,8 +994,10 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
 
 The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
-`clickhouse-cdc-bootstrap`, `peerdb-temporal-init`, `peerdb-init` and four for
-the catalog) set up the schema, the mirrors and the catalog, then exit.
+`clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
+`peerdb-init` and four for the catalog) set up the schema, the mirrors and the
+catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
+`METRICS_ENABLED=1` is set in `.env`.
 
 ---
 
@@ -930,6 +1057,18 @@ JSON file, set `GOOGLE_APPLICATION_CREDENTIALS` to its absolute host path:
 Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
+
+Vertex AI credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN`
+together with `GCP_PROJECT_ID` and `GCP_LOCATION`) are also required if you use
+synthetic data generation. Without Vertex AI configured, synthetic dataset
+generation requests will fail with a missing provider credentials error.
+
+For an operator-configured Vertex provider on an official Google endpoint, you
+can omit `api_key`. With no explicit provider credentials, the gateway uses the
+service-account file named by `GOOGLE_APPLICATION_CREDENTIALS` if that variable
+is set, or the GKE Workload Identity metadata server otherwise. An unreadable
+or invalid ambient file does not prevent gateway startup, but the provider has
+no bearer token; correct the file or unset the variable to use Workload Identity.
 
 ### Local models (Ollama, vLLM)
 
@@ -1015,10 +1154,27 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. An install that follows `:latest` (empty version keys) gets the new
-release this way; one whose version keys are set, by you or by `./bin/update`,
-keeps running those versions until you change the keys (or use
-`./bin/update`, below).
+start. A Standalone install with empty version keys runs the release pinned in the
+checked-out `docker-compose.yml`, so it gets the new release this way (a
+Distributed one with empty keys follows `:latest`); one whose version keys are
+set, by you or by `./bin/update`, keeps running those versions until you change
+the keys (or use `./bin/update`, below).
+
+When you upgrade from an earlier release, note these changes:
+
+- An install with telemetry turned off sends nothing, no registration
+  included. Earlier releases still sent one registration, without email
+  addresses.
+- Every installer run makes `.env` private: it is rewritten owner-only
+  (`0600`), and a `.env` that is a symlink is replaced by a private file
+  holding the same values.
+- The installer stops when `.env` has a quoted value that is never closed, or
+  text after a closing quote that is not another assignment (Docker Compose
+  cannot read such a file either). The message names the line number, never a
+  value; fix that line by hand and run the installer again.
+- `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
+  other image tags) to `.env` only after the images are built, so a failed or
+  interrupted build keeps the tags `.env` had.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1046,7 +1202,7 @@ git fetch --tags && git checkout vX.Y.Z   # the release's compose files
 ./bin/update apply
 ```
 
-The first update pins the version keys of an install that followed `:latest`;
+The first update pins the version keys of an install that left them empty;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
@@ -1657,9 +1813,9 @@ The app then sends every code eval to it. See
 
 ### Code evals fail with `Code executor unavailable`
 
-Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
+Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
-If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
 
 ### `temporal-server` keeps restarting
 

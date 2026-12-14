@@ -153,24 +153,38 @@ describe("a job that ended before its epoch", () => {
 });
 
 describe("a launched epoch", () => {
-  it("says the step while it runs, and opens the epoch", () => {
-    const status = launched();
+  it("says the stage while it runs, in the epoch page's words, and opens the epoch", () => {
+    // A search the engine names Diagnose, with no diagnosis yet, is diagnosing.
+    const status = launched({ stage: "Diagnose" });
     expect(epochLabel(status)).toBe("Running");
-    expect(epochSentence(status)).toBe("Epoch 3 is searching for a change.");
+    expect(epochSentence(status)).toBe("Epoch 3 is diagnosing the failures.");
     expect(primaryAction(status)).toEqual({
       kind: "view",
       label: "View Epoch 3",
     });
-    expect(epochIcon(status).tip).toBe("Epoch 3 · Running · Searching");
+    expect(epochIcon(status).tip).toBe("Epoch 3 · Running · Diagnosing");
     expect(epochIcon(status).role).toBe("info");
+
+    const proposing = launched({
+      stage: "Diagnose",
+      diagnosis: { causes: ["a cause"] },
+    });
+    expect(epochSentence(proposing)).toBe("Epoch 3 is proposing changes.");
+    expect(epochIcon(proposing).tip).toBe("Epoch 3 · Running · Proposing");
+    // The job's summary carries no diagnosis: it reads as the search.
+    const summary = launched({ summary: true });
+    expect(epochIcon(summary).tip).toBe("Epoch 3 · Running · Proposing");
+    expect(epochIcon(launched({ step: "verify" })).tip).toBe(
+      "Epoch 3 · Running · Checking",
+    );
   });
 
-  it("makes Open pull request the main action on a ready GitHub epoch", () => {
+  it("makes Ship Candidate N the main action on a ready GitHub epoch", () => {
     const status = launched({ state: "ready", candidates: [winner()] });
     expect(epochLabel(status)).toBe("Ready for review");
     expect(primaryAction(status)).toEqual({
       kind: "ship",
-      label: "Open pull request",
+      label: "Ship Candidate 1",
     });
     expect(secondaryActions(status)).toEqual([
       { kind: "view", label: "View Epoch 3" },
@@ -180,7 +194,7 @@ describe("a launched epoch", () => {
     );
   });
 
-  it("makes Make default the main action on a ready uploaded agent", () => {
+  it("makes Ship Candidate N the main action on a ready uploaded agent", () => {
     const fix = epoch({
       state: "ready",
       agent: { kind: "archive" },
@@ -188,7 +202,7 @@ describe("a launched epoch", () => {
     });
     expect(primaryAction({ epoch: fix })).toEqual({
       kind: "ship",
-      label: "Make default",
+      label: "Ship Candidate 1",
     });
   });
 
@@ -246,10 +260,33 @@ describe("a launched epoch", () => {
     expect(epochSentence(status)).toMatch(/Proven on the targets only/);
   });
 
+  it("surfaces the variations count failure on too_few_cases when variations already ran", () => {
+    const serverMsg =
+      "The run had 6 failing cases. The builder wrote 18 variations of them, and 3 failed on the current version: 9 failing cases, and an epoch needs 12.";
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          failure: { code: "fix_targets_too_few", message: serverMsg },
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toBe(serverMsg);
+    expect(
+      epochSentence(
+        launched({
+          state: "too_few_cases",
+          check_runs: [{ label: "variations", state: "completed" }],
+        }),
+      ),
+    ).toMatch(/even after writing variations.*12-scenario minimum/);
+  });
+
   it.each([
     ["no_improvement", "No safe improvement", /Nothing changed/],
     ["not_reproduced", "Could not reproduce", /did not fail often enough/],
     ["out_of_budget", "Stopped at budget", /larger budget/],
+    ["out_of_time", "Stopped at time limit", /longer time limit/],
     ["stopped", "Stopped", /was stopped before any candidate ran/],
     ["too_few_cases", "Too few failing scenarios", /pick other traces/],
   ])("%s reads as %s and offers Run Epoch again", (state, label, text) => {
@@ -318,6 +355,7 @@ describe("a launched epoch", () => {
       "not_reproduced",
       "too_few_cases",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "failed",
     ].map((state) => epochIcon(launched({ state })).icon);
@@ -333,6 +371,7 @@ describe("a launched epoch", () => {
       "no_improvement",
       "not_reproduced",
       "out_of_budget",
+      "out_of_time",
       "stopped",
       "too_few_cases",
       "failed",
@@ -351,5 +390,69 @@ describe("a launched epoch", () => {
         /Verified|Inconclusive|Suggestion only|Improvement|\bFix\b|RSI/,
       );
     }
+  });
+
+  it("offers primary continue action on paused continuable epochs", () => {
+    const budgetPaused = launched({ state: "out_of_budget", continuable: true });
+    expect(primaryAction(budgetPaused)).toEqual({
+      kind: "continue",
+      label: "Continue epoch",
+    });
+    expect(epochSentence(budgetPaused)).toMatch(/Add credits or time to continue/);
+
+    const timePaused = launched({ state: "out_of_time", continuable: true });
+    expect(primaryAction(timePaused)).toEqual({
+      kind: "continue",
+      label: "Extend & continue",
+    });
+    expect(epochSentence(timePaused)).toMatch(/Add time to continue/);
+  });
+
+  it.each(["stopped", "failed", "no_improvement", "out_of_budget", "out_of_time"])(
+    "keeps a proven earlier winner shippable when %s is not continuable",
+    (state) => {
+      const status = launched({
+        state,
+        continuable: false,
+        candidates: [winner()],
+      });
+      expect(primaryAction(status)).toEqual({
+        kind: "ship",
+        label: "Ship Candidate 1",
+      });
+      expect(epochSentence(status)).toMatch(/ready to ship/);
+    },
+  );
+});
+
+describe("queued issue epoch position", () => {
+  it("shows queue position in epochLabel and queue reason in epochSentence", () => {
+    const orgLimited = launched({
+      state: "queued",
+      queue: {
+        position: 2,
+        ahead: 1,
+        reason: "org_limit",
+        estimated_wait_seconds: 240,
+      },
+    });
+    expect(epochLabel(orgLimited)).toBe("Queued (#2 in line)");
+    expect(epochSentence(orgLimited)).toBe(
+      "Epoch 3 is queued behind your running epochs.",
+    );
+
+    const platformLimited = launched({
+      state: "queued",
+      queue: {
+        position: 1,
+        ahead: 0,
+        reason: "platform_capacity",
+        estimated_wait_seconds: 120,
+      },
+    });
+    expect(epochLabel(platformLimited)).toBe("Queued (#1 in line)");
+    expect(epochSentence(platformLimited)).toBe(
+      "Epoch 3 is queued for platform capacity.",
+    );
   });
 });

@@ -37,7 +37,7 @@ from simulate.services.evidence_import import (
     create_transcript_import,
     discard_evidence_import,
 )
-from simulate.services.harness_versioning import archives, drafts
+from simulate.services.harness_versioning import archives, drafts, review
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_conversation import (
     enqueue_message,
@@ -94,12 +94,18 @@ def cases(environment, organization, workspace):
             position=i,
             source_id=str(uuid.uuid4()),
             digest="d" * 64,
+            # Read when the import was made.
+            parts={},
         )
         for i in range(2)
     ]
 
 
 def _command(environment, cases, sequence):
+    # The batch drafting now: its cases are queued, as start_next_batch leaves them.
+    EvidenceImportCase.objects.filter(id__in=[case.id for case in cases]).update(
+        status=EvidenceImportCase.Status.QUEUED
+    )
     conversation, command, _ = enqueue_message(
         environment,
         content="Draft a regression scenario for each case in /work/evidence/x.txt",
@@ -202,7 +208,8 @@ def test_a_save_before_the_turn_ends_is_refused(environment, cases, storage):
         _promote(conversation, command, key, digest, 10)
 
     assert refused.value.code == "evidence_draft_not_final"
-    assert [c.status for c in _refreshed(cases)] == ["pending", "pending"]
+    # Still in the batch drafting now: nothing landed.
+    assert [c.status for c in _refreshed(cases)] == ["queued", "queued"]
     assert drafts.open_draft(environment, "suite") is None
 
 
@@ -531,6 +538,57 @@ class TestAddToSuite:
         assert drafted.scenario_key in keys
         assert EvidenceImportCase.objects.get(id=drafted.id).status == "added"
 
+    @pytest.mark.parametrize(
+        "gate", ["validate_before_save", "validation_running", "run_in_progress"]
+    )
+    def test_where_a_save_cannot_be_made_now_the_cases_wait_in_the_unsaved_changes(
+        self, environment, cases, storage, user, gate
+    ):
+        from simulate.services import harness_scenario_actions
+
+        drafted, _blocked = _landed(environment, cases, storage)
+        suite_before = environment.suite_version_id
+        patched = {
+            "validate_before_save": lambda: patch.object(
+                drafts, "validation_available", return_value=True
+            ),
+            "validation_running": lambda: patch.object(
+                harness_scenario_actions, "live_validation", return_value=object()
+            ),
+            # Refused inside the Save itself, after the cases were written: the Save alone is undone.
+            "run_in_progress": lambda: patch.object(
+                drafts,
+                "require_idle",
+                side_effect=HostedHarnessError(
+                    "environment_busy",
+                    "The environment is being built or extended",
+                    status_code=409,
+                ),
+            ),
+        }[gate]()
+        with (
+            _certifies(),
+            patched,
+            override_settings(HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE=True),
+        ):
+            saved = add_to_suite(
+                drafted.evidence_import,
+                [str(drafted.id)],
+                expected={},
+                idempotency_key=f"add-{gate}",
+                user=user,
+            )
+
+        assert saved is False
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite_before
+        draft = drafts.open_draft(environment, "suite")
+        assert any(
+            one.get("scenario_key") == drafted.scenario_key
+            for one in draft.documents["scenarios"]
+        )
+        assert EvidenceImportCase.objects.get(id=drafted.id).status == "added"
+
     def test_an_add_that_waited_on_a_discard_adds_nothing(
         self, environment, cases, storage, user
     ):
@@ -783,29 +841,35 @@ def _with_check(case, *, catalogue):
     }
 
 
-class TestNewChecks:
-    def test_an_added_check_travels_with_its_case_and_saves_both_pieces(
-        self, environment, cases, storage, user
-    ):
-        conversation, command = _command(environment, cases, 60)
+@pytest.fixture
+def drafted_checks(environment, cases, storage):
+    for sequence, case in enumerate(cases, 60):
+        conversation, command = _command(environment, [case], sequence)
         key, digest = _save(
             conversation,
             command,
             storage,
             [],
-            **_with_check(cases[0], catalogue=[BASE_CHECK, NEW_CHECK]),
+            **_with_check(case, catalogue=[BASE_CHECK, NEW_CHECK]),
         )
         _end_turn(conversation, command)
-        _promote(conversation, command, key, digest, 60)
-        drafted = EvidenceImportCase.objects.get(id=cases[0].id)
-        assert drafted.status == "drafted"
-        assert drafted.new_sub_goals == [NEW_CHECK]
+        _promote(conversation, command, key, digest, sequence)
+    return _refreshed(cases)
+
+
+class TestNewChecks:
+    def test_an_added_check_travels_with_its_case_and_saves_both_pieces(
+        self, environment, drafted_checks, user
+    ):
+        for case in drafted_checks:
+            assert case.status == "drafted"
+            assert case.new_sub_goals == [NEW_CHECK]
         environment_before = environment.environment_version_id
 
         with _certifies():
             saved = add_to_suite(
-                drafted.evidence_import,
-                [str(drafted.id)],
+                drafted_checks[0].evidence_import,
+                [str(case.id) for case in drafted_checks],
                 expected={},
                 idempotency_key="check-1",
                 user=user,
@@ -815,16 +879,50 @@ class TestNewChecks:
         environment.refresh_from_db()
         assert environment.environment_version_id != environment_before
         catalogue = json.loads(
-            drafts._piece_files(
+            drafts.piece_files(
                 environment, "environment", environment.environment_version
             )["sub_goals.json"]
         )
-        assert [one["name"] for one in catalogue["sub_goals"]] == [
-            "refunded",
-            "no_second_refund",
-        ]
+        assert catalogue["sub_goals"] == [BASE_CHECK, NEW_CHECK]
+        assert all(case.status == "added" for case in _refreshed(drafted_checks))
         assert drafts.open_draft(environment, "environment") is None
         assert drafts.open_draft(environment, "suite") is None
+
+    @pytest.mark.parametrize(
+        "check", [NEW_CHECK, BASE_CHECK], ids=["case", "catalogue"]
+    )
+    def test_conflicting_check_refuses_the_whole_add(
+        self, environment, drafted_checks, user, check
+    ):
+        first, second = drafted_checks
+        second.new_sub_goals = [{**check, "what": "a different condition"}]
+        second.save(update_fields=["new_sub_goals"])
+        suite_before = environment.suite_version_id
+        environment_before = environment.environment_version_id
+
+        with (
+            _certifies(),
+            pytest.raises(
+                HostedHarnessError,
+                match="Case 2 .*Discard this import .*re-import .*draft again",
+            ) as refused,
+        ):
+            add_to_suite(
+                first.evidence_import,
+                [str(first.id), str(second.id)],
+                expected={},
+                idempotency_key="conflict",
+                user=user,
+            )
+
+        assert refused.value.code == "evidence_check_conflict"
+        assert refused.value.status_code == 409
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite_before
+        assert environment.environment_version_id == environment_before
+        assert drafts.open_draft(environment, "suite") is None
+        assert drafts.open_draft(environment, "environment") is None
+        assert all(case.status == "drafted" for case in _refreshed(drafted_checks))
 
     def test_an_edit_to_an_existing_check_keeps_nothing(
         self, environment, cases, storage
@@ -1033,6 +1131,59 @@ def test_a_repeated_case_keeps_every_source_once_added(environment, storage, use
     ]
 
 
+def test_adding_a_kept_case_records_every_source_merged_into_it(
+    environment, cases, storage, user, workspace
+):
+    """A person merges two drafts of one situation and adds the kept one: the
+    scenario it became names both sources as where it came from."""
+    from simulate.selectors.evidence_import import evidence_origins
+
+    conversation, command = _command(environment, cases, 81)
+    names = [evidence_drafts.scenario_key_for(case) for case in cases]
+    key, digest = _save(conversation, command, storage, names)
+    _end_turn(conversation, command)
+    _promote(conversation, command, key, digest, 81)
+    kept, merged = _refreshed(cases)
+    assert (kept.status, merged.status) == ("drafted", "drafted")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    route = (
+        f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+        f"{kept.evidence_import_id}"
+    )
+
+    merging = client.post(
+        f"{route}/merge/",
+        {"case_ids": [str(kept.id), str(merged.id)], "keep": str(kept.id)},
+        format="json",
+    )
+    with _certifies():
+        adding = client.post(
+            f"{route}/add/",
+            {
+                "case_ids": [str(kept.id)],
+                "expected_drafts": {
+                    "environment": {"id": None, "revision": 0},
+                    "suite": {"id": None, "revision": 0},
+                },
+                "idempotency_key": "add-merged",
+            },
+            format="json",
+        )
+
+    assert merging.status_code == 200, merging.content
+    assert adding.status_code == 200, adding.content
+    origins = evidence_origins(environment, [kept.scenario_key])
+    assert [(one.import_id, one.source_ids, one.scenario_keys) for one in origins] == [
+        (
+            str(kept.evidence_import_id),
+            [kept.source_id, merged.source_id],
+            [kept.scenario_key] * 2,
+        )
+    ]
+
+
 def _imported(environment, user, name):
     return create_transcript_import(
         environment=environment,
@@ -1116,3 +1267,64 @@ def test_a_case_whose_suite_change_was_discarded_is_imported_again_as_new(
     after = again("after the change is discarded")
 
     assert (after.status, after.duplicate_of_id) == ("pending", None)
+
+
+def test_evidence_draft_with_human_name_passes_draft_review_and_check_review(
+    environment, storage, user
+):
+    """An evidence draft whose display name differs from its evidence-<hex> scenario_key
+    must review as one scenario change without triggering scenario_index_mismatch."""
+    chat = "User: Refund my cancelled booking twice\nAgent: Issued two refunds."
+    made = create_transcript_import(
+        environment=environment,
+        transcripts=[TranscriptInput("double refund", "text", chat)],
+        production=True,
+        user=user,
+    )
+    [case] = made.cases.all()
+    scenario_key = evidence_drafts.scenario_key_for(case)
+    display_name = "Double refund on cancelled booking"
+    suite = archives.split_authoring(
+        archives.read_archive(_authoring([*NAMES[:2], scenario_key]))
+    ).suite
+    raw_doc = json.loads(suite[f"scenarios/{scenario_key}/scenario.json"])
+    raw_doc["name"] = display_name
+    suite[f"scenarios/{scenario_key}/scenario.json"] = json.dumps(raw_doc).encode()
+    proposal = evidence_drafts._proposal(suite, raw_doc, scenario_key)
+    assert proposal is not None
+    object_key = archives.suite_key(
+        environment.organization_id, environment.id, proposal
+    )
+    archives.put_archive(object_key, proposal)
+    EvidenceImportCase.objects.filter(id=case.id).update(
+        status="drafted",
+        scenario_key=scenario_key,
+        scenario_name=display_name,
+        proposal_object_key=object_key,
+        environment_hash=environment.environment_version.hash,
+    )
+    seen = _other_edit(environment, user)
+    assert (
+        add_to_suite(
+            made, [str(case.id)], expected=seen, idempotency_key="add-human", user=user
+        )
+        is False
+    )
+
+    reviewed = review.draft_review(environment)
+    added = [
+        one for one in reviewed["changes"] if one["id"] == f"scenario:{scenario_key}"
+    ]
+    assert len(added) == 1
+    assert added[0]["action"] == "added"
+    assert not any(
+        one["id"] == f"scenario:{display_name}" for one in reviewed["changes"]
+    )
+
+    decisions = [{**one, "decision": "accepted"} for one in reviewed["changes"]]
+    review.check_review(
+        {"changes": decisions, "review_digest": reviewed["review_digest"]},
+        reviewed["review_digest"],
+        digest_required=True,
+        environment=environment,
+    )

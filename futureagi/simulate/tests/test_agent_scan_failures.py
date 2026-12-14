@@ -311,6 +311,27 @@ class TestStuckScans:
         assert scan.status == AgentScan.Status.FAILED
         assert scan.failure["code"] == SCAN_UNAVAILABLE
 
+    def test_the_last_attempt_keeps_the_reason_the_source_could_not_be_read(
+        self, scan, keep_connection
+    ):
+        limited = HostedHarnessError(
+            "github_rate_limited",
+            "GitHub's request limit is reached; try again in 1 minute",
+            status_code=429,
+            retryable=True,
+        )
+        with patch.object(agent_reading_sandbox, "scan_source", side_effect=limited):
+            with pytest.raises(HostedHarnessError):
+                run_scan(str(scan.id))
+
+        scan.refresh_from_db()
+        assert scan.status == AgentScan.Status.FAILED
+        assert scan.failure["code"] == "github_rate_limited"
+        assert scan.failure["message"] == (
+            "GitHub's request limit is reached; try again in 1 minute"
+        )
+        assert scan.failure["retryable"] is True
+
     def test_an_attempt_with_retries_left_leaves_the_scan_running(
         self, scan, keep_connection
     ):
@@ -371,13 +392,42 @@ class TestConnectLock:
         ],
         ids=["github", "archive"],
     )
-    def test_each_entry_in_one_source_has_its_own_lock(self, source):
+    def test_every_entry_in_one_source_shares_its_lock(self, source):
         names = {
             connect_lock_name("org", "ws", {**source, "entry": entry})
-            for entry in ("support/agent.py", "billing/agent.py")
+            for entry in (None, "support/agent.py", "billing/agent.py")
         }
 
-        assert len(names) == 2
+        assert len(names) == 1
+
+    def test_a_blank_branch_and_a_named_one_share_the_lock(self):
+        names = {
+            connect_lock_name(
+                "org",
+                "ws",
+                {"kind": "github", "repository": "acme/agent", **fields},
+            )
+            for fields in (
+                {},
+                {"ref": "main", "entry": "agent.py"},
+                {"ref": "dev"},
+                {"subfolder": "/"},
+            )
+        }
+
+        assert len(names) == 1
+
+    def test_one_folder_written_three_ways_has_one_lock(self):
+        names = {
+            connect_lock_name(
+                "org",
+                "ws",
+                {"kind": "github", "repository": "acme/agent", "subfolder": folder},
+            )
+            for folder in ("agent", "agent/", "/agent", "./agent")
+        }
+
+        assert len(names) == 1
 
     def test_another_workspace_has_its_own_lock(self):
         source = {"kind": "github", "repository": "acme/agent"}

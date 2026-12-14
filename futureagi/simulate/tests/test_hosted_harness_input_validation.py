@@ -222,12 +222,32 @@ def test_valid_unicode_and_literal_escape_round_trip_and_replay(conversation_cha
     assert error.value.code == "conversation_event_out_of_order"
 
 
-@pytest.mark.parametrize("limit", ["TRANSCRIPT_ENTRY_LIMIT", "TRANSCRIPT_BYTES_LIMIT"])
-def test_transcript_retention_limit_is_still_atomic(
-    conversation_channel, monkeypatch, limit
+def test_transcript_entry_limit_rotates_and_preserves_order(
+    conversation_channel, monkeypatch
 ):
     conversation, _, _ = conversation_channel
-    monkeypatch.setattr(f"simulate.services.hosted_harness_conversation.{limit}", 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_ENTRY_LIMIT", 1
+    )
+    key = {"project_key": "project", "provider_session_id": "session", "subpath": ""}
+    entries = [{"type": "user"}, {"type": "assistant"}]
+    assert append_provider_transcript(conversation, **key, entries=entries) == {
+        "appended": 2
+    }
+    archive = HostedHarnessConversationTranscript.no_workspace_objects.get(
+        conversation=conversation, project_key=""
+    )
+    assert archive.entries == entries[:1]
+    assert load_provider_transcript(conversation, **key)["entries"] == entries
+
+
+def test_transcript_byte_retention_limit_is_still_atomic(
+    conversation_channel, monkeypatch
+):
+    conversation, _, _ = conversation_channel
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_BYTES_LIMIT", 1
+    )
     with pytest.raises(HostedHarnessError) as error:
         append_provider_transcript(
             conversation,
@@ -237,6 +257,8 @@ def test_transcript_retention_limit_is_still_atomic(
             entries=[{"type": "user"}, {"type": "assistant"}],
         )
     assert error.value.status_code == 413
+    assert error.value.code == "conversation_transcript_too_large"
+    assert error.value.details["recovery_action"] == "reduce_entry_size"
     assert not HostedHarnessConversationTranscript.no_workspace_objects.filter(
         conversation=conversation
     ).exists()
@@ -407,10 +429,11 @@ def test_receipt_replay_normalizes_timestamps_before_chat_arithmetic(
     ]
 
 
-def _ingest_text_receipt(job, capability, body):
+def _ingest_text_receipt(job, capability, body, messages=None):
     content = json.dumps(
         {
-            "messages": [
+            "messages": messages
+            or [
                 {"role": "user", "content": "Hello"},
                 {"role": "assistant", "content": "Hi"},
                 {"role": "user", "content": "Thanks"},
@@ -468,6 +491,88 @@ def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):
         columns = [column[0] for column in cursor.description]
         metrics = dict(zip(columns, cursor.fetchone(), strict=True))
     assert metrics["avg_turn_count"] == 2
+
+
+# Delivered at these epoch seconds: the agent answers the first turn in 1.5s, the second in 0.5s.
+_TIMED_CHAT = [
+    {"role": "user", "content": "Where is my order?", "at": 1767323046.0},
+    {"role": "tool_calls", "content": "lookup", "at": 1767323046.5},
+    {"role": "assistant", "content": "It ships today.", "at": 1767323047.5},
+    {"role": "user", "content": "Thanks", "at": 1767323050.0},
+    {"role": "assistant", "content": "Welcome", "at": 1767323050.5},
+]
+
+
+def _call_results(call):
+    from simulate.services.run_results_v3_queries import run_calls_queryset
+
+    # The run's call rows and its analytics read these two from the stored metrics.
+    return (
+        run_calls_queryset(call.test_execution)
+        .filter(id=call.id)
+        .values("result_tokens", "result_latency_ms")
+        .get()
+    )
+
+
+def test_text_receipt_stores_the_chats_tokens_and_response_time(receipt_channel):
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(job, capability, body, _TIMED_CHAT)
+
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    simulator = sum(row.tokens for row in rows if row.role == "user")
+    agent = sum(row.tokens for row in rows if row.role == "assistant")
+    metrics = call.conversation_metrics_data
+    assert simulator and agent
+    assert (
+        metrics["total_tokens"],
+        metrics["input_tokens"],
+        metrics["output_tokens"],
+    ) == (simulator + agent, simulator, agent)
+    # From each person's turn to the agent's first reply to it, tool calls in between.
+    assert metrics["avg_latency_ms"] == 1000
+    serializer = CallExecutionDetailSerializer()
+    assert serializer.get_total_tokens(call) == simulator + agent
+    assert serializer.get_avg_latency_ms(call) == 1000
+    assert _call_results(call) == {
+        "result_tokens": simulator + agent,
+        "result_latency_ms": 1000,
+    }
+
+
+def test_an_untimed_chat_has_tokens_but_no_response_time(receipt_channel):
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(job, capability, body)
+
+    assert call.conversation_metrics_data["total_tokens"] > 0
+    assert "avg_latency_ms" not in call.conversation_metrics_data
+    assert _call_results(call)["result_latency_ms"] is None
+
+
+def test_tokens_the_target_reported_win_over_the_chats_estimate(receipt_channel):
+    job, capability, body = receipt_channel
+    body["call"]["target_metrics"] = {
+        "provider": "vapi",
+        "usage": {"total_tokens": 4321},
+    }
+    call = _ingest_text_receipt(job, capability, body, _TIMED_CHAT)
+
+    metrics = call.conversation_metrics_data
+    assert metrics["total_tokens"] == 4321
+    assert "input_tokens" not in metrics and "output_tokens" not in metrics
+    assert metrics["avg_latency_ms"] == 1000
+
+
+def test_a_receipt_without_a_chat_clears_the_last_attempts_response_time():
+    from simulate.services.hosted_harness_ingestion import _apply_chat_metrics
+
+    call = SimpleNamespace(
+        conversation_metrics_data={"avg_latency_ms": 900, "turn_count": 2}
+    )
+    _apply_chat_metrics(call, chat_stored=False)
+    assert call.conversation_metrics_data == {"turn_count": 2}
 
 
 @pytest.mark.parametrize(
@@ -571,7 +676,15 @@ def test_invalid_cancellation_is_rejected_without_state_changes(
 
 
 @pytest.mark.parametrize(
-    "reason", ["user_canceled", "ttl_exceeded", "environment_deleted", "fix_ended"]
+    "reason",
+    [
+        "user_canceled",
+        "ttl_exceeded",
+        "environment_deleted",
+        "fix_ended",
+        "superseded_move",
+        "validation_timed_out",
+    ],
 )
 def test_supported_cancellation_persists_job_and_attempt_reason(organization, reason):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="valid-cancel")
@@ -633,10 +746,182 @@ def _post_attempt_events(capability, events):
     )
 
 
-@pytest.mark.parametrize("bad", [{"message": "private-tool \x00 output"}, *BAD_JSON])
+@pytest.mark.parametrize(
+    "bad, stored",
+    [
+        ({"message": "private-tool \x00 output"}, {"message": "private-tool  output"}),
+        (BAD_JSON[0], {"nested": [{"text": "private-transcript"}]}),
+    ],
+    ids=["log-message", "nested-value"],
+)
 @pytest.mark.parametrize("via_api", [False, True])
-def test_attempt_event_batch_rejects_unstorable_json_without_acknowledging(
-    attempt_channel, bad, via_api
+def test_attempt_event_batch_stores_nul_payload_text_cleaned(
+    attempt_channel, bad, stored, via_api
+):
+    # One NUL in an event, such as an agent's crash output, must not jam the channel.
+    capability = attempt_channel
+    attempt = capability.attempt
+    events = [
+        _attempt_event(capability, 1, {"level": "info", "message": "valid"}),
+        _attempt_event(capability, 2, {"level": "info", "message": "tool", **bad}),
+        _attempt_event(capability, 3, {"level": "info", "message": "after"}),
+    ]
+    original = copy.deepcopy(events)
+    if via_api:
+        response = _post_attempt_events(capability, events)
+        assert response.status_code == 200, response.content
+        result = response.json()
+    else:
+        result = ingest_event_batch(attempt, events)
+    assert result == {"acked_through_sequence": 3, "rejected": []}
+    assert events == original
+    event = HostedHarnessEvent.no_workspace_objects.get(attempt=attempt, sequence=2)
+    assert event.accepted is True
+    # The digest is the one the guest signed over the payload as sent.
+    assert event.digest == original[1]["digest"]
+    assert event.payload == {"level": "info", "message": "tool", **stored}
+    # Redelivery of the same batch is idempotent, not a digest conflict.
+    assert ingest_event_batch(attempt, events) == {
+        "acked_through_sequence": 3,
+        "rejected": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "bad, code",
+    [
+        # Cleaning a key could merge it with another, so it is refused, not cleaned.
+        (BAD_JSON[1], "event_payload_invalid"),
+        (BAD_JSON[2], "invalid_jsonb_string"),
+        (BAD_JSON[3], "invalid_jsonb_string"),
+    ],
+    ids=["nul-key", "surrogate-value", "surrogate-key"],
+)
+@pytest.mark.parametrize("via_api", [False, True])
+def test_attempt_event_batch_rejects_only_the_event_it_cannot_store(
+    attempt_channel, bad, code, via_api
+):
+    capability = attempt_channel
+    attempt = capability.attempt
+    events = [
+        _attempt_event(capability, 1, {"level": "info", "message": "valid"}),
+        _attempt_event(capability, 2, {"level": "info", "message": "tool", **bad}),
+        _attempt_event(capability, 3, {"level": "info", "message": "after"}),
+    ]
+    original = copy.deepcopy(events)
+    if via_api:
+        response = _post_attempt_events(capability, events)
+        assert response.status_code == 200, response.content
+        assert "private-" not in response.content.decode()
+        result = response.json()
+    else:
+        result = ingest_event_batch(attempt, events)
+    assert events == original
+    assert result["acked_through_sequence"] == 3
+    assert [(item["sequence"], item["code"]) for item in result["rejected"]] == [
+        (2, code)
+    ]
+    stored = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt)
+    assert list(
+        stored.order_by("sequence").values_list("sequence", "accepted", "payload")
+    ) == [
+        (1, True, original[0]["payload"]),
+        (2, False, None),
+        (3, True, original[2]["payload"]),
+    ]
+
+
+def test_attempt_scenario_event_with_unstorable_key_is_rejected_alone(attempt_channel):
+    capability = attempt_channel
+    attempt = capability.attempt
+    started = _lifecycle_event(
+        capability,
+        1,
+        "scenario_started",
+        "running",
+        {"scenario_key": "one\x00", "world_index": 0, "scenario_attempt": 1},
+    )
+    after = _attempt_event(capability, 2, {"level": "info", "message": "after"})
+    result = ingest_event_batch(attempt, [started, after])
+    assert result["acked_through_sequence"] == 2
+    assert [(item["sequence"], item["code"]) for item in result["rejected"]] == [
+        (1, "event_payload_invalid")
+    ]
+
+
+def test_attempt_terminal_failure_with_nul_crash_output_arrives(attempt_channel):
+    capability = attempt_channel
+    failure = {
+        "domain": "agent",
+        "stage": "starting",
+        "code": "agent_exited_before_ready",
+        "message": "Traceback: private-\x00 crash",
+    }
+    terminal = _lifecycle_event(
+        capability,
+        1,
+        "terminal",
+        "failed",
+        {"stage": "failed", "reason": None, "failure": failure},
+    )
+    response = _post_attempt_events(capability, [terminal])
+    assert response.status_code == 200, response.content
+    assert response.json() == {"acked_through_sequence": 1, "rejected": []}
+    attempt = capability.attempt
+    attempt.refresh_from_db()
+    assert attempt.terminal_event_received is True
+    assert attempt.terminal_stage == "failed"
+    # The run's real failure arrives, cleaned, rather than an infrastructure one.
+    assert attempt.terminal_failure == {
+        **failure,
+        "message": "Traceback: private- crash",
+    }
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"stage": "failed", "stage\x00": "completed", "reason": None},
+        # Same value: only the key guard refuses it, not the cleaned-payload check.
+        {"stage": "completed", "stage\x00": "completed", "reason": None},
+        {"stage": "completed", "reason\x00": "anything"},
+    ],
+    ids=["colliding-stage", "equal-collision", "unlisted-reason"],
+)
+def test_attempt_terminal_event_whose_keys_need_cleaning_is_rejected(
+    attempt_channel, payload
+):
+    # Cleaned, these keys would read as a completed stage or an unchecked reason.
+    capability = attempt_channel
+    attempt = capability.attempt
+    job_state = attempt.job.state
+    terminal = _lifecycle_event(capability, 1, "terminal", payload["stage"], payload)
+    result = ingest_event_batch(attempt, [terminal])
+    assert [(item["sequence"], item["code"]) for item in result["rejected"]] == [
+        (1, "event_payload_invalid")
+    ]
+    attempt.refresh_from_db()
+    assert attempt.terminal_event_received is False
+    assert attempt.terminal_stage is None
+    # Left to the missing-terminal path (timeout or retry), not settled here.
+    attempt.job.refresh_from_db()
+    assert attempt.job.state == job_state
+
+
+@pytest.mark.parametrize(
+    "field, value, code",
+    [
+        ("stage", "running\x00", "invalid_jsonb_string"),
+        (
+            "payload",
+            {"level": "info", "message": "tool", "at": float("nan")},
+            "invalid_jsonb_number",
+        ),
+    ],
+    ids=["envelope-nul", "payload-nonfinite"],
+)
+def test_attempt_event_batch_still_refuses_the_rest_without_acknowledging(
+    attempt_channel, field, value, code
 ):
     capability = attempt_channel
     attempt = capability.attempt
@@ -647,23 +932,16 @@ def test_attempt_event_batch_rejects_unstorable_json_without_acknowledging(
     }
     attempt.refresh_from_db()
     heartbeat_at = attempt.heartbeat_at
+    bad = _attempt_event(capability, 3, {"level": "info", "message": "tool"})
+    bad[field] = value
     events = [
         _attempt_event(capability, 2, {"level": "info", "message": "valid"}),
-        _attempt_event(capability, 3, {"level": "info", "message": "tool", **bad}),
+        bad,
     ]
-    original = copy.deepcopy(events)
-    if via_api:
-        response = _post_attempt_events(capability, events)
-        assert response.status_code == 400, response.content
-        assert response.json()["error"] == "invalid_jsonb_string"
-        assert response.json()["retryable"] is False
-        assert "private-" not in response.content.decode()
-    else:
-        with pytest.raises(HostedHarnessError) as error:
-            ingest_event_batch(attempt, events)
-        assert error.value.status_code == 400
-        assert error.value.code == "invalid_jsonb_string"
-    assert events == original
+    with pytest.raises(HostedHarnessError) as error:
+        ingest_event_batch(attempt, events)
+    assert error.value.status_code == 400
+    assert error.value.code == code
     attempt.refresh_from_db()
     assert attempt.event_watermark == 1
     assert attempt.heartbeat_at == heartbeat_at
@@ -672,13 +950,6 @@ def test_attempt_event_batch_rejects_unstorable_json_without_acknowledging(
             "sequence", flat=True
         )
     ) == [1]
-    corrected = _attempt_event(
-        capability, 2, {"level": "info", "message": "binary output encoded as AA=="}
-    )
-    assert ingest_event_batch(attempt, [corrected]) == {
-        "acked_through_sequence": 2,
-        "rejected": [],
-    }
 
 
 def test_attempt_event_batch_stores_valid_unicode_verbatim(attempt_channel):
@@ -737,12 +1008,16 @@ def _transcript(*contents, tool_calls=None):
     return json.dumps({"messages": messages}).encode()
 
 
+# Each transcript holds text Postgres cannot store, with the reply as it is stored.
 UNSTORABLE_TRANSCRIPTS = [
-    _transcript("Hello", "private-tool said \x00 here"),
-    _transcript("Hello", "private-reply \ud800"),
-    _transcript("Hello", "Hi", tool_calls=[{"private-key\x00": "lookup"}]),
+    (_transcript("Hello", "private-tool said \x00 here"), "private-tool said  here"),
+    (_transcript("Hello", "private-reply \ud800"), "private-reply �"),
+    (_transcript("Hello", "ok\x00"), "ok"),
+    # Half of an emoji, as a JS agent's .slice() leaves it.
+    (_transcript("Hello", "thanks \ud83d"), "thanks �"),
+    (_transcript("Hello", "Hi", tool_calls=[{"private-key\x00": "lookup"}]), "Hi"),
     # Older guests upload rendered text rather than JSON.
-    b"customer: Hello\nagent: private-raw \x00 reply",
+    (b"customer: Hello\nagent: private-raw \x00 reply", "private-raw  reply"),
 ]
 
 
@@ -792,52 +1067,216 @@ def _call_state(call):
     }
 
 
-@pytest.mark.parametrize("content", UNSTORABLE_TRANSCRIPTS)
+@pytest.mark.parametrize(("content", "stored_reply"), UNSTORABLE_TRANSCRIPTS)
 @pytest.mark.parametrize("via_api", [False, True])
-def test_receipt_rejects_unstorable_transcript_artifact_without_writes(
-    receipt_channel, content, via_api
+def test_receipt_keeps_its_verdict_when_the_transcript_has_unstorable_text(
+    receipt_channel, content, stored_reply, via_api
+):
+    # The guest graded the trial: text Postgres cannot store must not refuse it.
+    job, capability, body = receipt_channel
+    call = job.scenario_registrations.get().call_execution
+    objects = {}
+    body["call"]["transcript_artifact"] = (
+        f"sha256:{_upload(capability, objects, content, 'transcript')}"
+    )
+    signed = copy.deepcopy(body)
+    if via_api:
+        response = _post_receipt(capability, objects, body, via_api=True)
+        assert response.status_code == 200, response.content
+        assert response.json() == {"accepted": True, "duplicate": False}
+    else:
+        _, created = _post_receipt(capability, objects, body, via_api=False)
+        assert created
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    assert receipt.status == "passed"
+    # The signed receipt is stored as it was verified.
+    assert receipt.digest == canonical_digest(signed)
+    call.refresh_from_db()
+    assert call.status == CallExecution.CallStatus.COMPLETED
+    assert call.call_metadata["harness_outcome_status"] == "passed"
+    reply = ChatMessageModel.objects.get(call_execution=call, role="assistant")
+    assert reply.messages == [stored_reply]
+    user = ChatMessageModel.objects.get(call_execution=call, role="user")
+    assert user.messages == ["Hello"]
+
+
+def _lifecycle_event(capability, sequence, event_type, stage, payload):
+    attempt = capability.attempt
+    return {
+        "event_id": f"lifecycle-{attempt.id}-{sequence}",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "sequence": sequence,
+        "emitted_at": "2026-01-02T03:04:05Z",
+        "stage": stage,
+        "type": event_type,
+        "payload": payload,
+        "digest": canonical_digest(payload),
+    }
+
+
+def _start_scenario(capability, key="one"):
+    started = _lifecycle_event(
+        capability,
+        1,
+        "scenario_started",
+        "running",
+        {"scenario_key": key, "world_index": 0, "scenario_attempt": 1},
+    )
+    response = _post_attempt_events(capability, [started])
+    assert response.status_code == 200, response.content
+    assert response.json()["rejected"] == []
+
+
+def _complete_attempt(capability, sequence):
+    """The guest's terminal completed event, then its complete manifest."""
+    from simulate.tests.test_hosted_harness_channels import _upload_required_artifacts
+
+    terminal = _lifecycle_event(
+        capability,
+        sequence,
+        "terminal",
+        "completed",
+        {
+            "stage": "completed",
+            "reason": None,
+            "failure": None,
+            "scenario_counts": {"passed": 1, "failed": 0, "errored": 0, "skipped": 0},
+        },
+    )
+    response = _post_attempt_events(capability, [terminal])
+    assert response.status_code == 200, response.content
+    assert response.json()["rejected"] == []
+    client = APIClient()
+    headers = attempt_headers(capability)
+    entries, _ = _upload_required_artifacts(client, capability, headers)
+    attempt = capability.attempt
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    response = client.post(
+        f"{ATTEMPTS}/{attempt.id}/artifacts/manifest/",
+        manifest,
+        format="json",
+        **headers,
+    )
+    assert response.status_code == 200, response.content
+
+
+@pytest.mark.parametrize("reply", ["ok\x00", "\ud83d"], ids=["nul", "lone-surrogate"])
+def test_a_graded_call_with_unstorable_reply_text_is_not_recorded_as_skipped(
+    receipt_channel, reply
 ):
     job, capability, body = receipt_channel
     call = job.scenario_registrations.get().call_execution
-    before = _call_state(call)
+    _start_scenario(capability)
     objects = {}
-    rejected_body = copy.deepcopy(body)
-    rejected_body["call"]["transcript_artifact"] = (
-        f"sha256:{_upload(capability, objects, content, 'transcript')}"
-    )
-    _assert_receipt_rejected(capability, objects, rejected_body, via_api=via_api)
+    digest = _upload(capability, objects, _transcript("Hello", reply), "transcript")
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+
+    _complete_attempt(capability, 2)
+
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=job)
+    assert list(receipts.values_list("status", flat=True)) == ["passed"]
+    assert not receipts.filter(status="skipped").exists()
+    call.refresh_from_db()
+    assert call.status == CallExecution.CallStatus.COMPLETED
+    assert call.call_metadata["harness_outcome_status"] == "passed"
+
+
+@pytest.mark.parametrize("started", [True, False], ids=["started", "never-started"])
+def test_a_started_call_whose_result_was_refused_is_a_platform_failure(
+    receipt_channel, started
+):
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    job, capability, body = receipt_channel
+    call = job.scenario_registrations.get().call_execution
+    if started:
+        _start_scenario(capability)
+    # A receipt the platform still refuses: its transcript has an unsupported number.
+    objects = {}
+    content = b'{"messages": [{"role": "user", "content": "hello", "at": 1e999}]}'
+    digest = _upload(capability, objects, content, "transcript")
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 400, response.content
     assert not HostedHarnessReceipt.no_workspace_objects.filter(job=job).exists()
-    assert _call_state(call) == before
-    corrected = _transcript("Hello", "binary output encoded as AA==")
-    body["call"]["transcript_artifact"] = (
-        f"sha256:{_upload(capability, objects, corrected, 'transcript')}"
-    )
-    _, created = _post_receipt(capability, objects, body, via_api=False)
-    assert created
-    assert ChatMessageModel.objects.filter(call_execution=call).count() == 2
+
+    _complete_attempt(capability, 2 if started else 1)
+
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    call.refresh_from_db()
+    if started:
+        # The call ran: its lost result is the platform's failure, not a skip that
+        # counts as delivered.
+        assert receipt.status == "errored"
+        assert receipt.body["failure"]["domain"] in PLATFORM_FAILURE_DOMAINS
+        assert receipt.body["failure"]["code"] == "result_not_received"
+        assert call.status == CallExecution.CallStatus.FAILED
+        _assert_a_platform_loss_not_the_agents(receipt, call)
+    else:
+        assert receipt.status == "skipped"
+        assert receipt.body["failure"] is None
+        assert call.status == CallExecution.CallStatus.CANCELLED
+
+
+def _assert_a_platform_loss_not_the_agents(receipt, call):
+    """The lost result is the platform's: never charged, never the agent's failure."""
+    from simulate.services.harness_usage import is_billable_receipt
+
+    domain = receipt.body["failure"]["domain"]
+    assert domain == "platform_sync"
+    assert not is_billable_receipt(receipt.status, receipt.body.get("call"), domain)
+    # The run page reads this domain: anything but "agent" is not the agent failing.
+    assert call.call_metadata["hosted_harness_receipt"]["failure"]["domain"] == domain
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "stored"),
     [
-        {"name": "lookup", "result": "private-tool said \x00 here"},
-        {"name": "lookup", "result": "private-\udfff"},
-        {"name": "lookup", "private-key\x00": "result"},
+        (
+            {"name": "lookup", "result": "private-tool said \x00 here"},
+            {"name": "lookup", "result": "private-tool said  here"},
+        ),
+        (
+            {"name": "lookup", "result": "private-\udfff"},
+            {"name": "lookup", "result": "private-\ufffd"},
+        ),
+        (
+            {"name": "lookup", "private-key\x00": "result"},
+            {"name": "lookup", "private-key": "result"},
+        ),
     ],
 )
 @pytest.mark.parametrize("via_api", [False, True])
-def test_receipt_rejects_unstorable_tool_trace_without_writes(
-    receipt_channel, line, via_api
+def test_receipt_stores_unstorable_tool_trace_in_a_storable_form(
+    receipt_channel, line, stored, via_api
 ):
     job, capability, body = receipt_channel
-    call = job.scenario_registrations.get().call_execution
-    before = _call_state(call)
     objects = {}
-    trace = json.dumps({"name": "lookup", "at": 1}) + "\n" + json.dumps(line) + "\n"
+    trace = json.dumps({"name": "ping"}) + "\n" + json.dumps(line) + "\n"
     _upload(capability, objects, trace.encode(), "tool_trace")
-    _assert_receipt_rejected(capability, objects, body, via_api=via_api)
-    assert not HostedHarnessReceipt.no_workspace_objects.filter(job=job).exists()
-    assert _call_state(call) == before
+    response = _post_receipt(capability, objects, body, via_api=via_api)
+    if via_api:
+        assert response.status_code == 200, response.content
+    # The graded result is kept, with the trace text in a form JSONB can store.
+    assert HostedHarnessReceipt.no_workspace_objects.filter(job=job).exists()
+    call = job.scenario_registrations.get().call_execution
+    call.refresh_from_db()
+    assert call.provider_call_data["livekit"]["tool_calls"] == [
+        {"name": "ping"},
+        stored,
+    ]
 
 
 def test_receipt_stores_valid_unicode_transcript_and_tool_trace(receipt_channel):
@@ -860,15 +1299,23 @@ def test_receipt_stores_valid_unicode_transcript_and_tool_trace(receipt_channel)
 
 
 @pytest.mark.parametrize(
-    "document",
+    ("document", "stored"),
     [
-        {"messages": [{"role": "user", "content": "private-caller \x00 said"}]},
-        {"messages": [{"role": "assistant", "content": "private-\ud800"}]},
-        {"transcript": "private-raw \x00 text"},
+        (
+            {"messages": [{"role": "user", "content": "private-caller \x00 said"}]},
+            "private-caller  said",
+        ),
+        (
+            {"messages": [{"role": "assistant", "content": "private-\ud800"}]},
+            "private-�",
+        ),
+        ({"messages": [{"role": "assistant", "content": "ok\x00"}]}, "ok"),
+        ({"messages": [{"role": "assistant", "content": "hi \ud83d"}]}, "hi �"),
+        ({"transcript": "private-raw \x00 text"}, "private-raw  text"),
     ],
 )
-def test_voice_transcript_rejects_unstorable_text_before_replacing_rows(
-    receipt_channel, document
+def test_voice_transcript_stores_unstorable_text_in_a_storable_form(
+    receipt_channel, document, stored
 ):
     job, _, _ = receipt_channel
     call = job.scenario_registrations.get().call_execution
@@ -881,21 +1328,75 @@ def test_voice_transcript_rejects_unstorable_text_before_replacing_rows(
     response.read.return_value = json.dumps(document).encode()
     storage = MagicMock()
     storage.get_object.return_value = response
-    with (
-        patch(
-            "simulate.services.hosted_harness_ingestion.get_storage_client",
-            return_value=storage,
-        ),
-        pytest.raises(HostedHarnessError) as error,
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
     ):
         _ingest_hosted_transcript(call, SimpleNamespace(object_key="transcript.json"))
-    assert error.value.status_code == 400
-    assert error.value.code == "invalid_jsonb_string"
-    assert list(call.transcripts.values_list("content", flat=True)) == [
-        "earlier transcript"
-    ]
+    assert list(call.transcripts.values_list("content", flat=True)) == [stored]
     response.close.assert_called_once_with()
     response.release_conn.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("ok\x00", "ok"),
+        ("a\x00b\x00", "ab"),
+        ("thanks \ud83d", "thanks �"),
+        ("\udfff tail", "� tail"),
+        ("café 😀 \\u0000", "café 😀 \\u0000"),
+        (
+            {"k\x00": ["x\ud800", {"n": 1, "f": 1.5, "b": True, "z": None}]},
+            {"k": ["x�", {"n": 1, "f": 1.5, "b": True, "z": None}]},
+        ),
+        (("a\x00", "b"), ["a", "b"]),
+    ],
+)
+def test_storable_jsonb_strings_cleans_a_copy(value, stored):
+    from simulate.services.hosted_harness_validation import (
+        storable_jsonb_strings,
+        validate_jsonb_strings,
+    )
+
+    original = copy.deepcopy(value)
+    cleaned = storable_jsonb_strings(value)
+    assert cleaned == stored
+    validate_jsonb_strings(cleaned, field="cleaned")
+    # The input, which a caller may have verified by digest, is never changed.
+    assert value == original
+
+
+def test_storable_jsonb_strings_handles_deep_nesting():
+    from simulate.services.hosted_harness_validation import storable_jsonb_strings
+
+    value: object = "x\x00"
+    for _ in range(5000):
+        value = [value]
+    cleaned = storable_jsonb_strings(value)
+    for _ in range(5000):
+        assert isinstance(cleaned, list)
+        cleaned = cleaned[0]
+    assert cleaned == "x"
+
+
+@pytest.mark.parametrize(
+    "value, storable",
+    [
+        ({"stage": "failed"}, True),
+        # Only keys are judged; values are cleaned on store.
+        ({"message": "private-\x00"}, True),
+        ("private-\x00", True),
+        ({"stage\x00": "completed"}, False),
+        ({"nested": [{"deep": {"key\ud800": 1}}]}, False),
+        ([{"ok": 1}, {"bad\udfff": 2}], False),
+    ],
+    ids=["clean", "nul-value", "bare-text", "nul-key", "nested-surrogate", "in-list"],
+)
+def test_jsonb_keys_storable(value, storable):
+    from simulate.services.hosted_harness_validation import jsonb_keys_storable
+
+    assert jsonb_keys_storable(value) is storable
 
 
 @pytest.mark.parametrize("kind", ["transcript", "tool_trace"])

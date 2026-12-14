@@ -192,6 +192,12 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     # table. The locked production read-only identity has no dictionary grants.
     _direct_trace_project_scope_available: bool = True
 
+    _eval_span_storage_key = (
+        "project_id, observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id"
+    )
+    _eval_root_tiebreaker = "s.observation_type, s.service_name"
+
     # CH25 spans is partitioned by toDate(start_time). Do not inherit the
     # legacy created_at partition hint: it is redundant for correctness and
     # makes root metric queries ineligible for proj_root_spans.
@@ -279,13 +285,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
     def candidate_estimate_statement(sql: str) -> str | None:
         """Return ``EXPLAIN ESTIMATE`` over this statement's own candidate CTE.
 
-        The identity-discovery CTE is the part-scanning half of an exact
-        filtered read: the replay half only resolves the identities it yields.
-        Estimating it therefore has to read the same text the statement will
-        execute, not a reconstruction of it, so the body is lifted verbatim
-        out of the rendered SQL and the caller reuses the statement's own
-        parameters. ``None`` means this statement embeds no candidate CTE (no
-        exhaustive raw witness), so there is nothing cheap to estimate.
+        For span replay the probe covers identity discovery; for eval attributes
+        it covers the key-scoped root election. Lift the body verbatim so the
+        probe uses the statement's own scope and parameters. A statement with
+        no candidate CTE has no estimate.
         """
 
         marker = f"WITH {_EXACT_REPLAY_CANDIDATE_CTE} AS ("
@@ -314,6 +317,21 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                     return f"EXPLAIN ESTIMATE {body}" if body else None
             index += 1
         return None
+
+    def _eval_root_rows(
+        self, usage_trace_candidates: str, per_metric_filters: list[dict]
+    ) -> str:
+        roots = super()._eval_root_rows(usage_trace_candidates, per_metric_filters)
+        if self._latest_state_spans_required and self._exact_filter_candidate_plan(
+            per_metric_filters
+        ):
+            # Estimate the same bounded source that supplies the attribute maps.
+            # Keep the elected row intact: key and version do not resolve ties.
+            return (
+                f"WITH {_EXACT_REPLAY_CANDIDATE_CTE} AS ({roots}) "
+                f"SELECT * FROM {_EXACT_REPLAY_CANDIDATE_CTE}"
+            )
+        return roots
 
     def _exact_filter_replay_source(
         self,
