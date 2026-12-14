@@ -45258,6 +45258,11 @@ export const LeaderboardsCreateResponse = zod.object({
     left_out: zod.record(zod.string(), zod.number()),
     matched: zod.number(),
     filter_error: zod.string().min(1),
+    empty_reason: zod
+      .enum(["no_runs", "legacy_only", "filter_mismatch"])
+      .describe(
+        "Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.",
+      ),
   }),
 });
 
@@ -45400,6 +45405,11 @@ export const LeaderboardsReadResponse = zod.object({
     left_out: zod.record(zod.string(), zod.number()),
     matched: zod.number(),
     filter_error: zod.string().min(1),
+    empty_reason: zod
+      .enum(["no_runs", "legacy_only", "filter_mismatch"])
+      .describe(
+        "Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.",
+      ),
   }),
 });
 
@@ -45563,6 +45573,11 @@ export const LeaderboardsUpdateResponse = zod.object({
     left_out: zod.record(zod.string(), zod.number()),
     matched: zod.number(),
     filter_error: zod.string().min(1),
+    empty_reason: zod
+      .enum(["no_runs", "legacy_only", "filter_mismatch"])
+      .describe(
+        "Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.",
+      ),
   }),
 });
 

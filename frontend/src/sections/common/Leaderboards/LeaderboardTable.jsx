@@ -33,6 +33,7 @@ import {
 import TagChips from "src/sections/common/Tags/TagChips";
 import LeaderboardCards from "./LeaderboardCards";
 import useIsPhone from "./useIsPhone";
+import { emptyBoardSentence } from "./emptyReason";
 import { experimentHref, runLinkClick, runTip } from "./runHref";
 import {
   isCustomView,
@@ -408,9 +409,9 @@ export default function LeaderboardTable({ board, tagsByName, onOpenRun }) {
                     variant="body2"
                     color="text.secondary"
                     sx={{ py: 2 }}
+                    data-testid="leaderboard-empty"
                   >
-                    No finished run on these datasets matches yet. A run that
-                    matches shows up here the next time the board is read.
+                    {emptyBoardSentence(board.empty_reason)}
                   </Typography>
                 </TableCell>
               </TableRow>

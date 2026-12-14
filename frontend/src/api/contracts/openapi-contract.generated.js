@@ -158768,6 +158768,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "left_out",
         "matched",
         "filter_error",
+        "empty_reason",
       ],
       type: "object",
       properties: {
@@ -158845,6 +158846,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filter error",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+        empty_reason: {
+          title: "Empty reason",
+          description:
+            "Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.",
+          type: "string",
+          enum: ["no_runs", "legacy_only", "filter_mismatch"],
           "x-nullable": true,
         },
       },
