@@ -4988,6 +4988,9 @@ class TestHostedRerunHandsOverOnlyItsCalls:
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "result_digest": _HELD_DIGESTS[0],
+                    # The row is a template scenario row; this test is about
+                    # rerun scoping, not case identity.
+                    "allow_positional_mapping": True,
                 },
                 format="json",
             )

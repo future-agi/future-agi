@@ -82,6 +82,8 @@ func ikmGateway(t *testing.T, up *ikmUpstream, solo bool) *Server {
 	t.Helper()
 	off := false
 	cfg := config.DefaultConfig()
+	// Provider locking is off unless the operator enables it.
+	cfg.Routing.ProviderLock.Enabled = true
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "ikm-internal", Key: ikmInternalKey, Owner: "futureagi-backend", KeyType: "internal"}}
 	if solo {

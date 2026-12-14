@@ -1789,9 +1789,9 @@ async def test_e2e_simulation_only_workflow_real_temporal_postgres_and_django_ac
 
     original_reconcile = HostedHarnessGateway.reconcile_completed
 
-    def _observed_reconcile(self, attempt):
+    def _observed_reconcile(self, attempt, **kwargs):
         provider.reset_counts()
-        result = original_reconcile(self, attempt)
+        result = original_reconcile(self, attempt, **kwargs)
         if result is None:
             running_poll_snapshots.append(
                 {

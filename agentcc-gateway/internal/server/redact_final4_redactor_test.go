@@ -94,8 +94,10 @@ func TestRedactFinal4_BaseURLSlashInUserinfo(t *testing.T) {
 			if strings.Contains(got, "SYNTH") {
 				t.Errorf("a credential reached the client: %s", got)
 			}
-			if !strings.Contains(got, "provider.invalid") {
-				t.Errorf("the host did not stay: %s", got)
+			// A transport failure is answered by its class (DNS, refused,
+			// timeout), never the URL it was sent to (common.TransportCause).
+			if strings.Contains(got, "@provider.invalid") {
+				t.Errorf("the base_url reached the client: %s", got)
 			}
 		})
 	}

@@ -10,10 +10,8 @@ import (
 
 func TestIsBlockedMetadataKeyLicenseInspectionAndEdgeCache(t *testing.T) {
 	blocked := []string{
-		"license_id", "license_tier", "LICENSE_GRANT", "License_Status",
 		"inspection_complete", "inspection_operation", "INSPECTION_COMPLETE",
-		"edge_cache", "edge_cache_opt_in", "edge_cache_control",
-		"edge_cache_vary", "edge_cache_etag", "EDGE_CACHE_OPT_IN",
+		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	}
 	for _, k := range blocked {
 		if !isBlockedMetadataKey(k) {
@@ -21,7 +19,9 @@ func TestIsBlockedMetadataKeyLicenseInspectionAndEdgeCache(t *testing.T) {
 		}
 	}
 
-	allowed := []string{"license", "inspection", "edge_region", "customer_id"}
+	// license_id is written by the auth plugin after intake and
+	// edge_cache_opt_in is the caller's own opt-in (callerSettableMetadataKeys).
+	allowed := []string{"license", "inspection", "edge_region", "customer_id", "license_id", "edge_cache_opt_in"}
 	for _, k := range allowed {
 		if isBlockedMetadataKey(k) {
 			t.Errorf("%q is a caller dimension and must not be reserved", k)
@@ -31,11 +31,9 @@ func TestIsBlockedMetadataKeyLicenseInspectionAndEdgeCache(t *testing.T) {
 
 func TestParseMetadataHeaderDropsLicenseInspectionAndEdgeCacheKeys(t *testing.T) {
 	reserved := []string{
-		"license_id",
 		"inspection_complete",
 		"inspection_operation",
 		"edge_cache",
-		"edge_cache_opt_in",
 		"edge_cache_control",
 	}
 	for _, key := range reserved {
@@ -56,14 +54,8 @@ func TestParseMetadataHeaderDropsLicenseInspectionAndEdgeCacheKeys(t *testing.T)
 				}
 				parseMetadataHeader(string(header), rc)
 
-				if rc.Metadata["license_id"] != "lic-server" {
-					t.Errorf("license_id = %q, want lic-server", rc.Metadata["license_id"])
-				}
 				if rc.Metadata["inspection_operation"] != "server-op" {
 					t.Errorf("inspection_operation = %q, want server-op", rc.Metadata["inspection_operation"])
-				}
-				if _, exists := rc.Metadata["edge_cache_opt_in"]; exists {
-					t.Errorf("edge_cache_opt_in should not be set by caller: %v", rc.Metadata)
 				}
 				if _, exists := rc.Metadata["inspection_complete"]; exists {
 					t.Errorf("inspection_complete should not be set by caller: %v", rc.Metadata)
