@@ -532,9 +532,16 @@ def _transform_guardrails(
         for name, cfg in raw_checks.items():
             registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
-            # Strip internal metadata keys before forwarding to gateway
+            # Strip internal metadata keys before forwarding to gateway. The
+            # dashboard used to write a top-level "provider" too; the gateway
+            # contract has no such field (it would refuse the whole config),
+            # and the provider the gateway reads is config.provider, set below.
             clean_cfg = (
-                {k: v for k, v in cfg.items() if not k.startswith("_")}
+                {
+                    k: v
+                    for k, v in cfg.items()
+                    if not k.startswith("_") and k != "provider"
+                }
                 if isinstance(cfg, dict)
                 else cfg
             )
