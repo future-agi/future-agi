@@ -38,6 +38,8 @@ logger = structlog.get_logger(__name__)
 # Close code for a socket whose access token was retired; matches the
 # token revalidation close code so clients handle retired tokens uniformly.
 TOKEN_REVOKED_CLOSE_CODE = 4003
+# Close code for a socket whose organization no longer authorizes the user.
+# Shared with the connect refusal and the frontend's no-reconnect list.
 MEMBERSHIP_CLOSE_CODE = 4002
 WORKSPACE_ACCESS_CLOSE_CODE = 4403
 MEMBERSHIP_CHANGED_EVENT = "membership.changed"

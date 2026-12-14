@@ -851,7 +851,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if revoked_token_ids is not None:
             token_id = self.scope.get("auth_token_id")
             if token_id is not None and str(token_id) in revoked_token_ids:
-                await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+                # Logout retired this token before the notice was sent: the
+                # guard's recheck marks the sign-in refused, closes the socket
+                # and stops its runs, which outlive a plain disconnect.
+                self._guard.expire()
+                await self._guard.ensure_token_live()
+                if not self._access_refused():
+                    # The recheck could not confirm it; the notice is enough.
+                    if not self._socket_closed():
+                        await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+                    self._detached_access_ended = True
+                    await self._stop_all_agent_runs()
             return
 
         organization_id = event.get("organization_id")
