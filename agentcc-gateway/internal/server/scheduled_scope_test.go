@@ -747,6 +747,9 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 	if got := first.sent(); !slices.Equal(got, []string{"backup-model"}) {
 		t.Fatalf("first target got %v, want the resolution-time fallback backup-model", got)
 	}
+	if keys.Get(key.ID) == nil {
+		t.Fatal("could not remove the fallback grant")
+	}
 	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
 	router.SetHealthy("sched-b", true)
 	hold.free()
@@ -1854,6 +1857,9 @@ func TestScheduledFailoverSkipsDeniedFallbackTargetForLaterPrimaryOverride(t *te
 	if got := first.sent(); !slices.Equal(got, []string{"backup-model"}) {
 		t.Fatalf("first target got %v, want backup-model", got)
 	}
+	if keys.Get(key.ID) == nil {
+		t.Fatal("could not remove the fallback grant")
+	}
 	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
 	router.SetHealthy("sched-b", true)
 	router.SetHealthy("sched-c", true)
@@ -1964,6 +1970,9 @@ func TestScheduledFailoverRestoresFallbackGroupBeforeTargetRetry(t *testing.T) {
 				t.Fatalf("second target initial call got %v, want backup-model", got)
 			}
 			if removeFallback {
+				if keys.Get(key.ID) == nil {
+					t.Fatal("could not remove fallback group")
+				}
 				setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
 			}
 			hold.free()

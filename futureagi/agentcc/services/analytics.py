@@ -51,7 +51,8 @@ TRUNC_MAP = {
     "month": TruncMonth,
 }
 
-# HTTP 499 (client_cancelled) is never counted as a gateway/provider error.
+# Client-cancelled requests (HTTP 499) are not server/gateway failures and must
+# not inflate error-rate KPIs or error breakdowns.
 _ERROR_FILTER = Q(is_error=True) & ~Q(status_code=499)
 _ANALYTICS_ERROR_Q = _ERROR_FILTER
 
@@ -67,10 +68,6 @@ GRANULARITY_DELTA = {
 ALLOWED_GRANULARITIES = set(TRUNC_MAP.keys())
 
 MAX_PERCENTILE_SAMPLE = 50_000
-
-# Client-cancelled requests (HTTP 499) are not server/gateway failures and must
-# not inflate error-rate KPIs or error breakdowns.
-_ANALYTICS_ERROR_Q = Q(is_error=True) & ~Q(status_code=499)
 
 UNKNOWN_GROUP = "unknown"
 OTHER_GROUP = "Other"
