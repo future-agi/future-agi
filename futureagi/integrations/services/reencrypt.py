@@ -23,13 +23,15 @@ Covers every store sharing this key set across installed apps:
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
-- ``enc:v1:``-prefixed ``EncryptedDeliveryField`` columns:
-  - ``tracer.UserAlertMonitor.slack_webhook_url`` and ``webhook_url``
+- ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
+  the ``EncryptedDeliveryField`` URL subclass):
+  - ``tracer.UserAlertMonitor.slack_webhook_url``, ``webhook_url``,
+    ``pagerduty_routing_key``, and ``dynatrace_api_token``
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
   columns prefixed with ``encrypted_`` or suffixed with ``_encrypted``, or
-  using ``EncryptedDeliveryField``, that share this key set.
+  using ``EncryptedDeliverySecretField``, that share this key set.
 
 Ensure external readers sharing this key set (for example the span collector
 decrypting ``tracer.ProjectOtlpForwarding.headers_encrypted``) hold the new
@@ -74,7 +76,7 @@ from simulate.models.rl_session import RlSession
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
-from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.monitor import EncryptedDeliverySecretField, UserAlertMonitor
 from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
@@ -114,11 +116,19 @@ OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
-# Auto-decrypting EncryptedDeliveryField columns (``enc:v1:`` raw Fernet tokens)
+# Auto-decrypting EncryptedDeliverySecretField columns (``enc:v1:`` raw Fernet tokens)
 # that must be read and updated at the SQL level so from_db_value never masks
 # whether a row is still encrypted under a retired key.
 DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
-    (UserAlertMonitor, ("slack_webhook_url", "webhook_url")),
+    (
+        UserAlertMonitor,
+        (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ),
+    ),
 )
 
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
@@ -198,7 +208,7 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
                 if isinstance(
                     field, (models.BinaryField, models.TextField, models.CharField)
                 )
-                and not isinstance(field, EncryptedDeliveryField)
+                and not isinstance(field, EncryptedDeliverySecretField)
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
             ]
@@ -210,7 +220,7 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
 def discover_delivery_columns() -> tuple[
     tuple[type[models.Model], tuple[str, ...]], ...
 ]:
-    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliveryField columns."""
+    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliverySecretField columns."""
     seen: dict[type[models.Model], list[str]] = {}
     order: list[type[models.Model]] = []
 
@@ -232,7 +242,7 @@ def discover_delivery_columns() -> tuple[
             extra = [
                 field.name
                 for field in installed_model._meta.local_fields
-                if isinstance(field, EncryptedDeliveryField)
+                if isinstance(field, EncryptedDeliverySecretField)
                 and field.name not in seen.get(installed_model, ())
             ]
             if extra:
@@ -280,7 +290,7 @@ def _column_name(model, col: str) -> str:
 
 
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
-    """Fetch raw database strings for EncryptedDeliveryField columns with row locks."""
+    """Fetch raw database strings for EncryptedDeliverySecretField columns with row locks."""
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
