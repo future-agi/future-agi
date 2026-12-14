@@ -483,6 +483,22 @@ test("the committed durations split the real spec files into CI shards of simila
   assert.deepEqual(SPEC_GLOBS, ["flows/**/*.spec.ts", "harness/**/*.spec.ts"]);
 });
 
+test("the README states the shard counts the workflow sets", () => {
+  const workflow = parseYaml(
+    readFileSync(
+      new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
+    .replace(/\s+/g, " ");
+  for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
+    const stated = readme.match(new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"));
+    assert.ok(stated, `README names ${name} with its current count`);
+    assert.equal(stated[1], workflow.env[name], name);
+  }
+});
+
 // --- parity ---------------------------------------------------------------
 
 const spec = (file, line, title, results) => ({
