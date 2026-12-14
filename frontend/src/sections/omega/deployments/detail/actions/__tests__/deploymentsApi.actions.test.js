@@ -172,3 +172,22 @@ describe("action calls", () => {
     expect(omegaJson).not.toHaveBeenCalled();
   });
 });
+
+describe("rollbackLive (OME-1937)", () => {
+  it("rolls back through the admitted revision route", async () => {
+    const { api, omegaJson } = make();
+    await api.rollbackLive(ID, "rev-4", "why");
+    expect(lastCall(omegaJson)[0]).toBe(deploymentRoutes.rollback(ID, 4));
+  });
+
+  it("refuses a revision with no number and never calls the unadmitted POST {D}/rollback", async () => {
+    const { api, omegaJson } = make();
+    await expect(api.rollbackLive(ID, "latest", "why")).rejects.toThrow(
+      /has no revision number/,
+    );
+    expect(omegaJson).not.toHaveBeenCalled();
+    expect(
+      omegaJson.mock.calls.some(([url]) => url === deploymentRoutes.rollbackLive(ID)),
+    ).toBe(false);
+  });
+});

@@ -88,7 +88,16 @@ export default function LivePlaygroundPanel({ deployment }) {
         spans: Array.isArray(data?.spans) ? data.spans : [],
       });
     } catch (err) {
-      setInvokeError(err?.message || "Deployment invocation failed.");
+      // 501: the runtime does not serve the playground; show its own
+      // (customer-safe) explanation rather than a generic failure (OME-1937).
+      if (err?.status === 501) {
+        setInvokeError(
+          err?.message ||
+            "This deployment does not support the playground yet (HTTP 501).",
+        );
+      } else {
+        setInvokeError(err?.message || "Deployment invocation failed.");
+      }
     } finally {
       setRunning(false);
     }
