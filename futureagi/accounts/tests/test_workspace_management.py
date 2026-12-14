@@ -2457,11 +2457,21 @@ class TestResendInviteAPIView:
         assert len(sent) == 1
 
     def test_resend_invite_as_admin(
-        self, admin_client, organization, inactive_user, monkeypatch
+        self, admin_client, admin_user, organization, inactive_user, monkeypatch
     ):
         """Admin can resend invite to a user with a pending invite."""
         import accounts.views.workspace_management as wm
 
+        # The resend rule reads the caller's organization membership.
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=admin_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
         OrganizationInvite.objects.create(
             organization=organization,
             target_email=inactive_user.email,
@@ -2478,6 +2488,46 @@ class TestResendInviteAPIView:
         )
         assert response.status_code == status.HTTP_200_OK
         assert len(sent) == 1
+
+    def test_resend_invite_as_admin_refuses_owner_invite(
+        self, admin_client, admin_user, organization, inactive_user, monkeypatch
+    ):
+        """An Admin may not resend an invite offering Owner: no email, no new
+        password and no new expiry."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=admin_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.OWNER,
+            status=InviteStatus.PENDING,
+        )
+        created_at = datetime.now(UTC) - timedelta(days=2)
+        OrganizationInvite.objects.filter(pk=invite.pk).update(created_at=created_at)
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = admin_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert sent == []
+        inactive_user.refresh_from_db()
+        assert inactive_user.check_password("inactivepassword123")
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
 
     def test_resend_invite_as_member_forbidden(self, member_client, inactive_user):
         """Member cannot resend invites."""
@@ -2594,6 +2644,36 @@ class TestResendInviteAPIView:
         inactive_user.refresh_from_db()
         assert not inactive_user.check_password("inactivepassword123")
         assert len(sent) == 1
+
+    def test_resend_invite_mail_failure_returns_fixed_message(
+        self, auth_client, organization, inactive_user, monkeypatch
+    ):
+        """A mail failure answers with a fixed message, not the error text."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        detail = "smtp said no for synthetic-detail-7f3a"
+
+        def failing_email_helper(*args, **kwargs):
+            raise RuntimeError(detail)
+
+        monkeypatch.setattr(wm, "email_helper", failing_email_helper)
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.content.decode()
+        assert "Failed to send email" in body
+        assert "synthetic-detail-7f3a" not in body
 
 
 # =============================================================================

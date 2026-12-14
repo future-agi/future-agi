@@ -250,6 +250,46 @@ describe("UsageSummaryV2", () => {
 
     expect(await screen.findByText("$76.80")).toBeInTheDocument();
   });
+
+  it("shows an em dash when plan and total are missing", async () => {
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "",
+      total_with_platform: undefined,
+    });
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 />);
+    expect((await screen.findAllByText("—")).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Developer/)).not.toBeInTheDocument();
+  });
+
+  it("opens the tier breakdown by default for a meter that billed", async () => {
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "payg",
+      total_with_platform: 12.5,
+      total_estimated_cost: 12.5,
+      dimensions: [
+        {
+          key: "observe_ingest_gb",
+          display_name: "Observe Trace Ingest",
+          display_unit: "GB",
+          current_usage: 26,
+          projected_usage: 30,
+          free_allowance: 1,
+          estimated_cost: 12.5,
+          tier_breakdown: [
+            { range: "0 to 1 GB", rate: "$0.00", cost: 0 },
+            { range: "1 to 26 GB", rate: "$0.50", cost: 12.5 },
+          ],
+        },
+      ],
+    });
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 />);
+    expect(await screen.findByText("1 to 26 GB")).toBeInTheDocument();
+    expect(screen.getByText(/Hide pricing tiers/)).toBeInTheDocument();
+  });
 });
 
 describe("WorkspaceBreakdown", () => {

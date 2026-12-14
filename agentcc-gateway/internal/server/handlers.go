@@ -1451,6 +1451,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			}
 			prod = &routing.ProductionInfo{
 				RequestID:  rc.RequestID,
+				AuthKeyID:  rc.Metadata["auth_key_id"],
+				OrgID:      rc.Metadata["org_id"],
+				KeyOrgID:   rc.Metadata["key_org_id"],
 				Model:      rc.Model,
 				Response:   prodResponse,
 				LatencyMs:  time.Since(rc.StartTime).Milliseconds(),
@@ -2843,6 +2846,12 @@ func isBlockedMetadataKey(key string) bool {
 		return true
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
+		return true
+	case "gateway_log_storage_mode", "gateway_logs_storage_mode", "gateway_log_storage_enabled":
+		// Owned by the organization retention/ZDR policy (OME-1480). Callers
+		// must never inject log-storage control flags through x-agentcc-metadata
+		// or request body metadata to bypass request logging, alerts, webhooks,
+		// or storage metering.
 		return true
 	case "model_alias":
 		// The access-group alias a request named. The server writes it after

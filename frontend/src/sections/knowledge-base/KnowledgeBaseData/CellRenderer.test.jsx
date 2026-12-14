@@ -53,4 +53,14 @@ describe("knowledge base ProcessingStatusCell", () => {
     btn.focus();
     expect(btn).toHaveFocus();
   });
+
+  it("renders a Retry indexing button for failed rows when onRetry is supplied", () => {
+    const onRetry = vi.fn();
+    const row = { id: "file-1", error: "Embedding service unavailable" };
+    render(<ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />);
+
+    const retryBtn = screen.getByRole("button", { name: "Retry indexing" });
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledWith(row);
+  });
 });

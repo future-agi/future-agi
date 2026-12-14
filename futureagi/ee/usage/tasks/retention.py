@@ -1,45 +1,49 @@
-"""Compatibility alias for the cloud data-retention tasks.
+"""Compatibility alias for the optional cloud data-retention tasks.
 
-Aliasing the module instead of copying exports ensures patches through either
-the legacy or canonical path affect the same module globals. When the private
-``ee.cloud`` package is not installed (for example in open/self-hosted builds),
-degrade explicitly with a warning instead of failing with an unhandled import
-error.
+Cloud deployments retain the module alias so patches through either the legacy
+or canonical path affect the same module globals. Open/self-hosted builds do
+not ship ``ee.cloud``; they import safely and expose unavailable task
+sentinels so callers can report that deletion is not running.
 """
 
 from __future__ import annotations
 
 import sys
-from typing import Any
+from collections.abc import Callable
 
 import structlog
 
 logger = structlog.get_logger(__name__)
 
-RETENTION_TASKS_AVAILABLE: bool = False
-soft_delete_expired_data: Any = None
-hard_delete_expired_data: Any = None
-
-
-def _is_missing_ee_cloud(exc: ModuleNotFoundError) -> bool:
-    missing = exc.name or ""
-    return missing == "ee.cloud" or missing.startswith("ee.cloud.")
-
+RETENTION_DELETION_AVAILABLE = False
+soft_delete_expired_data: Callable[[], dict[str, dict[str, int]]] | None = None
+hard_delete_expired_data: Callable[[], dict[str, int]] | None = None
 
 try:
     from ee.cloud.tasks import retention as _retention
 except ModuleNotFoundError as exc:
-    if not _is_missing_ee_cloud(exc):
+    if exc.name not in {
+        "ee.cloud",
+        "ee.cloud.tasks",
+        "ee.cloud.tasks.retention",
+    }:
         raise
+    _retention = None
+
+if _retention is not None:
+    sys.modules[__name__] = _retention
+else:
     logger.warning(
         "retention_tasks_unavailable",
-        missing_module=exc.name,
+        dependency="ee.cloud.tasks.retention",
         detail=(
-            "ee.cloud.tasks.retention is not installed; automatic retention "
-            "deletion did not run and will remain disabled until ee-billing-v2 "
-            "is mounted at futureagi/ee/cloud."
+            "Optional cloud retention package is not installed; "
+            "scheduled retention deletion will not run."
         ),
     )
-else:
-    RETENTION_TASKS_AVAILABLE = True
-    sys.modules[__name__] = _retention
+
+__all__ = [
+    "RETENTION_DELETION_AVAILABLE",
+    "hard_delete_expired_data",
+    "soft_delete_expired_data",
+]

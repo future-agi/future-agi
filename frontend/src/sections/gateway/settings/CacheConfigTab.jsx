@@ -2,8 +2,6 @@
 import React, { useState } from "react";
 import Section from "src/components/section";
 import {
-  Alert,
-  Link,
   Stack,
   Typography,
   TextField,
@@ -16,6 +14,7 @@ import {
   Box,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 // ---------- Collapsible section ----------
 const CollapsibleSection = ({
@@ -516,9 +515,6 @@ const L2_BACKEND_CONFIGS = {
 };
 
 // ---------- Main component ----------
-export const CACHE_SETUP_DOCS_URL =
-  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
-
 const CacheConfigTab = ({ cache, onChange, gatewayCacheEnabled }) => {
   const config = cache || {};
   const semantic = config.semantic || {};
@@ -562,30 +558,9 @@ const CacheConfigTab = ({ cache, onChange, gatewayCacheEnabled }) => {
     gcs: "gcs",
   }[l1Backend];
 
-  const showGatewaySetupNotice =
-    gatewayCacheEnabled === false ||
-    (gatewayCacheEnabled === undefined && !config.enabled);
-
   return (
     <Stack spacing={2}>
-      {showGatewaySetupNotice && (
-        <Alert severity="info">
-          <Typography variant="body2">
-            Response caching requires the gateway-level cache to be enabled. Set{" "}
-            <code>cache.enabled: true</code> in the gateway config pointed to by{" "}
-            <code>AGENTCC_CONFIG_PATH</code> before enabling caching for this
-            organization.{" "}
-            <Link
-              href={CACHE_SETUP_DOCS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              underline="hover"
-            >
-              Gateway response cache setup guide
-            </Link>
-          </Typography>
-        </Alert>
-      )}
+      <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheEnabled} />
       {/* ===================== CACHE ENABLED + BASICS ===================== */}
       <CollapsibleSection
         title="Cache Settings"

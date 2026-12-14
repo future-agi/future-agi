@@ -1,15 +1,13 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Typography, Box, Stack, Grid, Button, Divider, Link } from "@mui/material";
+import { Typography, Box, Stack, Grid, Button, Divider } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { val } from "../utils/analyticsHelpers";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
-
-export const CACHE_SETUP_DOCS_URL =
-  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 const CacheStatusView = ({ config, gatewayId }) => {
   const cache = config?.cache;
@@ -118,46 +116,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         {!cache?.enabled && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Alert severity="info" sx={{ mb: 2 }}>
-              <Typography variant="body2">
-                Gateway response caching is disabled on self-hosted installs by
-                default. To turn it on, set <code>cache.enabled: true</code> in
-                the gateway config file referenced by{" "}
-                <code>AGENTCC_CONFIG_PATH</code>, restart the gateway, and
-                enable caching for your organization below.{" "}
-                <Link
-                  href={CACHE_SETUP_DOCS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  underline="hover"
-                >
-                  Gateway response cache setup guide
-                </Link>
-              </Typography>
-            </Alert>
-            <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
-              <Iconify
-                icon="solar:refresh-linear"
-                width={40}
-                sx={{ color: "text.disabled" }}
-              />
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                textAlign="center"
-              >
-                Cache is not enabled. Configure cache to reduce latency and
-                costs by caching repeated LLM responses.
-              </Typography>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => setEditorOpen(true)}
-                startIcon={<Iconify icon="solar:add-linear" width={20} />}
-              >
-                Enable Cache
-              </Button>
-            </Stack>
+            <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
           </>
         )}
       </Section>

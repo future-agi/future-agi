@@ -1,5 +1,5 @@
 import { KB_ONBOARDING_FORMATS_COPY } from "./supportedFormats";
-import { Box, Button } from "@mui/material";
+import { Alert, Box, Button } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
 import EmptyState from "src/components/empty-state";
@@ -10,6 +10,7 @@ import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import InfoKnowledgeModal from "./help/InfoKnowledgeModal";
 import CreateKnowledgeBaseDrawer from "./CreateKnowledgeBase/CreateKnowledgeBaseDrawer";
 import KnowledgeBaseData from "./KnowledgeBaseData/KnowledgeBaseData";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 
 const KnowledgeBaseView = () => {
   const { role } = useAuthContext();
@@ -18,6 +19,8 @@ const KnowledgeBaseView = () => {
   const [showHelp, setShowHelp] = useState(false);
   const [hasData, setHasData] = useState(true);
   const gridRef = useRef();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   return (
     <Box
@@ -42,6 +45,11 @@ const KnowledgeBaseView = () => {
           description="Upload documents to ground your agents and generate synthetic data from them."
         />
       </Box>
+      {indexingUnavailable && (
+        <Alert severity="warning" data-testid="kb-indexing-readiness-notice">
+          {readiness.message}
+        </Alert>
+      )}
       <Box sx={{ display: hasData ? "block" : "none", flex: 1 }}>
         <KnowledgeBaseData
           setHasData={setHasData}

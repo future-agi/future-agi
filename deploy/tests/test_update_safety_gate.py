@@ -719,9 +719,9 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('c7c59b75a6edd064e0823b6cffedb7e987c3a858d9e1be94dc1a6886dcec6c05', 'CREATE USER', 360),
+            ('df21ba27f793538fadacf185826f093eaccb41803d122657e7461ef69d2da868', 'CREATE USER', 363),
         'futureagi/tracer/services/instant_eval_answers.py':
-            ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
+            ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
 
     def setUp(self):
@@ -1408,6 +1408,223 @@ class LoaderChildTests(unittest.TestCase):
         self.assertEqual([c for c in calls if c[0] == "ee"], [("ee", [self.PATH], False, 90), ("ee", [self.PATH], False, 80)])
         self.assertEqual(releases[0]["ee"]["loader_error"], "EE loader child: timed out")
         self.assertEqual([r["ee"] for r in releases[2:]], [{"skipped": "budget"}] * (len(releases) - 2))
+
+    def test_calibration_timeout_reports_timeout_status_and_records_timing(self):
+        import io
+        import tarfile
+        from unittest.mock import patch
+
+        def archive(command, **kwargs):
+            data = b"from django.db import migrations\n"
+            member = tarfile.TarInfo(self.PATH)
+            member.size = len(data)
+            with tarfile.open(command[command.index("--output") + 1], "w") as stream:
+                stream.addfile(member, io.BytesIO(data))
+            return subprocess.CompletedProcess(command, 0)
+
+        ticks = iter([10.0, 11.25] * 16)
+        with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
+                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate.subprocess, "run", side_effect=archive), \
+                patch.object(gate.time, "perf_counter", side_effect=lambda: next(ticks)), \
+                patch.object(gate, "loader_child", return_value={
+                    "real_django_loader": False,
+                    "loader_error": "OSS loader child: timed out after 180 s",
+                    "timed_out": True,
+                }):
+            result = gate.calibrate_releases(ROOT)
+        self.assertEqual(result["status"], "timeout")
+        self.assertTrue(all(r.get("timed_out") is True for r in result["releases"]))
+        self.assertTrue(all(r["calibration_seconds"] == 1.25 for r in result["releases"]))
+        self.assertTrue(all(r["calibration_timeout_seconds"] == 180 for r in result["releases"]))
+        self.assertTrue(all(r["calibration_margin_seconds"] == 178.75 for r in result["releases"]))
+
+    def test_loader_child_timeout_sets_timed_out_flag(self):
+        result = self.launch(subprocess.TimeoutExpired(["python"], 7), strict=False)
+        self.assertIs(result["real_django_loader"], False)
+        self.assertIs(result["timed_out"], True)
+        self.assertIn("timed out after 7 s", result["loader_error"])
+
+    def run_chain(self, drive, fail_on=None):
+        """Lint a fake 0002 -> 0003 -> 0004 chain with `drive(loader, files, root)`.
+
+        Returns (project_state replay calls, states seen by operation_risks).
+        `fail_on` makes operation_risks raise GateError for that migration.
+        """
+        import inspect
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeState:
+            def __init__(self, applied=None):
+                self.applied = list(applied or [])
+
+            def clone(self):
+                return FakeState(self.applied)
+
+        class FakeOp:
+            def __init__(self, label):
+                self.label = label
+
+            def state_forwards(self, app, state):
+                state.applied.append((app, self.label))
+
+        class FakeNode:
+            def __init__(self, key, parents):
+                self.key = key
+                self.parents = parents
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig_dir = root / "futureagi" / "demo" / "migrations"
+            mig_dir.mkdir(parents=True)
+            files = []
+            migrations_by_key = {}
+            for idx, name in enumerate(["0002_first", "0003_second", "0004_third"], start=2):
+                f = mig_dir / f"{name}.py"
+                f.write_text("# empty migration\n")
+                files.append(f"futureagi/demo/migrations/{name}.py")
+                cls = type(f"Migration_{idx}", (), {"operations": [FakeOp(name)]})
+                migrations_by_key[("demo", name)] = (cls(), f)
+
+            n1 = FakeNode(("demo", "0001_initial"), [])
+            n2 = FakeNode(("demo", "0002_first"), [n1])
+            n3 = FakeNode(("demo", "0003_second"), [n2])
+            n4 = FakeNode(("demo", "0004_third"), [n3])
+
+            replay_calls = []
+
+            class FakeLoader:
+                disk_migrations = {k: v[0] for k, v in migrations_by_key.items()}
+                graph = SimpleNamespace(node_map={n.key: n for n in (n1, n2, n3, n4)})
+
+                def project_state(self, parents):
+                    replay_calls.append(tuple(parents))
+                    chain = [n.key for n in (n1, n2, n3)]
+                    return FakeState(chain[:chain.index(parents[-1]) + 1])
+
+            file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
+            seen_states = []
+
+            def fake_risks(op, app, state, registry, fresh):
+                seen_states.append((op.label, list(state.applied)))
+                if op.label == fail_on:
+                    raise gate.GateError(f"{op.label}: fixture failure")
+                return []
+
+            with patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
+                    patch.object(gate, "operation_risks", side_effect=fake_risks):
+                drive(FakeLoader(), files, root)
+        return replay_calls, seen_states
+
+    CHAIN_STATES = [
+        ("0002_first", [("demo", "0001_initial")]),
+        ("0003_second", [("demo", "0001_initial"), ("demo", "0002_first")]),
+        ("0004_third", [("demo", "0001_initial"), ("demo", "0002_first"), ("demo", "0003_second")]),
+    ]
+
+    def test_lint_migrations_bounds_project_state_replay_across_chained_migrations(self):
+        replay_calls, seen_states = self.run_chain(
+            lambda loader, files, root: gate.lint_migrations(loader, files, root, {"databases": {}}))
+        # Only the first migration in the chain replays from 0001_initial; 0003 and 0004 reuse advanced states.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_shared_replay_cache_bounds_per_path_calls(self):
+        # The loader child lints one path per call; a shared cache must still replay once.
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+
+        replay_calls, seen_states = self.run_chain(per_path)
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_does_not_store_post_state_of_failed_path(self):
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                try:
+                    gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+                except gate.GateError:
+                    pass
+            self.assertNotIn(("demo", "0003_second"), replay_cache["post_states"])
+
+        replay_calls, seen_states = self.run_chain(per_path, fail_on="0003_second")
+        # 0004 cannot reuse the failed 0003 post-state, so it replays from its parent.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),), (("demo", "0003_second"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_parentless_post_state_keeps_loader_real_apps_for_its_child(self):
+        # A cached root post-state must carry real_apps like loader.project_state does.
+        import inspect
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeProjectState:
+            def __init__(self, real_apps=None):
+                self.real_apps = set(real_apps or ())
+
+            def clone(self):
+                return FakeProjectState(self.real_apps)
+
+        class FakeOp:
+            label = "op"
+
+            def state_forwards(self, app, state):
+                pass
+
+        state_module = types.ModuleType("django.db.migrations.state")
+        state_module.ProjectState = FakeProjectState
+        package = types.ModuleType("django")
+        fake_django = {"django": package, "django.db": package, "django.db.migrations": package,
+                       "django.db.migrations.state": state_module}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig_dir = root / "futureagi" / "telemetry" / "migrations"
+            mig_dir.mkdir(parents=True)
+            files, file_map, disk = [], {}, {}
+            for name in ("0001_initial", "0002_child"):
+                f = mig_dir / f"{name}.py"
+                f.write_text("# empty migration\n")
+                files.append(f"futureagi/telemetry/migrations/{name}.py")
+                cls = type(f"Migration_{name}", (), {"operations": [FakeOp()]})
+                file_map[cls] = str(f)
+                disk[("telemetry", name)] = cls()
+            root_node = SimpleNamespace(key=("telemetry", "0001_initial"), parents=[])
+            child_node = SimpleNamespace(key=("telemetry", "0002_child"), parents=[root_node])
+            replay_calls, seen = [], []
+
+            class FakeLoader:
+                disk_migrations = disk
+                unmigrated_apps = {"licensing", "tfc"}
+                graph = SimpleNamespace(node_map={n.key: n for n in (root_node, child_node)})
+
+                def project_state(self, parents):
+                    replay_calls.append(tuple(parents))
+                    return FakeProjectState(self.unmigrated_apps)
+
+            def fake_risks(op, app, state, registry, fresh):
+                seen.append(set(state.real_apps))
+                return []
+
+            replay_cache = {}
+            with patch.dict(sys.modules, fake_django), \
+                    patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
+                    patch.object(gate, "operation_risks", side_effect=fake_risks):
+                for path in files:
+                    gate.lint_migrations(FakeLoader(), [path], root, {"databases": {}}, replay_cache=replay_cache)
+        # The child reused the root post-state (no replay) and still sees the unmigrated apps.
+        self.assertEqual(replay_calls, [])
+        self.assertEqual(seen, [{"licensing", "tfc"}, {"licensing", "tfc"}])
+        self.assertEqual(replay_cache["post_states"][("telemetry", "0002_child")].real_apps, {"licensing", "tfc"})
+
+    def test_loader_child_shares_one_replay_cache_across_paths(self):
+        loop = gate.LOADER_CHILD[gate.LOADER_CHILD.index("replay_cache = {}"):gate.LOADER_CHILD.index("deferred += skipped")]
+        self.assertIn('for path in data["paths"]:', loop)
+        self.assertIn("replay_cache=replay_cache", loop)
 
 
 if __name__ == "__main__":

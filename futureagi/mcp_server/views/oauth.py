@@ -672,7 +672,9 @@ class MCPOAuthTokenView(APIView):
                     status=400,
                 )
 
-            connection_generation = ensure_connection_generation(connection.pk)
+            connection_generation = ensure_connection_generation(
+                connection.pk, connection=connection
+            )
             bound_api_key_id = (
                 str(connection.api_key_id)
                 if connection.api_key_id is not None
@@ -865,7 +867,7 @@ class MCPOAuthTokenView(APIView):
             or (
                 expected_generation is not None
                 and not connection_generation_matches(
-                    connection.pk, expected_generation
+                    connection.pk, expected_generation, connection=connection
                 )
             )
             or not connection_api_key_is_usable(
@@ -888,7 +890,7 @@ class MCPOAuthTokenView(APIView):
         active_generation = (
             str(expected_generation)
             if expected_generation is not None
-            else ensure_connection_generation(connection.pk)
+            else ensure_connection_generation(connection.pk, connection=connection)
         )
         if expected_api_key_id is not None:
             active_api_key_id: str | None = str(expected_api_key_id)
@@ -952,7 +954,7 @@ class MCPOAuthTokenView(APIView):
                 or (
                     expected_generation is not None
                     and not connection_generation_matches(
-                        locked.pk, expected_generation
+                        locked.pk, expected_generation, connection=locked
                     )
                 )
                 or not connection_api_key_is_usable(

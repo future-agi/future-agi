@@ -2,11 +2,10 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "src/utils/test-utils";
-import CacheStatusView, {
-  CACHE_SETUP_DOCS_URL,
-} from "../providers/CacheStatusView";
+import CacheStatusView from "../providers/CacheStatusView";
 import CacheConfigTab from "../settings/CacheConfigTab";
 import OrgConfigEditor from "../settings/OrgConfigEditor";
+import { CACHE_SETUP_DOCS_URL } from "../utils/cacheSetup";
 
 vi.mock("../analytics/hooks/useAnalyticsOverview", () => ({
   useAnalyticsOverview: () => ({ data: null }),
@@ -33,7 +32,7 @@ describe("gateway response cache setup notice", () => {
     expect(screen.getByText(/cache\.enabled: true/i)).toBeInTheDocument();
     expect(screen.getByText(/AGENTCC_CONFIG_PATH/)).toBeInTheDocument();
     const link = screen.getByRole("link", {
-      name: /Gateway response cache setup guide/i,
+      name: /How to enable the gateway response cache/i,
     });
     expect(link).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
     expect(link.getAttribute("href")).toContain(
@@ -55,7 +54,7 @@ describe("gateway response cache setup notice", () => {
     expect(screen.getByText(/cache\.enabled: true/i)).toBeInTheDocument();
     expect(screen.getByText(/AGENTCC_CONFIG_PATH/)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: /Gateway response cache setup guide/i }),
+      screen.getByRole("link", { name: /How to enable the gateway response cache/i }),
     ).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
   });
 
@@ -89,7 +88,7 @@ describe("gateway response cache setup notice", () => {
 
     expect(screen.getByText(/AGENTCC_CONFIG_PATH/)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: /Gateway response cache setup guide/i }),
+      screen.getByRole("link", { name: /How to enable the gateway response cache/i }),
     ).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
   });
 });

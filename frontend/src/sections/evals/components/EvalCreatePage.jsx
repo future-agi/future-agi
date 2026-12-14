@@ -1526,6 +1526,7 @@ function EvalCreateForm() {
 
               {/* Action buttons — pinned to bottom */}
               <Box
+                data-testid="eval-create-footer-actions"
                 sx={{
                   display: "flex",
                   justifyContent: "flex-end",
@@ -1537,6 +1538,7 @@ function EvalCreateForm() {
                   borderColor: "divider",
                   flexShrink: 0,
                   pb: 0.5,
+                  pr: { xs: 0, sm: 9 },
                 }}
               >
                 {/* Test status indicator */}

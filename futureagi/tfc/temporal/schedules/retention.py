@@ -19,8 +19,8 @@ def soft_delete_expired_data_activity():
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
             detail=(
-                "Automatic retention soft-deletion did not run because "
-                "ee.cloud.tasks.retention is unavailable in this build."
+                "Retention deletion did not run; builds without the optional "
+                "retention package never delete expired data."
             ),
         )
         return {}
@@ -48,8 +48,8 @@ def hard_delete_expired_data_activity():
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
             detail=(
-                "Automatic retention hard-deletion did not run because "
-                "ee.cloud.tasks.retention is unavailable in this build."
+                "Retention deletion did not run; builds without the optional "
+                "retention package never delete expired data."
             ),
         )
         return {}
