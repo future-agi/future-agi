@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
@@ -48,7 +49,21 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"project": "Project cannot be changed after creation."}
             )
-        return super().update(instance, validated_data)
+        # Use the current enabled flag and checkpoint, not the snapshot used
+        # for validation. An ordinary settings save must not renew poll grace.
+        with transaction.atomic():
+            row = (
+                ObservabilityProvider.objects.using("default")
+                .select_for_update(of=("self",), no_key=True)
+                .get(pk=instance.pk, organization_id=instance.organization_id)
+            )
+            was_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
+            row.provider = validated_data.get("provider", row.provider)
+            row.enabled = validated_data.get("enabled", row.enabled)
+            is_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
+            if is_polling_retell and not was_polling_retell:
+                row.mark_poll_start()
+            return super().update(row, validated_data)
 
 
 class VerifyApiKeyRequestSerializer(serializers.Serializer):
