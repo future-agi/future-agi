@@ -637,6 +637,10 @@ def server_context(monkeypatch, organization, workspace):
             monkeypatch.setattr(
                 playground, "_playground_trace_and_spans", lambda *_: (trace, [])
             )
+            monkeypatch.setattr(
+                "tracer.services.simulation_recordings.evidence_execute",
+                evidence_execute_for({str(trace.id): [({}, {})]}),
+            )
             return {"trace_id": str(trace.id)}
         session_id = str(uuid.uuid4())
         fields = {
@@ -1429,6 +1433,16 @@ def linked_trace(monkeypatch, organization, workspace):
             playground, "_playground_trace_and_spans", lambda *_: (trace, [span])
         )
         monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        monkeypatch.setattr(
+            "tracer.services.simulation_recordings.evidence_execute",
+            evidence_execute_for(
+                {
+                    str(trace.id): [
+                        (span.span_attributes, span.metadata, span.resource_attributes)
+                    ]
+                }
+            ),
+        )
         return {"trace_id": str(trace.id)}
 
     return seed

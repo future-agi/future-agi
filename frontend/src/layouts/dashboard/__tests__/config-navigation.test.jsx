@@ -46,7 +46,7 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
 
 function simulateItems(capabilities) {
   const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "RL Environments").items;
+  return result.current.find((s) => s.subheader === "Environments").items;
 }
 
 function simulateTitles(capabilities) {
@@ -62,6 +62,13 @@ describe("Simulate menu", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
     axios.get.mockReset();
+  });
+
+  it("labels the section Environments, not the retired Simulate name", () => {
+    const { result } = renderNavigation(WITH_EPOCHS);
+    const subheaders = result.current.map((s) => s.subheader);
+    expect(subheaders).toContain("Environments");
+    expect(subheaders).not.toContain("Simulate");
   });
 
   it("keeps Evals in Build and places Metrics directly above Dashboards in Observe", () => {

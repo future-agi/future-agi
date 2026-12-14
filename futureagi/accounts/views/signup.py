@@ -1,4 +1,5 @@
 import binascii
+import hashlib
 import ipaddress
 import os
 from datetime import timedelta
@@ -84,6 +85,7 @@ from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
+    invite_resend_skip_event,
     refresh_pending_invite_expiration,
 )
 from accounts.views.workspace_management import (
@@ -904,6 +906,59 @@ def _signs_in_with_sso(user) -> bool:
     ).exists()
 
 
+PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS = 60
+PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS = 86400
+PASSWORD_RESET_ACCOUNT_DAILY_LIMIT = 5
+
+
+def _password_reset_email_hash(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+
+
+def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None, str]:
+    """Enforce address-independent per-account cooldown and daily cap for
+    password-reset emails. Returns ``(reason, email_hash)`` where ``reason`` is
+    ``None`` when allowed, or one of ``'cooldown'``, ``'daily_limit'``, or
+    ``'cache_unavailable'`` when suppressed."""
+    email_hash = _password_reset_email_hash(email)
+    cooldown_seconds = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS",
+            PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS,
+        )
+    )
+    daily_limit = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_DAILY_LIMIT",
+            PASSWORD_RESET_ACCOUNT_DAILY_LIMIT,
+        )
+    )
+    cooldown_key = f"pw_reset:cooldown:{email_hash}"
+    daily_key = f"pw_reset:daily:{email_hash}"
+    try:
+        if cooldown_seconds > 0 and not cache.add(cooldown_key, 1, cooldown_seconds):
+            return "cooldown", email_hash
+        if daily_limit > 0:
+            cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+            try:
+                count = cache.incr(daily_key)
+            except ValueError:
+                cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+                count = cache.incr(daily_key)
+            if count > daily_limit:
+                return "daily_limit", email_hash
+    except Exception as exc:
+        logger.exception(
+            "password_reset_rate_limit_cache_unavailable",
+            email_hash=email_hash,
+            error_type=type(exc).__name__,
+        )
+        return "cache_unavailable", email_hash
+    return None, email_hash
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
@@ -954,6 +1009,34 @@ def initiate_password_reset(request):
                         {"message": oss_reset_unavailable_message()}
                     )
 
+                # Enforce an address-independent per-account cooldown and daily
+                # cap before issuing a token or sending mail. When suppressed,
+                # return the identical generic response so account status is
+                # never disclosed.
+                if not (is_oss() and oss_reset_link_in_response()):
+                    limit_reason, email_hash = (
+                        _check_and_record_password_reset_rate_limit(email)
+                    )
+                    if limit_reason is not None:
+                        logger.warning(
+                            "password_reset_account_rate_limited",
+                            reason=limit_reason,
+                            email_hash=email_hash,
+                        )
+                        return _gm.success_response(
+                            {
+                                "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
+                            }
+                        )
+
+                # Revoke any prior active password-reset tokens for this account
+                # so repeated requests do not accumulate live reset tokens.
+                AuthToken.objects.filter(
+                    user=user,
+                    auth_origin=PASSWORD_RESET_ORIGIN,
+                    is_active=True,
+                ).update(is_active=False)
+
                 # Send reset password email
                 # Generate a token
                 access_token = AuthToken.objects.create(
@@ -991,17 +1074,25 @@ def initiate_password_reset(request):
                         }
                     )
 
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+                try:
+                    email_helper(
+                        "Reset Password",
+                        "reset_password.html",
+                        {
+                            "uid": str(uidb64),
+                            "token": token,
+                            "app_url": settings.APP_URL,
+                            "ssl": ssl,
+                        },
+                        [user.email],
+                    )
+                except Exception as exc:  # noqa: BLE001 — keep response uniform across addresses
+                    logger.warning(
+                        "password_reset_email_send_failed",
+                        user_id=str(user.id),
+                        reset_token_id=str(access_token.id),
+                        error_type=type(exc).__name__,
+                    )
 
                 return _gm.success_response(
                     {
@@ -1400,6 +1491,14 @@ def accept_invitation_mail(request, uidb64, token):
         if user.is_deactivated:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
+        # An active account already has a password, and an invite link never
+        # sets it. Only the account itself, signed in, may still accept its
+        # pending invite here; any other caller gets the invalid link answer.
+        caller = request.user
+        is_invitee = caller.is_authenticated and str(caller.pk) == str(user.pk)
+        if user.is_active and not is_invitee:
+            return _gm.bad_request("Invitation link is invalid or has expired.")
+
         # ------------------------------------------------------------------
         # Check if invite was cancelled - OrganizationInvite must be pending
         # ------------------------------------------------------------------
@@ -1473,7 +1572,7 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            if user.is_deactivated:
+            if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
             invite = (
@@ -1494,9 +1593,10 @@ def accept_invitation_mail(request, uidb64, token):
             if invite.is_expired:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            user.password = make_password(new_password)
-            user.is_active = True
-            user.save()  # this consumes the token
+            if not user.is_active:
+                user.password = make_password(new_password)
+                user.is_active = True
+                user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and
             # WorkspaceMembership records created during dual-write.
@@ -1579,49 +1679,54 @@ def resend_invitation_emails(request):
                 pk=user_id, organization=organization
             )
 
-            if user and user.is_deactivated:
-                # A deactivated account gets no new link: it comes back only
-                # through Reactivate. The answer is the usual one.
-                logger.info("invite_email_skipped_deactivated_account", user_id=user_id)
+            # Same rule as the per-member resend: only an account still
+            # waiting on a pending invite gets a link. A deactivated or active
+            # account, or one without a pending invitation, gets no email and
+            # the usual answer.
+            skip_event = invite_resend_skip_event(user, organization)
+            if skip_event:
+                logger.info(skip_event, user_id=user_id)
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
-            elif user:
-                # Refresh the matching OrganizationInvite's expiry too, so
-                # this bulk path behaves the same as the other resend
-                # endpoints (#2437). An invite the caller may not resend is
-                # refused here, per user, before any email goes out.
-                refresh_pending_invite_expiration(
-                    organization, user.email, actor=request.user
-                )
+                continue
 
-                logger.info("invite_email_resending", user_id=user_id)
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # bulk path behaves the same as the other resend endpoints (#2437).
+            # An invite the caller may not resend is refused here, per user,
+            # before any email goes out.
+            refresh_pending_invite_expiration(
+                organization, user.email, actor=request.user
+            )
 
-                # Generate a token
-                token = invite_token_generator.make_token(user)
+            logger.info("invite_email_resending", user_id=user_id)
 
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+            # Generate a token
+            token = invite_token_generator.make_token(user)
 
-                email_helper(
-                    f"You are invited by {user.organization.display_name if user.organization.display_name else user.organization.name} - Future AGI",
-                    "member_invite.html",
-                    {
-                        "email": user.email,
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+            # Generate uidb64
+            uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
-                if settings.DEBUG:
-                    logger.info("invite_email_resent", user_id=user_id)
+            org_name = organization.display_name or organization.name
+            email_helper(
+                f"You are invited by {org_name} - Future AGI",
+                "member_invite.html",
+                {
+                    "email": user.email,
+                    "uid": str(uidb64),
+                    "token": token,
+                    "app_url": settings.APP_URL,
+                    "ssl": ssl,
+                },
+                [user.email],
+            )
 
-                responses.append(
-                    {"user_id": user_id, "message": "Invitation email has been resent."}
-                )
+            if settings.DEBUG:
+                logger.info("invite_email_resent", user_id=user_id)
+
+            responses.append(
+                {"user_id": user_id, "message": "Invitation email has been resent."}
+            )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
         except InviteGrantRefused as refused:

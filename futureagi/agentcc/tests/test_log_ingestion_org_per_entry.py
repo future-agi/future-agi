@@ -18,7 +18,7 @@ from agentcc.services.log_ingestion import (
 )
 
 
-def _entry(request_id, key_id=None, **fields):
+def _entry(request_id, key_id=None, *, org=None, **fields):
     entry = {
         "request_id": request_id,
         "model": "gpt-4o-mini",
@@ -28,6 +28,8 @@ def _entry(request_id, key_id=None, **fields):
     }
     if key_id:
         entry["auth_key_id"] = key_id
+    if org is not None:
+        entry["metadata"] = {**(entry.get("metadata") or {}), "org_id": str(org.id)}
     return entry
 
 
@@ -60,9 +62,9 @@ class TestMixedOrgBatch:
     def test_each_entry_is_stored_under_its_own_org(self, organization, other_org):
         count = ingest_request_logs(
             [
-                _entry("owner-1", "key-owner"),
-                _entry("other-1", "key-other"),
-                _entry("owner-2", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
+                _entry("owner-2", "key-owner", org=organization),
             ]
         )
 
@@ -89,7 +91,10 @@ class TestMixedOrgBatch:
         }
 
         ingest_request_logs(
-            [_entry("owner-1", "key-owner"), _entry("other-1", "key-other")]
+            [
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
+            ]
         )
 
         for org, request_id in ((organization, "owner-1"), (other_org, "other-1")):
@@ -106,9 +111,9 @@ class TestMixedOrgBatch:
     ):
         ingest_request_logs(
             [
-                _entry("owner-1", "key-owner"),
-                _entry("owner-2", "key-owner"),
-                _entry("other-1", "key-other"),
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("owner-2", "key-owner", org=organization),
+                _entry("other-1", "key-other", org=other_org),
             ]
         )
 
@@ -120,7 +125,10 @@ class TestMixedOrgBatch:
 
     def test_an_entry_with_no_known_org_is_skipped(self, organization):
         count = ingest_request_logs(
-            [_entry("unknown-1", "key-unknown"), _entry("owner-1", "key-owner")]
+            [
+                _entry("unknown-1", "key-unknown"),
+                _entry("owner-1", "key-owner", org=organization),
+            ]
         )
 
         assert count == 1
@@ -132,7 +140,7 @@ class TestMixedOrgBatch:
         count = ingest_request_logs(
             [
                 _entry("other-1", metadata={"org_id": str(other_org.id)}),
-                _entry("owner-1", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
             ]
         )
 
@@ -146,7 +154,7 @@ class TestMixedOrgBatch:
         count = ingest_request_logs(
             [
                 _entry("bad-1", metadata={"org_id": "not-an-org"}),
-                _entry("owner-1", "key-owner"),
+                _entry("owner-1", "key-owner", org=organization),
             ]
         )
 
@@ -155,7 +163,10 @@ class TestMixedOrgBatch:
 
     def test_a_single_org_batch_is_unchanged(self, organization):
         count = ingest_request_logs(
-            [_entry("owner-1", "key-owner"), _entry("owner-2", "key-owner")]
+            [
+                _entry("owner-1", "key-owner", org=organization),
+                _entry("owner-2", "key-owner", org=organization),
+            ]
         )
 
         assert count == 2
@@ -176,9 +187,11 @@ class TestMixedOrgBatch:
         with capture_logs() as logs:
             count = ingest_request_logs(
                 [
-                    _entry("owner-1", "key-owner"),
-                    _entry("refused-1", "key-owner", **refused_fields),
-                    _entry("owner-2", "key-owner"),
+                    _entry("owner-1", "key-owner", org=organization),
+                    _entry(
+                        "refused-1", "key-owner", org=organization, **refused_fields
+                    ),
+                    _entry("owner-2", "key-owner", org=organization),
                 ]
             )
 

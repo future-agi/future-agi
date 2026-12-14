@@ -62,25 +62,26 @@ export type RunFromCodeTab = TabBase &
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
   );
 
-// The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`; the CLI needs this release or later. Both the
-// Needs line and the install commands are built from these, so an install
-// can't bring in an older release. Once those SDK releases ship, name each by
-// its first release, as the CLI is.
-const SDK_LAST_WITHOUT = Object.freeze({ python: "0.8.1", node: "0.3.1" });
-const CLI_FIRST_WITH = "0.3.1";
-
-export const CLIENT_NEEDS = Object.freeze({
-  python: `the futureagi Python SDK release after ${SDK_LAST_WITHOUT.python}`,
-  node: `the @future-agi/sdk release after ${SDK_LAST_WITHOUT.node}`,
-  cli: `@future-agi/cli ${CLI_FIRST_WITH} or later`,
+// Concrete published client versions that carry `client.simulation.environments.run`,
+// `client.simulation.epochs`, and the `fagi sim` / `fagi epoch` CLI commands.
+// Both the Needs line and copyable install commands are built from these versions.
+export const CLIENT_FIRST_WITH = Object.freeze({
+  python: "0.9.0",
+  node: "0.4.0",
+  cli: "0.3.1",
 });
 
-// Quoted, so the shell reads > as part of the version, not as a redirect.
-const CLIENT_INSTALL = Object.freeze({
-  python: `pip install --upgrade "futureagi>${SDK_LAST_WITHOUT.python}"`,
-  node: `npm install "@future-agi/sdk@>${SDK_LAST_WITHOUT.node}"`,
-  cli: `npm install -g "@future-agi/cli@>=${CLI_FIRST_WITH}"`,
+export const CLIENT_NEEDS = Object.freeze({
+  python: `futureagi ${CLIENT_FIRST_WITH.python} or later`,
+  node: `@future-agi/sdk ${CLIENT_FIRST_WITH.node} or later`,
+  cli: `@future-agi/cli ${CLIENT_FIRST_WITH.cli} or later`,
+});
+
+// Quoted so shells read >= as part of the version constraint rather than redirection.
+export const CLIENT_INSTALL = Object.freeze({
+  python: `pip install --upgrade "futureagi>=${CLIENT_FIRST_WITH.python}"`,
+  node: `npm install "@future-agi/sdk@>=${CLIENT_FIRST_WITH.node}"`,
+  cli: `npm install -g "@future-agi/cli@>=${CLIENT_FIRST_WITH.cli}"`,
 });
 
 const CLI_INSTALL_AND_SIGN_IN = `${CLIENT_INSTALL.cli} && fagi auth login`;
@@ -145,7 +146,7 @@ export function cliSteps({
       body:
         maxCredits != null
           ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at standard rates.",
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
       hint:
         maxCredits != null
@@ -154,7 +155,7 @@ export function cliSteps({
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];

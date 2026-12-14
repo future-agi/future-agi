@@ -377,6 +377,11 @@ def _compute_cost(entry):
 
         try:
             result = calculate_total_cost(model, token_usage)
+            # Do not store generic default fallback estimates (such as the
+            # $15/1M character TTS default) as a known request cost; leave
+            # unpriced requests at 0 so they stay marked unpriced.
+            if result.get("pricing_source") == "default":
+                continue
             total = result.get("total_cost", 0)
             if total:
                 return total
@@ -927,32 +932,25 @@ def _group_by_org(logs):
         reason = None
         if owners and len(owners) > 1:
             reason = "ambiguous_key"
+        elif owners and not claims:
+            # Every gateway entry for a live key must stamp the key's org.
+            reason = "missing_org_claim"
         elif owners and claims - set(owners):
             reason = "key_org_mismatch"
-        elif owners and not claims and COUNTER_KEY_ID.fullmatch(str(key_id)):
-            # Config-file and older gateway ids are counters another gateway
-            # key can share: only a stamp could prove the owner.
-            reason = "key_only_counter_id"
+        elif not owners and len(claims) > 1:
+            reason = "conflicting_org_claims"
         if reason:
             # The key's org is not provably the entry's own: store nothing.
             quarantined += 1
             logger.warning(
                 "log_ingestion_owner_conflict",
                 request_id=str(entry.get("request_id") or ""),
-                gateway_key_id=str(key_id),
+                gateway_key_id=str(key_id or ""),
                 reason=reason,
             )
             continue
         if owners:
             org: Organization | None = next(iter(owners.values()))
-            if not claims:
-                # Nothing on the entry confirms the key's org: stored, counted.
-                key_only += 1
-                logger.warning(
-                    "log_ingestion_attributed_key_only",
-                    request_id=str(entry.get("request_id") or ""),
-                    gateway_key_id=str(key_id),
-                )
         else:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
@@ -967,7 +965,9 @@ def _org_claims(entry):
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         return set()
-    return {str(metadata.get(name) or "") for name in ("org_id", "key_org_id")} - {""}
+    return {
+        str(metadata.get(name) or "").strip() for name in ("org_id", "key_org_id")
+    } - {""}
 
 
 def _entry_key_id(entry):

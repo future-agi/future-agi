@@ -660,8 +660,10 @@ def create_synthetic_dataset(
             Cell.objects.filter(
                 dataset=dataset, status=CellStatus.RUNNING.value
             ).update(status=CellStatus.ERROR.value)
-        except Exception as inner_e:
-            logger.error(f"Error updating dataset status: {str(inner_e)}")
+        except Exception:
+            logger.exception(
+                "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
+            )
         raise e
 
 

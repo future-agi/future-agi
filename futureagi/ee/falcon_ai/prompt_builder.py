@@ -145,8 +145,9 @@ class PromptBuilder:
         if not tools:
             return ""
         return (
-            f"You have {len(tools)} tools loaded. Additional tools are available and will be "
-            "auto-loaded if you call them by name. Use tools to answer with real data.\n\n"
+            f"You have {len(tools)} tools loaded. Other tools of the current mode are "
+            "auto-loaded if you call them by name; tools outside the current mode are not "
+            "available and calling them returns an error. Use tools to answer with real data.\n\n"
             "Tool results are JSON in the same shape as the platform API; field names are exact.\n\n"
             "Common workflows:\n"
             "- Datasets: create_dataset → create_dataset_column → add_dataset_rows → configure_dataset_evaluation → run_dataset_evals → list_dataset_evaluations\n"

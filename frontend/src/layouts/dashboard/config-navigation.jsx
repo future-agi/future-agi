@@ -299,7 +299,7 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "RL Environments",
+        subheader: "Environments",
         items: [
           {
             title: "Environment",

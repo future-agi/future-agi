@@ -734,9 +734,12 @@ export default function JwtLoginView() {
               </span>
             </>
           )}
-          {nextStep === OAUTH_DENIAL.accountInactive && (
+          {(nextStep === OAUTH_DENIAL.accountInactive ||
+            nextStep === OAUTH_DENIAL.accountAmbiguous) && (
             <span className="sg-alert-line">
-              If you are the administrator,{" "}
+              {nextStep === OAUTH_DENIAL.accountInactive
+                ? "If you are the administrator, "
+                : "For help resolving this, "}
               <a
                 className="sg-link"
                 href={CONTACT_US_URL}

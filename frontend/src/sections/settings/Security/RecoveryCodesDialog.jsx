@@ -14,6 +14,8 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 // What just happened, so the banner names the factor the user actually set up.
 const BANNER_BY_REASON = {
@@ -149,6 +151,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
 
           {/* Recovery Codes Grid */}
           <Box
+            {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
             sx={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",

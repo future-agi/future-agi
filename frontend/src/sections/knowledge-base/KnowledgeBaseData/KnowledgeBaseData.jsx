@@ -7,6 +7,8 @@ import axios, { endpoints } from "src/utils/axios";
 import DeleteKnowledgeBase from "../DeleteKnowledgeBase/DeleteKnowledgeBase";
 import PropTypes from "prop-types";
 import { ProcessingStatusCell } from "./CellRenderer";
+import { useRetryKnowledgeBaseFiles } from "src/api/knowledge-base/readiness";
+import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
@@ -31,6 +33,30 @@ const KnowledgeBaseData = React.forwardRef(
     const { role } = useAuthContext();
     const [selected, setSelected] = useState([]);
     const [rowSelection, setRowSelection] = useState({});
+    const { mutate: retryKnowledgeBase, isPending: isRetryingKb } =
+      useRetryKnowledgeBaseFiles({
+        onSuccess: (res) => {
+          enqueueSnackbar(
+            res?.detail || "Re-indexing started for failed files.",
+            { variant: "success" },
+          );
+          queryClient.invalidateQueries({ queryKey: ["knowledge-base"] });
+        },
+        onError: (err) => {
+          const msg =
+            typeof err?.result === "string"
+              ? err.result
+              : err?.message || "Failed to retry indexing.";
+          enqueueSnackbar(msg, { variant: "error" });
+        },
+      });
+    const handleRetryRow = useCallback(
+      (rowData) => {
+        if (!rowData?.id) return;
+        retryKnowledgeBase({ kbId: rowData.id });
+      },
+      [retryKnowledgeBase],
+    );
     const [searchQuery, setSearchQuery] = useState("");
     const [openDelete, setOpenDelete] = useState(false);
     const [openEnvironmentChooser, setOpenEnvironmentChooser] = useState(false);
@@ -153,7 +179,12 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue, row }) => (
-            <ProcessingStatusCell value={getValue()} data={row.original} />
+            <ProcessingStatusCell
+              value={getValue()}
+              data={row.original}
+              onRetry={handleRetryRow}
+              retrying={isRetryingKb}
+            />
           ),
         },
         {
@@ -189,7 +220,7 @@ const KnowledgeBaseData = React.forwardRef(
           ),
         },
       ],
-      [],
+      [handleRetryRow, isRetryingKb],
     );
 
     const handleRowClick = useCallback(

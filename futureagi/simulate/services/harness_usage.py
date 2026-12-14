@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,6 +35,10 @@ from simulate.services.harness_environment import _VOICE_CONNECTORS
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
+)
+from simulate.services.voice_billing import (
+    billable_voice_sim_seconds,
+    voice_sim_seconds_to_minutes,
 )
 from tfc.ee_gating import is_oss
 
@@ -194,6 +197,7 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
     if not test_execution_id:
         return None
     try:
+        from django.core.exceptions import ValidationError
         from django.db import DatabaseError
 
         row = (
@@ -207,7 +211,14 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
             org_pk = row[0] or row[1]
             if org_pk:
                 return str(org_pk)
-    except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
+    except (
+        DatabaseError,
+        ValidationError,
+        ImportError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
         return None
     return None
 
@@ -629,10 +640,11 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
 def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     """Derive billed simulation usage for a native (non-hosted) TestExecution.
 
-    Matches `deduct_call_cost`: each voice call with `duration_seconds > 0` bills
-    `max(1, ceil(duration_seconds / 60))` minutes of `voice_sim_minutes`.
+    Matches the VOICE_CALL usage event and the rate card: each voice call with
+    `duration_seconds > 0` bills per second with a 10-second minimum. Seconds
+    are summed first and turned into `voice_sim_minutes` once.
     """
-    voice_minutes = 0
+    voice_seconds = Decimal(0)
     rows = CallExecution.no_workspace_objects.filter(
         test_execution_id=test_execution_id,
         deleted=False,
@@ -640,10 +652,10 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     ).values_list("simulation_call_type", "duration_seconds")
     for call_type, duration_seconds in rows:
         if call_type == CallExecution.SimulationCallType.VOICE and duration_seconds:
-            voice_minutes += max(1, math.ceil(duration_seconds / 60))
+            voice_seconds += billable_voice_sim_seconds(duration_seconds)
     return {
         "text_sim_tokens": Decimal(0),
-        "voice_sim_minutes": Decimal(voice_minutes),
+        "voice_sim_minutes": voice_sim_seconds_to_minutes(voice_seconds),
     }
 
 
@@ -982,8 +994,13 @@ def _billable_records(
     report: dict,
     *,
     record_ids: frozenset[str] | None = None,
+    prefetched_receipts=None,
 ):
-    cached = getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    cached = (
+        prefetched_receipts
+        if prefetched_receipts is not None
+        else getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
+    )
     receipts = {
         (
             receipt.execution.execution_key
@@ -1957,10 +1974,7 @@ def harness_consumption(
         if metadata.get("simulation_only")
         else (metadata.get("harness_spend") or {}).get("attempts") or {}
     )
-    attempts = {
-        str(attempt.id): attempt
-        for attempt in job.attempts.prefetch_related("result_receipts__scenario")
-    }
+    attempts = {str(attempt.id): attempt for attempt in job.attempts.all()}
     reports = {
         attempt_id: (
             attempt.usage_report
@@ -2012,9 +2026,34 @@ def harness_consumption(
         "voice_sim_minutes": 0,
         "ai_credits": 0,
     }
+    receipts_by_attempt: dict[str, list[Any]] = {}
+    if reports:
+        from simulate.models import HostedHarnessReceipt
+
+        for receipt in (
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                attempt_id__in=[attempts[aid].id for aid in reports]
+            )
+            .select_related("scenario", "execution")
+            .only(
+                "id",
+                "attempt_id",
+                "execution_id",
+                "scenario_id",
+                "status",
+                "body",
+                "execution__execution_key",
+                "scenario__scenario_key",
+            )
+        ):
+            receipts_by_attempt.setdefault(str(receipt.attempt_id), []).append(receipt)
     for attempt_id, report in reports.items():
         attempt = attempts[attempt_id]
-        for item in _billable_records(attempt, report):
+        for item in _billable_records(
+            attempt,
+            report,
+            prefetched_receipts=receipts_by_attempt.get(attempt_id, ()),
+        ):
             dimension = (
                 "text_sim_tokens"
                 if item["action"] == "text_call"

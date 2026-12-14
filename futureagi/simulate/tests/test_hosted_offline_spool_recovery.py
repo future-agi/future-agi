@@ -714,3 +714,200 @@ def test_offline_recovery_activity_heartbeat_snapshot_is_thread_safe(
     assert seen_limits == [1]
     assert len(heartbeats) >= 1
     assert all(isinstance(hb, dict) and "phase" in hb for hb in heartbeats)
+
+
+def _begun_text_scenario(organization, idempotency_key):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key=idempotency_key
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+    client = APIClient()
+    provision = client.post(
+        f"{BASE}/{attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Offline replay repair",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "sc-1",
+                    "name": "Caller",
+                    "situation": "Needs help",
+                    "outcome": "Receives help",
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    assert provision.status_code == 200
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["sc-1"],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    assert begin.status_code == 200
+    return job, attempt, provisioned["scenarios"][0]
+
+
+def _signed_receipt(job, attempt, scenario, **overrides):
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "sc-1",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": None,
+        "status": "skipped",
+        "sub_goals": [],
+        "evaluations": [],
+        "artifacts": [],
+    }
+    receipt.update(overrides)
+    receipt["digest"] = canonical_digest(receipt)
+    return receipt
+
+
+def _scenario_call(job):
+    from simulate.models import HostedHarnessExecution, HostedHarnessScenario
+
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related("call_execution")
+        .filter(job=job, execution_key="sc-1")
+        .first()
+    )
+    if execution is not None:
+        return execution.call_execution
+    return (
+        HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
+        .get(job=job, scenario_key="sc-1")
+        .call_execution
+    )
+
+
+def _count_applies(monkeypatch):
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    calls = []
+    orig_apply = ingestion._apply_receipt_to_call
+
+    def spy_apply(*args, **kwargs):
+        calls.append(kwargs.get("recovered_artifact_ids"))
+        return orig_apply(*args, **kwargs)
+
+    monkeypatch.setattr(ingestion, "_apply_receipt_to_call", spy_apply)
+    return calls
+
+
+@pytest.mark.django_db
+def test_same_digest_offline_replay_links_recovered_media(monkeypatch, organization):
+    from simulate.models import HostedHarnessArtifact
+
+    job, attempt, scenario = _begun_text_scenario(
+        organization, "same-digest-recovered-media-key"
+    )
+    receipt = _signed_receipt(
+        job,
+        attempt,
+        scenario,
+        status="completed",
+        call={
+            "started_at": "2026-12-01T10:00:00+00:00",
+            "ended_at": "2026-12-01T10:01:00+00:00",
+            "duration_ms": 60000,
+            "stop_reason": "completed",
+            "recording_artifacts": [],
+        },
+    )
+    # Delivered live: the recording upload was never acknowledged, so the
+    # projection has no media link yet.
+    _, created = ingest_result_receipt(attempt, receipt, replay_usage=False)
+    assert created is True
+    call = _scenario_call(job)
+    call.refresh_from_db()
+    assert "hosted_harness_recovered_artifact_ids" not in call.call_metadata
+    assert "recording_customer" not in (
+        call.call_metadata.get("hosted_harness_artifacts") or {}
+    )
+
+    # The offline spool later recovers the recording for that scenario.
+    body = b"recovered-customer-audio"
+    digest = hashlib.sha256(body).hexdigest()
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=job,
+        sha256=digest,
+        kind="recording_customer",
+        size=len(body),
+        content_type="audio/wav",
+        object_key=f"harness/{job.id}/artifacts/{digest}",
+        scenario_key="sc-1",
+    )
+    applies = _count_applies(monkeypatch)
+    recovered = [f"sha256:{digest}"]
+
+    _, created_again = ingest_result_receipt(
+        attempt,
+        receipt,
+        recovered_artifact_ids=recovered,
+        replay_usage=False,
+        repair_existing=False,
+    )
+    assert created_again is False
+    assert applies == [recovered]
+    call.refresh_from_db()
+    assert call.call_metadata["hosted_harness_recovered_artifact_ids"] == recovered
+    linked = call.call_metadata["hosted_harness_artifacts"]["recording_customer"]
+    assert linked["sha256"] == digest
+
+    # Once linked, a further replay of the same spool is a no-op again.
+    ingest_result_receipt(
+        attempt,
+        receipt,
+        recovered_artifact_ids=list(recovered),
+        replay_usage=False,
+        repair_existing=False,
+    )
+    assert applies == [recovered]
+
+
+@pytest.mark.django_db
+def test_same_digest_offline_replay_repairs_late_voice_modality(
+    monkeypatch, organization
+):
+    from simulate.models import CallExecution
+
+    job, attempt, scenario = _begun_text_scenario(
+        organization, "same-digest-late-voice-key"
+    )
+    receipt = _signed_receipt(job, attempt, scenario)
+    _, created = ingest_result_receipt(attempt, receipt, replay_usage=False)
+    assert created is True
+    call = _scenario_call(job)
+    call.refresh_from_db()
+    assert call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+
+    applies = _count_applies(monkeypatch)
+    # Nothing changed yet: replay stays a no-op.
+    ingest_result_receipt(attempt, receipt, replay_usage=False, repair_existing=False)
+    assert applies == []
+
+    # A late contract authoring output resolves the scenario as voice.
+    job.refresh_from_db()
+    job.stage_outputs = list(job.stage_outputs or []) + [
+        {"kind": "contract", "data": {"modality": "voice"}}
+    ]
+    job.save(update_fields=["stage_outputs"])
+
+    ingest_result_receipt(attempt, receipt, replay_usage=False, repair_existing=False)
+    assert len(applies) == 1
+    call.refresh_from_db()
+    assert call.simulation_call_type == CallExecution.SimulationCallType.VOICE

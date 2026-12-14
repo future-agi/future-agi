@@ -1557,8 +1557,13 @@ while true; do
     if [[ -z "$fatal_reason" ]]; then
       migrations_applied=$(count_applied_migrations)
       if (( migrations_applied > last_migrations_applied )); then
+        if (( last_migrations_applied == 0 )); then
+          wait_loop_started_at="$now"
+          say "  ${DIM}Phase: database migrations (first boot applies 1,100+ migrations and typically takes 10-15 min)${RESET}"
+        fi
         last_migrations_applied="$migrations_applied"
-        say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
+        mig_elapsed=$(( now - ${wait_loop_started_at:-$now} ))
+        say "  ${DIM}Phase: database migrations — migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window (${mig_elapsed}s elapsed)${RESET}"
         deadline=$(( now + ready_timeout ))
         (( deadline > hard_deadline )) && deadline=$hard_deadline
       fi

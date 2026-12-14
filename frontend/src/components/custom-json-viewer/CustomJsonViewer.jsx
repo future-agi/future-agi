@@ -1,6 +1,6 @@
 import { ClosableDialog } from "src/components/custom-dialog";
 import { JsonViewer } from "@textea/json-viewer";
-import React, { useState, useMemo, memo } from "react";
+import React, { useState, useMemo, useRef, useLayoutEffect, memo } from "react";
 import PropTypes from "prop-types";
 import Image from "src/components/image";
 import { defineDataType } from "@textea/json-viewer";
@@ -133,6 +133,21 @@ const filterJson = (value, term) => {
   return String(value).toLowerCase().includes(term) ? value : undefined;
 };
 
+const SAFE_TEST_ID_PREFIX = "json-viewer-entry-";
+
+const sanitizeJsonViewerTestIds = (root) => {
+  if (!root) return;
+  const nodes = root.querySelectorAll("[data-testid]");
+  let index = 0;
+  nodes.forEach((node) => {
+    const current = node.getAttribute("data-testid");
+    if (current && !current.startsWith(SAFE_TEST_ID_PREFIX)) {
+      node.setAttribute("data-testid", `${SAFE_TEST_ID_PREFIX}${index}`);
+    }
+    index += 1;
+  });
+};
+
 const CustomJsonViewer = ({
   object,
   searchable = false,
@@ -140,6 +155,7 @@ const CustomJsonViewer = ({
   ...rest
 }) => {
   const theme = useTheme();
+  const containerRef = useRef(null);
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
 
@@ -161,23 +177,42 @@ const CustomJsonViewer = ({
     }
   }, [object, debouncedSearchTerm, searchable]);
 
+  useLayoutEffect(() => {
+    const root = containerRef.current;
+    if (!root) return undefined;
+    sanitizeJsonViewerTestIds(root);
+    if (typeof MutationObserver === "undefined") return undefined;
+    const observer = new MutationObserver(() => {
+      sanitizeJsonViewerTestIds(root);
+    });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-testid"],
+    });
+    return () => observer.disconnect();
+  }, [filteredData, object, searchable]);
+
   const jsonViewer = (
-    <JsonViewer
-      value={(searchable ? filteredData : object) ?? {}}
-      theme={theme.palette.mode}
-      displayDataTypes={false}
-      displaySize={false}
-      indentWidth={3}
-      rootName={false}
-      groupArraysAfterLength={500}
-      collapseStringsAfterLength={1000}
-      highlightUpdates={false}
-      editable={false}
-      valueTypes={[imageType]}
-      // this set same as Typography s1 as it is used for normal text
-      sx={{ fontSize: "12px", lineHeight: "22px" }}
-      {...rest}
-    />
+    <div ref={containerRef}>
+      <JsonViewer
+        value={(searchable ? filteredData : object) ?? {}}
+        theme={theme.palette.mode}
+        displayDataTypes={false}
+        displaySize={false}
+        indentWidth={3}
+        rootName={false}
+        groupArraysAfterLength={500}
+        collapseStringsAfterLength={1000}
+        highlightUpdates={false}
+        editable={false}
+        valueTypes={[imageType]}
+        // this set same as Typography s1 as it is used for normal text
+        sx={{ fontSize: "12px", lineHeight: "22px" }}
+        {...rest}
+      />
+    </div>
   );
 
   if (!searchable) return jsonViewer;

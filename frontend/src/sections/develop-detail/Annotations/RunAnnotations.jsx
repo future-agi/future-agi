@@ -382,18 +382,18 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
   const onClose = () => {
     setOpenRunAnnotations(false);
   };
-
   return (
     <SideDrawer
       size="md"
       open={openRunAnnotations}
-      onClose={onClose}
       variant="persistent"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

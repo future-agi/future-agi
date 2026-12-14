@@ -1,4 +1,5 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
@@ -353,7 +354,7 @@ const METRIC_CATEGORIES = [
   },
   {
     key: "simulation",
-    label: "Simulate",
+    label: "Environments",
     icon: "solar:bot-linear",
     source: "simulation",
   },
@@ -515,7 +516,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
     both: "Traces, Datasets",
     traces: "Traces",
     datasets: "Datasets",
-    simulation: "Simulate",
+    simulation: "Environments",
     users: "Users",
     sessions: "Sessions",
     prompts: "Prompts",
@@ -5344,7 +5345,7 @@ function WidgetEditorBody() {
             <ListItemText>Export CSV</ListItemText>
           </MenuItem>
           <MenuItem
-            onClick={() => {
+            onClick={async () => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
               const header = [
@@ -5368,8 +5369,11 @@ function WidgetEditorBody() {
                 ];
               });
               const csv = [header, ...rows].map((r) => r.join("\t")).join("\n");
-              navigator.clipboard.writeText(csv);
-              enqueueSnackbar("Copied to clipboard", { variant: "success" });
+              const ok = await copyToClipboard(csv);
+              enqueueSnackbar(
+                ok ? "Copied to clipboard" : "Couldn't copy to clipboard",
+                { variant: ok ? "success" : "error" },
+              );
             }}
           >
             <ListItemIcon>

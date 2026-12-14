@@ -276,6 +276,25 @@ export interface AcceptInvitationRequestApi {
   repeat_password: string;
 }
 
+export interface AWSMarketplaceLaunchClaimRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  code: string;
+}
+
+export interface AWSMarketplaceLaunchClaimResultApi {
+  /** @minLength 1 */
+  message: string;
+  linked: boolean;
+}
+
+export interface AWSMarketplaceLaunchClaimResponseApi {
+  status: boolean;
+  result: AWSMarketplaceLaunchClaimResultApi;
+}
+
 export interface AWSMarketplaceSignupRequestApi {
   /** @minLength 1 */
   onboarding_token: string;
@@ -11574,6 +11593,38 @@ export interface UserEvalMutationRequestApi {
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
+export interface DatasetColumnRunItemApi {
+  column_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  source: string;
+  source_id: string;
+  /** @minLength 1 */
+  status: string;
+  total_cells: number;
+  completed_cells: number;
+  running_cells: number;
+  failed_cells: number;
+  pending_cells: number;
+}
+
+export interface DatasetColumnRunsStatusResultApi {
+  dataset_id: string;
+  /** @minLength 1 */
+  status: string;
+  total_columns: number;
+  running_columns: number;
+  completed_columns: number;
+  failed_columns: number;
+  columns: DatasetColumnRunItemApi[];
+}
+
+export interface DatasetColumnRunsStatusResponseApi {
+  status: boolean;
+  result: DatasetColumnRunsStatusResultApi;
+}
+
 export type UserEvalUpdateRequestApiConfig = { [key: string]: unknown };
 
 export type UserEvalUpdateRequestApiCompositeWeightOverrides = {
@@ -15100,6 +15151,24 @@ export interface LegacyKnowledgeBaseFileDeleteRequestApi {
   file_names?: string[];
 }
 
+export interface KnowledgeBaseRetryRequestApi {
+  kb_id: string;
+  /** @maxItems 100 */
+  file_ids?: string[];
+}
+
+export interface KnowledgeBaseRetryResultApi {
+  kb_id: string;
+  retried_file_ids: string[];
+  /** @minLength 1 */
+  detail: string;
+}
+
+export interface KnowledgeBaseRetryResponseApi {
+  status: boolean;
+  result: KnowledgeBaseRetryResultApi;
+}
+
 export interface LegacyKnowledgeBaseTableColumnApi {
   /** @minLength 1 */
   id: string;
@@ -15143,6 +15212,16 @@ export interface LegacyKnowledgeBaseListResultApi {
 export interface LegacyKnowledgeBaseListResponseApi {
   status: boolean;
   result: LegacyKnowledgeBaseListResultApi;
+}
+
+export interface KnowledgeBaseReadinessResultApi {
+  ready: boolean;
+  message: string;
+}
+
+export interface KnowledgeBaseReadinessResponseApi {
+  status: boolean;
+  result: KnowledgeBaseReadinessResultApi;
 }
 
 export type MetricsByColumnItemApiMapping = { [key: string]: unknown };
@@ -25491,6 +25570,7 @@ export interface AgentDefinitionListResponseApi {
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
+  readonly managed_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi | null;
 }
@@ -39717,6 +39797,18 @@ export interface HarnessNudgeAnswerApi {
   answer: HarnessNudgeAnswerApiAnswer;
 }
 
+export interface HarnessEnvironmentObservabilityRequestApi {
+  observability_enabled?: boolean;
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
+}
+
 /**
  * Why the run would be refused; null when it is runnable.
  */
@@ -39898,6 +39990,8 @@ export interface HarnessRunCreateApi {
   source_run_id?: string;
   /** The source run's scenarios to re-run, by their result over all trials. */
   only?: HarnessRunCreateApiOnly;
+  /** Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent. */
+  persona_id?: string;
 }
 
 export interface HarnessRunCreateResponseApi {
@@ -65818,18 +65912,6 @@ export interface ActivationRequestApi {
   deployment_type?: string;
   /**
    * @minLength 1
-   * @maxLength 8192
-   */
-  license_key?: string;
-  /** @minimum 0 */
-  activation_timestamp?: number;
-  /**
-   * @minLength 1
-   * @pattern ^[0-9a-f]{64}$
-   */
-  activation_proof?: string;
-  /**
-   * @minLength 1
    * @pattern ^[0-9a-f]{64}$
    */
   license_key_hash?: string;
@@ -65853,8 +65935,6 @@ export interface ActivationResponseApi {
   allowed_services: string[];
   allowed_models: string[];
   scope: ActivationResponseApiScope;
-  /** @minLength 1 */
-  heartbeat_secret?: string;
 }
 
 export type DeliveryOutApiLastAttempt = { [key: string]: string };
@@ -68223,6 +68303,27 @@ export type ModelHubDevelopsGetDatasetsListParams = {
   page_size?: number;
   sort?: string;
 };
+
+export type ModelHubDevelopsColumnRunsStatusListParams = {
+  /**
+   * Optional comma-separated list of column UUIDs to inspect (max 100).
+   */
+  column_ids?: string;
+  /**
+   * Filter by column run category: all, prompt, eval, or dynamic.
+   */
+  source?: ModelHubDevelopsColumnRunsStatusListSource;
+};
+
+export type ModelHubDevelopsColumnRunsStatusListSource =
+  (typeof ModelHubDevelopsColumnRunsStatusListSource)[keyof typeof ModelHubDevelopsColumnRunsStatusListSource];
+
+export const ModelHubDevelopsColumnRunsStatusListSource = {
+  all: "all",
+  prompt: "prompt",
+  eval: "eval",
+  dynamic: "dynamic",
+} as const;
 
 export type ModelHubDevelopsGetDatasetTableListParams = {
   /**

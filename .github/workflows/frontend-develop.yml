@@ -2,7 +2,7 @@ name: Frontend Develop Branch Pipeline
 
 on:
   push:
-    branches: [develop, dev]
+    branches: [develop, dev, "release/*"]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
@@ -288,6 +288,9 @@ jobs:
 
       - name: Design system opt-outs
         run: yarn ds:optouts
+
+      - name: Check design-system per-area baseline ratchet
+        run: yarn lint:ds:baseline
 
       - name: Test the Vitest shard check
         run: node scripts/ci-vitest-shards.mjs self-test

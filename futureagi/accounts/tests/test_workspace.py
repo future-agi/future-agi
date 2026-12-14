@@ -473,9 +473,14 @@ class TestWorkspaceCreateAPI:
         assert list(ws_seats.all()) == ws_before
         send_invite.assert_not_called()
 
-    def test_owner_can_invite_new_owner_at_creation(self, auth_client):
+    def test_owner_can_invite_new_owner_at_creation(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
         email = "new-owner@example.invalid"
-        with patch("accounts.views.workspace.email_helper") as send_invite:
+        with (
+            patch("accounts.views.workspace.email_helper") as send_invite,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/accounts/workspaces/",
                 {

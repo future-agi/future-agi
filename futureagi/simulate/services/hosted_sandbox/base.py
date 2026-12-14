@@ -194,6 +194,11 @@ class SandboxRuntimeProvider(ABC):
 
         return None
 
+    def release_slot(self, sandbox_id: str) -> None:
+        """Release any platform-wide admission slot held for ``sandbox_id``."""
+        del sandbox_id
+        return None
+
     @abstractmethod
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> Any:
         raise NotImplementedError

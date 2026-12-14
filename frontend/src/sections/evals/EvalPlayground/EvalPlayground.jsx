@@ -68,6 +68,8 @@ const EvalPlayground = ({ open, onClose, evaluation }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
