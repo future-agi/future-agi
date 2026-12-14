@@ -4439,7 +4439,7 @@ class CallExecutionDetailView(APIView):
                 f"Failed to retrieve call execution: {str(e)}"
             )
 
-    # used only for marking call failed.
+    # used only for marking call completed, failed, or cancelled.
     @validated_request(
         request_serializer=CallExecutionStatusUpdateSerializer,
         responses={
@@ -4453,6 +4453,12 @@ class CallExecutionDetailView(APIView):
     def patch(self, request, call_execution_id, *args, **kwargs):
         """Update the status of a specific call execution"""
         try:
+            from simulate.services.alk_simulate_ingestion import (
+                FINISHED_CALL_WRITE_REFUSAL,
+                is_terminal_call,
+            )
+            from simulate.views.chat_simulation import exclude_platform_owned_calls
+
             # Get the organization of the logged-in user
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -4461,27 +4467,56 @@ class CallExecutionDetailView(APIView):
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user")
 
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            new_status = request.validated_data["status"]
+            caller_settable_statuses = (
+                CallExecution.CallStatus.COMPLETED,
+                CallExecution.CallStatus.FAILED,
+                CallExecution.CallStatus.CANCELLED,
+            )
+            if not is_internal_runner and new_status not in caller_settable_statuses:
+                return self.gm.bad_request(
+                    "Status must be one of completed, failed, or cancelled"
+                )
+
             # Get the call execution
+            calls_qs = (
+                CallExecution.objects.all()
+                if is_internal_runner
+                else exclude_platform_owned_calls(CallExecution.objects.all())
+            )
             get_object_or_404(
-                CallExecution,
+                calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
+                deleted=False,
                 test_execution__run_test__organization=user_organization,
                 test_execution__run_test__deleted=False,
             )
 
-            new_status = request.validated_data["status"]
             # Do NOT persist raw error details from the client into DB.
             # Use a safe generic reason instead (prevents leaking internal errors/stacktraces).
             generic_failure_reason = "Error processing simulation"
             ended_reason = request.validated_data.get("ended_reason")
 
-            # Update status atomically
+            # Update status atomically. Only the call row is locked, so a status
+            # update never waits on work holding its run or execution rows.
             with transaction.atomic():
-                # Lock the call execution to prevent race conditions
-                call_execution_locked = CallExecution.objects.select_for_update().get(
-                    id=call_execution_id
-                )
+                locked_qs = CallExecution.objects.select_for_update(of=("self",))
+                if not is_internal_runner:
+                    locked_qs = exclude_platform_owned_calls(locked_qs)
+                call_execution_locked = locked_qs.filter(
+                    id=call_execution_id,
+                    deleted=False,
+                    test_execution__run_test__organization=user_organization,
+                    test_execution__run_test__deleted=False,
+                ).first()
+                if call_execution_locked is None:
+                    return self.gm.not_found("Call execution not found")
+                if not is_internal_runner and is_terminal_call(call_execution_locked):
+                    return self.gm.custom_error_response(
+                        409, FINISHED_CALL_WRITE_REFUSAL
+                    )
 
                 old_status = call_execution_locked.status
                 call_execution_locked.status = new_status
