@@ -1,5 +1,5 @@
 import math
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 import tiktoken
@@ -231,7 +231,7 @@ def _per_1k_character_costs(
 
 
 def calculate_total_cost(
-    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
+    model_name: str, token_usage: dict, fallback_pricing: dict | None = None
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -285,8 +285,11 @@ def calculate_total_cost(
             # Image generation model
             pricing = DEFAULT_IMAGE_FALLBACK_PRICING
             fallback_type = "default_image"
-        elif "input_characters" in token_usage:
-            # TTS model
+        elif "input_characters" in token_usage and not (
+            token_usage.get("prompt_tokens") or token_usage.get("completion_tokens")
+        ):
+            # TTS model. Chat providers may also report character counts, so
+            # token usage keeps an unknown model on default token pricing.
             pricing = DEFAULT_TTS_FALLBACK_PRICING
             fallback_type = "default_tts"
         elif "audio_seconds" in token_usage:

@@ -23,6 +23,7 @@ import pytest
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     DEFAULT_FALLBACK_PRICING,
     DEFAULT_IMAGE_COST_PER_IMAGE,
+    DEFAULT_TTS_FALLBACK_PRICING,
     calculate_total_cost,
 )
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
@@ -825,6 +826,42 @@ class TestFallbackPricing:
         assert result["pricing_source"] == "fallback"
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
+
+    def test_unknown_chat_model_with_character_counts_uses_token_fallback(self):
+        """Character counts from a chat provider must not switch to TTS pricing."""
+        token_usage = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 1000,
+            "input_characters": 4000,
+        }
+
+        result = calculate_total_cost("unknown-model-xyz", token_usage)
+
+        assert result["pricing_source"] == "default"
+        assert result["prompt_cost"] == round(
+            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
+        )
+        assert result["completion_cost"] == round(
+            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
+        )
+
+    def test_unknown_tts_model_without_tokens_uses_tts_fallback(self):
+        """TTS usage carries zero tokens, so the character fallback still applies."""
+        token_usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "input_characters": 4000,
+        }
+
+        result = calculate_total_cost("unknown-tts-xyz", token_usage)
+
+        assert result["pricing_source"] == "default"
+        assert result["prompt_cost"] == round(
+            (4000 / 1_000_000)
+            * DEFAULT_TTS_FALLBACK_PRICING["input_per_1M_characters"],
+            6,
+        )
+        assert result["completion_cost"] == 0.0
 
 
 # =============================================================================
