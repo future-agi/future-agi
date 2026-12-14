@@ -58,6 +58,12 @@ import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/Custom
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import SalesPlanCard from "./SalesPlanCard";
+import {
+  ENTERPRISE_SALES_URL,
+  findCatalogPlan,
+  isSalesOnlyPlan,
+} from "./salesPlan";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -101,8 +107,19 @@ function TierCard({
   isCurrent,
   onUpgrade,
   signupCreditEligible = true,
+  catalogPlan = null,
 }) {
   const isFree = tier.key === "free" || tier.key === "developer";
+
+  if (isSalesOnlyPlan(catalogPlan, tier.key)) {
+    return (
+      <SalesPlanCard
+        tier={tier}
+        catalogPlan={catalogPlan}
+        isCurrent={isCurrent}
+      />
+    );
+  }
 
   return (
     <Section
@@ -159,6 +176,7 @@ TierCard.propTypes = {
     display_name: PropTypes.string,
   }).isRequired,
   isCurrent: PropTypes.bool,
+  catalogPlan: PropTypes.object,
   onUpgrade: PropTypes.func.isRequired,
   signupCreditEligible: PropTypes.bool,
 };
@@ -923,6 +941,16 @@ export default function PricingPage() {
     },
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      // A 202 for a contract plan (Enterprise): the plan did not change, so
+      // pass on the server's message instead of a success.
+      if (result?.contact_sales === true) {
+        enqueueSnackbar(
+          result.message || "This plan is set up with our sales team.",
+          { variant: "info" },
+        );
+        closeUpgradeDialog();
+        return;
+      }
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
@@ -1020,6 +1048,12 @@ export default function PricingPage() {
   });
 
   const handleUpgrade = (plan) => {
+    // A contract plan has no self-serve price: send it to sales, never to a
+    // $0 upgrade preview.
+    if (isSalesOnlyPlan(findCatalogPlan(data?.pricing_v2, plan), plan)) {
+      window.open(ENTERPRISE_SALES_URL, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (plan === "free" || plan === "developer") {
       setDowngradeOpen(true);
       fetchPlanPreview("developer", "monthly");
@@ -1448,6 +1482,7 @@ export default function PricingPage() {
                   isCurrent={isActiveTier}
                   onUpgrade={handleUpgrade}
                   signupCreditEligible={data?.signup_credit_eligible !== false}
+                  catalogPlan={findCatalogPlan(data?.pricing_v2, tier.key)}
                 />
               );
             })}
