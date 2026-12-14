@@ -152660,8 +152660,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         choices: {
           title: "Choices",
-          type: "object",
+          description: "Template choices as a list, an object, or null.",
           "x-nullable": true,
+          "x-anyOf": [
+            {
+              type: "array",
+              items: {},
+            },
+            {
+              type: "object",
+              additionalProperties: true,
+            },
+          ],
         },
         multi_choice: {
           title: "Multi choice",
