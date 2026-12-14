@@ -320,6 +320,12 @@ def _validate_agent_config_admission(
                         errors[path_key] = (
                             f"{path_key} must be an absolute safe URL path."
                         )
+            if "public_capability" in updated_keys:
+                capability = str(merged_config.get("public_capability") or "").strip()
+                if capability and not re.fullmatch(r"^[a-z][a-z0-9_]*$", capability):
+                    errors["public_capability"] = (
+                        "public_capability must be a lowercase identifier."
+                    )
 
     return errors
 

@@ -3349,6 +3349,7 @@ def _apply_failure_attribution(
     preflight_reason: str | None = None,
 ):
     from simulate.services.harness_failure_attribution import (
+        AUTHORING_VALIDATION_FAILED,
         Attribution,
         attribute,
         attribution_enabled,
@@ -3359,11 +3360,17 @@ def _apply_failure_attribution(
     if not attribution_enabled() or not isinstance(attempt.terminal_failure, dict):
         return None, []
 
+    failure = attempt.terminal_failure
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
         guest=_coerce_guest_record(guest),
         preflight_reason=preflight_reason,
+        message=(
+            str(failure.get("message") or "")
+            if failure.get("code") == AUTHORING_VALIDATION_FAILED
+            else None
+        ),
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature

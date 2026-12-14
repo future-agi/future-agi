@@ -87,13 +87,25 @@ def _agent_of(runtime: HarnessAgentVersionRuntime) -> tuple[str, str]:
     )
 
 
-def review_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
+def review_applies(
+    runtime: HarnessAgentVersionRuntime | None,
+    payload: dict[str, Any] | None = None,
+) -> bool:
     """A design is reviewed only where the build can start from it, so an approved
-    change always reaches the sandbox."""
+    change always reaches the sandbox. A build ``payload`` in an unreviewed mode (a
+    clone of a connected agent) is never reviewed, whatever its version stores."""
     return bool(
         _switched_on()
         and runtime is not None
+        and not unreviewed_build(payload)
         and reviewable(runtime.source_kind, *_agent_of(runtime))
+    )
+
+
+def unreviewed_build(payload: dict[str, Any] | None) -> bool:
+    """Whether a build's own mode is never reviewed."""
+    return str(((payload or {}).get("agent") or {}).get("mode") or "") in (
+        _UNREVIEWED_MODES
     )
 
 
@@ -101,7 +113,7 @@ def review_wanted(
     payload: dict[str, Any], runtime: HarnessAgentVersionRuntime | None
 ) -> bool:
     if runtime is not None:
-        return review_applies(runtime)
+        return review_applies(runtime, payload)
     if not _switched_on():
         return False
     from simulate.services.harness_versioning.backfill import legacy_source
@@ -293,7 +305,7 @@ def begin_design_review(
                 )
                 return
             runtime = _side_row(job.agent_version_id) if job.agent_version_id else None
-        if runtime is None or not review_applies(runtime):
+        if runtime is None or not review_applies(runtime, job.payload):
             job.state = HostedHarnessJob.State.QUEUED
             job.current_stage = "queued"
             job.save(update_fields=["state", "current_stage", "updated_at"])

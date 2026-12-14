@@ -119,8 +119,7 @@ export const WORKSPACE_COPY = {
   needsChangesTooltip:
     "This design can't be approved as it is. Discard it and create the environment again.",
   parkedLabel: "Paused",
-  parkedTooltip:
-    "This review paused while waiting. Select Continue to resume.",
+  parkedTooltip: "This review paused while waiting. Select Continue to resume.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
@@ -1156,6 +1155,13 @@ export const HELD_END_COPY = {
   failed: "Never started: the agent version failed its check",
 };
 
+export const REPLACED_ENV_COPY = {
+  title: "Delete the stopped environment?",
+  body: "stopped, and this build replaces it. Deleting it removes it and everything derived from it (scenarios, personas, evals, and run history). This cannot be undone.",
+  keep: "Keep it",
+  confirm: "Delete",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
@@ -1180,6 +1186,14 @@ export const FAILURE_ATTRIBUTION_COPY = {
   whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
   toolShapes: "Supported tool shapes",
   toolShapesHref: TOOL_SHAPES_DOCS_HREF,
+  // A Clone & rewire repo with more than one HTTP service. A resume reuses the same settings,
+  // so the fix is a new build with the field set.
+  capabilityHint: {
+    before: "Start a new build with ",
+    field: "Public HTTP capability",
+    after: " set to the one that serves your tools.",
+  },
+  newBuild: "New build",
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",

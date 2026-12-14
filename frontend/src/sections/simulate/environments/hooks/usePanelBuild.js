@@ -21,7 +21,7 @@ import {
 } from "../parallelism.constants";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
-import { clearBuildDrafts } from "../buildDrawer/buildDraft";
+import { REPLACES_PARAM, clearBuildDrafts } from "../buildDrawer/buildDraft";
 import {
   agentOfCreateError,
   heldByAgent,
@@ -270,11 +270,20 @@ export default function usePanelBuild() {
             return;
           }
           clearBuildDrafts();
+          // New build on a stopped build passes the stopped one on, so its page can offer to delete it.
+          const replaces = new URLSearchParams(window.location.search).get(
+            REPLACES_PARAM,
+          );
+          const detail = paths.dashboard.simulate.environments.detail(envId);
           // A transition keeps this page, drawer included, until the
           // environment page has loaded: a plain navigate suspends the page
           // behind a loader but leaves the portalled drawer on top of it.
           startTransition(() =>
-            navigate(paths.dashboard.simulate.environments.detail(envId)),
+            navigate(
+              replaces
+                ? `${detail}?${REPLACES_PARAM}=${encodeURIComponent(replaces)}`
+                : detail,
+            ),
           );
         },
         // A create failure (e.g. the sandbox is unavailable) must surface, not
