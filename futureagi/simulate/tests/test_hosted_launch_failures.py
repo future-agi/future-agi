@@ -16,6 +16,7 @@ from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.models import HostedHarnessJob
 from simulate.selectors.held_back import person_failure_message
+from simulate.services.harness_versioning.assembly import CertifyWaitRequired
 from simulate.services.hosted_harness import HostedHarnessError, request_cancellation
 from simulate.services.hosted_harness_gateway import github_checkout, run_git
 from simulate.temporal.activities import hosted_harness_gateway as activities
@@ -443,3 +444,20 @@ def test_an_unnamed_launch_failure_keeps_the_generic_reason(organization, worksp
     job.refresh_from_db()
     assert job.failure["code"] == "hosted_launch_failed"
     assert job.failure["domain"] == "infrastructure"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_launch_activity_returns_wait_seconds_for_sibling_certification(
+    organization, workspace
+):
+    job = _job(organization, workspace)
+    wait_exc = CertifyWaitRequired(
+        bundle_id="bundle-1", leader_job_id="leader-1", wait_seconds=5.0
+    )
+
+    with _launch_raising(wait_exc):
+        output = asyncio.run(
+            activities.launch_hosted_harness_job(_launch_input(str(job.id)))
+        )
+
+    assert output == HostedHarnessLaunchOutput(attempt_id=None, wait_seconds=5.0)

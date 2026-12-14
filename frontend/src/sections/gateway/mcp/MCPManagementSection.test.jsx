@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   gatewayId: "test-gateway",
   config: {},
   mutate: vi.fn(),
+  reload: vi.fn(),
 }));
 
 vi.mock("../context/useGatewayContext", () => ({
@@ -17,7 +18,7 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useGatewayConfig: () => ({ data: mocks.config, isLoading: false }),
-  useReloadConfig: () => ({ mutate: vi.fn(), isPending: false }),
+  useReloadConfig: () => ({ mutate: mocks.reload, isPending: false }),
 }));
 vi.mock("./hooks/useMCPConfig", () => ({
   useMCPStatus: () => ({ data: { servers: [] }, isLoading: false }),
@@ -68,6 +69,23 @@ beforeEach(() => {
   mocks.mutate.mockReset();
 });
 
+it.each([
+  [
+    true,
+    "Settings sent to the gateway. Reloading does not connect MCP servers.",
+  ],
+  [false, "Gateway configuration sync was not confirmed."],
+])("reports config delivery on reload (synced=%s)", async (synced, message) => {
+  mocks.reload.mockImplementationOnce((id, callbacks) =>
+    callbacks.onSuccess({ gateway_synced: synced }),
+  );
+  renderMCP();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Reload Config" }));
+  expect(await screen.findByText(message)).toBeVisible();
+});
+
 describe("MCP guardrails drafts across tabs", () => {
   it("preserves enabled guardrails and an added rate limit after a Playground round trip", async () => {
     const user = userEvent.setup();
@@ -114,9 +132,7 @@ describe("MCP guardrails drafts across tabs", () => {
       "test_delete{Enter}",
     );
     await user.type(
-      screen.getByPlaceholderText(
-        "Type a server ID or select from connected...",
-      ),
+      screen.getByPlaceholderText("Type or select a configured server ID"),
       "test-server{Enter}",
     );
     await user.type(

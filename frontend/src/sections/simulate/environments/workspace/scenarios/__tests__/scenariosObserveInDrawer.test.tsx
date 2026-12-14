@@ -82,6 +82,7 @@ const SUBTITLE = /Add the ones it couldn't work out from your agent/;
 const ROWS = [
   { id: "s1aaaaaa-0000", message: "Where is my refund?" },
   { id: "s2bbbbbb-0000", message: "Change my address" },
+  { id: "s3cccccc-0000", message: "Cancel my plan" },
 ];
 const CASES = ROWS.map((row, i) =>
   kit.reviewCase({
@@ -199,20 +200,20 @@ describe("ScenariosStep — From production never leaves the drawer", () => {
       name: "Cancel",
     }).parentElement!;
     fireEvent.click(
-      within(footer).getByRole("button", { name: "Continue with 2 sessions" }),
+      within(footer).getByRole("button", { name: "Continue with 3 sessions" }),
     );
     const create = await within(footer).findByRole("button", {
-      name: /^Create 2 drafts/,
+      name: /^Create 3 drafts/,
     });
     expect(
       within(footer).queryByRole("button", { name: /^Continue with/ }),
     ).toBeNull();
     fireEvent.click(create);
-    expect(await screen.findByText("2 drafts ready")).toBeInTheDocument();
+    expect(await screen.findByText("3 drafts ready")).toBeInTheDocument();
     stayed();
 
     // The two-pane review, and a draft's source link.
-    fireEvent.click(screen.getByRole("button", { name: "Review 2 drafts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review 3 drafts" }));
     const detail = await screen.findByTestId(`draft-detail-${CASES[0].id}`);
     expect(
       within(detail).getByRole("link", { name: "Open in Observe ↗" }),
@@ -222,7 +223,7 @@ describe("ScenariosStep — From production never leaves the drawer", () => {
 
     // Run Epoch: its confirm, the toast's View run and the baseline link.
     fireEvent.click(
-      screen.getByRole("button", { name: "Add 2 and run Epoch" }),
+      screen.getByRole("button", { name: "Add 3 and run Epoch" }),
     );
     await screen.findByTestId("run-epoch-confirm");
     stayed();

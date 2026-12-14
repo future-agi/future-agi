@@ -168,7 +168,23 @@ def _amend_with(auth_client, environment, name, field, value, *, rework=True):
     )
     assert response.status_code == 200, response.content
     environment.refresh_from_db()
-    return response.json()
+    body = response.json()
+    _assert_receipts_match_contract(body)
+    return body
+
+
+def _assert_receipts_match_contract(body):
+    """Every receipt carries the `code` and `field` the published response promises."""
+    from simulate.serializers.harness_job import (
+        SCENARIO_AMEND_CODES,
+        HarnessScenarioAmendResponseSerializer,
+    )
+
+    checked = HarnessScenarioAmendResponseSerializer(data=body)
+    assert checked.is_valid(), checked.errors
+    for receipt in body["receipts"]:
+        assert receipt.get("code") in SCENARIO_AMEND_CODES, receipt
+        assert "field" in receipt, receipt
 
 
 def _edited(environment, name):
@@ -216,6 +232,8 @@ def test_control_edit_needs_reproof(user, workspace, storage, auth_client):
 
     assert declined["receipts"][0]["outcome"] == "refused"
     assert "re-proof" in declined["receipts"][0]["why"]
+    assert declined["receipts"][0]["code"] == "needs_rework"
+    assert declined["receipts"][0]["field"] == "negative_controls"
     assert applied["receipts"][0]["outcome"] == "applied", applied
     assert (
         _edited(environment, NAMES[0])["negative_controls"][0]["name"]
@@ -242,6 +260,8 @@ def test_control_with_unknown_must_fail_is_refused(
     assert refused["receipts"][0]["why"] == (
         "negative_controls[0]: must_fail names no_such_check, which this case does not check"
     )
+    assert refused["receipts"][0]["code"] == "edit_invalid"
+    assert refused["receipts"][0]["field"] == "negative_controls"
 
 
 def test_must_pass_is_descriptive(user, workspace, storage, auth_client):
@@ -255,6 +275,8 @@ def test_must_pass_is_descriptive(user, workspace, storage, auth_client):
     assert applied["receipts"][0]["outcome"] == "applied", applied
     assert _edited(environment, NAMES[0])["must_pass"] is True
     assert refused["receipts"][0]["why"] == "must_pass must be true or false"
+    assert refused["receipts"][0]["code"] == "edit_invalid"
+    assert refused["receipts"][0]["field"] == "must_pass"
 
 
 def test_amend_to_empty_sources_is_refused(user, workspace, storage, auth_client):
@@ -266,6 +288,8 @@ def test_amend_to_empty_sources_is_refused(user, workspace, storage, auth_client
 
     assert refused["receipts"][0]["outcome"] == "refused"
     assert refused["receipts"][0]["why"] == NO_SOURCES
+    assert refused["receipts"][0]["code"] == "edit_invalid"
+    assert refused["receipts"][0]["field"] == "sources"
 
 
 def test_amend_to_a_blank_assumption_is_refused(user, workspace, storage, auth_client):

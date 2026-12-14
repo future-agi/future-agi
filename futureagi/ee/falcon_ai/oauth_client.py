@@ -5,6 +5,9 @@ Implements:
 - Dynamic Client Registration (RFC 7591)
 - PKCE (RFC 7636) with S256 challenge method
 - Token exchange and refresh flows
+
+Every reply from the OAuth endpoints is read through ``outbound``: unencoded,
+and only up to ``outbound.MAX_RESPONSE_BYTES``.
 """
 
 import base64
@@ -102,37 +105,61 @@ def _decode_token(value: str) -> str:
         return value
 
 
+def _origin_without_userinfo(server_url: str) -> str:
+    """Return ``scheme://host[:port]`` from ``server_url``, without userinfo."""
+    cleaned = server_url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return ""
+    host_port = parsed.netloc.rpartition("@")[2]
+    if not parsed.scheme or not host_port:
+        return ""
+    if "\\" in host_port or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host_port
+    ):
+        return ""
+    origin = f"{parsed.scheme}://{host_port}"
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        return ""
+    if not parts.hostname or port == 0:
+        return ""
+    return origin
+
+
 def discover_oauth_metadata(server_url: str) -> dict:
     """Fetch OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
     Tries /.well-known/oauth-authorization-server first, then falls
-    back to /.well-known/openid-configuration.
+    back to /.well-known/openid-configuration. Redirects are followed
+    without reading their bodies (``outbound.get_json``).
 
     Returns the metadata dict or raises an exception.
     """
-    # Normalize the base URL
-    base_url = server_url.rstrip("/")
-    # Strip any path beyond the origin for well-known discovery
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = _origin_without_userinfo(server_url)
+    if not origin:
+        raise RuntimeError("Could not discover OAuth metadata: invalid server URL")
 
     well_known_paths = [
         "/.well-known/oauth-authorization-server",
         "/.well-known/openid-configuration",
     ]
 
-    last_error = None
+    last_error: Exception | None = None
     for path in well_known_paths:
         url = origin + path
         try:
-            with outbound.redirecting_client(HTTP_TIMEOUT) as client:
-                response = client.get(url)
-                metadata = response.json() if response.status_code == 200 else None
+            metadata = outbound.get_json(url, timeout=HTTP_TIMEOUT)
         except Exception as e:
             last_error = e
-            logger.debug("oauth_metadata_attempt_failed", url=url, error=str(e))
+            logger.debug(
+                "oauth_metadata_attempt_failed",
+                url=url,
+                error=outbound.failure_message(e),
+            )
             continue
         if metadata is None:
             continue
@@ -177,10 +204,9 @@ def register_client(metadata: dict, redirect_uri: str) -> dict:
         "token_endpoint_auth_method": "client_secret_post",
     }
 
-    with outbound.client(HTTP_TIMEOUT) as client:
-        response = client.post(registration_endpoint, json=registration_payload)
-        response.raise_for_status()
-        result = response.json()
+    result = outbound.post_json(
+        registration_endpoint, timeout=HTTP_TIMEOUT, json=registration_payload
+    )
 
     logger.info(
         "oauth_client_registered",
@@ -323,14 +349,12 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     if client_secret:
         payload["client_secret"] = client_secret
 
-    with outbound.client(HTTP_TIMEOUT) as client:
-        response = client.post(
-            token_endpoint,
-            data=payload,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-        response.raise_for_status()
-        token_data = response.json()
+    token_data = outbound.post_json(
+        token_endpoint,
+        timeout=HTTP_TIMEOUT,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
 
     # Save tokens
     connector.oauth_access_token = _encode_token(token_data.get("access_token", ""))
@@ -408,14 +432,12 @@ def refresh_access_token(connector) -> dict:
     if client_secret:
         payload["client_secret"] = client_secret
 
-    with outbound.client(HTTP_TIMEOUT) as client:
-        response = client.post(
-            token_endpoint,
-            data=payload,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-        response.raise_for_status()
-        token_data = response.json()
+    token_data = outbound.post_json(
+        token_endpoint,
+        timeout=HTTP_TIMEOUT,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
 
     # Update stored tokens
     connector.oauth_access_token = _encode_token(token_data.get("access_token", ""))

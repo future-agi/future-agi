@@ -23,6 +23,7 @@ from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     CURRENT,
     MARKER,
+    RETELL_COPY_BASE,
     STORAGE,
     Reason,
     Refused,
@@ -165,6 +166,7 @@ class WritePlan:
     # before bindings: the row whose values were carried, if any.
     legacy_compat: bool = False
     legacy_base: ProviderCredentials | None = field(default=None, repr=False)
+    retell_copy_base: int | None = None
 
     def apply(self, version):
         if self.successor is not None:
@@ -172,9 +174,15 @@ class WritePlan:
             version = self.successor
             version.description = version.agent_definition.description or ""
             version.save(force_insert=True)
-        if not self.row_values and not self.identity_fields:
+        if (
+            not self.row_values
+            and not self.identity_fields
+            and self.retell_copy_base is None
+        ):
             return version
         snapshot = dict(version.configuration_snapshot or {})
+        if self.retell_copy_base is not None:
+            snapshot[RETELL_COPY_BASE] = self.retell_copy_base
         snapshot.update(self.identity_fields)
         if self.row_values:
             row = self.reuse or ProviderCredentials()
@@ -329,6 +337,12 @@ def plan_write(
             and (copying or not row.agent_version_id)
             and (row.api_key or row.api_secret)
         ):
+            if copying and provider == "retell":
+                # No row will be written. Keep the selected copy base, not the
+                # highest-numbered sibling that activation happens to archive.
+                plan.retell_copy_base = (
+                    source.version.version_number if source.version else 0
+                )
             return plan
     lk = provider == "livekit"
     key = _value(data.livekit_api_key if lk else data.api_key)

@@ -4,6 +4,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,10 +103,7 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 	if lc.Hard != nil {
 		hard = *lc.Hard
 	}
-	perModel := make(map[string]float64)
-	for m, v := range lc.PerModel {
-		perModel[m] = v
-	}
+	perModel := CanonicalPerModel(lc.PerModel)
 	return &levelBudget{
 		period:   period,
 		limit:    lc.Limit,
@@ -115,6 +113,32 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 			modelSpend: make(map[string]float64),
 		},
 	}
+}
+
+// CanonicalModel is the model id the router resolves: a "provider/model"
+// spelling is reduced to the bare "model". It applies the same rule as
+// providers.ResolveModelName, which this package cannot import.
+func CanonicalModel(model string) string {
+	if idx := strings.Index(model, "/"); idx > 0 {
+		return model[idx+1:]
+	}
+	return model
+}
+
+// CanonicalPerModel returns a copy of per-model limits keyed by canonical model
+// id, so a configured "openai/gpt-4o" limits requests for "gpt-4o" and
+// "openai/gpt-4o" alike. When several configured keys share one canonical id,
+// the lower positive limit is kept (the stricter one); zero means no limit.
+func CanonicalPerModel(in map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(in))
+	for m, v := range in {
+		c := CanonicalModel(m)
+		if cur, ok := out[c]; ok && cur > 0 && (v <= 0 || cur <= v) {
+			continue
+		}
+		out[c] = v
+	}
+	return out
 }
 
 // CheckBudget verifies all applicable budgets for a request.

@@ -90,7 +90,7 @@ def _fetch_graph(config, analytics):
 
 
 def _bucket(hour):
-    return (START + timedelta(hours=hour)).replace(tzinfo=None).isoformat()
+    return (START + timedelta(hours=hour)).isoformat()
 
 
 def test_mixed_verdicts_exclude_unresolved_only_from_pass_rate(

@@ -383,16 +383,21 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	// Track last usage from stream chunks for post-plugin cost/credits tracking.
-	var lastUsage *models.Usage
+	var seen streamUsage
 	capture := newStreamCapture(h.captureStreamContent)
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
 	// post-plugins (cost, credits, logging). Must be called before every return.
 	finalizeStream := func(detach bool) {
+		// Keep the legacy no-report case distinct from an unfinished report.
+		usage := seen.usage
+		if usage == nil && seen.provisional != nil {
+			usage = seen.accounted(rc)
+		}
 		rc.Response = &models.ChatCompletionResponse{
 			Object: "chat.completion",
 			Model:  rc.ResolvedModel,
-			Usage:  lastUsage,
+			Usage:  usage,
 		}
 		capture.applyTo(rc.Response)
 		pluginCtx := ctx
@@ -411,9 +416,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
 			rc.ResolvedModel = chunk.Model
 		}
-		if chunk.Usage != nil {
-			lastUsage = chunk.Usage
-		}
+		seen.observe(chunk)
 		capture.observe(chunk)
 		if len(chunk.Choices) == 0 && chunk.Usage != nil && !clientWantsUsage {
 			return true
@@ -441,7 +444,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// Commit to the 200 only once the upstream has produced a chunk, so a
 	// stream that fails to start — a provider's 4xx included — answers with
 	// its own status, as /v1/chat/completions does.
-	first, startErr := waitForFirstStreamChunk(ctx, chunks, errCh)
+	first, errCh, startErr := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
 	if startErr != nil {
 		lease.Complete(ctx, startErr)
 		h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), startErr)
@@ -479,7 +482,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if wantsStreamMetadata(rc) {
 					// Finalise first: the last chunk carries the cost.
 					finalizeStream(false)
-					metadataChunk := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, "", 0, lastUsage))
+					metadataChunk := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, "", 0, seen.usage))
 					if data, err := json.Marshal(metadataChunk); err == nil {
 						sseWriter.WriteRaw(data)
 					}
@@ -500,14 +503,29 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
-				lease.Complete(ctx, err)
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-				apiErr, isAPI := err.(*models.APIError)
-				if !isAPI {
-					apiErr = models.ErrInternal(err.Error())
+				// Drain any chunks already buffered ahead of the terminal error
+				// without blocking if the provider leaves chunks open.
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						if !relay(chunk) {
+							return
+						}
+					default:
+						break drainChunks
+					}
 				}
-				rc.AddError(apiErr)
-				sseWriter.WriteError(apiErr)
+				outcome := streamOutcome{err: err, fromProvider: true}
+				lease.Complete(ctx, outcome.err)
+				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+				if apiErr := outcome.apiError(ctx); apiErr != nil {
+					rc.AddError(apiErr)
+					sseWriter.WriteError(apiErr)
+				}
 				finalizeStream(false)
 				return
 			}

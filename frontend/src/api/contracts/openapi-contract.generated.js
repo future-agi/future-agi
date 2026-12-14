@@ -420,6 +420,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/aws-marketplace/launch-claim/": {
+      post: {
+        operationId: "accounts_aws-marketplace_launch-claim_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/AWSMarketplaceLaunchClaimRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AWSMarketplaceLaunchClaimResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/aws-marketplace/launch-software/": {
       post: {
         operationId: "accounts_aws-marketplace_launch-software_create",
@@ -2449,6 +2483,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AccountsErrorResponse",
           },
           500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
           default: {
@@ -5148,7 +5185,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: false,
         runtimeResponseValidation: false,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          after_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/APIKeyBulkResponse",
@@ -6257,7 +6308,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/GatewayMutationResponse",
+            $ref: "#/definitions/GatewayMCPServerUpdateResponse",
           },
           400: {
             $ref: "#/definitions/AgentccErrorResponse",
@@ -9595,6 +9646,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/health/auth/": {
+      get: {
+        operationId: "health_auth_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HealthCheckResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/integrations/connections/": {
       get: {
         operationId: "integrations_connections_list",
@@ -10903,6 +10977,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/QueueArchiveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -11116,6 +11208,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -11200,6 +11295,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/QueueRemoveLabelResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/annotation-queues/{id}/remove-member/": {
+      post: {
+        operationId: "model-hub_annotation-queues_remove_member",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/QueueRemoveMemberRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueRemoveMemberResponse",
           },
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
@@ -11955,6 +12084,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -16556,6 +16688,53 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/develops/{dataset_id}/column-runs/status/": {
+      get: {
+        operationId: "model-hub_develops_column-runs_status_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          column_ids: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["all", "prompt", "eval", "dynamic"],
+              default: "all",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetColumnRunsStatusResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": {
       delete: {
         operationId: "model-hub_develops_delete_column_delete",
@@ -16564,6 +16743,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/DevelopDatasetMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -16601,11 +16798,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/model-hub/develops/{dataset_id}/delete_user_eval/{eval_id}/": {
       delete: {
         operationId: "model-hub_develops_delete_user_eval_delete",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: null,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DeleteUserEvalRequest",
+        },
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/DevelopDatasetMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -18844,7 +19061,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentRunStartResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -19006,7 +19223,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentRerunStartResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -19040,7 +19257,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentRunStartResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -19170,7 +19387,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentRerunStartResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -21756,6 +21973,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/knowledge-base/files/retry/": {
+      post: {
+        operationId: "model-hub_knowledge-base_files_retry_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/KnowledgeBaseRetryRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/KnowledgeBaseRetryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/knowledge-base/get/": {
       get: {
         operationId: "model-hub_knowledge-base_get_list",
@@ -21798,6 +22052,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/LegacyKnowledgeBaseListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/knowledge-base/readiness/": {
+      get: {
+        operationId: "model-hub_knowledge-base_readiness_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/KnowledgeBaseReadinessResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -25512,12 +25798,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "integer",
+              minimum: 1,
             },
           },
           limit: {
             required: false,
             schema: {
               type: "integer",
+              minimum: 1,
+              maximum: 1000,
             },
           },
           source_type: {
@@ -30510,6 +30799,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+      {
+        delete: {
+          operationId: "model-hub_skills_contexts_draft_checkpoints_delete",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            400: {
+              $ref: "#/definitions/SkillsError",
+            },
+            401: {
+              $ref: "#/definitions/SkillsError",
+            },
+            403: {
+              $ref: "#/definitions/SkillsError",
+            },
+            404: {
+              $ref: "#/definitions/SkillsError",
+            },
+            409: {
+              $ref: "#/definitions/SkillsConflictError",
+            },
+            410: {
+              $ref: "#/definitions/SkillsError",
+            },
+            413: {
+              $ref: "#/definitions/SkillsError",
+            },
+            422: {
+              $ref: "#/definitions/SkillsChecksError",
+            },
+            428: {
+              $ref: "#/definitions/SkillsError",
+            },
+            503: {
+              $ref: "#/definitions/SkillsError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
       {
         post: {
@@ -31954,7 +32288,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/SkillsPushResultResponse",
+            $ref: "#/definitions/SkillsPushOutcomeResponse",
           },
           201: {
             $ref: "#/definitions/SkillsPushResultResponse",
@@ -31981,7 +32315,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SkillsError",
           },
           422: {
-            $ref: "#/definitions/SkillsChecksError",
+            $ref: "#/definitions/SkillsUnprocessableError",
           },
           428: {
             $ref: "#/definitions/SkillsError",
@@ -33520,6 +33854,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/SkillsCheckpointCreatedResponse",
           },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": {
+      delete: {
+        operationId: "model-hub_skills_draft_checkpoints_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
           400: {
             $ref: "#/definitions/SkillsError",
           },
@@ -36876,6 +37254,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
         },
         responses: {
           200: {
@@ -36908,6 +37293,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
+            },
+          },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
             },
           },
         },
@@ -37199,7 +37591,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
-            $ref: "#/definitions/SDKErrorResponse",
+            $ref: "#/definitions/SDKEvaluationServerErrorResponse",
           },
           503: {
             $ref: "#/definitions/SDKErrorResponse",
@@ -40044,6 +40436,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            413: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
@@ -40642,7 +41037,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["voice", "chat"],
+              enum: ["voice", "chat", "browser", "computer"],
             },
           },
         },
@@ -42278,6 +42673,192 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_unreject_evidence_cases",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EvidenceCaseIds",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            409: {
+              $ref: "#/definitions/EvidenceImportRefusal",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": {
+      get: {
+        operationId:
+          "simulate_api_harness-environments_error_feed_evidence_sources",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          severity: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["urgent", "high", "medium", "low"],
+              default: "",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["open", "resolved", "ignored", "all"],
+              default: "open",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ErrorFeedIssuesResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_error_feed_issue_situations",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {
+            cluster_id: {
+              required: true,
+              schema: {
+                type: "string",
+                minLength: 1,
+                maxLength: 128,
+              },
+            },
+          },
+          responses: {
+            200: {
+              $ref: "#/definitions/ErrorFeedSituationsResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": {
+      get: {
+        operationId:
+          "simulate_api_harness-environments_failing_case_evidence_sources",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 50,
+              default: 20,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/FailingCasesResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
+      get: {
+        operationId:
+          "simulate_api_harness-environments_imported_evidence_sources",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          ids: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ImportedSourcesResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/evidence-sources/peek/": {
       get: {
         operationId: "simulate_api_harness-environments_peek_evidence_source",
@@ -42981,6 +43562,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/secrets/compare/": {
+      post: {
+        operationId: "simulate_api_harness-environments_secrets_secret_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSecretCompare",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSecretCompareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/sources/": {
       get: {
         operationId: "simulate_api_harness-environments_sources",
@@ -43076,6 +43679,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessSourcePrepareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/surface-sites/": {
+      patch: {
+        operationId: "simulate_api_harness-environments_surface_sites",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSites",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessEnvironmentSurfaceSitesResponse",
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
@@ -43587,6 +44212,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-image-worlds/{id}/build/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_build",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldBuildRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-image-worlds/{id}/prove/": {
       post: {
         operationId: "simulate_api_harness-image-worlds_prove",
@@ -43738,6 +44403,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-jobs/bundles/": {
+      post: {
+        operationId: "simulate_api_harness-jobs_bundle_upload",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessBundleUploadResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/health/": {
       get: {
         operationId: "simulate_api_harness-jobs_health",
@@ -43777,8 +44462,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/secret-files/": {
       post: {
         operationId: "simulate_api_harness-jobs_secret_file_upload",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {},
         responses: {
@@ -46227,7 +46912,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl/v1/evaluations/": {
+      post: {
+        operationId: "simulate_api_rl_v1_evaluations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlEvaluationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          202: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/evaluations/{evaluation_id}/": {
+      get: {
+        operationId: "simulate_api_rl_v1_evaluations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl/v1/runs/": {
+      get: {
+        operationId: "simulate_api_rl_v1_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          env_name: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlRuns",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
       post: {
         operationId: "simulate_api_rl_v1_runs_create",
         runtimeRequestValidation: true,
@@ -46249,13 +46995,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl/v1/runs/{run_id}/cancel/": {
+      post: {
+        operationId: "simulate_api_rl_v1_runs_cancel_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
       get: {
         operationId: "simulate_api_rl_v1_runs_episodes_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          finished: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          include_tool_calls: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlRunEpisodes",
@@ -46332,6 +47128,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
@@ -46948,6 +47751,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
@@ -47942,6 +48752,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ScenarioDeleteResponse",
           },
+          400: {
+            $ref: "#/definitions/ScenarioErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ScenarioErrorResponse",
           },
@@ -48606,6 +49419,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
           404: {
             $ref: "#/definitions/ErrorResponse",
           },
@@ -48919,6 +49735,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": {
+      get: {
+        operationId: "simulate_v3_test_execution_ask_evaluations",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AskEvaluationsResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": {
       get: {
         operationId: "simulate_v3_test_execution_ask_detail",
@@ -49098,10 +49934,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
       get: {
         operationId: "simulate_v3_test_execution_reliability",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          failing_only: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["", "failure_context"],
+              default: "",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/Reliability",
@@ -49621,15 +50473,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/custom-eval-config/check_exists/": {
       post: {
         operationId: "tracer_custom-eval-config_check_exists",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/CustomEvalConfig",
+          $ref: "#/definitions/CustomEvalConfigCheckExistsRequest",
         },
         queryParameters: {},
         responses: {
-          201: {
-            $ref: "#/definitions/CustomEvalConfig",
+          200: {
+            $ref: "#/definitions/CustomEvalConfigCheckExistsResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -49659,48 +50511,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/custom-eval-config/list_custom_eval_configs/": {
       get: {
         operationId: "tracer_custom-eval-config_list_custom_eval_configs",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
-          page: {
+          project_id: {
             required: false,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
             },
           },
-          limit: {
+          task_id: {
             required: false,
             schema: {
-              type: "integer",
+              type: "string",
+              format: "uuid",
+            },
+          },
+          fresh: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
             },
           },
         },
         responses: {
           200: {
-            required: ["count", "results"],
-            type: "object",
-            properties: {
-              count: {
-                type: "integer",
-              },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/CustomEvalConfig",
-                },
-              },
-            },
+            $ref: "#/definitions/CustomEvalConfigListResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -52399,7 +53238,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           search: {
@@ -52527,7 +53365,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           time_range_days: {
@@ -57295,6 +58132,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -57945,10 +58785,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/shared/{token}/traces/{trace_id}/": {
       get: {
         operationId: "tracer_shared_traces_read",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          cluster_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/TraceDetailResponse",
@@ -60040,12 +60887,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
               format: "uuid",
             },
           },
+          cluster_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
         },
         responses: {
           200: {
             $ref: "#/definitions/TraceDetailResponse",
           },
           400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
           500: {
@@ -60937,6 +61794,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyChangePointsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/compare/": {
+      post: {
+        operationId: "tracer_why_compare_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyCompareRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyCompareResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -64575,6 +65466,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/APIKeyBulkItem",
           },
         },
+        complete: {
+          title: "Complete",
+          description:
+            "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+          type: "boolean",
+        },
+        next_after_id: {
+          title: "Next after id",
+          description:
+            "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    AWSMarketplaceLaunchClaimRequest: {
+      required: ["code"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    AWSMarketplaceLaunchClaimResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AWSMarketplaceLaunchClaimResult",
+        },
       },
     },
     AWSMarketplaceSignupRequest: {
@@ -64923,6 +65853,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 50,
         },
+        license_key: {
+          title: "License key",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        activation_timestamp: {
+          title: "Activation timestamp",
+          type: "integer",
+          minimum: 0,
+        },
+        activation_proof: {
+          title: "Activation proof",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          minLength: 1,
+        },
         license_key_hash: {
           title: "License key hash",
           type: "string",
@@ -64977,6 +65924,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scope",
           type: "string",
           enum: ["oss", "enterprise"],
+        },
+        heartbeat_secret: {
+          title: "Heartbeat secret",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -65762,6 +66714,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 65536,
             minLength: 1,
           },
+        },
+        files: {
+          description:
+            "Credential files staged through secret-files/, by their refs.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/SecretReference",
+          },
+          maxItems: 10,
         },
       },
     },
@@ -66637,6 +67598,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         must_pass_summary: {
           $ref: "#/definitions/AgentMustPassSummary",
         },
+        tracing_setup: {
+          $ref: "#/definitions/AgentTracingSetup",
+        },
       },
     },
     AgentDefinitionEditRequest: {
@@ -67161,6 +68125,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -67180,6 +68145,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -67439,7 +68405,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentFixContinue: {
-      required: ["budget_credits"],
       type: "object",
       properties: {
         budget_credits: {
@@ -67447,6 +68412,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 50000,
           minimum: 1,
+          "x-nullable": true,
+        },
+        extra_minutes: {
+          title: "Extra minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
         },
         notify_me: {
           title: "Notify me",
@@ -67504,6 +68477,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "failed",
           ],
           "x-nullable": true,
@@ -67546,6 +68520,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         stopped_at_budget: {
           $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
@@ -67807,6 +68786,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+          "x-nullable": true,
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -67932,6 +68918,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+          "x-nullable": true,
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -67988,6 +68981,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         limits: {
           $ref: "#/definitions/AgentFixLaunchLimits",
         },
+        engine_models: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+          readOnly: true,
+        },
         blocked: {
           $ref: "#/definitions/AgentFixLaunchBlocked",
         },
@@ -68025,8 +69025,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_constraints: {
           $ref: "#/definitions/AgentEpochConstraints",
         },
+        quotas: {
+          $ref: "#/definitions/AgentFixOrgQuotas",
+        },
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
+        },
+        excluded_without_sub_goal_count: {
+          title: "Excluded without sub goal count",
+          description:
+            "Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -68163,6 +69173,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -68237,6 +69248,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -68305,6 +69319,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixCheckRun",
           },
           readOnly: true,
+        },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
         },
         candidates: {
           type: "array",
@@ -68413,6 +69430,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "no_improvement",
             "not_reproduced",
             "out_of_budget",
+            "out_of_time",
             "stopped",
             "failed",
             "too_few_cases",
@@ -68487,6 +69505,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -68555,6 +69576,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixCheckRun",
           },
           readOnly: true,
+        },
+        variations_progress: {
+          $ref: "#/definitions/AgentFixVariationsProgress",
         },
         candidates: {
           type: "array",
@@ -68709,6 +69733,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 2000,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     AgentFixVerifyOptions: {
@@ -68811,13 +69840,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentPromptOptimiserRun: {
-      required: [
-        "agent_optimiser",
-        "agent_optimiser_run",
-        "test_execution",
-        "optimiser_type",
-        "model",
-      ],
+      required: ["optimiser_type", "model"],
       type: "object",
       properties: {
         id: {
@@ -68830,16 +69853,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent optimiser",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         agent_optimiser_run: {
           title: "Agent optimiser run",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         test_execution: {
           title: "Test execution",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         optimiser_type: {
           title: "Optimiser type",
@@ -68864,10 +69890,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: ["pending", "running", "completed", "failed"],
+          readOnly: true,
         },
         result: {
           title: "Result",
           type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
         configuration: {
@@ -71817,15 +72845,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        slack_enabled: {
+          title: "Slack enabled",
+          type: "boolean",
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
+        },
+        email_enabled: {
+          title: "Email enabled",
+          type: "boolean",
+        },
+        email_recipients: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+          maxItems: 10,
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -72652,6 +73698,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected this key; null once it is accepted or replaced.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        auth_error_class: {
+          title: "Auth error class",
+          description: "The provider's error class for that rejection.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
     },
     ApiKeySuccessResponse: {
@@ -72962,6 +74023,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AskResultRow",
           },
+        },
+      },
+    },
+    AskEvaluationsResponse: {
+      required: ["evaluations", "unavailable"],
+      type: "object",
+      properties: {
+        evaluations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluation",
+          },
+        },
+        unavailable: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskRefusal",
+            },
+          ],
+          "x-nullable": true,
         },
       },
     },
@@ -74481,6 +75562,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scoring_status",
         "csat_status",
         "csat_reason",
+        "failure_domain",
+        "failure_code",
       ],
       type: "object",
       properties: {
@@ -74946,6 +76029,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        outcome_reason: {
+          title: "Outcome reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         cost_breakdown_cents: {
           $ref: "#/definitions/CostBreakdown",
         },
@@ -75045,6 +76134,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         csat_reason: {
           title: "Csat reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failure_domain: {
+          title: "Failure domain",
+          type: "string",
+          enum: [
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+            "policy",
+            "trainer",
+          ],
+          "x-nullable": true,
+        },
+        failure_code: {
+          title: "Failure code",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -77650,6 +78762,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CustomEvalConfigCheckExistsRequest: {
+      required: ["project_name", "eval_tags"],
+      type: "object",
+      properties: {
+        project_name: {
+          title: "Project name",
+          type: "string",
+          minLength: 1,
+        },
+        project_type: {
+          title: "Project type",
+          type: "string",
+          default: "experiment",
+          minLength: 1,
+        },
+        eval_tags: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CustomEvalTagCheck",
+          },
+        },
+      },
+    },
+    CustomEvalConfigCheckExistsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/CustomEvalConfigCheckExistsResult",
+        },
+      },
+    },
+    CustomEvalConfigListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CustomEvalConfig",
+          },
+        },
+      },
+    },
     CustomEvalTemplateCreate: {
       required: ["name", "required_keys"],
       type: "object",
@@ -78239,6 +79405,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
+        query_mode: {
+          title: "Query mode",
+          description:
+            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          type: "string",
+          enum: ["time_series", "distribution"],
+        },
         metrics: {
           type: "array",
           items: {
@@ -78413,7 +79586,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           type: "object",
         },
         created_by: {
@@ -78580,6 +79753,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DatasetColumnDetailResult",
+        },
+      },
+    },
+    DatasetColumnRunsStatusResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetColumnRunsStatusResult",
         },
       },
     },
@@ -78956,6 +80142,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         user_eval_template_ids: {
+          description:
+            "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
           type: "array",
           items: {
             type: "string",
@@ -79480,6 +80668,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DeleteUserEvalRequest: {
+      type: "object",
+      properties: {
+        delete_column: {
+          title: "Delete column",
+          type: "boolean",
+          default: false,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
     DeleteUserResponse: {
       required: ["status", "result"],
       type: "object",
@@ -79682,14 +80886,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         version: {
           title: "Version",
           type: "string",
+          pattern: "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
           maxLength: 100,
           minLength: 1,
         },
         deployment_type: {
           title: "Deployment type",
           type: "string",
-          maxLength: 50,
-          minLength: 1,
+          enum: ["docker", "kubernetes", "bare_metal"],
         },
         timestamp: {
           title: "Timestamp",
@@ -79710,7 +80914,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentRegistrationResponse: {
-      required: ["status", "instance_secret"],
+      required: ["status"],
       type: "object",
       properties: {
         status: {
@@ -80542,6 +81746,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/DesignUnsupported",
           },
         },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
+          },
+          default: [],
+        },
         edits: {
           type: "array",
           items: {
@@ -80939,6 +82150,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Renewal notice",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ErrorFeedIssuesResponse: {
+      required: ["linked", "project", "total", "limit", "offset", "items"],
+      type: "object",
+      properties: {
+        linked: {
+          title: "Linked",
+          type: "boolean",
+        },
+        project: {
+          $ref: "#/definitions/ErrorFeedProjectRef",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+          minimum: 1,
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ErrorFeedIssueItem",
+          },
+        },
+      },
+    },
+    ErrorFeedSituationsResponse: {
+      required: [
+        "issue_id",
+        "cluster_id",
+        "title",
+        "description",
+        "severity",
+        "error_count",
+        "unique_traces",
+        "situations",
+      ],
+      type: "object",
+      properties: {
+        issue_id: {
+          title: "Issue id",
+          type: "string",
+          format: "uuid",
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          minLength: 1,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
+        unique_traces: {
+          title: "Unique traces",
+          type: "integer",
+        },
+        situations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ErrorFeedSituation",
+          },
         },
       },
     },
@@ -81449,6 +82746,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_sample: {
           title: "Is sample",
           type: "boolean",
+          readOnly: true,
         },
       },
     },
@@ -83182,6 +84480,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceCaseIds: {
+      required: ["case_ids"],
+      type: "object",
+      properties: {
+        case_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6000,
+          minItems: 1,
+        },
+      },
+    },
     EvidenceImport: {
       required: [
         "id",
@@ -83233,7 +84546,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          enum: ["session", "call", "trace", "transcript", "dataset"],
+          enum: [
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "error_feed",
+            "failing_case",
+          ],
         },
         created_at: {
           title: "Created at",
@@ -83465,6 +84786,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Source ref",
           type: "string",
         },
+        source_unit: {
+          title: "Source unit",
+          type: "string",
+        },
+        source_issue: {
+          $ref: "#/definitions/EvidenceSourceIssue",
+        },
+        source_run_id: {
+          title: "Source run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        source_scenario_key: {
+          title: "Source scenario key",
+          type: "string",
+        },
+        reproduction: {
+          $ref: "#/definitions/CaseReproduction",
+        },
         reason_code: {
           title: "Reason code",
           type: "string",
@@ -83518,7 +84859,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          enum: ["session", "call", "trace", "transcript", "dataset"],
+          enum: [
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "error_feed",
+            "failing_case",
+          ],
         },
         project_id: {
           title: "Project id",
@@ -83568,6 +84917,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
           type: "boolean",
+        },
+        picks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceErrorFeedPick",
+          },
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        scenario_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 2000,
+          minItems: 1,
+        },
+        variations_per_case: {
+          title: "Variations per case",
+          type: "integer",
+          default: 3,
+          maximum: 5,
+          minimum: 1,
+        },
+        reproduce: {
+          title: "Reproduce",
+          type: "boolean",
+          default: true,
         },
         goal: {
           title: "Goal",
@@ -83662,7 +85044,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          enum: ["session", "call", "trace", "transcript", "dataset"],
+          enum: [
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "error_feed",
+            "failing_case",
+          ],
         },
         source_name: {
           title: "Source name",
@@ -83742,6 +85132,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceImportRefusal: {
+      required: ["error", "message", "retryable"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          description:
+            "case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+    },
     EvidenceImportReject: {
       required: ["case_ids", "reason"],
       type: "object",
@@ -83795,7 +85207,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_kind: {
           title: "Source kind",
           type: "string",
-          enum: ["session", "call", "trace", "transcript", "dataset"],
+          enum: [
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "error_feed",
+            "failing_case",
+          ],
         },
         source_name: {
           title: "Source name",
@@ -83834,6 +85254,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Drafting",
           description: "True while a batch drafts or more wait for theirs.",
           type: "boolean",
+        },
+        reproducing: {
+          title: "Reproducing",
+          type: "boolean",
+          default: false,
+        },
+        reproduce_trials: {
+          title: "Reproduce trials",
+          type: "integer",
+          default: 0,
+          minimum: 0,
+        },
+        reproduce_progress: {
+          $ref: "#/definitions/EvidenceReproduceProgress",
         },
         goal: {
           title: "Goal",
@@ -83933,6 +85367,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cost_limit_usd: {
           title: "Cost limit usd",
           type: "number",
+          "x-nullable": true,
+        },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
           "x-nullable": true,
         },
         notify_me: {
@@ -84583,6 +86024,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentRerunStartResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRerunStartResult",
+        },
+      },
+    },
     ExperimentRowDiffResponse: {
       required: ["status", "result"],
       type: "object",
@@ -84600,6 +86054,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
               $ref: "#/definitions/ExperimentRowCell",
             },
           },
+        },
+      },
+    },
+    ExperimentRunStartResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRunStartResult",
         },
       },
     },
@@ -84855,6 +86322,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Concurrency",
           type: "integer",
           default: 5,
+        },
+      },
+    },
+    FailingCasesResponse: {
+      required: ["runs", "selected_run_id", "cases"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FailingCaseRun",
+          },
+        },
+        selected_run_id: {
+          title: "Selected run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FailingCaseRow",
+          },
         },
       },
     },
@@ -86132,6 +87623,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
+        },
+      },
+    },
+    GatewayMCPServerUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPServerUpdateResult",
         },
       },
     },
@@ -88126,6 +89630,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBundleUploadResponse: {
+      required: [
+        "bundle_artifact_id",
+        "digest",
+        "source_digest",
+        "generator_version",
+      ],
+      type: "object",
+      properties: {
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        source_digest: {
+          title: "Source digest",
+          type: "string",
+          minLength: 1,
+        },
+        generator_version: {
+          title: "Generator version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessCapabilityCasePage: {
       required: ["items", "next"],
       type: "object",
@@ -89972,6 +91507,81 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessEnvironmentSurfaceSites: {
+      type: "object",
+      properties: {
+        browser_allowed_sites: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        browser_host_overrides: {
+          title: "Browser host overrides",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        browser_first_page: {
+          title: "Browser first page",
+          type: "string",
+        },
+        browser_viewport: {
+          title: "Browser viewport",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        browser_local_world: {
+          title: "Browser local world",
+          type: "boolean",
+        },
+        browser_read_only_writes: {
+          title: "Browser read only writes",
+          type: "boolean",
+        },
+        surface_works_by: {
+          title: "Surface works by",
+          type: "string",
+          enum: ["page", "screen"],
+        },
+        simulated_sites: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        action_limit: {
+          title: "Action limit",
+          type: "integer",
+          maximum: 500,
+          minimum: 1,
+        },
+        max_parallel_browsers: {
+          title: "Max parallel browsers",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+      },
+    },
+    HarnessEnvironmentSurfaceSitesResponse: {
+      type: "object",
+      properties: {
+        surface: {
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSummary",
+        },
+      },
+    },
     HarnessEnvironmentTags: {
       required: ["tags"],
       type: "object",
@@ -90142,6 +91752,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessImageWorldBuildRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessImageWorldInspectRequest: {
       required: ["image_ref", "runtime"],
       type: "object",
@@ -90149,14 +91773,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         image_ref: {
           title: "Image ref",
           description:
-            "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+            "OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).",
           type: "string",
           maxLength: 1024,
         },
         runtime: {
           title: "Runtime",
           description:
-            "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+            "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
           type: "string",
           maxLength: 64,
         },
@@ -90171,6 +91795,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         registry_auth: {
           $ref: "#/definitions/HarnessImageWorldRegistryAuth",
+        },
+        openapi_spec: {
+          title: "Openapi spec",
+          description:
+            "Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
+        },
+        mcp_tools: {
+          title: "Mcp tools",
+          description:
+            "Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
+        },
+        schema_sql: {
+          title: "Schema sql",
+          description:
+            "Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.",
+          type: "string",
+          maxLength: 5242880,
+          "x-nullable": true,
         },
       },
     },
@@ -90208,7 +91856,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "runtime",
         "probe_source",
         "resolved_image_digest",
-        "status",
         "tables",
         "tools",
         "personal_data",
@@ -90258,7 +91905,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          minLength: 1,
+          readOnly: true,
+        },
+        design_job_id: {
+          title: "Design job id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
         },
         tables: {
           type: "array",
@@ -90319,6 +91973,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+        artifact_sources: {
+          title: "Artifact sources",
+          type: "object",
+          readOnly: true,
         },
         reviews: {
           title: "Reviews",
@@ -90525,6 +92184,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         security: {
           $ref: "#/definitions/HarnessSecurity",
+        },
+        browser: {
+          $ref: "#/definitions/HarnessBrowser",
         },
         retry: {
           $ref: "#/definitions/HarnessRetry",
@@ -91184,6 +92846,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         security: {
           $ref: "#/definitions/HarnessSecurity",
         },
+        browser: {
+          $ref: "#/definitions/HarnessBrowser",
+        },
         retry: {
           $ref: "#/definitions/HarnessRetry",
         },
@@ -91419,7 +93084,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseCustomizeRequest: {
-      required: ["suite_id", "name", "change", "idempotency_key"],
+      required: ["suite_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
@@ -91437,8 +93102,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Change",
           description: "What should change in the copy, in the person's words.",
           type: "string",
+          default: "",
           maxLength: 4000,
-          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
         },
         idempotency_key: {
           title: "Idempotency key",
@@ -92702,6 +94370,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessSecretCompare: {
+      required: ["values"],
+      type: "object",
+      properties: {
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+      },
+    },
+    HarnessSecretCompareResponse: {
+      type: "object",
+      properties: {},
+      additionalProperties: {
+        type: "string",
+        enum: ["new", "unchanged", "different"],
+      },
+    },
     HarnessSecretFileUploadResponse: {
       required: ["environment_name", "secret_ref", "size"],
       type: "object",
@@ -92718,7 +94407,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         size: {
           title: "Size",
           type: "integer",
-          minimum: 1,
+          minimum: 0,
         },
       },
     },
@@ -93593,6 +95282,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        evidence_origin: {
+          $ref: "#/definitions/HarnessScenarioEvidenceOrigin",
         },
       },
     },
@@ -96532,6 +98224,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ImportedSourcesResponse: {
+      required: ["statuses", "truncated", "limit"],
+      type: "object",
+      properties: {
+        statuses: {
+          title: "Statuses",
+          description:
+            "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: ["added", "drafted"],
+          },
+        },
+        truncated: {
+          title: "Truncated",
+          description:
+            "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+          type: "boolean",
+        },
+        limit: {
+          title: "Limit",
+          description:
+            "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+          type: "integer",
+        },
+      },
+    },
     InsightAsk: {
       required: ["question"],
       type: "object",
@@ -98392,6 +100112,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    KnowledgeBaseReadinessResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/KnowledgeBaseReadinessResult",
+        },
+      },
+    },
     KnowledgeBaseResponse: {
       required: ["status", "result"],
       type: "object",
@@ -98402,6 +100135,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/KnowledgeBaseItem",
+        },
+      },
+    },
+    KnowledgeBaseRetryRequest: {
+      required: ["kb_id"],
+      type: "object",
+      properties: {
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+      },
+    },
+    KnowledgeBaseRetryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/KnowledgeBaseRetryResult",
         },
       },
     },
@@ -105342,6 +107107,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_sample: {
           title: "Is sample",
           type: "boolean",
+          readOnly: true,
         },
         prompt_folder_name: {
           title: "Prompt folder name",
@@ -106085,6 +107851,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueArchiveResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/QueueArchiveResult",
+        },
+      },
+    },
     QueueAssignItemsResponse: {
       required: ["result"],
       type: "object",
@@ -106585,6 +108365,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/QueueRemoveLabelResult",
+        },
+      },
+    },
+    QueueRemoveMemberRequest: {
+      required: ["member_id"],
+      type: "object",
+      properties: {
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    QueueRemoveMemberResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/QueueRemoveMemberResult",
         },
       },
     },
@@ -107174,6 +108979,207 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlEvaluation: {
+      required: [
+        "evaluation_id",
+        "env_name",
+        "checkpoint_id",
+        "mode",
+        "split",
+        "state",
+        "stop_reason",
+        "trials_per_task",
+        "test_tasks",
+        "total",
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "running",
+        "waiting",
+        "ungraded_by",
+        "per_task",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "coverage_too_low",
+        "limited_validation",
+        "test_exposures",
+        "reward_definition",
+        "provenance",
+        "created_at",
+        "ended_at",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trials_per_task: {
+          title: "Trials per task",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        graded: {
+          title: "Graded",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+          "x-nullable": true,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          "x-nullable": true,
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        waiting: {
+          title: "Waiting",
+          type: "integer",
+        },
+        ungraded_by: {
+          title: "Ungraded by",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        per_task: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlEvaluationPerTask",
+          },
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_rate_wilson_95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+        limited_validation: {
+          title: "Limited validation",
+          type: "boolean",
+        },
+        test_exposures: {
+          title: "Test exposures",
+          type: "integer",
+        },
+        reward_definition: {
+          title: "Reward definition",
+          type: "string",
+          minLength: 1,
+        },
+        provenance: {
+          $ref: "#/definitions/RlEvaluationProvenance",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlEvaluationRequest: {
+      required: ["checkpoint_id", "mode", "policy"],
+      type: "object",
+      properties: {
+        env_name: {
+          title: "Env name",
+          type: "string",
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["policy_only", "hosted_agent"],
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        agent_prompt: {
+          title: "Agent prompt",
+          type: "string",
+          maxLength: 8000,
+        },
+      },
+    },
     RlRun: {
       required: [
         "run_id",
@@ -107181,9 +109187,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
         "state",
+        "cancel_reason",
+        "error",
       ],
       type: "object",
       properties: {
@@ -107211,6 +109220,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           title: "Trials",
+          type: "integer",
+        },
+        parallelism: {
+          title: "Parallelism",
           type: "integer",
         },
         episodes: {
@@ -107225,6 +109238,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/RlRunError",
+        },
       },
     },
     RlRunEpisodes: {
@@ -107234,9 +109256,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
         "state",
+        "cancel_reason",
+        "error",
+        "total",
+        "has_more",
+        "next_offset",
       ],
       type: "object",
       properties: {
@@ -107264,6 +109292,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           title: "Trials",
+          type: "integer",
+        },
+        parallelism: {
+          title: "Parallelism",
           type: "integer",
         },
         episodes: {
@@ -107279,6 +109311,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "State",
           type: "string",
           minLength: 1,
+        },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/RlRunError",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next_offset: {
+          title: "Next offset",
+          type: "integer",
+          "x-nullable": true,
         },
       },
     },
@@ -107302,9 +109356,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trials",
           type: "integer",
           default: 1,
+          maximum: 20,
+          minimum: 1,
+        },
+        lock_id: {
+          title: "Lock id",
+          type: "string",
+          "x-nullable": true,
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          maxLength: 160,
+          "x-nullable": true,
+        },
+        parallelism: {
+          title: "Parallelism",
+          type: "integer",
+          maximum: 8,
+          minimum: 1,
+          "x-nullable": true,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
+        },
+      },
+    },
+    RlRuns: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlRun",
+          },
         },
       },
     },
@@ -107541,6 +109627,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "-outcome",
           ],
           default: "-started_at",
+        },
+        format: {
+          title: "Format",
+          description:
+            "Export format: csv (default), rlds_jsonl, or sft_jsonl.",
+          type: "string",
+          enum: ["csv", "rlds_jsonl", "sft_jsonl"],
+          default: "csv",
+        },
+        include_unmeasured: {
+          title: "Include unmeasured",
+          description:
+            "Include unmeasured live-web calls (bot_challenge, provider_error) in rlds_jsonl and sft_jsonl exports; excluded by default.",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -108828,6 +110929,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKEvaluationServerErrorResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        completed_results: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        failed_index: {
+          title: "Failed index",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     SDKGetEvalsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -109853,6 +112000,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         num_rows: {
           title: "Num rows",
+          description:
+            "Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
           type: "integer",
           maximum: 20000,
           minimum: 10,
@@ -110820,6 +112969,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         initiate_chat: {
           title: "Initiate chat",
+          type: "boolean",
+          default: false,
+        },
+        final_turn: {
+          title: "Final turn",
           type: "boolean",
           default: false,
         },
@@ -115175,6 +117329,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        expected_head_version: {
+          title: "Expected head version",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SkillsHubRemoveLabelRequest: {
@@ -116110,6 +118282,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsPushOutcomeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubPushOutcome",
+        },
+      },
+    },
     SkillsPushResultResponse: {
       required: ["status", "result"],
       type: "object",
@@ -116552,6 +118737,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/TraceSkillsResult",
+        },
+      },
+    },
+    SkillsUnprocessableError: {
+      required: ["detail"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          $ref: "#/definitions/SkillsHubUnprocessableDetail",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
         },
       },
     },
@@ -123172,6 +125427,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyCompareRequest: {
+      required: ["project_id", "metric", "start", "end", "candidate"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["trace"],
+          default: "trace",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        candidate: {
+          $ref: "#/definitions/WhyCandidate",
+        },
+        balance_on: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["day", "model", "prompt"],
+          },
+          maxItems: 3,
+        },
+      },
+    },
+    WhyCompareResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyCompareResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -123538,6 +125848,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         description: {
           title: "Description",
           type: "string",
+        },
+        allow_production_scenarios: {
+          title: "Allow production scenarios",
+          type: "boolean",
         },
       },
     },
@@ -124163,6 +126477,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AWSMarketplaceLaunchClaimResult: {
+      required: ["message", "linked"],
+      type: "object",
+      properties: {
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        linked: {
+          title: "Linked",
+          type: "boolean",
+        },
+      },
+    },
     AWSMarketplaceSignupResult: {
       required: ["message", "user_email"],
       type: "object",
@@ -124444,6 +126773,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Source id",
           type: "string",
           minLength: 1,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+          "x-nullable": true,
         },
       },
     },
@@ -124967,7 +127306,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["ok", "warning", "blocked"],
+          enum: ["ok", "warning", "pending", "in_progress", "blocked"],
           readOnly: true,
         },
         message: {
@@ -125094,6 +127433,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SecretReference: {
+      required: ["manager", "key", "purpose"],
+      type: "object",
+      properties: {
+        manager: {
+          title: "Manager",
+          type: "string",
+          enum: ["platform-vault", "platform-config"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        purpose: {
+          title: "Purpose",
+          type: "string",
+          enum: [
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+          ],
+        },
+      },
+    },
     AgentEpochConstraints: {
       required: [
         "surfaces",
@@ -125186,6 +127560,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    AgentTracingSetup: {
+      type: "object",
+      properties: {
+        entry: {
+          title: "Entry",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        instrumentor_packages: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        github_write_access: {
+          title: "Github write access",
+          type: "boolean",
+          readOnly: true,
+        },
+        github_app_configured: {
+          title: "Github app configured",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
     },
     ObserveProjectDetailRef: {
       required: ["id", "name"],
@@ -126070,6 +128474,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "step",
         "failure_code",
         "retryable",
+        "continuable",
         "limited_validation",
         "pull_request_url",
       ],
@@ -126109,6 +128514,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         retryable: {
           title: "Retryable",
+          type: "boolean",
+        },
+        continuable: {
+          title: "Continuable",
           type: "boolean",
         },
         limited_validation: {
@@ -126546,6 +128955,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    AgentFixOrgQuotas: {
+      description:
+        "Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+      required: [
+        "running",
+        "max_running",
+        "queued",
+        "max_queued",
+        "monthly_runs_used",
+        "monthly_runs_limit",
+        "monthly_spend_credits",
+        "monthly_spend_limit_credits",
+        "remaining_spend_credits",
+      ],
+      type: "object",
+      properties: {
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        max_running: {
+          title: "Max running",
+          type: "integer",
+        },
+        queued: {
+          title: "Queued",
+          type: "integer",
+          minimum: 0,
+        },
+        max_queued: {
+          title: "Max queued",
+          type: "integer",
+        },
+        monthly_runs_used: {
+          title: "Monthly runs used",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_runs_limit: {
+          title: "Monthly runs limit",
+          type: "integer",
+        },
+        monthly_spend_credits: {
+          title: "Monthly spend credits",
+          type: "number",
+          minimum: 0,
+        },
+        monthly_spend_limit_credits: {
+          title: "Monthly spend limit credits",
+          type: "integer",
+        },
+        remaining_spend_credits: {
+          title: "Remaining spend credits",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     AgentFixBaselineRun: {
       required: [
         "id",
@@ -126610,6 +129079,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },
@@ -126775,6 +129249,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    AgentFixQueue: {
+      required: ["position", "ahead", "reason", "estimated_wait_seconds"],
+      type: "object",
+      properties: {
+        position: {
+          title: "Position",
+          type: "integer",
+          minimum: 1,
+        },
+        ahead: {
+          title: "Ahead",
+          type: "integer",
+          minimum: 0,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["org_limit", "platform_capacity"],
+        },
+        estimated_wait_seconds: {
+          title: "Estimated wait seconds",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     AgentFixReport: {
       required: ["ending", "summary", "winner_candidate_id"],
       type: "object",
@@ -126893,6 +129395,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         reply_latency_margin_pct: {
           title: "Reply latency margin pct",
           type: "integer",
@@ -126949,6 +129457,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixVariationsProgress: {
+      required: [
+        "phase",
+        "target_count",
+        "submitted_count",
+        "written_count",
+        "checked_count",
+        "check_total",
+        "elapsed_seconds",
+      ],
+      type: "object",
+      properties: {
+        phase: {
+          title: "Phase",
+          type: "string",
+          enum: ["writing", "checking"],
+        },
+        target_count: {
+          title: "Target count",
+          type: "integer",
+          minimum: 0,
+        },
+        submitted_count: {
+          title: "Submitted count",
+          type: "integer",
+          minimum: 0,
+        },
+        written_count: {
+          title: "Written count",
+          type: "integer",
+          minimum: 0,
+        },
+        checked_count: {
+          title: "Checked count",
+          type: "integer",
+          minimum: 0,
+        },
+        check_total: {
+          title: "Check total",
+          type: "integer",
+          minimum: 0,
+        },
+        elapsed_seconds: {
+          title: "Elapsed seconds",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessVersionPerson: {
       required: ["id", "name"],
       type: "object",
@@ -126982,6 +129540,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },
@@ -128000,6 +130563,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        required_env_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },
@@ -128239,35 +130811,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    SecretReference: {
-      required: ["manager", "key", "purpose"],
-      type: "object",
-      properties: {
-        manager: {
-          title: "Manager",
-          type: "string",
-          enum: ["platform-vault", "platform-config"],
-        },
-        key: {
-          title: "Key",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        version: {
-          title: "Version",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        purpose: {
-          title: "Purpose",
-          type: "string",
-          enum: ["target_provider", "simulator_provider", "source_checkout"],
-        },
-      },
-    },
     AgentVersionToolChange: {
       type: "object",
       properties: {
@@ -128324,6 +130867,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
         },
       },
       "x-nullable": true,
@@ -128535,9 +131086,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentccRequestLogMetadataValues: {
-      required: ["application", "service", "tags"],
+      required: ["provider", "model", "application", "service", "tags"],
       type: "object",
       properties: {
+        provider: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        model: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         application: {
           type: "array",
           items: {
@@ -128625,20 +131190,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        slack_enabled: {
+          title: "Slack enabled",
+          type: "boolean",
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
         },
         slack_channel_name: {
           title: "Slack channel name",
           type: "string",
-          minLength: 1,
+          "x-nullable": true,
+        },
+        email_enabled: {
+          title: "Email enabled",
+          type: "boolean",
+        },
+        email_recipients: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -128851,7 +131433,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         slack_ts: {
           title: "Slack ts",
           type: "string",
-          minLength: 1,
         },
       },
     },
@@ -129080,7 +131661,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestion: {
-      required: ["question", "kinds"],
       type: "object",
       properties: {
         question: {
@@ -129132,6 +131712,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             ],
           },
           minItems: 1,
+        },
+        configured_eval: {
+          $ref: "#/definitions/AskConfiguredEvalRef",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
         },
       },
     },
@@ -129221,7 +131812,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestionSummary: {
-      required: ["key", "name", "answer_type", "labels", "kinds", "counts"],
+      required: [
+        "key",
+        "name",
+        "answer_type",
+        "labels",
+        "kinds",
+        "configured_eval",
+        "counts",
+      ],
       type: "object",
       properties: {
         key: {
@@ -129252,6 +131851,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        configured_eval: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskConfiguredEvalSummary",
+            },
+          ],
+          "x-nullable": true,
         },
         counts: {
           $ref: "#/definitions/AskCounts",
@@ -129331,6 +131938,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskEvaluation: {
+      required: ["name", "description", "eval_config_id", "inputs"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        inputs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluationInput",
+          },
+        },
+      },
+    },
     AskAccepted: {
       required: ["requested", "credits_estimate"],
       type: "object",
@@ -129344,6 +131978,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Credits estimate",
           type: "number",
           "x-nullable": true,
+        },
+        answers: {
+          title: "Answers",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -130350,6 +132989,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Marked required on the environment: a failing score fails the call.",
           type: "boolean",
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     SimulateRunV3FunctionCall: {
@@ -130475,6 +133130,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        verdict: {
+          title: "Verdict",
+          description:
+            "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+          type: "string",
+          enum: ["passed", "failed", "skipped", "pending"],
+        },
         result: {
           title: "Result",
           type: "string",
@@ -130492,6 +133154,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        cited_turn: {
+          title: "Cited turn",
+          description:
+            "1-based transcript turn cited by the grader, when given.",
+          type: "integer",
+          minimum: 1,
         },
         subject: {
           title: "Subject",
@@ -133009,6 +135678,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CustomEvalTagCheck: {
+      required: ["custom_eval_name", "eval_name"],
+      type: "object",
+      properties: {
+        custom_eval_name: {
+          title: "Custom eval name",
+          type: "string",
+          minLength: 1,
+        },
+        eval_name: {
+          title: "Eval name",
+          type: "string",
+          minLength: 1,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
+      },
+    },
+    CustomEvalConfigCheckExistsResult: {
+      required: ["exists", "message"],
+      type: "object",
+      properties: {
+        exists: {
+          title: "Exists",
+          type: "boolean",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     CustomEvalTemplateCreateResponseResult: {
       required: ["eval_template_id"],
       type: "object",
@@ -133850,6 +136559,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetColumnRunsStatusResult: {
+      required: [
+        "dataset_id",
+        "status",
+        "total_columns",
+        "running_columns",
+        "completed_columns",
+        "failed_columns",
+        "columns",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        total_columns: {
+          title: "Total columns",
+          type: "integer",
+        },
+        running_columns: {
+          title: "Running columns",
+          type: "integer",
+        },
+        completed_columns: {
+          title: "Completed columns",
+          type: "integer",
+        },
+        failed_columns: {
+          title: "Failed columns",
+          type: "integer",
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetColumnRunItem",
+          },
+        },
+      },
+    },
     DatasetColumnsMutationResult: {
       required: ["message"],
       type: "object",
@@ -134333,6 +137088,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         avg_time: {
           title: "Avg time",
           type: "number",
+          "x-nullable": true,
         },
         prompts: {
           type: "array",
@@ -134510,7 +137266,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status"],
+      required: ["mode", "host_update_status", "sdk_urls"],
       type: "object",
       properties: {
         mode: {
@@ -134521,6 +137277,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         host_update_status: {
           title: "Host update status",
           type: "boolean",
+        },
+        sdk_urls: {
+          $ref: "#/definitions/SdkUrls",
         },
       },
     },
@@ -135548,6 +138307,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DesignUntestableRule: {
+      required: ["text", "reason"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          default: "",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        removed: {
+          title: "Removed",
+          type: "boolean",
+          default: false,
+        },
+      },
+      "x-nullable": true,
+    },
     DesignUseCase: {
       required: ["id", "text", "source", "removed", "planned_scenarios"],
       type: "object",
@@ -135721,6 +138506,187 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         embedding: {
           $ref: "#/definitions/EmbeddingProvider",
+        },
+      },
+    },
+    ErrorFeedIssueItem: {
+      required: [
+        "id",
+        "cluster_id",
+        "project_id",
+        "title",
+        "description",
+        "severity",
+        "status",
+        "error_count",
+        "unique_traces",
+        "sessions",
+        "first_seen",
+        "last_seen",
+        "modality",
+        "situations_count",
+        "added_count",
+        "drafted_count",
+        "reproduced_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
+        unique_traces: {
+          title: "Unique traces",
+          type: "integer",
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+        },
+        first_seen: {
+          title: "First seen",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_seen: {
+          title: "Last seen",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        modality: {
+          title: "Modality",
+          type: "string",
+          minLength: 1,
+        },
+        situations_count: {
+          title: "Situations count",
+          type: "integer",
+          minimum: 0,
+        },
+        added_count: {
+          title: "Added count",
+          type: "integer",
+          minimum: 0,
+        },
+        drafted_count: {
+          title: "Drafted count",
+          type: "integer",
+          minimum: 0,
+        },
+        reproduced_count: {
+          title: "Reproduced count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    ErrorFeedProjectRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ErrorFeedSituation: {
+      required: [
+        "id",
+        "source_id",
+        "unit",
+        "trace_id",
+        "summary",
+        "reason",
+        "started_at",
+        "already_added",
+        "already_drafted",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["session", "call", "trace"],
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        already_added: {
+          title: "Already added",
+          type: "boolean",
+        },
+        already_drafted: {
+          title: "Already drafted",
+          type: "boolean",
         },
       },
     },
@@ -136180,7 +139146,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvalTemplateSummary: {
-      required: ["name", "id", "total_cells", "output"],
+      required: ["name", "id", "output_type", "result"],
       type: "object",
       properties: {
         name: {
@@ -136193,13 +139159,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
-        total_cells: {
-          title: "Total cells",
-          type: "integer",
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
         },
-        output: {
-          title: "Output",
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalBindingSummary",
+          },
+        },
+        total_pass_rate: {
+          title: "Total pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_avg: {
+          title: "Total avg",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_choices_avg: {
+          title: "Total choices avg",
           type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -137440,6 +140427,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CaseReproduction: {
+      required: ["status", "trials", "passed", "failed", "errored"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "pending",
+            "running",
+            "reproduced",
+            "not_reproduced",
+            "inconclusive",
+            "failed",
+          ],
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          minimum: 0,
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        errored: {
+          title: "Errored",
+          type: "integer",
+          minimum: 0,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     EvidenceDraft: {
       required: [
         "name",
@@ -137645,6 +140683,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceSourceIssue: {
+      required: ["cluster_id", "project_id", "title"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
     EvidenceTool: {
       required: ["name", "in_world"],
       type: "object",
@@ -137748,6 +140807,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    EvidenceErrorFeedPick: {
+      required: ["cluster_id", "source_id"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          maxLength: 320,
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["session", "call", "trace"],
+          default: "trace",
         },
       },
     },
@@ -138065,6 +141148,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceReproduceProgress: {
+      required: [
+        "total",
+        "done",
+        "reproduced",
+        "not_reproduced",
+        "inconclusive",
+        "failed",
+      ],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+          minimum: 0,
+        },
+        reproduced: {
+          title: "Reproduced",
+          type: "integer",
+          minimum: 0,
+        },
+        not_reproduced: {
+          title: "Not reproduced",
+          type: "integer",
+          minimum: 0,
+        },
+        inconclusive: {
+          title: "Inconclusive",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     EvidenceReviewCase: {
       required: [
         "id",
@@ -138098,6 +141224,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
           type: "string",
+        },
+        source_unit: {
+          title: "Source unit",
+          type: "string",
+        },
+        source_issue: {
+          $ref: "#/definitions/EvidenceSourceIssue",
+        },
+        source_run_id: {
+          title: "Source run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        source_scenario_key: {
+          title: "Source scenario key",
+          type: "string",
+        },
+        reproduction: {
+          $ref: "#/definitions/CaseReproduction",
         },
         name: {
           title: "Name",
@@ -138139,7 +141285,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reason: {
           title: "Reason",
-          description: "A rejected case's reason, as the person gave it.",
           type: "string",
         },
         scenario_name: {
@@ -138153,7 +141298,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         variant: {
           title: "Variant",
-          description: "0 for the source; 1 and 2 for generated variants.",
           type: "integer",
           minimum: 0,
         },
@@ -138170,7 +141314,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         sources: {
-          description: "Its own source, then the sources merged into it.",
           type: "array",
           items: {
             $ref: "#/definitions/EvidenceSourceRef",
@@ -138670,6 +141813,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentRerunStartResult: {
+      required: ["experiment_ids", "run_ids", "status", "message"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        experiment_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     ExperimentRowCell: {
       type: "object",
       properties: {
@@ -138695,6 +141880,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Value infos",
           type: "object",
           "x-nullable": true,
+        },
+      },
+    },
+    ExperimentRunStartResult: {
+      required: ["experiment_id", "run_id", "status", "message"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -138875,6 +142086,158 @@ export const OPENAPI_CONTRACT = Object.freeze({
         workflow_id: {
           title: "Workflow id",
           type: "string",
+        },
+      },
+    },
+    FailingCaseRow: {
+      required: [
+        "scenario",
+        "scenario_key",
+        "runs",
+        "evaluated",
+        "passed",
+        "failed",
+        "pass_rate",
+        "verdict",
+        "call_ids",
+        "failure_context",
+        "already_added",
+        "already_drafted",
+      ],
+      type: "object",
+      properties: {
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        runs: {
+          title: "Runs",
+          type: "integer",
+        },
+        evaluated: {
+          title: "Evaluated",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["passed", "failed", "flaky", "not_evaluated"],
+        },
+        call_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        failure_context: {
+          $ref: "#/definitions/FailingCaseContext",
+        },
+        already_added: {
+          title: "Already added",
+          type: "boolean",
+        },
+        already_drafted: {
+          title: "Already drafted",
+          type: "boolean",
+        },
+      },
+    },
+    FailingCaseRun: {
+      required: [
+        "test_execution_id",
+        "run_test_id",
+        "run_number",
+        "status",
+        "agent_version",
+        "trials",
+        "total_scenarios",
+        "outcome_passed",
+        "outcome_failed",
+        "pass_rate",
+        "started_at",
+        "completed_at",
+      ],
+      type: "object",
+      properties: {
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+        },
+        run_test_id: {
+          title: "Run test id",
+          type: "string",
+          format: "uuid",
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        agent_version: {
+          $ref: "#/definitions/FailingCaseRunAgentVersion",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          minimum: 1,
+        },
+        total_scenarios: {
+          title: "Total scenarios",
+          type: "integer",
+          minimum: 0,
+        },
+        outcome_passed: {
+          title: "Outcome passed",
+          type: "integer",
+          minimum: 0,
+        },
+        outcome_failed: {
+          title: "Outcome failed",
+          type: "integer",
+          minimum: 0,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "integer",
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -139572,6 +142935,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPServerUpdateResult: {
+      required: ["gateway_synced", "config_saved", "connection_state"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          description:
+            "Configuration sync only; this does not confirm an MCP connection.",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        guardrail: {
+          title: "Guardrail",
+          type: "string",
+        },
+        budget: {
+          title: "Budget",
+          type: "string",
+        },
+        server: {
+          title: "Server",
+          type: "string",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        config_saved: {
+          title: "Config saved",
+          type: "boolean",
+        },
+        connection_state: {
+          title: "Connection state",
+          type: "string",
+          enum: ["not_attempted"],
+        },
+      },
+    },
     GatewayMCPStatusResult: {
       required: [
         "enabled",
@@ -139585,6 +143005,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         enabled: {
           title: "Enabled",
+          description:
+            "The organization MCP configuration flag, not connection health.",
           type: "boolean",
         },
         sessions: {
@@ -139605,7 +143027,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         servers: {
           description:
-            "Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status.",
+            "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
           type: "array",
           items: {
             type: "object",
@@ -141390,6 +144812,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["bundle", "platform"],
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -143040,6 +146480,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["evaluation", "sub_goal"],
         },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     HarnessCompareGroup: {
@@ -144119,6 +147575,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["bundle", "platform"],
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -144497,6 +147971,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           "x-nullable": true,
         },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
+          },
+          "x-nullable": true,
+        },
         runtime: {
           title: "Runtime",
           type: "object",
@@ -144767,7 +148248,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_type: {
           title: "Agent type",
           type: "string",
-          enum: ["voice", "chat"],
+          enum: ["voice", "chat", "browser", "computer"],
           "x-nullable": true,
         },
         status: {
@@ -145002,6 +148483,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
       },
     },
     HarnessEnvironmentSettings: {
@@ -145087,6 +148579,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Enable tool evaluation",
           type: "boolean",
         },
+        allow_production_scenarios: {
+          title: "Allow production scenarios",
+          type: "boolean",
+          default: true,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
       },
     },
     HarnessEnvironmentWorld: {
@@ -145125,6 +148628,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Total rows",
           description: "The seeded rows across `tables`.",
           type: "integer",
+        },
+        surface: {
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSummary",
         },
       },
       "x-nullable": true,
@@ -145184,7 +148690,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_type: {
           title: "Agent type",
           type: "string",
-          enum: ["voice", "chat"],
+          enum: ["voice", "chat", "browser", "computer"],
           "x-nullable": true,
         },
         status: {
@@ -145313,6 +148819,110 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    HarnessEnvironmentSurfaceSummary: {
+      description: "Browser/desktop surface configuration when present.",
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        works_by: {
+          title: "Works by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        live_sites: {
+          title: "Live sites",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        rl_blocked_reason: {
+          title: "Rl blocked reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        remote_browser: {
+          $ref: "#/definitions/RemoteBrowserSummary",
+        },
+        url_gym: {
+          $ref: "#/definitions/UrlGymSummary",
+        },
+        max_parallel_browsers: {
+          title: "Max parallel browsers",
+          type: "integer",
+          "x-nullable": true,
+        },
+        simulated_sites: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+          "x-nullable": true,
+        },
+        allowed_sites: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        site_host_aliases: {
+          title: "Site host aliases",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        read_only_writes: {
+          title: "Read only writes",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        local_world: {
+          title: "Local world",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        viewport: {
+          title: "Viewport",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        first_page: {
+          title: "First page",
+          type: "string",
+          "x-nullable": true,
+        },
+        desktop: {
+          title: "Desktop",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEvent: {
       required: [
@@ -145576,6 +149186,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "auto",
             "hosted_agent",
             "mcp_client",
+            "cua_endpoint",
           ],
         },
         mode: {
@@ -145631,8 +149242,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_artifact_bytes: {
           title: "Max artifact bytes",
           type: "integer",
-          default: 1073741824,
+          default: 5368709120,
           minimum: 0,
+        },
+      },
+    },
+    HarnessBrowser: {
+      required: ["allowed_sites"],
+      type: "object",
+      properties: {
+        allowed_sites: {
+          description:
+            "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 253,
+          },
+          maxItems: 100,
         },
       },
     },
@@ -145783,7 +149410,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["github", "archive", "remote", "provider"],
+          enum: [
+            "github",
+            "archive",
+            "bundle",
+            "remote",
+            "provider",
+            "website",
+          ],
         },
         repository: {
           title: "Repository",
@@ -145832,12 +149466,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
         endpoint: {
           title: "Endpoint",
           type: "string",
           format: "uri",
           minLength: 1,
           "x-nullable": true,
+        },
+        website: {
+          $ref: "#/definitions/WebsiteSource",
         },
         visibility: {
           title: "Visibility",
@@ -146212,6 +149855,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+        surface_kind: {
+          title: "Surface kind",
+          type: "string",
+          readOnly: true,
+        },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
       },
@@ -147205,6 +150859,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        policy_attempted_calls: {
+          title: "Policy attempted calls",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        attempt_id: {
+          title: "Attempt id",
+          type: "string",
+          "x-nullable": true,
+        },
         reward_definition: {
           title: "Reward definition",
           type: "string",
@@ -147230,6 +150895,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "grading",
             "platform_sync",
             "artifact",
+            "policy",
+            "trainer",
           ],
         },
         stage: {
@@ -147296,6 +150963,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           maxItems: 16,
+        },
+        cited_turn: {
+          title: "Cited turn",
+          type: "integer",
+          "x-nullable": true,
         },
         subject: {
           title: "Subject",
@@ -148494,6 +152166,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/HarnessScenarioSourceCitation",
           },
         },
+        evidence_origin: {
+          $ref: "#/definitions/HarnessScenarioEvidenceOrigin",
+        },
         id: {
           title: "Id",
           type: "string",
@@ -148583,6 +152258,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_turns: {
           title: "Max turns",
           type: "integer",
+          "x-nullable": true,
+        },
+        surface_kind: {
+          title: "Surface kind",
+          type: "string",
+          readOnly: true,
+        },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
         status: {
@@ -149151,6 +152837,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        kind: {
+          title: "Kind",
+          description:
+            "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+          type: "string",
+          enum: ["row", "file"],
+          default: "row",
+        },
         path: {
           description:
             "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
@@ -149169,18 +152863,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         table: {
           title: "Table",
           type: "string",
-          minLength: 1,
         },
         key_field: {
           title: "Key field",
           type: "string",
-          minLength: 1,
         },
         key: {
           title: "Key",
           description: "The fact's value, as text.",
           type: "string",
-          minLength: 1,
         },
         status: {
           title: "Status",
@@ -149194,7 +152885,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "The row in one line: its key, then up to 2 of its other values; null when missing.",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         fields: {
@@ -149203,6 +152893,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
           "x-nullable": true,
         },
@@ -149210,7 +152901,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Note",
           description: "Why the record is missing, in words to show.",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         choices: {
@@ -149222,6 +152912,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    HarnessScenarioEvidenceOrigin: {
+      required: ["source_kind", "import_id", "source_ids"],
+      type: "object",
+      properties: {
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          minLength: 1,
+        },
+        import_id: {
+          title: "Import id",
+          type: "string",
+          format: "uuid",
+        },
+        issue_cluster_id: {
+          title: "Issue cluster id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        issue_project_id: {
+          title: "Issue project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        issue_title: {
+          title: "Issue title",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        parent_scenario_key: {
+          title: "Parent scenario key",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      "x-nullable": true,
     },
     HarnessUsageRecord: {
       required: [
@@ -149283,6 +153032,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "grading",
             "artifact",
             "platform_sync",
+            "policy",
+            "trainer",
           ],
           "x-nullable": true,
         },
@@ -150739,6 +154490,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    KnowledgeBaseReadinessResult: {
+      required: ["ready", "message"],
+      type: "object",
+      properties: {
+        ready: {
+          title: "Ready",
+          type: "boolean",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+      },
+    },
     KnowledgeBaseItem: {
       required: [
         "id",
@@ -150784,6 +154549,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Updated at",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    KnowledgeBaseRetryResult: {
+      required: ["kb_id", "retried_file_ids", "detail"],
+      type: "object",
+      properties: {
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        retried_file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -155539,6 +159327,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueArchiveResult: {
+      required: ["deleted", "archived", "queue_id"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+        archived: {
+          title: "Archived",
+          type: "boolean",
+        },
+        queue_id: {
+          title: "Queue id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     QueueAssignItemsResult: {
       required: ["assigned"],
       type: "object",
@@ -155926,6 +159733,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueRemoveMemberResult: {
+      required: ["removed", "member_id"],
+      type: "object",
+      properties: {
+        removed: {
+          title: "Removed",
+          type: "boolean",
+        },
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     QueueReviewItemResult: {
       required: [
         "reviewed_item_id",
@@ -156181,6 +160003,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SimulateRunV3Trial",
           },
         },
+        failure_context: {
+          $ref: "#/definitions/ReliabilityFailureContext",
+        },
+        already_added: {
+          title: "Already added",
+          type: "boolean",
+        },
+        already_drafted: {
+          title: "Already drafted",
+          type: "boolean",
+        },
       },
     },
     AgentDefinitionNested: {
@@ -156402,6 +160235,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       default: {},
     },
+    RlEvaluationPerTask: {
+      required: ["task_id", "trials", "passed", "failed", "ungraded"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+      },
+    },
+    RlEvaluationProvenance: {
+      required: ["environment", "suite"],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+        suite: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+      },
+    },
+    RlEvaluationPolicy: {
+      required: ["base_url", "api_key"],
+      type: "object",
+      properties: {
+        base_url: {
+          title: "Base url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          type: "string",
+          minLength: 1,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+      },
+    },
     RlPolicyView: {
       required: ["base_url"],
       type: "object",
@@ -156411,13 +160305,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
+    },
+    RlRunError: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     RlEpisode: {
       required: [
         "episode_id",
         "task_spec",
         "trial_index",
+        "attempt_number",
+        "attempt_id",
         "finished",
         "reward",
         "grading",
@@ -156439,6 +160358,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         trial_index: {
           title: "Trial index",
           type: "integer",
+        },
+        attempt_number: {
+          title: "Attempt number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        attempt_id: {
+          title: "Attempt id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         finished: {
           title: "Finished",
@@ -156478,6 +160408,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         api_key: {
           title: "Api key",
           type: "string",
+          minLength: 1,
+        },
+        url_mode: {
+          title: "Url mode",
+          type: "string",
+          enum: ["header", "path"],
+          default: "header",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
           minLength: 1,
         },
       },
@@ -156599,6 +160541,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["running", "cancelled", "passed", "failed", "no_score"],
         },
+        live_web_metrics: {
+          $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
       },
     },
     CostComponents: {
@@ -156648,6 +160593,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "failed",
         "measured",
         "errored",
+        "input_missing",
         "missing",
         "pass_rate",
         "average_score",
@@ -156679,6 +160625,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         errored: {
           title: "Errored",
+          type: "integer",
+        },
+        input_missing: {
+          title: "Input missing",
           type: "integer",
         },
         missing: {
@@ -157445,6 +161395,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "grading",
             "platform_sync",
             "artifact",
+            "policy",
+            "trainer",
           ],
           "x-nullable": true,
         },
@@ -157508,6 +161460,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ordinal: {
           title: "Ordinal",
           type: "integer",
+          "x-nullable": true,
         },
         agent_version: {
           title: "Agent version",
@@ -157556,6 +161509,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         stop: {
           $ref: "#/definitions/RunStop",
+        },
+        status_reason: {
+          title: "Status reason",
+          description:
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ],
+          "x-nullable": true,
         },
         selected_scenario_keys: {
           type: "array",
@@ -157893,6 +161860,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scoring: {
           $ref: "#/definitions/SimulateRunV3ScoringCounts",
+        },
+        live_web_metrics: {
+          $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
+        has_step_trajectories: {
+          title: "Has step trajectories",
+          type: "boolean",
         },
       },
     },
@@ -158375,6 +162349,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         unfinished: {
           $ref: "#/definitions/RunUnfinished",
+        },
+        status_reason: {
+          title: "Status reason",
+          description:
+            "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        run_number: {
+          title: "Run number",
+          description:
+            "1-based chronological ordinal of the run within its run test.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        default_baseline: {
+          $ref: "#/definitions/DefaultBaselineResponse",
         },
       },
     },
@@ -162169,6 +166169,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Reason",
           type: "string",
           minLength: 1,
+        },
+        latest_digest: {
+          title: "Latest digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_digest: {
+          title: "Candidate digest",
+          type: "string",
+          minLength: 1,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
       additionalProperties: false,
@@ -166298,6 +170315,215 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubPushOutcome: {
+      type: "object",
+      properties: {
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        evidence: {
+          required: ["run_id", "currentness", "validity"],
+          type: "object",
+          properties: {
+            run_id: {
+              title: "Run id",
+              type: "string",
+              format: "uuid",
+            },
+            currentness: {
+              $ref: "#/definitions/SkillsHubEvidenceCurrentness",
+            },
+            validity: {
+              title: "Validity",
+              type: "string",
+              enum: ["reviewed", "diagnostic"],
+            },
+          },
+          "x-nullable": true,
+        },
+        skill: {
+          $ref: "#/definitions/SkillsHubSkillSummary",
+        },
+        version: {
+          required: [
+            "id",
+            "number",
+            "digest",
+            "note",
+            "created_at",
+            "created_by",
+            "file_count",
+            "total_bytes",
+            "source",
+          ],
+          type: "object",
+          properties: {
+            id: {
+              title: "Id",
+              type: "string",
+              format: "uuid",
+            },
+            number: {
+              title: "Number",
+              type: "integer",
+            },
+            digest: {
+              title: "Digest",
+              type: "string",
+              minLength: 1,
+            },
+            note: {
+              title: "Note",
+              type: "string",
+            },
+            created_at: {
+              title: "Created at",
+              type: "string",
+              format: "date-time",
+            },
+            created_by: {
+              required: ["id", "name"],
+              type: "object",
+              properties: {
+                id: {
+                  title: "Id",
+                  type: "string",
+                  format: "uuid",
+                },
+                name: {
+                  title: "Name",
+                  type: "string",
+                },
+              },
+              "x-nullable": true,
+            },
+            file_count: {
+              title: "File count",
+              type: "integer",
+            },
+            total_bytes: {
+              title: "Total bytes",
+              type: "integer",
+            },
+            labels: {
+              type: "array",
+              items: {
+                type: "string",
+                minLength: 1,
+              },
+              readOnly: true,
+            },
+            source: {
+              title: "Source",
+              type: "object",
+            },
+          },
+        },
+        unchanged: {
+          title: "Unchanged",
+          type: "boolean",
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["create", "publish", "unchanged"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        head_version: {
+          title: "Head version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        head_digest: {
+          title: "Head digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_digest: {
+          title: "Candidate digest",
+          type: "string",
+          minLength: 1,
+        },
+        next_version: {
+          title: "Next version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        file_count: {
+          title: "File count",
+          type: "integer",
+        },
+        total_bytes: {
+          title: "Total bytes",
+          type: "integer",
+        },
+        changes: {
+          required: ["added", "removed", "modified", "unchanged"],
+          type: "object",
+          properties: {
+            added: {
+              title: "Added",
+              type: "integer",
+            },
+            removed: {
+              title: "Removed",
+              type: "integer",
+            },
+            modified: {
+              title: "Modified",
+              type: "integer",
+            },
+            unchanged: {
+              title: "Unchanged",
+              type: "integer",
+            },
+          },
+          "x-nullable": true,
+        },
+        checks: {
+          $ref: "#/definitions/SkillsHubChecksResult",
+        },
+      },
+      additionalProperties: false,
+      "x-anyOf": [
+        {
+          $ref: "#/definitions/SkillsHubPushResult",
+        },
+        {
+          $ref: "#/definitions/SkillsHubPushPreview",
+        },
+      ],
+    },
     SkillsHubPushResult: {
       required: [
         "release_revision",
@@ -168536,6 +172762,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubUnprocessableDetail: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubCheck",
+          },
+        },
+        summary: {
+          $ref: "#/definitions/SkillsHubCheckSummary",
+        },
+        tokens: {
+          $ref: "#/definitions/SkillsHubTokens",
+        },
+        frontmatter: {
+          title: "Frontmatter",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+      additionalProperties: false,
+      "x-anyOf": [
+        {
+          $ref: "#/definitions/SkillsHubChecksResult",
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          maxProperties: 0,
+        },
+      ],
+    },
     SkillsHubUsage: {
       required: [
         "days",
@@ -169558,6 +173817,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Is default",
           type: "boolean",
         },
+        allow_production_scenarios: {
+          title: "Allow production scenarios",
+          type: "boolean",
+        },
       },
     },
     CreateMember: {
@@ -170336,6 +174599,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Graph",
           type: "object",
         },
+        issues: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceErrorFeedIssue",
+          },
+        },
+        active_cluster_id: {
+          title: "Active cluster id",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     TraceErrorAnalysisResult: {
@@ -170543,7 +174817,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         table: {
           description:
-            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
           type: "array",
           items: {
             type: "object",
@@ -172290,21 +176564,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyEventsResult: {
-      required: ["sources", "events"],
+    WhyCandidate: {
+      required: ["kind", "value"],
       type: "object",
       properties: {
-        sources: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhySource",
-          },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "model"],
         },
-        events: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhyEvent",
-          },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
         },
       },
     },
@@ -172322,6 +176595,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 64,
           minLength: 1,
+        },
+      },
+    },
+    WhyCompareResult: {
+      required: [
+        "without",
+        "effect",
+        "p",
+        "share",
+        "balance",
+        "reweighted_effect",
+        "also_moved",
+        "days",
+        "unit",
+        "skipped_session_rows",
+        "with",
+      ],
+      type: "object",
+      properties: {
+        without: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+        effect: {
+          title: "Effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        p: {
+          title: "P",
+          type: "number",
+          "x-nullable": true,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          "x-nullable": true,
+        },
+        balance: {
+          $ref: "#/definitions/WhyBalance",
+        },
+        reweighted_effect: {
+          title: "Reweighted effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        also_moved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyAlsoMoved",
+          },
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          minimum: 0,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        skipped_session_rows: {
+          title: "Skipped session rows",
+          type: "integer",
+          minimum: 0,
+        },
+        with: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+      },
+    },
+    WhyEventsResult: {
+      required: ["sources", "events"],
+      type: "object",
+      properties: {
+        sources: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySource",
+          },
+        },
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyEvent",
+          },
         },
       },
     },
@@ -173486,6 +177845,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Version number",
           type: "integer",
         },
+        ref: {
+          title: "Ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        commit_sha: {
+          title: "Commit sha",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
       "x-nullable": true,
     },
@@ -173734,6 +178105,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskConfiguredEvalRef: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     AskKindCounts: {
       required: ["present", "not_applicable", "not_captured"],
       type: "object",
@@ -173751,6 +178139,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+      },
+    },
+    AskConfiguredEvalSummary: {
+      required: ["name", "mapping"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
           },
         },
       },
@@ -173808,6 +178215,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         rate: {
           $ref: "#/definitions/AskRate",
+        },
+      },
+    },
+    AskEvaluationInput: {
+      required: ["key", "label", "kind"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "transcript",
+            "agent_instructions",
+            "scenario",
+            "tool_calls",
+            "world_changes",
+            "world_state_end",
+            "world_state_start",
+            "check_results",
+            "agent_traces",
+          ],
+          "x-nullable": true,
         },
       },
     },
@@ -175521,6 +179960,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Series truncated",
           type: "boolean",
         },
+        unscored_count: {
+          title: "Unscored count",
+          type: "integer",
+          minimum: 0,
+        },
         query_complete: {
           title: "Query complete",
           type: "boolean",
@@ -175663,6 +180107,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Data type",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    DatasetColumnRunItem: {
+      required: [
+        "column_id",
+        "name",
+        "source",
+        "source_id",
+        "status",
+        "total_cells",
+        "completed_cells",
+        "running_cells",
+        "failed_cells",
+        "pending_cells",
+      ],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        total_cells: {
+          title: "Total cells",
+          type: "integer",
+        },
+        completed_cells: {
+          title: "Completed cells",
+          type: "integer",
+        },
+        running_cells: {
+          title: "Running cells",
+          type: "integer",
+        },
+        failed_cells: {
+          title: "Failed cells",
+          type: "integer",
+        },
+        pending_cells: {
+          title: "Pending cells",
+          type: "integer",
         },
       },
     },
@@ -176380,6 +180886,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    SdkUrls: {
+      required: ["api_url", "traces_url"],
+      type: "object",
+      properties: {
+        api_url: {
+          title: "Api url",
+          type: "string",
+          minLength: 1,
+        },
+        traces_url: {
+          title: "Traces url",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
     },
     DerivedMetricUncertainty: {
       description:
@@ -177191,6 +181713,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         run_config: {
           title: "Run config",
           type: "object",
+        },
+      },
+    },
+    EvalBindingSummary: {
+      required: ["name", "id", "total_cells", "output"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        total_cells: {
+          title: "Total cells",
+          type: "integer",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+        },
+        avg_score: {
+          title: "Avg score",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
@@ -178257,7 +182808,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvidenceSourceRef: {
-      description: "Its own source, then the sources merged into it.",
       required: ["case_id", "source_id", "source_ref"],
       type: "object",
       properties: {
@@ -178755,6 +183305,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    FailingCaseContext: {
+      required: [
+        "failed_checks",
+        "primary_failure_name",
+        "primary_failure_reason",
+        "quote",
+        "quote_role",
+        "quote_turn",
+        "sample_call_id",
+      ],
+      type: "object",
+      properties: {
+        failed_checks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FailingCaseCheck",
+          },
+        },
+        primary_failure_name: {
+          title: "Primary failure name",
+          type: "string",
+        },
+        primary_failure_reason: {
+          title: "Primary failure reason",
+          type: "string",
+        },
+        quote: {
+          title: "Quote",
+          type: "string",
+        },
+        quote_role: {
+          title: "Quote role",
+          type: "string",
+        },
+        quote_turn: {
+          title: "Quote turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sample_call_id: {
+          title: "Sample call id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FailingCaseRunAgentVersion: {
+      required: ["id", "version_number"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
     },
     FeedListRow: {
       required: [
@@ -180274,13 +184887,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseChecks: {
       description:
-        "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
       required: ["status", "checks"],
       type: "object",
       properties: {
         status: {
           title: "Status",
-          description: "checks_pending until every release check has passed.",
+          description:
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
           type: "string",
           enum: ["ready", "checks_pending", "failed"],
         },
@@ -181906,9 +186520,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           description:
-            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
           type: "string",
-          enum: ["simulated", "in_process", "unsupported", "unknown"],
+          enum: [
+            "simulated",
+            "in_process",
+            "surface",
+            "unsupported",
+            "unknown",
+          ],
         },
         status_label: {
           title: "Status label",
@@ -182335,6 +186955,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        artifact_sources: {
+          title: "Artifact sources",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
       },
       "x-nullable": true,
     },
@@ -182622,6 +187251,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    RemoteBrowserSummary: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["browserbase", "steel", "anchor", "remote_cdp"],
+          "x-nullable": true,
+        },
+        egress_policy: {
+          title: "Egress policy",
+          type: "string",
+          enum: ["strict", "top_level_and_subresources", "open_read_only"],
+          "x-nullable": true,
+        },
+        solve_captcha: {
+          title: "Solve captcha",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        record_session: {
+          title: "Record session",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        block_heavy_media: {
+          title: "Block heavy media",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        stealth: {
+          title: "Stealth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        verified: {
+          title: "Verified",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        session_timeout_s: {
+          title: "Session timeout s",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    UrlGymSummary: {
+      type: "object",
+      properties: {
+        track: {
+          title: "Track",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        target_url: {
+          title: "Target url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        capture_epoch_ms: {
+          title: "Capture epoch ms",
+          type: "integer",
+          "x-nullable": true,
+        },
+        archive_digest: {
+          title: "Archive digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        origins_count: {
+          title: "Origins count",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessScenarioActorRef: {
       required: ["id", "name"],
       type: "object",
@@ -182634,6 +187352,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         name: {
           title: "Name",
           type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    WebsiteSource: {
+      required: ["url", "authorization_attested"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          format: "uri",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["auto", "replay", "hybrid", "clone"],
+          default: "auto",
+        },
+        auth_secret_alias: {
+          title: "Auth secret alias",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        openapi_spec: {
+          title: "Openapi spec",
+          type: "string",
+          maxLength: 1048576,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        extra_origins: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 10,
+        },
+        max_states: {
+          title: "Max states",
+          type: "integer",
+          default: 50,
+          maximum: 50,
+          minimum: 5,
+        },
+        capture_write_policy: {
+          title: "Capture write policy",
+          type: "string",
+          enum: ["block", "sandbox_tenant"],
+          default: "block",
+        },
+        authorization_attested: {
+          title: "Authorization attested",
+          type: "boolean",
+        },
+        target_is_test_tenant: {
+          title: "Target is test tenant",
+          type: "boolean",
+          default: false,
         },
       },
       "x-nullable": true,
@@ -186800,6 +191584,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
       },
     },
     PublicRegionConfig: {
@@ -187016,6 +191808,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 2,
           minLength: 1,
           "x-nullable": true,
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          "x-nullable": true,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        rca: {
+          $ref: "#/definitions/InvestigationRca",
         },
         attribution: {
           $ref: "#/definitions/FindingAttribution",
@@ -187605,6 +192412,53 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ReliabilityFailureContext: {
+      required: [
+        "failed_checks",
+        "primary_failure_name",
+        "primary_failure_reason",
+        "quote",
+        "quote_role",
+        "quote_turn",
+        "sample_call_id",
+      ],
+      type: "object",
+      properties: {
+        failed_checks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReliabilityFailureCheck",
+          },
+        },
+        primary_failure_name: {
+          title: "Primary failure name",
+          type: "string",
+        },
+        primary_failure_reason: {
+          title: "Primary failure reason",
+          type: "string",
+        },
+        quote: {
+          title: "Quote",
+          type: "string",
+        },
+        quote_role: {
+          title: "Quote role",
+          type: "string",
+        },
+        quote_turn: {
+          title: "Quote turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+        sample_call_id: {
+          title: "Sample call id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
     SimulateRunV3Trial: {
       description: "Every trial, in trial order.",
       required: ["trial_index", "outcome", "call_execution_id"],
@@ -187627,6 +192481,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call execution id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    RlReleaseRef: {
+      required: ["name", "digest"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -187690,6 +192560,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Content",
           type: "string",
         },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        tool_calls: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
       },
       "x-nullable": true,
     },
@@ -187745,6 +192626,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    SimulateRunV3LiveWebMetrics: {
+      required: [
+        "total_calls",
+        "measured_calls",
+        "bot_challenge_count",
+        "provider_error_count",
+        "agent_induced_block_count",
+        "bot_challenge_rate",
+        "provider_error_rate",
+        "measured_pass_rate",
+      ],
+      type: "object",
+      properties: {
+        total_calls: {
+          title: "Total calls",
+          type: "integer",
+          minimum: 0,
+        },
+        measured_calls: {
+          title: "Measured calls",
+          type: "integer",
+          minimum: 0,
+        },
+        bot_challenge_count: {
+          title: "Bot challenge count",
+          type: "integer",
+          minimum: 0,
+        },
+        provider_error_count: {
+          title: "Provider error count",
+          type: "integer",
+          minimum: 0,
+        },
+        agent_induced_block_count: {
+          title: "Agent induced block count",
+          type: "integer",
+          minimum: 0,
+        },
+        bot_challenge_rate: {
+          title: "Bot challenge rate",
+          type: "number",
+        },
+        provider_error_rate: {
+          title: "Provider error rate",
+          type: "number",
+        },
+        measured_pass_rate: {
+          title: "Measured pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     TotalMetricStats: {
       required: [
@@ -188649,6 +193584,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Label",
           type: "string",
         },
+        source_execution_id: {
+          title: "Source execution id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
       },
       "x-nullable": true,
     },
@@ -188974,6 +193915,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        reason: {
+          title: "Reason",
+          description:
+            "Grader reason from the first failing trial, else the first trial with a reason.",
+          type: "string",
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+        },
+        subject_kind: {
+          title: "Subject kind",
+          type: "string",
+          enum: ["task", "worker"],
+        },
+        worker_id: {
+          title: "Worker id",
+          description: "The worker whose own check this is.",
+          type: "string",
+          minLength: 1,
+        },
         values: {
           title: "Values",
           description:
@@ -189109,6 +194072,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    DefaultBaselineResponse: {
+      description:
+        "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        graded_pass_rate: {
+          title: "Graded pass rate",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     RunUnfinished: {
       description:
@@ -193606,6 +198607,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubPushPreview: {
+      required: [
+        "dry_run",
+        "action",
+        "name",
+        "skill_id",
+        "head_version",
+        "head_digest",
+        "release_revision",
+        "candidate_digest",
+        "next_version",
+        "labels",
+        "tags",
+        "file_count",
+        "total_bytes",
+        "changes",
+        "checks",
+      ],
+      type: "object",
+      properties: {
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["create", "publish", "unchanged"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        head_version: {
+          title: "Head version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        head_digest: {
+          title: "Head digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        candidate_digest: {
+          title: "Candidate digest",
+          type: "string",
+          minLength: 1,
+        },
+        next_version: {
+          title: "Next version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        file_count: {
+          title: "File count",
+          type: "integer",
+        },
+        total_bytes: {
+          title: "Total bytes",
+          type: "integer",
+        },
+        changes: {
+          required: ["added", "removed", "modified", "unchanged"],
+          type: "object",
+          properties: {
+            added: {
+              title: "Added",
+              type: "integer",
+            },
+            removed: {
+              title: "Removed",
+              type: "integer",
+            },
+            modified: {
+              title: "Modified",
+              type: "integer",
+            },
+            unchanged: {
+              title: "Unchanged",
+              type: "integer",
+            },
+          },
+          "x-nullable": true,
+        },
+        checks: {
+          $ref: "#/definitions/SkillsHubChecksResult",
+        },
+      },
+    },
     SkillsHubSkillSummary: {
       required: [
         "release_revision",
@@ -196291,6 +201407,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceErrorFeedIssue: {
+      required: ["cluster_id", "title", "severity", "status"],
+      type: "object",
+      properties: {
+        cluster_id: {
+          title: "Cluster id",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        origin_span_id: {
+          title: "Origin span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        symptom_span_id: {
+          title: "Symptom span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     TraceObserveListMetadata: {
       required: ["total_rows"],
       type: "object",
@@ -197796,6 +202950,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyAlsoMoved: {
+      required: ["metric", "label", "without", "unit", "with"],
+      type: "object",
+      properties: {
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        without: {
+          title: "Without",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        with: {
+          title: "With",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyBalance: {
+      required: ["dimension", "balanced"],
+      type: "object",
+      properties: {
+        dimension: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyBalanceDimension",
+          },
+        },
+        balanced: {
+          title: "Balanced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyCompareSide: {
+      required: ["value", "n", "items", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          title: "Items",
+          type: "integer",
+          minimum: 0,
+        },
+        ci: {
+          title: "Ci",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -198007,6 +203235,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "display_name",
         "description",
         "is_default",
+        "allow_production_scenarios",
         "member_count",
         "created_at",
         "created_by",
@@ -198033,6 +203262,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         is_default: {
           title: "Is default",
+          type: "boolean",
+        },
+        allow_production_scenarios: {
+          title: "Allow production scenarios",
           type: "boolean",
         },
         member_count: {
@@ -199497,6 +204730,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FailingCaseCheck: {
+      required: ["name", "kind", "reason"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["sub_goal", "evaluation"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+      },
+    },
     ErrorName: {
       required: ["name", "type"],
       type: "object",
@@ -199724,8 +204977,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         resets: {
           title: "Resets",
+          description:
+            "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
           type: "string",
-          enum: ["passed", "failed", "pending"],
+          enum: ["passed", "failed", "pending", "not_applicable"],
         },
         reference_passes: {
           title: "Reference passes",
@@ -200114,6 +205369,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "grading",
             "platform_sync",
             "artifact",
+            "policy",
+            "trainer",
           ],
           "x-nullable": true,
         },
@@ -201093,6 +206350,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InvestigationRca: {
+      type: "object",
+      properties: {
+        title: {
+          title: "Title",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        severity: {
+          title: "Severity",
+          type: "string",
+          enum: ["critical", "high", "medium", "low"],
+          "x-nullable": true,
+        },
+        workflow_type: {
+          title: "Workflow type",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        root_cause: {
+          title: "Root cause",
+          type: "string",
+          maxLength: 32000,
+          "x-nullable": true,
+        },
+        trigger_span_id: {
+          title: "Trigger span id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        trigger_span_alias: {
+          title: "Trigger span alias",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        symptom_span_id: {
+          title: "Symptom span id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        causal_chain: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 2000,
+            minLength: 1,
+          },
+          maxItems: 50,
+        },
+        user_impact: {
+          title: "User impact",
+          type: "string",
+          maxLength: 16000,
+          "x-nullable": true,
+        },
+        suggested_fix: {
+          title: "Suggested fix",
+          type: "string",
+          maxLength: 16000,
+          "x-nullable": true,
+        },
+        evidence_refs: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        linked_traces: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        media_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+      },
+      "x-nullable": true,
+    },
     QueueAnalyticsThroughputDaily: {
       required: ["date", "count"],
       type: "object",
@@ -201127,6 +206480,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Root end time",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    ReliabilityFailureCheck: {
+      required: ["name", "kind", "reason"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["sub_goal", "evaluation"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
         },
       },
     },
@@ -203168,6 +208541,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBalanceDimension: {
+      required: ["name", "with_dist", "without_dist", "smd"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          enum: ["day", "model", "prompt"],
+        },
+        with_dist: {
+          title: "With dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        without_dist: {
+          title: "Without dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        smd: {
+          title: "Smd",
+          type: "number",
+        },
+      },
+    },
     WhyRampPoint: {
       required: ["t", "share"],
       type: "object",
@@ -203311,13 +208713,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["timestamp", "value"],
+      required: ["value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
+        },
+        bucket_start: {
+          title: "Bucket start",
+          type: "number",
+        },
+        bucket_end: {
+          title: "Bucket end",
+          type: "number",
         },
         value: {
           title: "Value",
@@ -203791,22 +209201,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
           maxLength: 600,
-        },
-      },
-    },
-    RlReleaseRef: {
-      required: ["name", "digest"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        digest: {
-          title: "Digest",
-          type: "string",
-          minLength: 1,
         },
       },
     },

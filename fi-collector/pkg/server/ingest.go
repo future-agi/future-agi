@@ -36,7 +36,9 @@ import (
 //     size or count limit) or 400 (malformed, too deep), gRPC
 //     INVALID_ARGUMENT. OTLP exporters drop the batch.
 //   - busy: retry later. HTTP 503 with Retry-After, gRPC UNAVAILABLE; a quota
-//     refusal is HTTP 429 without Retry-After, gRPC RESOURCE_EXHAUSTED.
+//     refusal is HTTP 429 without Retry-After, gRPC RESOURCE_EXHAUSTED. A
+//     quota check the quota backend cannot answer is plain busy (503 or
+//     UNAVAILABLE): the request is not admitted unchecked.
 //   - read timeout: the body or message did not arrive within
 //     otlpReadTimeout. HTTP 503 with Retry-After, gRPC DEADLINE_EXCEEDED.
 //
@@ -175,6 +177,11 @@ var (
 	// (auth.MaxNewProjectVersionsPerRequest, auth.ErrTooManyNewProjectVersions).
 	rejectNewProjectVersions = &rejection{reason: "new_project_versions", kind: rejectBusy,
 		msg: fmt.Sprintf("more than %d new project versions in one request; up to %d are added per request, retry", auth.MaxNewProjectVersionsPerRequest, auth.MaxNewProjectVersionsPerRequest)}
+	// rejectQuotaUnavailable: the quota backend did not answer the request's
+	// quota check (auth.CheckResult.Unavailable). Retryable, with a fixed
+	// message; the metering log has the detail.
+	rejectQuotaUnavailable = &rejection{reason: "quota_unavailable", kind: rejectBusy,
+		msg: "quota check temporarily unavailable, retry later"}
 )
 
 // quotaRejection is a request over its key's usage quota (HTTP 429, gRPC
@@ -183,6 +190,16 @@ var (
 func quotaRejection(reason string) *rejection {
 	return &rejection{reason: "quota", kind: rejectBusy, status: http.StatusTooManyRequests,
 		code: codes.ResourceExhausted, msg: "quota exceeded: " + reason}
+}
+
+// usageRejection answers a quota check that did not allow the request: a
+// check the quota backend could not answer is retryable (rejectQuotaUnavailable);
+// anything else is over quota or paused (quotaRejection).
+func usageRejection(check auth.CheckResult) *rejection {
+	if check.Unavailable {
+		return rejectQuotaUnavailable
+	}
+	return quotaRejection(check.Reason)
 }
 
 // rejectRecvTooLarge is a gRPC message over the receive cap.

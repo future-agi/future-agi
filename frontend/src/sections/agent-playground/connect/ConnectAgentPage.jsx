@@ -9,16 +9,21 @@ import SideDrawer from "src/sections/simulate/environments/components/SideDrawer
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
+import useConnectWays, {
+  requiresReading,
+} from "src/sections/simulate/environments/buildDrawer/useConnectWays";
 import GitHubConnectFlow from "./GitHubConnectFlow";
 import PlatformConnectFlow from "./PlatformConnectFlow";
-import SoonFrameworks from "./SoonFrameworks";
+import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
 import {
   AGENT_CONNECT_ITEMS,
+  COMING_SOON_FRAMEWORKS,
   GITHUB_SOURCE,
+  LIVE_FRAMEWORKS,
+  LIVE_FRAMEWORK_IDS,
   PLATFORM_SOURCES,
-  SOON_FRAMEWORKS,
   UPLOAD_SOURCE,
   connectItemOf,
 } from "./connectSources";
@@ -27,6 +32,7 @@ import {
   hasConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
+import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
@@ -45,6 +51,7 @@ export default function ConnectAgentPage() {
   const drawerOpen = onGitHub || onUpload || onPlatform;
   const opened = drawerOpen ? connectItemOf(source) : null;
   const [confirmClose, setConfirmClose] = useState(false);
+  const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   const close = () => {
     if (hasConnectDraft(source)) {
       setConfirmClose(true);
@@ -54,8 +61,11 @@ export default function ConnectAgentPage() {
   };
   // A folder dropped on the page is already uploaded and being read, so the
   // drawer opens with the agents it found listed under the folder.
-  const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+  const openScanned = ({ folder, scanId, kind }) => {
+    saveConnectDraft(
+      { stage: "pick", folder: scannedFolder({ folder, kind }), scanId },
+      UPLOAD_SOURCE,
+    );
     setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {
@@ -63,6 +73,22 @@ export default function ConnectAgentPage() {
     setConfirmClose(false);
     setParams(withPrefill());
   };
+
+  const { note: readingNote } = useConnectWays();
+  const readingAvailable = readingNote === null;
+  const pageItems = readingAvailable
+    ? AGENT_CONNECT_ITEMS
+    : AGENT_CONNECT_ITEMS.map((item) =>
+        LIVE_FRAMEWORK_IDS.has(item.id) || requiresReading(item)
+          ? { ...item, disabled: true, next: readingNote }
+          : item,
+      );
+  const pickSource = (item) =>
+    setParams(
+      withPrefill({
+        source: LIVE_FRAMEWORK_IDS.has(item.id) ? GITHUB_SOURCE : item.id,
+      }),
+    );
 
   return (
     <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
@@ -84,11 +110,22 @@ export default function ConnectAgentPage() {
       />
       <ConnectSection
         head={false}
-        items={AGENT_CONNECT_ITEMS}
-        onPick={(item) => setParams(withPrefill({ source: item.id }))}
-        sdkSlot={<SoonFrameworks items={SOON_FRAMEWORKS} />}
+        items={pageItems}
+        onPick={pickSource}
+        sdkSlot={
+          <SdkFrameworks
+            liveItems={LIVE_FRAMEWORKS}
+            comingSoonItems={COMING_SOON_FRAMEWORKS}
+            onPick={pickSource}
+            readingNote={readingNote}
+          />
+        }
         uploadSlot={
-          <UploadDropZone onScanned={openScanned} disabled={drawerOpen} />
+          <UploadDropZone
+            onScanned={openScanned}
+            disabled={drawerOpen || !readingAvailable}
+            unavailableNote={readingNote}
+          />
         }
       />
       <SideDrawer open={drawerOpen} onClose={close} width={960}>
@@ -120,7 +157,7 @@ export default function ConnectAgentPage() {
                 size={32}
               />
               <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-                {onUpload ? "Upload a folder" : opened?.name}
+                {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
               </Typography>
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -133,6 +170,7 @@ export default function ConnectAgentPage() {
                 />
               ) : onUpload ? (
                 <UploadConnectFlow
+                  onSourceKind={setUploadKind}
                   prefillProjectId={prefillProjectId}
                   prefillProjectName={prefillProjectName}
                 />

@@ -293,6 +293,9 @@ err_dict = {
     "FAILED_TO_RUN_STANDALONE_EVAL": [
         "Unable to run standalone evaluation. Please try again."
     ],
+    "PROTECT_UPSTREAM_UNAVAILABLE": [
+        "The evaluation model is temporarily unavailable. Please try again."
+    ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."
     ],
@@ -1104,6 +1107,14 @@ err_dict = {
         "You cannot reactivate a user at or above your own level."
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
+    "INVITE_MEMBERSHIP_REMOVED": [
+        "This user is no longer a member of this organization. An organization "
+        "Admin can reactivate them or invite them again."
+    ],
+    "INVITE_PENDING_EXPIRED": [
+        "This person's invitation has expired. Resend their organization invite, "
+        "then add them to workspaces."
+    ],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [
         "Cannot change workspace role for organization admins or owners. "
@@ -1296,6 +1307,23 @@ def get_error_for_api_status(status):
         return get_error_message("INSUFFICIENT_CREDITS")
     else:
         return f"API call not allowed: {status}"
+
+
+class UsageLimitDeclined(ValueError):
+    """The usage limiter declined a call before it was made.
+
+    Raised only for the ``rate_limited`` API call status: nothing was sent to a
+    model provider and nothing was charged. The message is the plan text users
+    see, and ``error_code`` is the per-cell usage code the upgrade banner reads
+    (see get_usage_error_code). Every other status keeps
+    get_error_for_api_status.
+    """
+
+    error_code = "RATE_LIMITED"
+
+    def __init__(self, status):
+        super().__init__(get_error_message("RATE_LIMIT_REACHED"))
+        self.status = str(status)
 
 
 # ── Billing & Entitlement Error Codes (Phase 4.7) ──────────────────────────

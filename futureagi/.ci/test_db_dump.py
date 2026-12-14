@@ -454,6 +454,8 @@ class KeyTest(Workspace):
             "futureagi/.ci/migrated_db.py",
             "futureagi/pyproject.toml",
             "futureagi/pytest.ini",
+            "futureagi/tfc/apps.py",
+            "futureagi/tfc/db/fast_migrate.py",
             "futureagi/tfc/ee_loader.py",
             # Data a migration reads before post_migrate.
             "futureagi/ee/falcon_ai/builtin_skills/cluster-rca.yaml",
@@ -670,8 +672,48 @@ class SetupTest(Workspace):
                     ups[0].rstrip().endswith("--wait-timeout 180" + tail), ups[0]
                 )
 
+    def test_the_sync_skips_the_plan_wheels_and_tuned_skips_bytecode(self):
+        # UV_COMPILE_BYTECODE=false loses to uv.toml's compile-bytecode = true
+        # (uv 0.13.9), so only the command-line flag turns compilation off.
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        for name, contents in {
+            "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+            "docker": "exit 0",
+        }.items():
+            tool = self.dir / name
+            tool.write_text("#!/bin/sh\n" + contents + "\n")
+            tool.chmod(0o755)
+        work = self.dir / "futureagi"
+        work.mkdir()
+        skip = "--no-install-package en-core-web-sm --no-install-package hdbscan"
+        for profile, flags in (
+            ("baseline", ""),
+            ("overlap", ""),
+            ("tuned", " --no-compile-bytecode --link-mode hardlink"),
+        ):
+            with self.subTest(profile=profile):
+                (self.dir / "syncs").unlink(missing_ok=True)
+                env = dict(
+                    os.environ,
+                    RUNNER_TEMP=str(self.dir),
+                    PROFILE=profile,
+                    PATH=f"{self.dir}:{os.environ['PATH']}",
+                )
+                subprocess.run(
+                    ["bash", str(script)],
+                    env=env,
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                )
+                (sync,) = (self.dir / "syncs").read_text().splitlines()
+                self.assertEqual(sync, f"sync --frozen --all-extras {skip}{flags}")
+                # lock_wheels.py check then requires it, even on the GCE path.
+                marker = work / ".venv/skipped-built-packages"
+                self.assertEqual(marker.read_text(), "hdbscan\n")
+
     def test_up_waits_for_the_prefetch_and_never_pulls(self):
-        for profile in ("baseline", "overlap"):
+        for profile in ("baseline", "overlap", "tuned"):
             with self.subTest(profile=profile):
                 # The prefetch ends 1 s after setup.sh starts; `up` must come after.
                 result, calls = self.run_setup(profile, status=0, delay=1)
@@ -1215,16 +1257,41 @@ class BackendWorkflowTest(unittest.TestCase):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
         )[0]
-        # Never a merge group (it can hold a fork's pull request) nor a fork's
-        # pull request (internal is false); a pull request saves only the
-        # dump its own plan migrated, not a copy of one it reused.
+        # Never a fork's pull request (internal is false), nor a merge group
+        # into another branch or one that holds a fork's pull request; a pull
+        # request or a dev merge group saves only the dump its own plan
+        # migrated, not a copy of one it reused.
         self.assertIn(
             "save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev')"
             " || (github.event_name == 'pull_request'"
             " && needs.changes.outputs.internal == 'true'"
-            " && needs.plan.outputs.db_reused != 'true') }}",
+            " && needs.plan.outputs.db_reused != 'true')"
+            " || (github.event_name == 'merge_group'"
+            " && github.event.merge_group.base_ref == 'refs/heads/dev'"
+            " && needs.plan.outputs.db_reused != 'true'"
+            " && steps.members.outputs.save == 'true') }}",
             control_job,
         )
+        # The fork check runs from the landed dev tip, before the save, and
+        # only its save=true lets a merge group save.
+        members = control_job.split("        id: members\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("continue-on-error: true", members)
+        self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}", members)
+        self.assertIn(
+            'git fetch --no-tags --quiet --depth=1 origin "$BASE_REF"', members
+        )
+        self.assertIn(
+            'git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"',
+            members,
+        )
+        self.assertIn('python3 -I "$check" --save-gate', members)
+        self.assertLess(
+            control_job.index("id: members"),
+            control_job.index("uses: ./.github/actions/backend-test-packages/database"),
+        )
+        self.assertIn("pull-requests: read", control_job.split("    steps:\n", 1)[0])
         self.assertIn(
             'pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO'
             ' && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;',
@@ -1339,6 +1406,7 @@ class BackendWorkflowTest(unittest.TestCase):
         )[0]
         for line in (
             "LITELLM_MODE: PRODUCTION",
+            'LITELLM_LOCAL_MODEL_COST_MAP: "True"',
             "CH25_DATABASE: test_tfc",
             "CH_DATABASE: test_tfc",
             'PYTHONHASHSEED: "0"',
@@ -1445,13 +1513,41 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", self.shard + self.control)
         self.assertIn("        migrated-database,", self.workflow)
 
-    def test_saml_uses_no_dump_and_e2e_never_this_one(self):
+    def test_saml_and_agentic_eval_restore_verified_dump_and_e2e_never_this_one(self):
         e2e = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
         saml = self.workflow.split("\n  saml-multiworker:\n")[1].split(
             "\n  migrated-database:"
         )[0]
+        agentic = self.workflow.split("\n  agentic-eval:\n")[1].split(
+            "\n  extended-overlay:"
+        )[0]
+        exact_gate = (
+            "if: needs.plan.outputs.db_artifact != '' "
+            "&& needs.plan.outputs.db_recipe == steps.db-key.outputs.key"
+        )
+        for label, job in (("saml-multiworker", saml), ("agentic-eval", agentic)):
+            with self.subTest(job=label):
+                self.assertIn(exact_gate, job)
+                self.assertIn(
+                    'bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"',
+                    job,
+                )
+                self.assertIn(
+                    'python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz"',
+                    job,
+                )
+                self.assertIn(
+                    'cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"',
+                    job,
+                )
+                self.assertIn('UV_PYTHON: "3.12.3"', job)
+                self.assertIn("uses: astral-sh/setup-uv@", job)
+                self.assertNotIn('version: "0.13.9"', job)
+                self.assertNotIn("continue-on-error", job)
+        # SAML keeps its --create-db fallback on dump miss; agentic-eval reuses
+        # the restored DB via --reuse-db (creating fresh on miss).
         self.assertIn("--create-db", saml)
-        self.assertNotIn("db_dump.py", saml)
+        self.assertIn("--reuse-db", agentic)
         # E2E has a dump of its own (.ci/e2e_db.py): the stack's image and
         # the stack's settings. This workflow's dump is pytest's database and
         # must never reach a stack.

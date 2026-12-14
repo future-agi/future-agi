@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -12,11 +13,20 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from integrations.models import (
+    ConnectionStatus,
+    IntegrationConnection,
+    IntegrationPlatform,
+)
+from integrations.services.credentials import CredentialManager
+from integrations.services.github_app import GitHubAppError, _repositories_key
+from integrations.services.source_hosts import Repository
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    AgentVersionSetup,
     CallExecution,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentVersion,
@@ -1329,10 +1339,9 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    # The environments' scenarios are read once, and the runs' graded summary
-    # (one aggregate query for the whole page) names the table in a subquery:
-    # neither grows with the page.
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
+    # The environments' scenarios are read once for the whole page and never grow
+    # with the page size.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
 
 
 @pytest.mark.django_db
@@ -2115,3 +2124,193 @@ def test_a_simulate_run_shows_no_pass_rate_even_with_finished_calls(
         None,
         None,
     )
+
+
+@pytest.mark.django_db
+def test_detail_tracing_setup_returns_entry_packages_and_github_access(
+    auth_client, organization, workspace, user, settings
+):
+    settings.GITHUB_APP_SLUG = "future-agi-app"
+    settings.GITHUB_APP_CLIENT_ID = "client-id"
+    settings.GITHUB_APP_CLIENT_SECRET = "client-secret"
+    cache.clear()
+    IntegrationConnection.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        platform=IntegrationPlatform.GITHUB,
+        display_name="acme",
+        host_url="https://github.com",
+        encrypted_credentials=CredentialManager.encrypt({"installation_id": "42"}),
+        external_project_name="42",
+        status=ConnectionStatus.ACTIVE,
+        backfill_completed=True,
+    )
+
+    connected_agent = AgentDefinition.objects.create(
+        agent_name="LangGraph Bot",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    connected_version = connected_agent.create_version(
+        description="v1",
+        commit_message="init",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=connected_version,
+        agent_definition=connected_agent,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + "a" * 64,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        source={"repository": "acme/bot", "ref": "refs/heads/main"},
+        agent_payload={
+            "entry": "src/agent.py",
+            "source_access": {"visibility": "private", "installation_id": "42"},
+        },
+    )
+    AgentVersionSetup.objects.create(
+        agent_version=connected_version,
+        status=AgentVersionSetup.Status.STORED,
+        origin=AgentVersionSetup.Origin.READING,
+        model_provider="anthropic",
+        raw_setup={"framework": {"name": "langgraph", "version": "0.2", "label": None}},
+    )
+
+    pasted_agent = AgentDefinition.objects.create(
+        agent_name="External Public Repo",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    pasted_version = pasted_agent.create_version(
+        description="v1",
+        commit_message="init",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=pasted_version,
+        agent_definition=pasted_agent,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + "b" * 64,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        source={"repository": "external/open-agent", "ref": "refs/heads/main"},
+        agent_payload={
+            "entry": "main.py",
+            "source_access": {"visibility": "public"},
+        },
+    )
+    AgentVersionSetup.objects.create(
+        agent_version=pasted_version,
+        status=AgentVersionSetup.Status.STORED,
+        origin=AgentVersionSetup.Origin.READING,
+        model_provider="google",
+        raw_setup={
+            "framework": {"name": "pydantic_ai", "version": None, "label": None}
+        },
+    )
+
+    connected_public_agent = AgentDefinition.objects.create(
+        agent_name="Connected Public Repo",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    connected_public_version = connected_public_agent.create_version(
+        description="v1",
+        commit_message="init",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=connected_public_version,
+        agent_definition=connected_public_agent,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + "c" * 64,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        source={"repository": "acme/public-bot", "ref": "refs/heads/main"},
+        agent_payload={
+            "entry": "bot.py",
+            "source_access": {"visibility": "public", "repository_id": 101},
+        },
+    )
+
+    connected_resp = auth_client.get(f"{AGENTS}{connected_agent.id}/")
+    assert connected_resp.status_code == status.HTTP_200_OK, connected_resp.content
+    assert connected_resp.json()["tracing_setup"] == {
+        "entry": "src/agent.py",
+        "instrumentor_packages": ["traceAI-langchain", "traceAI-anthropic"],
+        "github_write_access": True,
+        "github_app_configured": True,
+    }
+
+    installed_repos = [
+        Repository(
+            id=101,
+            full_name="acme/public-bot",
+            default_branch="main",
+            private=False,
+        )
+    ]
+
+    with (
+        patch(
+            "integrations.services.github_app._paged",
+            return_value=iter(
+                [
+                    {
+                        "id": 101,
+                        "full_name": "acme/public-bot",
+                        "default_branch": "main",
+                        "private": False,
+                    }
+                ]
+            ),
+        ),
+        patch(
+            "integrations.services.github_app.installation_credential",
+        ),
+    ):
+        cache.clear()
+        public_connected_resp = auth_client.get(f"{AGENTS}{connected_public_agent.id}/")
+        assert public_connected_resp.status_code == status.HTTP_200_OK, (
+            public_connected_resp.content
+        )
+        assert public_connected_resp.json()["tracing_setup"] == {
+            "entry": "bot.py",
+            "instrumentor_packages": [],
+            "github_write_access": True,
+            "github_app_configured": True,
+        }
+        assert cache.get(_repositories_key("42")) == installed_repos
+
+    pasted_resp = auth_client.get(f"{AGENTS}{pasted_agent.id}/")
+    assert pasted_resp.status_code == status.HTTP_200_OK, pasted_resp.content
+    assert pasted_resp.json()["tracing_setup"] == {
+        "entry": "main.py",
+        "instrumentor_packages": ["traceAI-pydantic-ai", "traceAI-google-genai"],
+        "github_write_access": False,
+        "github_app_configured": True,
+    }
+
+    cache.clear()
+    with patch(
+        "integrations.services.github_app._installation_repositories",
+        side_effect=GitHubAppError("github_unreachable", "timeout", retryable=True),
+    ):
+        failed_lookup_resp = auth_client.get(f"{AGENTS}{connected_public_agent.id}/")
+        assert failed_lookup_resp.status_code == status.HTTP_200_OK, (
+            failed_lookup_resp.content
+        )
+        assert (
+            failed_lookup_resp.json()["tracing_setup"]["github_write_access"] is False
+        )
+        assert cache.get(_repositories_key("42")) is None
+
+    cache.clear()

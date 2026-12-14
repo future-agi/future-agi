@@ -32,6 +32,19 @@ _UNPARSEABLE = '{"id": "call-1", "customer": {"number": "+15551234567"'
 _NOT_AN_OBJECT = [[_PAYLOAD], json.dumps([_PAYLOAD]), json.dumps("call-1"), "5"]
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The voice list asks whether the request's organization has a simulation
+    call, which decides whether its traces are read for the recording gate.
+    The list's organization here has no database behind it, so the lookup
+    answers as for one with no call (and, as the lookup does, for an unknown
+    one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def _unparseable_warnings(logs):
     return [log for log in logs if log["event"] == "raw_log_unparseable"]
 

@@ -4,6 +4,9 @@ import { render, screen, userEvent } from "src/utils/test-utils";
 
 import VoiceLeftPanel from "../VoiceLeftPanel";
 
+// The waveform player needs a real browser; the panel's layout is what's tested.
+vi.mock("../VoiceAudioBridge", () => ({ default: () => null }));
+
 // A simulate call with an execution id: the case that shows Checklist and Graph.
 const data = {
   module: "simulate",
@@ -25,6 +28,16 @@ describe("VoiceLeftPanel path tabs", () => {
     expect(screen.getByText("Transcript")).toBeInTheDocument();
     expect(screen.queryByText("Checklist")).not.toBeInTheDocument();
     expect(screen.queryByText("Graph")).not.toBeInTheDocument();
+  });
+});
+
+describe("VoiceLeftPanel recording without a transcript", () => {
+  it("labels the recording and says there is no transcript", () => {
+    render(<VoiceLeftPanel data={{ ...data, audio_url: "https://x/a.wav" }} />);
+    expect(screen.getByText("Recording")).toBeInTheDocument();
+    expect(
+      screen.getByText("No transcript was recorded for this call."),
+    ).toBeInTheDocument();
   });
 });
 

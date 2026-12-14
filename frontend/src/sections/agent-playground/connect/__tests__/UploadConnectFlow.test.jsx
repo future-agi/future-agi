@@ -8,10 +8,12 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();
 const mockUpload = vi.fn();
+const mockUploadSecretFile = vi.fn();
 const startScanState = vi.hoisted(() => ({
   mutate: () => {},
   isPending: false,
@@ -34,10 +36,23 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
 }));
 
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
+}));
+
 vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
   prepareSourceFolder: (files) => ({
     name: files[0].name,
     files,
+    totalBytes: 10,
+  }),
+  prepareSourceZip: (file) => ({
+    archive: file,
+    name: file.name,
     totalBytes: 10,
   }),
   uploadSourceFolder: (...args) => mockUpload(...args),
@@ -46,6 +61,7 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
 
 const checkState = vi.hoisted(() => ({
   ready: true,
+  keys: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -54,6 +70,8 @@ const checkState = vi.hoisted(() => ({
 }));
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
+
+const resetClears = { on: false };
 
 vi.mock("src/api/project/observe-project-list", () => ({
   fetchAllObserveProjects: () => Promise.resolve([]),
@@ -97,6 +115,20 @@ const pickFolder = (name) =>
     target: { files: [new File(["x"], name)] },
   });
 
+const keyReport = (probe, checks = [], requirements = []) => ({
+  ready_to_submit: false,
+  checks: [{ id: "source", status: "passed" }, ...checks],
+  credentials: { requirements, probe, credential_choices: [] },
+});
+
+const xKeyProbe = (flags) => ({
+  provider: "openai",
+  label: "OpenAI",
+  aliases: ["X_KEY"],
+  ok: false,
+  ...flags,
+});
+
 const pick = (name) =>
   fireEvent.click(
     within(screen.getByTestId(`found-agent-${name}`)).getByRole("radio"),
@@ -104,9 +136,17 @@ const pick = (name) =>
 
 beforeEach(() => {
   checkState.ready = true;
+  checkState.keys = null;
+  checkState.status = "idle";
+  checkState.result = undefined;
+  resetClears.on = false;
+  checkState.reset = vi.fn(() => {
+    if (resetClears.on) checkState.result = undefined;
+  });
   sessionStorage.clear();
   mockConnect.mockReset();
   mockUpload.mockReset();
+  mockUploadSecretFile.mockReset();
   startScanState.mutate = vi.fn();
   startScanState.isPending = false;
   scanState.data = null;
@@ -254,6 +294,51 @@ describe("UploadConnectFlow", () => {
     expect(screen.getByTestId("connect-upload-dropzone")).toBeDisabled();
   });
 
+  it("reports a ZIP pick and says the ZIP is uploading", async () => {
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+    expect(onSourceKind).toHaveBeenLastCalledWith(null);
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][accept*=".zip"]'),
+      { target: { files: [new File(["PK"], "support-desk.zip")] } },
+    );
+
+    await waitFor(() => expect(onSourceKind).toHaveBeenLastCalledWith("zip"));
+    expect(screen.getByText("Uploading the ZIP")).toBeInTheDocument();
+  });
+
+  it("keeps the drawer title until a source is picked and resets it when a ZIP upload fails", async () => {
+    mockUpload.mockRejectedValueOnce(new Error("rejected"));
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+    expect(onSourceKind).not.toHaveBeenCalledWith("folder");
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][accept*=".zip"]'),
+      { target: { files: [new File(["PK"], "support-desk.zip")] } },
+    );
+
+    await waitFor(() => expect(onSourceKind).toHaveBeenCalledWith("zip"));
+    await waitFor(() => expect(onSourceKind).toHaveBeenLastCalledWith(null));
+  });
+
+  it("reports the kind of an upload kept from before", () => {
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "pick",
+        folder: { ...FOLDER, kind: "zip", name: "support-agent.zip" },
+      }),
+    );
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+
+    expect(onSourceKind).toHaveBeenLastCalledWith("zip");
+    expect(screen.getByText("support-agent.zip")).toBeInTheDocument();
+  });
+
   it("forgets the first upload once another folder is picked", async () => {
     mockUpload
       .mockResolvedValueOnce({ source_id: "src-1" })
@@ -269,6 +354,220 @@ describe("UploadConnectFlow", () => {
 
     expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
     expect(startScanState.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("picks the only agent found and doesn't pick it again after the whole folder is chosen", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+
+    expect(screen.getByRole("radio", { name: "support" })).toBeChecked();
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByText("Back to the agents we found"));
+
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+  });
+
+  const SUPPORT_AND_BILLING = {
+    status: "completed",
+    agents: [
+      {
+        name: "support",
+        subfolder: "",
+        entry: "support.py",
+        envNames: ["SUPPORT_API_KEY", "SUPPORT_DB_URL"],
+        requiredEnvNames: ["SUPPORT_API_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "",
+        entry: "billing.py",
+        envNames: ["BILLING_API_KEY", "BILLING_DB_URL"],
+        requiredEnvNames: ["BILLING_API_KEY"],
+      },
+    ],
+  };
+
+  const scanTwoAgents = async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+    pickFolder("support-desk");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    scanState.data = SUPPORT_AND_BILLING;
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+  };
+
+  it("lists both agents an upload holds, picks neither and keeps Continue off", async () => {
+    await scanTwoAgents();
+
+    expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run preflight" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connect agent/ })).toBeNull();
+  });
+
+  it("preflights and connects the second of two agents once picked, with its own required keys", async () => {
+    checkState.run.mockClear();
+    await scanTwoAgents();
+
+    pick("billing");
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(
+      within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-BILLING_DB_URL")).queryByTestId(
+        "required-mark",
+      ),
+    ).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_DB_URL")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+      target: { value: "sk-billing" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    expect(checkState.run).toHaveBeenCalledTimes(1);
+    expect(checkState.run.mock.calls[0][0]).toMatchObject({
+      kind: "upload",
+      archive_artifact_id: "src-9",
+      entry: "billing.py",
+      envValues: { BILLING_API_KEY: "sk-billing" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0]).toMatchObject({
+      kind: "archive",
+      archive_artifact_id: "src-9",
+      entry: "billing.py",
+      env_values: { BILLING_API_KEY: "sk-billing" },
+    });
+  });
+
+  it("connects with a warning when only the keys failed preflight", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keys = keyGate(
+      keyReport(
+        [xKeyProbe({ retryable: true })],
+        [{ id: "credentials_valid", status: "failed", missing: [] }],
+      ),
+    );
+
+    const body = connectBody();
+
+    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
+      "Keys not checked: X_KEY. We couldn't verify them with the provider. You can still continue.",
+    );
+    expect(body).toMatchObject({ entry: "x.py" });
+  });
+
+  const toDetailsWith = (keys) => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: [] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keys = keys;
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+  };
+
+  it("keeps Connect off and names the key the provider rejected", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ rejected: true })],
+          [{ id: "credentials_valid", status: "failed", missing: ["X_KEY"] }],
+        ),
+      ),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("OpenAI rejected X_KEY. Paste a new value."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+  });
+
+  it("keeps Connect off and names the required key that is missing", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [],
+          [
+            {
+              id: "credentials_present",
+              status: "failed",
+              missing: ["X_KEY"],
+            },
+          ],
+          [{ environment_name: "X_KEY", required: true, status: "missing" }],
+        ),
+      ),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("Add the required keys to connect and build: X_KEY"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Connect off when more than the keys failed preflight", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: [] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+    checkState.ready = false;
+    checkState.status = "done";
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
   });
 
   it("lists the agents under the folder as soon as it is uploaded", async () => {
@@ -291,8 +590,6 @@ describe("UploadConnectFlow", () => {
 
     expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
     const next = screen.getByRole("button", { name: /^Continue/ });
-    expect(next).toBeDisabled();
-    pick("support");
     expect(next).toBeEnabled();
     fireEvent.click(next);
     expect(
@@ -335,5 +632,128 @@ describe("UploadConnectFlow", () => {
     expect(startScanState.mutate).not.toHaveBeenCalled();
     expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
     expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
+  });
+
+  it("drops one agent's preflight-required values once another is picked", () => {
+    const agents = [
+      {
+        name: "support",
+        subfolder: "",
+        entry: "support.py",
+        envNames: ["S_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "",
+        entry: "billing.py",
+        envNames: ["B_KEY"],
+      },
+    ];
+    scanState.data = { status: "found", agents };
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "ONLY_FOR_SUPPORT",
+            required: true,
+            status: "missing",
+          },
+        ],
+        probe: [],
+      },
+    };
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "details",
+        folder: FOLDER,
+        scanId: "scan-1",
+        picked: agents[0],
+        name: "support-agent",
+      }),
+    );
+    renderUpload();
+    expect(screen.getByTestId("env-row-ONLY_FOR_SUPPORT")).toBeInTheDocument();
+    resetClears.on = true;
+
+    fireEvent.click(screen.getAllByText("Change")[0]);
+    expect(checkState.reset).toHaveBeenCalled();
+    pick("billing");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(screen.getByTestId("env-row-B_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-row-ONLY_FOR_SUPPORT")).toBeNull();
+  });
+
+  it("uploads a credential file and submits its ref on upload connect", () => {
+    const ref = {
+      manager: "platform-vault",
+      key: "harness-google-adc-upload",
+      version: "1",
+      purpose: "target_provider",
+    };
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "gcp-key.json",
+        size: 64,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: ref,
+      }),
+    );
+
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    });
+    pick("support");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    const file = new File(['{"type":"service_account"}'], "gcp-key.json", {
+      type: "application/json",
+    });
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "gcp-key.json",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0].files).toEqual([ref]);
+  });
+
+  it("keeps Connect agent in the bottom footer with preflight above it, after the fields", () => {
+    startAt({ status: "completed", agents: [] });
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    const footer = screen.getByTestId("form-footer");
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    );
+    expect(
+      within(footer).getByRole("button", { name: /^Back/ }),
+    ).toBeInTheDocument();
+    expect(footer.parentElement.lastElementChild).toBe(footer);
+
+    const preflight = screen.getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    expect(
+      within(preflight).getByRole("button", { name: "Run preflight" }),
+    ).toBeEnabled();
+
+    const follows = (a, b) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const source = screen.getByTestId("form-source-line");
+    const name = screen.getByPlaceholderText("Support agent");
+    const tracing = screen.getByTestId("connect-tracing-project-line");
+    expect(source).toHaveTextContent("support-agent · Change");
+    expect(follows(source, name)).toBe(true);
+    expect(follows(name, tracing)).toBe(true);
+    expect(follows(tracing, preflight)).toBe(true);
+    expect(follows(preflight, footer)).toBe(true);
   });
 });

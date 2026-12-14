@@ -40,6 +40,7 @@ type gatewayUnderTest struct {
 	out    *bytes.Buffer
 	exited chan struct{}
 
+	spendPeriod chan string   // period requested by the startup budget seed
 	slowStarted chan struct{} // closed when the provider gets a "slow" request
 	logsPosted  chan struct{} // sent to (without blocking) on each webhook request once signalled
 	signalled   atomic.Bool   // set just before the test first signals the gateway
@@ -54,8 +55,14 @@ type gatewayUnderTest struct {
 // when the test ends.
 func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool) *gatewayUnderTest {
 	t.Helper()
-	g := &gatewayUnderTest{t: t, out: &bytes.Buffer{}, exited: make(chan struct{}),
-		slowStarted: make(chan struct{}), logsPosted: make(chan struct{}, 10)}
+	g := &gatewayUnderTest{
+		t:           t,
+		out:         &bytes.Buffer{},
+		exited:      make(chan struct{}),
+		spendPeriod: make(chan string, 1),
+		slowStarted: make(chan struct{}),
+		logsPosted:  make(chan struct{}, 10),
+	}
 	release := make(chan struct{})
 	var slowOnce sync.Once
 
@@ -74,6 +81,19 @@ func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool)
 			`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
 	}))
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/agentcc/spend-summary/" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":true,"result":{"period":"monthly","orgs":{}}}`)
+			select {
+			case g.spendPeriod <- r.URL.Query().Get("period"):
+			default:
+			}
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/agentcc/webhook/logs/" {
+			http.NotFound(w, r)
+			return
+		}
 		if g.signalled.Load() {
 			select {
 			case g.logsPosted <- struct{}{}:
@@ -226,6 +246,23 @@ func (g *gatewayUnderTest) skipIfFlushedEarly() {
 	g.mu.Unlock()
 	if early > 0 {
 		g.t.Skip("a periodic flush sent the request log before the signal")
+	}
+}
+
+func TestStartupFetchesOrgSpendWithoutGlobalBudgets(t *testing.T) {
+	g := startGateway(t, 5*time.Second, false)
+	select {
+	case period := <-g.spendPeriod:
+		if period != "monthly" {
+			t.Fatalf("spend summary period = %q, want monthly", period)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not request the startup spend summary")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.early != 0 {
+		t.Fatalf("startup recorded %d log flushes before any chat request", g.early)
 	}
 }
 

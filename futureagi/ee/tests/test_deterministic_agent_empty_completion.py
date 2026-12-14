@@ -93,6 +93,198 @@ def test_empty_analysis_reply_fails_before_validation(agent_transport):
     assert transport.call_count == 1
 
 
+def test_empty_fallback_reply_does_not_rerun_the_judge():
+    from agentic_eval.core.llm.llm import MAX_RETRIES
+    from agentic_eval.core.utils.model_config import ModelConfigs
+
+    vertex = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+    fallbacks = {vertex, ModelConfigs.OPENAI_GPT_5_1.model_name}
+
+    # The selected judge errors on every attempt; the first fallback replies
+    # with no choices.
+    def transport(**kwargs):
+        if kwargs["model"] in fallbacks:
+            return SimpleNamespace(choices=[])
+        raise RuntimeError("judge unavailable")
+
+    with (
+        patch.object(LLM, "_init_client"),
+        patch.object(LLM, "_requires_managed_transport", return_value=False),
+        patch.object(LLM, "_try_gateway_completion", return_value=None),
+        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.completion", side_effect=transport
+        ) as create,
+    ):
+        # The default judge is the first fallback model; select another one.
+        judge = ModelConfigs.VERTEX_GEMINI_2_5_FLASH.model_name
+        agent = DeterministicAgent(model_name=judge)
+        assert agent.llm.model_name == judge
+        assert judge not in fallbacks
+        call_llm = agent._call_llm
+
+        def call_stage(*, stage, **kwargs):
+            if stage == "planning":
+                return "Check for an affirmative answer."
+            if stage == "analysis":
+                return "Category: yes"
+            return call_llm(stage=stage, **kwargs)
+
+        with patch.object(agent, "_call_llm", side_effect=call_stage):
+            with pytest.raises(EmptyCompletionError) as exc:
+                agent.evaluate(PAYLOAD)
+
+    assert exc.value.from_fallback is True
+    # One validation round only: the judge is not called again after the
+    # empty fallback reply.
+    models = [call.kwargs["model"] for call in create.call_args_list]
+    assert models == [judge] * MAX_RETRIES + [vertex]
+
+
+def _stub_early_stages(call_llm):
+    # Planning and analysis are stubbed; validation reaches the transport.
+    def call_stage(*, stage, **kwargs):
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        if stage == "analysis":
+            return "Category: yes"
+        return call_llm(stage=stage, **kwargs)
+
+    return call_stage
+
+
+def test_empty_fallback_reply_in_parse_retry_is_not_repaired():
+    from agentic_eval.core.llm.llm import MAX_RETRIES
+    from agentic_eval.core.utils.model_config import ModelConfigs
+
+    vertex = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+    fallbacks = {vertex, ModelConfigs.OPENAI_GPT_5_1.model_name}
+    # The first validation reply has no explanation. In the parse retry the
+    # judge errors on every attempt and the first fallback replies empty.
+    judge_replies = [_reply('{"choices": ["yes"]}')]
+
+    def transport(**kwargs):
+        if kwargs["model"] in fallbacks:
+            return SimpleNamespace(choices=[])
+        if judge_replies:
+            return judge_replies.pop(0)
+        raise RuntimeError("judge unavailable")
+
+    with (
+        patch.object(LLM, "_init_client"),
+        patch.object(LLM, "_requires_managed_transport", return_value=False),
+        patch.object(LLM, "_try_gateway_completion", return_value=None),
+        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.completion", side_effect=transport
+        ) as create,
+    ):
+        judge = ModelConfigs.VERTEX_GEMINI_2_5_FLASH.model_name
+        agent = DeterministicAgent(model_name=judge)
+        assert judge not in fallbacks
+        with (
+            patch.object(
+                agent, "_call_llm", side_effect=_stub_early_stages(agent._call_llm)
+            ),
+            patch.object(agent, "_fix_json_response", return_value={}) as repair,
+        ):
+            with pytest.raises(EmptyCompletionError) as exc:
+                agent.evaluate(PAYLOAD)
+
+    assert exc.value.from_fallback is True
+    # An empty fallback reply is not malformed JSON: no repair pass runs.
+    repair.assert_not_called()
+    models = [call.kwargs["model"] for call in create.call_args_list]
+    assert models == [judge] * (1 + MAX_RETRIES) + [vertex]
+
+
+def test_refused_turing_reply_records_no_usage():
+    verdict = '{"choices": ["yes"], "explanation": "Affirmative."}'
+    accepted_usage = {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+    replies = [
+        {
+            "choices": [],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+        },
+        {
+            "choices": [{"message": {"content": verdict}}],
+            "usage": dict(accepted_usage),
+        },
+    ]
+    with patch(
+        "ee.licensing.managed_ai.chat_completion", side_effect=replies
+    ) as gateway:
+        agent = DeterministicAgent(model_name="turing_large")
+        assert agent.is_turing_model
+        with patch.object(
+            agent, "_call_llm", side_effect=_stub_early_stages(agent._call_llm)
+        ):
+            assert agent.evaluate(PAYLOAD) == {
+                "choices": ["yes"],
+                "explanation": "Affirmative.",
+            }
+
+    assert gateway.call_count == 2
+    # The refused empty reply is not billed; the accepted verdict is.
+    assert agent.token_usage == accepted_usage
+
+
+def test_whitespace_turing_reply_is_retried_unbilled_and_never_repaired():
+    verdict = '{"choices": ["yes"], "explanation": "Affirmative."}'
+    accepted_usage = {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+    replies = [
+        {
+            "choices": [{"message": {"content": " \n\t "}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+        },
+        {
+            "choices": [{"message": {"content": verdict}}],
+            "usage": dict(accepted_usage),
+        },
+    ]
+    with patch(
+        "ee.licensing.managed_ai.chat_completion", side_effect=replies
+    ) as gateway:
+        agent = DeterministicAgent(model_name="turing_large")
+        assert agent.is_turing_model
+        with (
+            patch.object(
+                agent, "_call_llm", side_effect=_stub_early_stages(agent._call_llm)
+            ),
+            patch.object(agent, "_fix_json_response") as repair,
+        ):
+            assert agent.evaluate(PAYLOAD) == {
+                "choices": ["yes"],
+                "explanation": "Affirmative.",
+            }
+
+    assert gateway.call_count == 2
+    # The whitespace reply is refused like an empty one: retried, not repaired,
+    # and not billed.
+    repair.assert_not_called()
+    assert agent.token_usage == accepted_usage
+
+
+def test_blank_turing_reply_outside_validation_raises():
+    blank = {
+        "choices": [{"message": {"content": "   "}}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+    }
+    with patch("ee.licensing.managed_ai.chat_completion", return_value=blank):
+        agent = DeterministicAgent(model_name="turing_large")
+        assert agent.is_turing_model
+        with patch.object(agent, "_fix_json_response") as repair:
+            with pytest.raises(EmptyCompletionError):
+                agent._call_llm(
+                    messages=[{"role": "user", "content": "plan"}], stage="planning"
+                )
+
+    repair.assert_not_called()
+    assert agent.token_usage["total_tokens"] == 0
+
+
 def test_validation_empty_on_every_retry_fails(agent_transport):
     agent, transport = agent_transport
     call_llm = agent._call_llm

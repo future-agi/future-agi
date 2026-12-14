@@ -1,6 +1,7 @@
 import { frameworkLabel } from "../../connect/frameworkLabels";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import { humanize, sourceLabel } from "../connectedAgentLabels";
+import { FLOW_NOT_DESCRIBED } from "./agentFlow";
 
 // Rows for the Definition cards. Each row is { label, value } or
 // { label, items }; `mono` and `multiline` shape how the value reads.
@@ -58,7 +59,9 @@ export const factsOf = (agent = {}, version = {}, stored = null) => {
 };
 
 const rowsOf = (entries) =>
-  entries.filter((row) => row.items || (row.value != null && row.value !== ""));
+  entries.filter(
+    (row) => row.items || row.flow || (row.value != null && row.value !== ""),
+  );
 
 /** Identity: name, type and languages. A hosted agent's prompt is under Configuration. */
 export const identityRows = (facts) =>
@@ -216,6 +219,10 @@ const modelRow = ({ kind, model, extension }) => {
 /** What the SDK stored for a code agent version (the stored Agent). A part the code doesn't describe is left out. */
 export const storedAgentRows = ({ agent }) => {
   const { voice, provider_ref: ref } = agent;
+  const behaviour = (agent.behaviour ?? []).filter(Boolean);
+  const gaps = (agent.gaps ?? []).filter(
+    (gap) => behaviour.length < 2 || gap !== FLOW_NOT_DESCRIBED,
+  );
   const rows = [
     { label: "Kind", value: humanize(agent.kind) },
     { label: "Type", value: humanize(agent.type) },
@@ -245,15 +252,16 @@ export const storedAgentRows = ({ agent }) => {
           ])
         : null,
     },
-    {
-      label: (agent.behaviour ?? []).length > 1 ? "Prompts" : "Prompt",
-      value:
-        (agent.behaviour ?? [])
-          .map((b) => b.instructions)
-          .filter(Boolean)
-          .join("\n\n") || null,
-      multiline: true,
-    },
+    behaviour.length > 1
+      ? {
+          label: `Agents · ${behaviour.length}`,
+          flow: { behaviour, gaps: agent.gaps ?? [] },
+        }
+      : {
+          label: "Prompt",
+          value: behaviour[0]?.instructions || null,
+          multiline: true,
+        },
     {
       label: `Tools · ${(agent.tools ?? []).length}`,
       items: (agent.tools ?? []).map((t) => t.name),
@@ -269,8 +277,8 @@ export const storedAgentRows = ({ agent }) => {
       label: "Tracing library",
       value: TRACING[agent.instrumentation] ?? humanize(agent.instrumentation),
     },
-    agent.gaps?.length
-      ? { label: "Gaps", items: agent.gaps.map(sentence) }
+    gaps.length
+      ? { label: "Gaps", items: gaps.map(sentence) }
       : { label: "Gaps", value: "None" },
   );
   return rowsOf(rows);

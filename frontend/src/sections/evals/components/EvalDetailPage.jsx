@@ -60,7 +60,10 @@ import CodeEvalEditor from "./CodeEvalEditor";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
 import CompositeDetailPanel from "./CompositeDetailPanel";
-import { buildCompositeChildConfigs } from "../Helpers/compositeRuntimeConfig";
+import {
+  buildCompositeUpdatePayload,
+  compositeChildrenOfSnapshot,
+} from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
 import EvalUsageTab from "./EvalUsageTab";
@@ -82,6 +85,7 @@ import {
   deriveEvalFormStateFromVersion,
   diffEvalUpdatePayload,
   reconcileContextOptionsOnRowRefresh,
+  resolveVersionEvalType,
 } from "../utils/evalUpdatePayload";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
@@ -220,9 +224,15 @@ const EvalDetailPage = () => {
   const [activeTab, setActiveTab] = useState(
     () => searchParams.get("tab") || "details",
   );
+  // Tracks leaving Eval Details so an in-flight Set as Default whose
+  // TestPlayground unmounted still updates the page when versionsData flips.
+  const tabLeftDetailsRef = useRef(false);
 
   const handleTabChange = useCallback(
     (_, val) => {
+      if (val !== "details") {
+        tabLeftDetailsRef.current = true;
+      }
       setActiveTab(val);
       setTestError(null);
       setTestPassed(false);
@@ -242,6 +252,8 @@ const EvalDetailPage = () => {
 
   // Track dirty state
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
   // When true, suppress auto-dirty marking because we're programmatically
   // populating form state from the fetched eval. Controlled editors like
   // Quill can emit spurious onChange events when their value prop changes,
@@ -263,12 +275,54 @@ const EvalDetailPage = () => {
   const [viewingVersion, setViewingVersion] = useState(null);
   const viewingVersionRef = useRef(null);
   viewingVersionRef.current = viewingVersion;
+  // The composite's live detail (children, weights).
+  const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  // After a save the saved form is the default version: stop viewing the
+  // one it was loaded from.
+  const stopViewingVersion = useCallback(() => {
+    if (!viewingVersionRef.current) return;
+    viewingVersionRef.current = null;
+    setViewingVersion(null);
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("v")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("v");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
   const isViewingNonDefaultVersion = Boolean(
     viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
   );
 
-  // Baseline form state of the server row (never a viewed version).
+  // Reset per-eval refs and transient UI state before baseline sync runs.
+  const initialLoadDone = useRef(false);
   const baselineFormStateRef = useRef(null);
+  // Pre-activation evalData ref skipped until GET /detail/ returns a fresh row.
+  const staleEvalDataBeforeActivationRef = useRef(null);
+  const prevEvalIdRef = useRef(evalId);
+  const [navResetTick, setNavResetTick] = useState(0);
+  useEffect(() => {
+    if (prevEvalIdRef.current === evalId) return;
+    prevEvalIdRef.current = evalId;
+    initialLoadDone.current = false;
+    baselineFormStateRef.current = null;
+    staleEvalDataBeforeActivationRef.current = null;
+    tabLeftDetailsRef.current = false;
+    viewingVersionRef.current = null;
+    setViewingVersion(null);
+    setIsDirty(false);
+    setTestPassed(false);
+    setTestError(null);
+    setTestRanWorkingCopy(false);
+    setIsTesting(false);
+    setCustomTagInput("");
+    setNavResetTick((n) => n + 1);
+  }, [evalId]);
+
+  // Baseline form state of the server row (never a viewed version).
   useEffect(() => {
     if (evalData && !isComposite) {
       const prevBaseline = baselineFormStateRef.current;
@@ -343,6 +397,7 @@ const EvalDetailPage = () => {
 
   const handleVersionSelect = useCallback(
     (version) => {
+      tabLeftDetailsRef.current = false;
       const versionToLoad = version || defaultVersion;
       // Warn if switching versions with unsaved changes
       if (isDirty && version !== null) {
@@ -414,12 +469,10 @@ const EvalDetailPage = () => {
         }
         if (config.children) {
           setCompositeChildren(
-            config.children.map((c) => ({
-              child_id: c.child_id,
-              child_name: c.child_name,
-              order: c.order,
-              weight: c.weight ?? 1.0,
-            })),
+            compositeChildrenOfSnapshot(
+              config.children,
+              compositeDetail?.children,
+            ),
           );
           const weights = {};
           config.children.forEach((c) => {
@@ -437,7 +490,12 @@ const EvalDetailPage = () => {
         return;
       }
 
-      applyFormState(deriveEvalFormStateFromVersion(versionToLoad, evalData));
+      const nextForm = deriveEvalFormStateFromVersion(versionToLoad, evalData);
+      applyFormState(nextForm);
+      if (version?.activated) {
+        baselineFormStateRef.current = nextForm;
+        staleEvalDataBeforeActivationRef.current = evalData;
+      }
       setIsDirty(false);
       setTimeout(() => {
         isPopulatingRef.current = false;
@@ -445,6 +503,7 @@ const EvalDetailPage = () => {
     },
     [
       applyFormState,
+      compositeDetail,
       defaultVersion,
       evalData,
       isDirty,
@@ -452,6 +511,34 @@ const EvalDetailPage = () => {
       setSearchParams,
     ],
   );
+
+  const prevDefaultRef = useRef({ evalId: null, id: null });
+  useEffect(() => {
+    const nextDefaultId = defaultVersion?.id || null;
+    const prev = prevDefaultRef.current;
+    if (prev.evalId !== evalId) {
+      prevDefaultRef.current = { evalId, id: nextDefaultId };
+      tabLeftDetailsRef.current = false;
+      staleEvalDataBeforeActivationRef.current = null;
+      return;
+    }
+    prevDefaultRef.current = { evalId, id: nextDefaultId };
+    if (
+      prev.id &&
+      nextDefaultId &&
+      prev.id !== nextDefaultId &&
+      (activeTab !== "details" || tabLeftDetailsRef.current) &&
+      !isDirtyRef.current &&
+      viewingVersionRef.current?.id !== nextDefaultId
+    ) {
+      handleVersionSelect({
+        ...defaultVersion,
+        is_default: true,
+        isDefault: true,
+        activated: true,
+      });
+    }
+  }, [evalId, defaultVersion, activeTab, handleVersionSelect]);
 
   // Three-dot menu
   const [menuAnchor, setMenuAnchor] = useState(null);
@@ -471,9 +558,14 @@ const EvalDetailPage = () => {
   }, [isDirty]);
 
   // Populate form from API data — skip when viewing a specific version
-  const initialLoadDone = useRef(false);
   useEffect(() => {
+    if (evalData && evalData !== staleEvalDataBeforeActivationRef.current) {
+      staleEvalDataBeforeActivationRef.current = null;
+    }
     if (evalData && !viewingVersion) {
+      if (evalData === staleEvalDataBeforeActivationRef.current) {
+        return;
+      }
       const isCustom = evalData.owner !== "system";
       const urlVersion = searchParams.get("v");
       if (urlVersion && !initialLoadDone.current) {
@@ -515,14 +607,21 @@ const EvalDetailPage = () => {
         // Release the populating guard after React flushes this batch so
         // any trailing onChange events from the controlled editors land in
         // the next microtask and get suppressed by markDirty().
-        setTimeout(() => {
-          isPopulatingRef.current = false;
-        }, 100);
+        // A composite renders none of those editors: don't miss an edit made
+        // just after a re-read.
+        setTimeout(
+          () => {
+            isPopulatingRef.current = false;
+          },
+          isComposite ? 0 : 100,
+        );
       }
     }
-  }, [evalData, versionsData, defaultVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [evalId, navResetTick, evalData, versionsData, defaultVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const evalType = evalData?.eval_type || "llm";
+  const evalType = viewingVersion
+    ? resolveVersionEvalType(viewingVersion, evalData)
+    : evalData?.eval_type || "llm";
   const isSystemEval = evalData?.owner === "system";
 
   const hasDataInjection =
@@ -547,8 +646,6 @@ const EvalDetailPage = () => {
       ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
       : "";
 
-  // Fetch composite detail (children, weights) when viewing a composite
-  const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
   const updateComposite = useUpdateCompositeEval(evalId);
 
   // Composite edit state — populated from compositeDetail / evalData
@@ -562,9 +659,13 @@ const EvalDetailPage = () => {
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
 
   // Sync composite edit state from fetched data. Guard with isPopulatingRef
-  // so onChange handlers don't flip dirty during the initial populate.
+  // so onChange handlers don't flip dirty during the initial populate. An
+  // unsaved edit outlives a re-read of the composite the form already holds.
+  const formCompositeIdRef = useRef(null);
   useEffect(() => {
     if (!isComposite || !compositeDetail) return;
+    if (isDirtyRef.current && formCompositeIdRef.current === evalId) return;
+    formCompositeIdRef.current = evalId;
     isPopulatingRef.current = true;
     setCompositeName(compositeDetail.name || "");
     setCompositeDescription(compositeDetail.description || "");
@@ -584,7 +685,7 @@ const EvalDetailPage = () => {
     setTimeout(() => {
       isPopulatingRef.current = false;
     }, 0);
-  }, [isComposite, compositeDetail]);
+  }, [isComposite, compositeDetail, evalId]);
 
   const isSaving =
     updateEval.isLoading ||
@@ -854,23 +955,17 @@ const EvalDetailPage = () => {
   // Save composite eval changes via PATCH — also creates a new version.
   const handleSaveComposite = useCallback(async () => {
     try {
-      // Only send weights for children currently in the list
-      const weights = {};
-      compositeChildren.forEach((c) => {
-        const w = compositeChildWeights[c.child_id];
-        if (w != null) weights[c.child_id] = w;
-      });
-      const payload = {
-        name: compositeName?.trim() || undefined,
-        description: compositeDescription,
-        aggregation_enabled: compositeAggEnabled,
-        aggregation_function: compositeAggFunction,
-        composite_child_axis: compositeChildAxis || undefined,
-        child_template_ids: compositeChildren.map((c) => c.child_id),
-        child_configs: buildCompositeChildConfigs(compositeChildren),
-        child_weights: Object.keys(weights).length > 0 ? weights : null,
-      };
-      const result = await updateComposite.mutateAsync(payload);
+      const result = await updateComposite.mutateAsync(
+        buildCompositeUpdatePayload({
+          name: compositeName,
+          description: compositeDescription,
+          aggregationEnabled: compositeAggEnabled,
+          aggregationFunction: compositeAggFunction,
+          childAxis: compositeChildAxis,
+          children: compositeChildren,
+          weights: compositeChildWeights,
+        }),
+      );
       const vNum = result?.version_number;
       enqueueSnackbar(
         vNum
@@ -879,6 +974,7 @@ const EvalDetailPage = () => {
         { variant: "success" },
       );
       setIsDirty(false);
+      stopViewingVersion();
     } catch (err) {
       enqueueSnackbar(
         getSafeActionErrorMessage(err, "Failed to save composite"),
@@ -895,6 +991,7 @@ const EvalDetailPage = () => {
     compositeChildWeights,
     updateComposite,
     enqueueSnackbar,
+    stopViewingVersion,
   ]);
 
   // Test evaluation — auto-saves current config before running
@@ -953,38 +1050,23 @@ const EvalDetailPage = () => {
         );
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
-        if (viewingVersion) {
-          viewingVersionRef.current = null;
-          setViewingVersion(null);
-          setSearchParams(
-            (prev) => {
-              if (!prev.has("v")) return prev;
-              const next = new URLSearchParams(prev);
-              next.delete("v");
-              return next;
-            },
-            { replace: true },
-          );
-        }
+        stopViewingVersion();
       }
-      // Composite evals: save current children/weights/aggregation config
-      // before testing so the execute endpoint picks up the latest state.
-      if (isComposite && !isSystemEval) {
-        const weights = {};
-        compositeChildren.forEach((c) => {
-          const w = compositeChildWeights[c.child_id];
-          if (w != null) weights[c.child_id] = w;
-        });
-        await updateComposite.mutateAsync({
-          name: compositeName?.trim() || undefined,
-          description: compositeDescription,
-          aggregation_enabled: compositeAggEnabled,
-          aggregation_function: compositeAggFunction,
-          composite_child_axis: compositeChildAxis || undefined,
-          child_template_ids: compositeChildren.map((c) => c.child_id),
-          child_configs: buildCompositeChildConfigs(compositeChildren),
-          child_weights: Object.keys(weights).length > 0 ? weights : null,
-        });
+      // Save only an edited composite: each save makes a new default version.
+      if (isComposite && !isSystemEval && isDirty) {
+        await updateComposite.mutateAsync(
+          buildCompositeUpdatePayload({
+            name: compositeName,
+            description: compositeDescription,
+            aggregationEnabled: compositeAggEnabled,
+            aggregationFunction: compositeAggFunction,
+            childAxis: compositeChildAxis,
+            children: compositeChildren,
+            weights: compositeChildWeights,
+          }),
+        );
+        setIsDirty(false);
+        stopViewingVersion();
       }
       testPlaygroundRef.current?.runTest?.(evalId);
     } catch (error) {
@@ -1035,9 +1117,9 @@ const EvalDetailPage = () => {
     compositeChildAxis,
     compositeChildren,
     compositeChildWeights,
-    viewingVersion,
+    isDirty,
     isViewingNonDefaultVersion,
-    setSearchParams,
+    stopViewingVersion,
   ]);
 
   // Delete
@@ -1208,6 +1290,7 @@ const EvalDetailPage = () => {
             <>
               <IconButton
                 size="small"
+                aria-label="More actions"
                 onClick={(e) => setMenuAnchor(e.currentTarget)}
               >
                 <Iconify icon="solar:menu-dots-bold" width={20} />
@@ -1239,10 +1322,14 @@ const EvalDetailPage = () => {
                               `/dashboard/evaluations/${result.eval_template_id}`,
                             );
                         },
-                        onError: () =>
-                          enqueueSnackbar("Failed to duplicate evaluation", {
-                            variant: "error",
-                          }),
+                        onError: (error) =>
+                          enqueueSnackbar(
+                            getSafeActionErrorMessage(
+                              error,
+                              "Failed to duplicate evaluation",
+                            ),
+                            { variant: "error" },
+                          ),
                       });
                     }}
                   >
@@ -1856,6 +1943,7 @@ const EvalDetailPage = () => {
               >
                 <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
                   <TestPlayground
+                    key={evalId}
                     ref={testPlaygroundRef}
                     templateId={evalId}
                     model={model}
@@ -1877,6 +1965,7 @@ const EvalDetailPage = () => {
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onVersionSelect={handleVersionSelect}
+                    unsavedChanges={isDirty}
                     isComposite={isComposite}
                     templateFormat={templateFormat}
                     functionParamsSchema={
