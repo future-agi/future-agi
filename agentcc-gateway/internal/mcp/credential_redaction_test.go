@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -274,4 +275,65 @@ func TestStdioCredentialHelperProcess(t *testing.T) {
 	// Stay up until the transport closes stdin.
 	_, _ = in.ReadString(0)
 	os.Exit(0)
+}
+
+type failingSecretTransport struct {
+	err error
+}
+
+func (f *failingSecretTransport) Send(context.Context, *Message) (*Message, error) { return nil, f.err }
+func (f *failingSecretTransport) Close() error                                     { return nil }
+func (f *failingSecretTransport) Healthy() bool                                    { return true }
+
+func TestMCPToolCallLogOmitsClientAndRequestSecrets(t *testing.T) {
+	clientToken := "mcp-client-unshaped-token-" + strings.Repeat("a", 16)
+	reqSecret := "mcp-req-unshaped-secret-" + strings.Repeat("b", 16)
+
+	logs := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	s := newTestServer(t)
+	defer s.Close()
+	tools := []Tool{{Name: "echo", Description: "Echo back"}}
+	s.registry.RegisterServer("mock", tools)
+	client := NewClient(ClientConfig{
+		ServerID:      "mock",
+		URL:           "http://127.0.0.1:1/mcp",
+		TransportType: "http",
+		Auth:          AuthConfig{Type: "bearer", Token: clientToken},
+	})
+	client.transport = &failingSecretTransport{
+		err: errors.New("upstream rejected " + clientToken + " and " + reqSecret),
+	}
+	client.healthy.Store(true)
+	client.tools.Store(&tools)
+	s.clientsMu.Lock()
+	s.clients["mock"] = client
+	s.clientsMu.Unlock()
+
+	sessionID := initializeSession(t, s)
+	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
+	body, _ := json.Marshal(&Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("MCP-Session-Id", sessionID)
+	req = req.WithContext(models.WithLogSecrets(req.Context(), reqSecret))
+	w := httptest.NewRecorder()
+	s.HandlePost(w, req)
+
+	out := logs.String()
+	if !strings.Contains(out, "mcp tool call failed") {
+		t.Fatal("failed mcp tool call was not logged")
+	}
+	if strings.Contains(out, clientToken) {
+		t.Error("mcp client auth token reached tool call log")
+	}
+	if strings.Contains(out, reqSecret) {
+		t.Error("request secret reached tool call log")
+	}
+	if !strings.Contains(out, "upstream rejected") {
+		t.Error("mcp tool call log lost diagnosis")
+	}
 }
