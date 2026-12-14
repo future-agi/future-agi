@@ -850,7 +850,10 @@ def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="o
         (app, name), migration = by_path[path]
         parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
         if not parents:
-            state = __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
+            # Same real_apps as loader.project_state: a child reusing this post-state
+            # must still see the unmigrated apps its foreign keys may point at.
+            state = __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState(
+                real_apps=set(loader.unmigrated_apps))
         elif len(parents) == 1 and parents[0] in post_states:
             state = post_states[parents[0]].clone()
         else:

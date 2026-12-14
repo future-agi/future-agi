@@ -1556,6 +1556,71 @@ class LoaderChildTests(unittest.TestCase):
         self.assertEqual(replay_calls, [(("demo", "0001_initial"),), (("demo", "0003_second"),)])
         self.assertEqual(seen_states, self.CHAIN_STATES)
 
+    def test_parentless_post_state_keeps_loader_real_apps_for_its_child(self):
+        # A cached root post-state must carry real_apps like loader.project_state does.
+        import inspect
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeProjectState:
+            def __init__(self, real_apps=None):
+                self.real_apps = set(real_apps or ())
+
+            def clone(self):
+                return FakeProjectState(self.real_apps)
+
+        class FakeOp:
+            label = "op"
+
+            def state_forwards(self, app, state):
+                pass
+
+        state_module = types.ModuleType("django.db.migrations.state")
+        state_module.ProjectState = FakeProjectState
+        package = types.ModuleType("django")
+        fake_django = {"django": package, "django.db": package, "django.db.migrations": package,
+                       "django.db.migrations.state": state_module}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig_dir = root / "futureagi" / "telemetry" / "migrations"
+            mig_dir.mkdir(parents=True)
+            files, file_map, disk = [], {}, {}
+            for name in ("0001_initial", "0002_child"):
+                f = mig_dir / f"{name}.py"
+                f.write_text("# empty migration\n")
+                files.append(f"futureagi/telemetry/migrations/{name}.py")
+                cls = type(f"Migration_{name}", (), {"operations": [FakeOp()]})
+                file_map[cls] = str(f)
+                disk[("telemetry", name)] = cls()
+            root_node = SimpleNamespace(key=("telemetry", "0001_initial"), parents=[])
+            child_node = SimpleNamespace(key=("telemetry", "0002_child"), parents=[root_node])
+            replay_calls, seen = [], []
+
+            class FakeLoader:
+                disk_migrations = disk
+                unmigrated_apps = {"licensing", "tfc"}
+                graph = SimpleNamespace(node_map={n.key: n for n in (root_node, child_node)})
+
+                def project_state(self, parents):
+                    replay_calls.append(tuple(parents))
+                    return FakeProjectState(self.unmigrated_apps)
+
+            def fake_risks(op, app, state, registry, fresh):
+                seen.append(set(state.real_apps))
+                return []
+
+            replay_cache = {}
+            with patch.dict(sys.modules, fake_django), \
+                    patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
+                    patch.object(gate, "operation_risks", side_effect=fake_risks):
+                for path in files:
+                    gate.lint_migrations(FakeLoader(), [path], root, {"databases": {}}, replay_cache=replay_cache)
+        # The child reused the root post-state (no replay) and still sees the unmigrated apps.
+        self.assertEqual(replay_calls, [])
+        self.assertEqual(seen, [{"licensing", "tfc"}, {"licensing", "tfc"}])
+        self.assertEqual(replay_cache["post_states"][("telemetry", "0002_child")].real_apps, {"licensing", "tfc"})
+
     def test_loader_child_shares_one_replay_cache_across_paths(self):
         loop = gate.LOADER_CHILD[gate.LOADER_CHILD.index("replay_cache = {}"):gate.LOADER_CHILD.index("deferred += skipped")]
         self.assertIn('for path in data["paths"]:', loop)
