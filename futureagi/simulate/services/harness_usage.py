@@ -204,9 +204,10 @@ def _job_org_id(job: HostedHarnessJob) -> str | None:
 def _execution_org_id(test_execution_id: Any) -> str | None:
     if not test_execution_id:
         return None
-    try:
-        from django.db import DatabaseError
+    from django.core.exceptions import ValidationError
+    from django.db import DatabaseError
 
+    try:
         row = (
             TestExecution.no_workspace_objects.filter(id=test_execution_id)
             .values_list(
@@ -218,7 +219,14 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
             org_pk = row[0] or row[1]
             if org_pk:
                 return str(org_pk)
-    except (DatabaseError, ImportError, ValueError, TypeError, AttributeError):
+    except (
+        DatabaseError,
+        ImportError,
+        ValidationError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
         return None
     return None
 
