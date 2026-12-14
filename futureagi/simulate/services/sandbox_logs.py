@@ -2552,11 +2552,6 @@ def count_trial_event_lines(
     ``stage_outputs`` are not counted, so a count can only be lower than the reader's, never higher.
     Keyed by ``call_execution_id``; a trial with no lines, or with expired logs, is left out.
     """
-    from simulate.services.harness_failure_attribution import (
-        attribution_enabled,
-        sanitize_public_text,
-    )
-
     if not executions:
         return {}
     job_ids = {ex.job_id for ex in executions}
@@ -2576,7 +2571,6 @@ def count_trial_event_lines(
         key = (row["job_id"], row["source_scenario__scenario_key"])
         scenario_counts[key] = scenario_counts.get(key, 0) + 1
 
-    customer_view = attribution_enabled()
     attempt_job = {attempt.id: attempt.job_id for attempt in latest.values()}
     lines_by_job: dict[Any, list[_EventLine]] = {}
     seen_per_attempt: dict[Any, int] = {}
@@ -2597,8 +2591,6 @@ def count_trial_event_lines(
         if line is None:
             continue
         message = redact_log_text(line.message).strip()
-        if customer_view:
-            message = sanitize_public_text(message, attempt_id=None)
         lines_by_job.setdefault(job_id, []).append(
             _EventLine(
                 message=message,
