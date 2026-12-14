@@ -384,6 +384,9 @@ def relay_on_socket(state, data, delivered):
 def authenticated_socket(inner):
     app = JWTAuthMiddleware(inner)
     app.get_user_from_token = AsyncMock(return_value=(object(), None, None))
+    # Transport tests use synthetic authentication, including the DB-backed
+    # support-session lookup. Real bearer classification is tested separately.
+    app.is_support_bearer = AsyncMock(return_value=False)
     return app
 
 

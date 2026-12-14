@@ -621,7 +621,7 @@ class QueueRunnerTest(unittest.TestCase):
             "github.event.merge_group.base_ref == 'refs/heads/dev'",
         )
         self.assertIn("    runs-on: ubuntu-latest\n", route)
-        self.assertIn("    timeout-minutes: 12\n", route)
+        self.assertIn("    timeout-minutes: 15\n", route)
         self.assertEqual(
             self.permissions(route),
             {"contents": "read", "actions": "write", "pull-requests": "read"},
