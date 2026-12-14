@@ -25,7 +25,10 @@ _TOKEN_PATH = re.compile(
     r"("
     r"/accounts/(?:activate|password-reset-confirm|accept-invitation)/"
     r"[^/?#\s\"']+/"
+    r"|/auth/jwt/(?:invitation/(?:accept|set-password)|verify)/"
+    r"[^/?#\s\"']+/"
     r"|/tracer/shared/"
+    r"|(?:(?<=^)|(?<=[\s\"'(\[=]))(?:https?://[^/?#\s\"']+)?/shared/"
     r"|/simulate/api/harness/ingress/"
     r")[^/?#\s\"']+"
 )
