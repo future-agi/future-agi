@@ -4294,8 +4294,7 @@ export const AgentccApiKeysBulkListQueryParams = zod.object({
     .optional()
     .describe("Optional page size (1 to 5000) for keyset pagination."),
   after_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "Optional UUID cursor returning keys with id strictly greater than after_id.",
@@ -4324,8 +4323,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
     ),
   next_after_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "Primary-key cursor for the next page when limit is provided and more live keys remain.",
