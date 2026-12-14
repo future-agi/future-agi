@@ -28,7 +28,7 @@ import {
   Wait,
 } from "src/sections/auth/signal/parts";
 
-export const WAITLIST_STATUS_KEY = ["waitlist-status"];
+const WAITLIST_STATUS_KEY = ["waitlist-status"];
 const FOCUS_THROTTLE_MS = 5000;
 
 const BODY =
@@ -39,15 +39,11 @@ const LOVE_LINE =
 const BAD_LINK =
   "Hmm, that link doesn't look like a post on X. Try copying it again. It looks like x.com/yourname/status/123…";
 // TODO: copy is a draft with no mock.
-const THROTTLED = "You've shared a few links already. Try again in a little while.";
+const THROTTLED =
+  "You've shared a few links already. Try again in a little while.";
 const SUBMIT_FAILED = "We couldn't share your link. Try again.";
-// Reason codes from the admin reject actions; never free text from the server.
-const REJECTION_COPY = {
-  default: "It may have been deleted or set to private.",
-  post_unavailable: "It may have been deleted or set to private.",
-  off_topic: "It didn't seem to be about what you're building.", // TODO: copy draft
-  other: "We couldn't check it this time.", // TODO: copy draft
-};
+// Only this reject reason shows "post not found"; others show the default state.
+const POST_UNAVAILABLE = "post_unavailable";
 
 const STACK = { display: "flex", flexDirection: "column", gap: 10 };
 const CARD_HEADING = { margin: 0, fontSize: 14, lineHeight: "20px" };
@@ -75,7 +71,9 @@ const viewFor = (status, pasteOpen) => {
   if (status?.status === "priority_review") return "fast_tracked";
   if (status?.status !== "waitlisted") return null;
   if (pasteOpen) return "paste";
-  return status.rejection_reason ? "post_not_found" : "default";
+  return status.rejection_reason === POST_UNAVAILABLE
+    ? "post_not_found"
+    : "default";
 };
 
 export default function WaitlistView() {
@@ -127,7 +125,15 @@ export default function WaitlistView() {
       return;
     }
     router.replace(postLoginPath);
-  }, [user, gated, status?.status, notFound, router, postLoginPath, refreshUser]);
+  }, [
+    user,
+    gated,
+    status?.status,
+    notFound,
+    router,
+    postLoginPath,
+    refreshUser,
+  ]);
 
   // Pick up a grant when the user comes back to the tab.
   const lastSync = useRef(0);
@@ -232,7 +238,7 @@ export default function WaitlistView() {
     if (statusError && !notFound) {
       return (
         <>
-          <SgAlert>We couldn't load your spot on the list.</SgAlert>
+          <SgAlert>We couldn&apos;t load your spot on the list.</SgAlert>
           <SgButton
             variant="secondary"
             className="sg-touch"
@@ -288,7 +294,9 @@ export default function WaitlistView() {
             }
           />
           <div className="sg-wl-card">
-            <h2 className="sg-em" style={CARD_HEADING}>Your post</h2>
+            <h2 className="sg-em" style={CARD_HEADING}>
+              Your post
+            </h2>
             {isHttps(status.post_url) && (
               <a
                 className="sg-link"
@@ -311,14 +319,12 @@ export default function WaitlistView() {
         <>
           <Head
             title="We couldn't find your post."
-            sub={
-              REJECTION_COPY[status.rejection_reason] ?? REJECTION_COPY.default
-            }
+            sub="It may have been deleted or set to private."
           />
           <div className="sg-wl-card">
             <div className="sg-sub">
-              No worries, your spot on the list is safe. We&apos;ll email you
-              as soon as it&apos;s ready.
+              No worries, your spot on the list is safe. We&apos;ll email you as
+              soon as it&apos;s ready.
             </div>
             <SgButton className="sg-touch" onClick={openPaste}>
               Share a new link
@@ -335,38 +341,40 @@ export default function WaitlistView() {
             sub={BODY}
           />
           <div className="sg-wl-card">
-            <h2 className="sg-em" style={CARD_HEADING}>{SHARE_HEADING}</h2>
+            <h2 className="sg-em" style={CARD_HEADING}>
+              {SHARE_HEADING}
+            </h2>
             {view === "paste" ? (
               <form onSubmit={onShare} noValidate style={STACK}>
-                  <Field
-                    label="Posted? Paste the link to your post"
-                    type="url"
-                    inputMode="url"
-                    autoComplete="off"
-                    placeholder="https://x.com/yourhandle/status/…"
-                    value={link}
-                    onChange={(e) => setLink(e.target.value)}
-                    error={
-                      fieldError ? <span role="alert">{fieldError}</span> : null
-                    }
-                  />
-                  {submitError && <SgAlert>{submitError}</SgAlert>}
-                  <SgButton
-                    type="submit"
-                    className="sg-touch"
-                    busy={submit.isPending}
-                    busyLabel="Sharing…"
-                  >
-                    Share my post with the team
-                  </SgButton>
-                  <div className="sg-row">
-                    <span className="sg-muted">
-                      Haven&apos;t posted yet?{" "}
-                      <LinkBtn onClick={() => setPasteOpen(false)}>
-                        Post on X
-                      </LinkBtn>
-                    </span>
-                  </div>
+                <Field
+                  label="Posted? Paste the link to your post"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  placeholder="https://x.com/yourhandle/status/…"
+                  value={link}
+                  onChange={(e) => setLink(e.target.value)}
+                  error={
+                    fieldError ? <span role="alert">{fieldError}</span> : null
+                  }
+                />
+                {submitError && <SgAlert>{submitError}</SgAlert>}
+                <SgButton
+                  type="submit"
+                  className="sg-touch"
+                  busy={submit.isPending}
+                  busyLabel="Sharing…"
+                >
+                  Share my post with the team
+                </SgButton>
+                <div className="sg-row">
+                  <span className="sg-muted">
+                    Haven&apos;t posted yet?{" "}
+                    <LinkBtn onClick={() => setPasteOpen(false)}>
+                      Post on X
+                    </LinkBtn>
+                  </span>
+                </div>
               </form>
             ) : (
               <>

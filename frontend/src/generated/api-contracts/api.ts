@@ -2131,6 +2131,8 @@ import type {
   VerifyAssistantIdRequestApi,
   VerifyResponseApi,
   ViewerReadOnlyErrorApi,
+  WaitlistPostRequestApi,
+  WaitlistStateResponseApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
@@ -8263,6 +8265,155 @@ export const accountsUserRoleUpdateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(userRoleUpdateApi),
+    },
+  );
+};
+
+export type accountsWaitlistListResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistListResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistListResponseSuccess =
+  accountsWaitlistListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistListResponseError = (
+  | accountsWaitlistListResponse400
+  | accountsWaitlistListResponse401
+  | accountsWaitlistListResponse403
+  | accountsWaitlistListResponse404
+  | accountsWaitlistListResponse429
+  | accountsWaitlistListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistListResponse =
+  | accountsWaitlistListResponseSuccess
+  | accountsWaitlistListResponseError;
+
+export const getAccountsWaitlistListUrl = () => {
+  return `/accounts/waitlist/`;
+};
+
+/**
+ * The caller's waitlist screen state.
+ */
+export const accountsWaitlistList = async (
+  options?: RequestInit,
+): Promise<accountsWaitlistListResponse> => {
+  return apiMutator<accountsWaitlistListResponse>(
+    getAccountsWaitlistListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsWaitlistPostCreateResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistPostCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistPostCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistPostCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistPostCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistPostCreateResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistPostCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistPostCreateResponseSuccess =
+  accountsWaitlistPostCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistPostCreateResponseError = (
+  | accountsWaitlistPostCreateResponse400
+  | accountsWaitlistPostCreateResponse401
+  | accountsWaitlistPostCreateResponse403
+  | accountsWaitlistPostCreateResponse404
+  | accountsWaitlistPostCreateResponse429
+  | accountsWaitlistPostCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistPostCreateResponse =
+  | accountsWaitlistPostCreateResponseSuccess
+  | accountsWaitlistPostCreateResponseError;
+
+export const getAccountsWaitlistPostCreateUrl = () => {
+  return `/accounts/waitlist/post/`;
+};
+
+/**
+ * Share a post on X to move up to priority review. The link is never fetched.
+ */
+export const accountsWaitlistPostCreate = async (
+  waitlistPostRequestApi: WaitlistPostRequestApi,
+  options?: RequestInit,
+): Promise<accountsWaitlistPostCreateResponse> => {
+  return apiMutator<accountsWaitlistPostCreateResponse>(
+    getAccountsWaitlistPostCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(waitlistPostRequestApi),
     },
   );
 };

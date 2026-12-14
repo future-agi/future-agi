@@ -760,7 +760,7 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
 
 
 class _WaitlistAdminMixin:
-    """Hidden while the env switch is off; team actions need ``accounts.manage_waitlist``."""
+    """Hidden with the env switch off; actions need ``accounts.manage_waitlist``."""
 
     def has_module_permission(self, request) -> bool:
         return waitlist_env_enabled() and super().has_module_permission(request)
@@ -820,6 +820,65 @@ class WaitlistEntryAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
     def has_change_permission(self, request, obj=None) -> bool:
         # Read-only; status changes only through the actions (audited).
         return False
+
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/run/<str:action>/",
+                self.admin_site.admin_view(self.run_entry_action_view),
+                name="accounts_waitlistentry_run_action",
+            ),
+            *super().get_urls(),
+        ]
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        entry = self.get_object(request, object_id)
+        extra_context = {
+            **(extra_context or {}),
+            "entry_actions": self._entry_actions(request, entry),
+        }
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    def _entry_actions(self, request, entry: WaitlistEntry | None) -> list[tuple]:
+        """(name, label) of the list actions that apply to this entry's status."""
+        if entry is None or entry.status == WaitlistStatus.GRANTED:
+            return []
+        applicable = (
+            set(self.actions)
+            if entry.status == WaitlistStatus.PRIORITY_REVIEW
+            else {"grant_access"}
+        )
+        return [
+            (name, description)
+            for name, (_, _, description) in self.get_actions(request).items()
+            if name in applicable
+        ]
+
+    def run_entry_action_view(self, request, object_id: str, action: str):
+        """Run one list action on a single entry from its change page."""
+        from django.http import Http404
+        from django.urls import reverse
+
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        # get_actions only holds the actions this user may run.
+        actions = self.get_actions(request)
+        if action not in self.actions or action not in actions:
+            raise PermissionDenied
+        entry = self.get_object(request, object_id)
+        if entry is None:
+            raise Http404
+        func = actions[action][0]
+        func(self, request, self.get_queryset(request).filter(pk=entry.pk))
+        return HttpResponseRedirect(
+            reverse(
+                "admin:accounts_waitlistentry_change",
+                args=[entry.pk],
+                current_app=self.admin_site.name,
+            )
+        )
 
     @admin.display(description="Email", ordering="user__email")
     def user_email(self, obj: WaitlistEntry) -> str:
@@ -898,7 +957,7 @@ _https_only = URLValidator(schemes=["https"])
 
 
 def normalize_allowed_domains(raw: str) -> list[str]:
-    """One domain per line: strip, drop a leading ``@``, lowercase + IDNA, exact match."""
+    """One domain per line: strip, drop a leading ``@``, lowercase + IDNA."""
     domains: list[str] = []
     for line in raw.splitlines():
         entry = line.strip().removeprefix("@")
@@ -916,7 +975,7 @@ class WaitlistSettingsForm(forms.ModelForm):
     allowed_domains = forms.CharField(
         widget=forms.Textarea(attrs={"rows": 6}),
         required=False,
-        help_text="One domain per line. Exact match: acme.com does not cover sub.acme.com.",
+        help_text="One domain per line, exact match (acme.com is not sub.acme.com).",
     )
 
     class Meta:
@@ -925,9 +984,7 @@ class WaitlistSettingsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.initial["allowed_domains"] = "\n".join(
-            self.instance.allowed_domains or []
-        )
+        self.initial["allowed_domains"] = "\n".join(self.instance.allowed_domains or [])
 
     def clean_book_call_url(self) -> str:
         url = self.cleaned_data.get("book_call_url", "")

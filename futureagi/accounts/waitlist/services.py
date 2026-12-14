@@ -21,6 +21,7 @@ from accounts.models.waitlist import (
     WaitlistEntry,
     WaitlistGrantReason,
     WaitlistNotification,
+    WaitlistRejectionReason,
     WaitlistSettings,
     WaitlistStatus,
 )
@@ -255,9 +256,13 @@ def grant_entry(
             .select_related("organization")
             .get(pk=entry.pk)
         )
-        if entry.status == WaitlistStatus.GRANTED:
-            return False
         org_id = entry.organization_id
+        if entry.status == WaitlistStatus.GRANTED:
+            # Repair: a granted org must never stay gated.
+            Organization.objects.filter(pk=org_id, waitlist_gated=True).update(
+                waitlist_gated=False
+            )
+            return False
         Organization.objects.filter(pk=org_id).update(waitlist_gated=False)
         for key in OrgApiKey.no_workspace_objects.filter(
             organization_id=org_id, type="system", deleted=False, enabled=False
@@ -333,7 +338,9 @@ def reject_entry(entry: WaitlistEntry, *, actor: User, reason: str) -> bool:
             actor=actor,
             metadata={"reason": reason, "source": "admin"},
         )
-        notifications.enqueue(entry, Kind.POST_NOT_FOUND)
+        # Off-topic/other rejections just show the normal waitlist screen.
+        if reason == WaitlistRejectionReason.POST_UNAVAILABLE:
+            notifications.enqueue(entry, Kind.POST_NOT_FOUND)
     return True
 
 

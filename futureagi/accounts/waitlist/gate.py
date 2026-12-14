@@ -80,12 +80,12 @@ def org_is_gated(org: Organization | uuid.UUID | str | None) -> bool:
 def is_waitlist_open_request(request: Any) -> bool:
     """Open only by the view Django resolved; no resolver match means gated."""
     match = getattr(request, "resolver_match", None)
-    return match is not None and match.route in WAITLIST_OPEN_ROUTES
+    return getattr(match, "route", None) in WAITLIST_OPEN_ROUTES
 
 
 def enforce_waitlist_gate(request: Any, organization: Organization | None) -> None:
     """Raise ``Waitlisted`` (403 ``waitlisted``) for a gated org outside the open routes."""
-    if is_waitlist_open_request(request):
+    if not waitlist_env_enabled() or is_waitlist_open_request(request):
         return
     if org_is_gated(organization):
         logger.info(

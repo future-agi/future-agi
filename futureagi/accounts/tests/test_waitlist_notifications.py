@@ -309,6 +309,19 @@ class TestEmails:
 
 
 class TestServices:
+    def test_regrant_repairs_a_regated_org(self, gated_org):
+        with (
+            patch("accounts.utils._dispatch_demo_seeding"),
+            patch("tfc.temporal.drop_in.start_activity"),
+        ):
+            assert services.grant_entry(gated_org.entry, actor=None)
+            Organization.objects.filter(pk=gated_org.organization.pk).update(
+                waitlist_gated=True
+            )
+            assert services.grant_entry(gated_org.entry, actor=None) is False
+        org = Organization.objects.get(pk=gated_org.organization.pk)
+        assert org.waitlist_gated is False
+
     def test_grant_opens_the_org(self, gated_org, django_capture_on_commit_callbacks):
         staff = _staff()
         with (
@@ -366,6 +379,23 @@ class TestServices:
             == 1
         )
         assert Organization.objects.get(pk=entry.organization_id).waitlist_gated
+
+    @pytest.mark.parametrize(
+        "reason", [WaitlistRejectionReason.OFF_TOPIC, WaitlistRejectionReason.OTHER]
+    )
+    def test_reject_off_topic_or_other_sends_no_email(self, gated_org, reason):
+        staff = _staff()
+        entry = _priority(gated_org)
+        assert services.reject_entry(entry, actor=staff, reason=reason)
+        entry.refresh_from_db()
+        assert entry.status == WaitlistStatus.WAITLISTED
+        assert entry.rejection_reason == reason
+        assert AuditLog.objects.get(target_id=entry.id).action == (
+            AuditAction.WAITLIST_REJECTED
+        )
+        assert not WaitlistNotification.objects.filter(
+            entry=entry, kind=Kind.POST_NOT_FOUND
+        ).exists()
 
     def test_switch_off_releases_everyone_once(self, waitlist_on):
         orgs = [make_gated_org(), make_gated_org()]

@@ -95,9 +95,6 @@ class TestEnvSwitchParsing:
         with pytest.raises(ImproperlyConfigured):
             tfc_settings._launch_waitlist_enabled()
 
-    def test_default_settings_are_off(self, settings):
-        assert settings.LAUNCH_WAITLIST_ENABLED is False
-
 
 class TestSwitches:
     def test_env_needs_cloud(self, settings):

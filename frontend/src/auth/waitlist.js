@@ -38,6 +38,6 @@ export const parsePostUrl = (raw) => {
   return { handle: m[2], id: m[3] };
 };
 export const buildPostText = (building, launchUrl) =>
-  `${String(building ?? "").trim()} Building it with @FutureAGI_ ${launchUrl}`;
+  `${String(building ?? "").trim()}\nBuilding it with @FutureAGI_ ${launchUrl}`;
 export const xIntentUrl = (text) =>
   `https://x.com/intent/post?text=${encodeURIComponent(text)}`;

@@ -217,19 +217,17 @@ class TestEntryActions:
         assert entry.rejection_reason == reason
         assert entry.rejected_by == staff
         assert Organization.objects.get(pk=entry.organization_id).waitlist_gated
-        assert (
-            WaitlistNotification.objects.filter(
-                entry=entry, kind=WaitlistNotification.Kind.POST_NOT_FOUND
-            ).count()
-            == 1
-        )
+        assert WaitlistNotification.objects.filter(
+            entry=entry, kind=WaitlistNotification.Kind.POST_NOT_FOUND
+        ).count() == (1 if reason == "post_unavailable" else 0)
 
 
 class TestSettingsAdmin:
     def test_allowed_domains_normalised(self):
-        assert normalize_allowed_domains(
-            " @Acme.COM \n\nbücher.de\nacme.com\n"
-        ) == ["acme.com", "xn--bcher-kva.de"]
+        assert normalize_allowed_domains(" @Acme.COM \n\nbücher.de\nacme.com\n") == [
+            "acme.com",
+            "xn--bcher-kva.de",
+        ]
 
     @pytest.mark.parametrize(
         "raw", ["acme.com/x", "http://acme.com", "acme .com", "a@acme.com"]
@@ -252,12 +250,27 @@ class TestSettingsAdmin:
 
     def test_save_never_undoes_the_kill_switch(self, waitlist_on):
         staff = _superuser()
+        stale = WaitlistSettings.objects.get_or_create(pk=1)[0]
+        # The switch goes off while the form is open; the form save must not undo it.
+        WaitlistSettings.objects.filter(pk=1).update(enabled=False, env_seen_on=True)
+        stale.book_call_url = "https://cal.com/a"
+        request = RequestFactory().post(SETTINGS_URL)
+        request.user = staff
+        WaitlistSettingsAdmin(WaitlistSettings, site).save_model(
+            request, stale, form=None, change=True
+        )
+        row = WaitlistSettings.objects.get(pk=1)
+        assert row.enabled is False and row.env_seen_on is True
+        assert row.book_call_url == "https://cal.com/a"
+        assert row.updated_by == staff
+
+    def test_change_form_saves_normalised_fields(self, waitlist_on):
+        staff = _superuser()
         client = _client(staff)
         WaitlistSettings.load()
         page = client.get(f"{SETTINGS_URL}1/change/")
         assert page.status_code == 200
-        # The switch goes off while the form is open; the form save must not undo it.
-        WaitlistSettings.objects.filter(pk=1).update(enabled=False, env_seen_on=True)
+        assert "env_seen_on" not in page.content.decode()
         response = client.post(
             f"{SETTINGS_URL}1/change/",
             {
@@ -267,7 +280,7 @@ class TestSettingsAdmin:
         )
         assert response.status_code == 302, response.content
         row = WaitlistSettings.objects.get(pk=1)
-        assert row.enabled is False and row.env_seen_on is True
+        assert row.enabled is True
         assert row.allowed_domains == ["acme.com"]
         assert row.book_call_url == "https://cal.com/futureagi"
         assert row.updated_by == staff
@@ -278,3 +291,104 @@ class TestSettingsAdmin:
         request.user = _superuser()
         assert not model_admin.has_add_permission(request)
         assert not model_admin.has_delete_permission(request, WaitlistSettings.load())
+
+
+def _change_url(entry: WaitlistEntry) -> str:
+    return f"{ENTRIES_URL}{entry.pk}/change/"
+
+
+def _run_url(entry: WaitlistEntry, action: str) -> str:
+    return f"{ENTRIES_URL}{entry.pk}/run/{action}/"
+
+
+class TestEntryChangePageActions:
+    def _manager(self) -> User:
+        return _staff("view_waitlistentry", "manage_waitlist")
+
+    def test_grant_from_change_page_is_idempotent(self, gated_org):
+        staff = self._manager()
+        client = _client(staff)
+        response = client.post(_run_url(gated_org.entry, "grant_access"))
+        assert response.status_code == 302
+        assert response["Location"] == _change_url(gated_org.entry)
+        entry = WaitlistEntry.objects.get(pk=gated_org.entry.pk)
+        assert entry.status == WaitlistStatus.GRANTED
+        assert entry.granted_by == staff
+        assert not Organization.objects.get(pk=gated_org.organization.pk).waitlist_gated
+
+        response = client.post(_run_url(entry, "grant_access"), follow=True)
+        assert "Skipped 1" in response.content.decode()
+        assert AuditLog.objects.filter(target_id=entry.pk).count() == 1
+        assert (
+            WaitlistNotification.objects.filter(
+                entry=entry, kind=WaitlistNotification.Kind.SPOT_READY
+            ).count()
+            == 1
+        )
+
+    @pytest.mark.parametrize(
+        "action,reason",
+        [
+            ("reject_post_unavailable", "post_unavailable"),
+            ("reject_post_off_topic", "off_topic"),
+            ("reject_post_other", "other"),
+        ],
+    )
+    def test_reject_from_change_page(self, waitlist_on, action, reason):
+        entry = _priority(make_gated_org().entry)
+        staff = self._manager()
+        response = _client(staff).post(_run_url(entry, action), follow=True)
+        assert "Rejected 1." in response.content.decode()
+        entry = WaitlistEntry.objects.get(pk=entry.pk)
+        assert entry.status == WaitlistStatus.WAITLISTED
+        assert entry.rejection_reason == reason
+        assert entry.rejected_by == staff
+
+    def test_get_is_refused(self, gated_org):
+        response = _client(self._manager()).get(
+            _run_url(gated_org.entry, "grant_access")
+        )
+        assert response.status_code == 405
+        entry = WaitlistEntry.objects.get(pk=gated_org.entry.pk)
+        assert entry.status == WaitlistStatus.WAITLISTED
+
+    def test_without_manage_permission_is_forbidden(self, gated_org):
+        client = _client(_staff("view_waitlistentry"))
+        response = client.post(_run_url(gated_org.entry, "grant_access"))
+        assert response.status_code == 403
+        entry = WaitlistEntry.objects.get(pk=gated_org.entry.pk)
+        assert entry.status == WaitlistStatus.WAITLISTED
+        assert Organization.objects.get(pk=gated_org.organization.pk).waitlist_gated
+
+    def test_unknown_action_is_forbidden(self, gated_org):
+        response = _client(_superuser()).post(_run_url(gated_org.entry, "delete"))
+        assert response.status_code == 403
+
+    def test_env_off_is_forbidden(self, gated_org, settings):
+        settings.LAUNCH_WAITLIST_ENABLED = False
+        response = _client(_superuser()).post(_run_url(gated_org.entry, "grant_access"))
+        assert response.status_code == 403
+        entry = WaitlistEntry.objects.get(pk=gated_org.entry.pk)
+        assert entry.status == WaitlistStatus.WAITLISTED
+
+    def test_buttons_follow_permission_and_status(self, gated_org):
+        entry = gated_org.entry
+        grant = _run_url(entry, "grant_access")
+        reject = _run_url(entry, "reject_post_other")
+
+        body = _client(_staff("view_waitlistentry")).get(_change_url(entry))
+        assert body.status_code == 200
+        assert grant not in body.content.decode()
+
+        manager = _client(self._manager())
+        body = manager.get(_change_url(entry)).content.decode()
+        assert grant in body and reject not in body
+        assert "csrfmiddlewaretoken" in body
+
+        _priority(entry)
+        body = manager.get(_change_url(entry)).content.decode()
+        assert grant in body and reject in body
+
+        manager.post(grant)
+        body = manager.get(_change_url(entry)).content.decode()
+        assert grant not in body and reject not in body

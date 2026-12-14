@@ -160,6 +160,29 @@ class TestUserInfo:
         assert data["org_setup_pending"] is True
         assert data["profiling_step"] == "role"
 
+    def test_team_step_does_not_regate_an_org_released_mid_request(self, gated_org):
+        client = jwt_client(gated_org.user, gated_org.organization)
+        WaitlistSettings.objects.update_or_create(pk=1, defaults={"enabled": False})
+        reset_waitlist_settings_cache()
+
+        def grant_mid_request(**_kwargs):
+            services.grant_entry(gated_org.entry, actor=None)
+
+        with patch(
+            "accounts.views.workspace_management.mixpanel_tracker.update_org_details",
+            side_effect=grant_mid_request,
+        ):
+            response = client.post(
+                "/accounts/team/users/",
+                {"members": [], "org_name": "Renamed org"},
+                format="json",
+            )
+        assert response.status_code in (200, 201), response.data
+        org = Organization.objects.get(pk=gated_org.organization.pk)
+        assert org.waitlist_gated is False
+        assert org.display_name == "Renamed org"
+        assert org.is_new is False
+
     def test_org_less_user_has_no_gate_value(self, waitlist_on):
         user = User.objects.create_user(
             email=f"orgless-{uuid4().hex[:8]}@futureagi.com",

@@ -173,7 +173,7 @@ describe("parsePostUrl", () => {
 describe("buildPostText", () => {
   it("builds the post text around the trimmed answer", () => {
     expect(buildPostText("  an eval bot  ", "https://example.com/l")).toBe(
-      "an eval bot Building it with @FutureAGI_ https://example.com/l",
+      "an eval bot\nBuilding it with @FutureAGI_ https://example.com/l",
     );
   });
 

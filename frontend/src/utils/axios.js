@@ -450,8 +450,8 @@ export const endpoints = {
     login: apiPath("/accounts/token/"),
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
-    waitlistStatus: "/accounts/waitlist/", // TODO: contract
-    waitlistPost: "/accounts/waitlist/post/", // TODO: contract
+    waitlistStatus: apiPath("/accounts/waitlist/"),
+    waitlistPost: apiPath("/accounts/waitlist/post/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {
