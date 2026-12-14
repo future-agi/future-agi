@@ -299,7 +299,7 @@ class TestCodeAgentFit:
         )
         assert response.status_code == 409, response.content
         body = response.json()
-        assert body["error"] == "agent_tools_unavailable"
+        assert body["error"] == "agent_reading_pending"
         assert "reading" in body["message"].lower()
         assert "definition tab" not in body["message"].lower()
         assert started == [northwind.id]
