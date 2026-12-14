@@ -584,7 +584,11 @@ def _format_root_quick_stats(root: str, data: object) -> str:
         return ""
     if root == "trace":
         span_count = data.get("span_count")
-        if not (_is_numeric_stat(span_count) and span_count > 0):
+        if (
+            not isinstance(span_count, (int, float))
+            or isinstance(span_count, bool)
+            or span_count <= 0
+        ):
             return ""
         raw_errors = data.get("error_count", 0)
         error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
@@ -604,7 +608,11 @@ def _format_root_quick_stats(root: str, data: object) -> str:
         return out
 
     trace_count = data.get("trace_count")
-    if not (_is_numeric_stat(trace_count) and trace_count > 0):
+    if (
+        not isinstance(trace_count, (int, float))
+        or isinstance(trace_count, bool)
+        or trace_count <= 0
+    ):
         return ""
     raw_total_spans = data.get("total_spans", 0)
     total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
