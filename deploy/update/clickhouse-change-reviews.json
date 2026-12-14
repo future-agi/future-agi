@@ -807,8 +807,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
-      "after_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "before_sha256": "24a6c0ab32695cc70109b23c24d006724dbd764c05b2fb43a6fc06030f360fbb",
+      "after_sha256": "924a469b7a7c0478f2249db239b154a76c5155f03e3b448ebcf7ebbac871ef7d",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -818,8 +818,8 @@
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Declares additive nullable columns surface_measurement_status, next_attempt_at, and upstream_wait in LANDING so PeerDB bootstrap and upgrade schema gates agree with PostgreSQL models and packaged cdc_004/cdc_005 migrations.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "mitigation": "No statement is added or edited. Extends the PostgreSQL type check in _SOURCE_ADDITIONS (already covering cdc_003 and cdc_004) to also include cdc_005_eval_logger_retry_fields.sql (tracer_eval_logger next_attempt_at and upstream_wait) so PeerDB bootstrap and upgrade schema gates agree with PostgreSQL models and packaged cdc_004/cdc_005 migrations.",
+        "review": "https://github.com/future-agi/future-agi/pull/10737#discussion_r4913289946",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -902,7 +902,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
+      "before_sha256": "18c038faef30c26fa8de9d342f90e30e10dbf44e93fc62a8d095355ae524d985",
       "after_sha256": "03af2398ae61bbacd0dda22bc261a88b32b927e5b0e8d3433d19fd78f4d01f24",
       "declaration": {
         "schema_version": 1,
@@ -972,7 +972,7 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_surface_measurement_status.sql",
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_fields.sql",
       "before_sha256": null,
       "after_sha256": "e33e87a79ffbdc0e9f614a9a61a931dadda882f579f55fb53ea4e99a6ad758ab",
       "declaration": {
@@ -981,10 +981,11 @@
           "clickhouse_change"
         ],
         "tables": [
-          "clickhouse:simulate_call_execution"
+          "clickhouse:simulate_call_execution",
+          "clickhouse:schema_versions"
         ],
-        "mitigation": "Additive nullable column ALTER TABLE simulate_call_execution ADD COLUMN IF NOT EXISTS surface_measurement_status Nullable(String) on retained OSS PeerDB installs to match Django simulate.0171. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS surface_measurement_status.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "mitigation": "Adds one nullable column to simulate_call_execution only if absent (surface_measurement_status Nullable(String)), matching the PeerDB mapping of the nullable varchar(32) PostgreSQL column from simulate 0171; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_004 after cdc_003; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
+        "review": "https://github.com/future-agi/future-agi/pull/10737#discussion_r4913278019",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }

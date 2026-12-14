@@ -25,6 +25,7 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.refresh_cookie import cookie_refresh_token
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -427,7 +428,11 @@ class CustomTokenRefreshView(APIView):
                 logger.warning("refresh_recaptcha_failed")
                 return self._gm.bad_request("Verification failed.")
 
-            encrypted_refresh_token = validated_data["refresh"]
+            # The web app's refresh token is in the fi_refresh cookie, which
+            # accounts/middleware/refresh_cookie.py reads; other clients send it.
+            encrypted_refresh_token = validated_data.get(
+                "refresh"
+            ) or cookie_refresh_token(request)
             if not encrypted_refresh_token:
                 return self._gm.bad_request("Refresh token is required.")
 
@@ -495,6 +500,9 @@ class CustomTokenRefreshView(APIView):
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     auth_origin=refresh_token_obj.auth_origin,
+                    refresh_family=(
+                        refresh_token_obj.refresh_family or refresh_token_obj.id
+                    ),
                     last_used_at=timezone.now(),
                     is_active=True,
                 )

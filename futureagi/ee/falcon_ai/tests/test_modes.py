@@ -72,7 +72,8 @@ def test_general_mode_mixes_catalog_and_native_tools():
     # ALL_CATEGORIES and general chat must not offer it.
     assert "render_widget" not in names
     assert registry.get("render_widget") is not None
-    assert {"list_users", "create_api_key", "create_workspace"} <= names
+    assert {"list_users", "list_api_keys", "create_workspace"} <= names
+    assert "create_api_key" not in names
     assert {"explore_trace_legacy", "read_trace_span", "analyze_error_cluster"} <= names
     # Nothing left from the retired proxy tools
     assert not {"add_columns", "get_cost_breakdown", "list_alert_monitors"} & names

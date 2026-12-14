@@ -3579,19 +3579,19 @@ class PerformanceSummaryView(APIView):
 
             stats = call_executions.aggregate(
                 total=Count("id"),
-                completed=Count("id", filter=Q(status="completed")),
                 failed=Count("id", filter=Q(status="failed")),
             )
             total_test_runs = stats["total"]
-            completed_calls = stats["completed"]
             failed_calls = stats["failed"]
 
-            # Calculate pass rate (completed calls / total calls)
-            pass_rate = (
-                round((completed_calls / total_test_runs * 100), 1)
-                if total_test_runs > 0
-                else 0
-            )
+            # Passed over scored calls, as the run page, the runs list and v3
+            # analytics read it; 0 when no call was scored (the metrics
+            # serializer takes no null).
+            _, _, graded, _ = run_verdict_summaries([test_execution])
+            graded_pass_rate: float | None = graded[test_execution.id][
+                "graded_pass_rate"
+            ]
+            pass_rate = graded_pass_rate if graded_pass_rate is not None else 0
 
             # Calculate latest fail rate (failed calls / total calls)
             latest_fail_rate = (

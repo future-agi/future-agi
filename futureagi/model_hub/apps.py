@@ -63,6 +63,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
+        # Converts plaintext agent provider keys to ciphertext after a deploy.
+        "encrypt_agent_api_keys",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",

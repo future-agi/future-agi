@@ -74,7 +74,8 @@ MIGRATIONS = {
             "",
         ),
     },
-    "cdc_004_call_execution_surface_measurement_status.sql": {
+    # simulate 0171: nullable varchar(32) in PostgreSQL, no default.
+    "cdc_004_call_execution_fields.sql": {
         ("simulate_call_execution", "surface_measurement_status"): (
             "Nullable(String)",
             "",

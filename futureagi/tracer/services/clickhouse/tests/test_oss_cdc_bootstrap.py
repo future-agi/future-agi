@@ -65,8 +65,7 @@ AGENT_FIELDS = {
         "",
     ),
 }
-EVAL_FIELDS = list(ADDS)[3:]
-CALL_EXECUTION_FIELDS = {
+CALL_FIELDS = {
     ("simulate_call_execution", "surface_measurement_status"): (
         "Nullable(String)",
         "",
@@ -85,14 +84,15 @@ EVAL_LOGGER_FIELDS = {
         "",
     ),
 }
-ADDS.update(AGENT_FIELDS)
-ADDS.update(CALL_EXECUTION_FIELDS)
-ADDS.update(EVAL_LOGGER_FIELDS)
+# PostgreSQL-owned fields added to existing mirrors by cdc_003, cdc_004, and cdc_005.
+SOURCE_ADDITIONS = {**AGENT_FIELDS, **CALL_FIELDS, **EVAL_LOGGER_FIELDS}
+EVAL_FIELDS = list(ADDS)[3:]
+ADDS.update(SOURCE_ADDITIONS)
 MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
     "cdc_003_agent_definition_fields.sql",
-    "cdc_004_call_execution_surface_measurement_status.sql",
+    "cdc_004_call_execution_fields.sql",
     "cdc_005_eval_logger_retry_fields.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
@@ -561,7 +561,7 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("RECORD", "cdc_002_usage_eval_fields.sql")]
         + [("ADD", t, c) for t, c in AGENT_FIELDS]
         + [("RECORD", MIGRATION_NAMES[2])]
-        + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS]
+        + [("ADD", t, c) for t, c in CALL_FIELDS]
         + [("RECORD", MIGRATION_NAMES[3])]
         + [("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS]
         + [("RECORD", MIGRATION_NAMES[4])]
@@ -1679,9 +1679,7 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
     assert run(client).created == ("dataset_cells",)
     new_adds = [event for event in client.writes[len(before) :] if event[0] == "ADD"]
     assert new_adds == ([] if stored else [("ADD", t, c) for t, c in EVAL_FIELDS]) + [
-        ("ADD", t, c) for t, c in AGENT_FIELDS
-    ] + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS] + [
-        ("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS
+        ("ADD", t, c) for t, c in SOURCE_ADDITIONS
     ]
 
 
@@ -1706,12 +1704,7 @@ def source_client():
                 "target_speaks_first": "Nullable(Bool)",
                 "prompt_tokens": "Nullable(Int32)",
                 "pass_rate": "Nullable(Decimal(5,2))",
-            }.get(
-                column,
-                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS, **EVAL_LOGGER_FIELDS}.get(
-                    (name, column), ("String",)
-                )[0],
-            )
+            }.get(column, SOURCE_ADDITIONS.get((name, column), ("String",))[0])
             fields.append((column, data_type))
         profiles[name] = core.SourceTable(tuple(fields), ("id",))
         # Actual metadata is separate from the production inspection generator.
@@ -1762,7 +1755,7 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
         ("RECORD", MIGRATION_NAMES[1]),
         *[("ADD", t, c) for t, c in AGENT_FIELDS],
         ("RECORD", MIGRATION_NAMES[2]),
-        *[("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS],
+        *[("ADD", t, c) for t, c in CALL_FIELDS],
         ("RECORD", MIGRATION_NAMES[3]),
         *[("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS],
         ("RECORD", MIGRATION_NAMES[4]),
@@ -2011,11 +2004,12 @@ def test_spans_040_column_with_a_different_definition_fails_closed():
     assert client.writes == []
 
 
-@pytest.mark.parametrize("field", [c for _, c in AGENT_FIELDS])
-def test_incompatible_agent_source_type_blocks_all_writes(field):
+@pytest.mark.parametrize("name,field", list(SOURCE_ADDITIONS))
+def test_incompatible_added_source_type_blocks_all_writes(name, field):
+    # A non-nullable text column has the wrong PeerDB mapping for every
+    # packaged nullable addition, including surface_measurement_status.
     client = source_client()
     snapshot = client.inspect_source()
-    name = "simulate_agent_definition"
     table = snapshot.tables[name]
     snapshot.tables[name] = core.SourceTable(
         tuple((c, "String" if c == field else t) for c, t in table.columns),

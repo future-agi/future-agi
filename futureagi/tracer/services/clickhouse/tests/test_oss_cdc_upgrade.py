@@ -157,7 +157,7 @@ def test_exact_three_adds_have_a_unique_explicit_filename_outside_default_discov
         "cdc_001_catalog_target_fields.sql",
         "cdc_002_usage_eval_fields.sql",
         "cdc_003_agent_definition_fields.sql",
-        "cdc_004_call_execution_surface_measurement_status.sql",
+        "cdc_004_call_execution_fields.sql",
         "cdc_005_eval_logger_retry_fields.sql",
     }
     default_names = {
@@ -189,6 +189,36 @@ def test_eval_fields_are_four_fixed_adds_matching_fresh_schema():
         )
         assert tokens[8] == name
         assert core._column(tokens[9:]) == expected[name]
+
+
+def test_call_execution_field_is_one_add_matching_fresh_schema_and_source():
+    """simulate 0171 adds a nullable varchar(32); PeerDB maps it to Nullable(String)."""
+    from tracer.services.clickhouse import oss_cdc_bootstrap as core
+    from tracer.services.clickhouse import schema
+
+    name = "cdc_004_call_execution_fields.sql"
+    key = ("simulate_call_execution", "surface_measurement_status")
+    assert upgrade.MIGRATIONS[name] == {key: ("Nullable(String)", "", "")}
+    assert core._SOURCE_ADDITIONS[key] == ("Nullable(String)", "", "")
+    statements = apply_schema.split_statements(
+        upgrade.migration_file(name).path.read_text()
+    )
+    assert len(statements) == 1
+    tokens = core._tokens(statements[0])
+    assert tokens[:9] == (
+        "ALTER",
+        "TABLE",
+        "simulate_call_execution",
+        "ADD",
+        "COLUMN",
+        "IF",
+        "NOT",
+        "EXISTS",
+        "surface_measurement_status",
+    )
+    expected, _, _ = core._table(schema.CDC_SIMULATE_CALL_EXECUTION)
+    assert core._column(tokens[9:]) == expected["surface_measurement_status"]
+    assert core.migration_names()[-1] == name
 
 
 def test_unknown_migration_cannot_select_arbitrary_files():

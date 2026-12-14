@@ -54,7 +54,7 @@ EE_TABLES = (*CORE_TABLES[:11], USAGE, *CORE_TABLES[11:])
 CDC001 = "cdc_001_catalog_target_fields.sql"
 CDC002 = "cdc_002_usage_eval_fields.sql"
 CDC003 = "cdc_003_agent_definition_fields.sql"
-CDC004 = "cdc_004_call_execution_surface_measurement_status.sql"
+CDC004 = "cdc_004_call_execution_fields.sql"
 CDC005 = "cdc_005_eval_logger_retry_fields.sql"
 ENV = {"PG_DB": "source_db", "CH_DATABASE": "offline_native"}
 
@@ -784,6 +784,7 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
     }
     assert client.writes == writes
     assert USAGE not in client.tables and "schema_versions" in client.tables
+    # One receipt per packaged source-owned migration (cdc_003, cdc_004, cdc_005).
     assert raw.insert.call_count == 3
     assert raw.close.call_count == pg.close.call_count == 4
 

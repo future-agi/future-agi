@@ -714,14 +714,10 @@ def user_logout(request):
         except AuthToken.DoesNotExist:
             return _gm.bad_request("Invalid token id.")
 
-        auth_token_obj.is_active = False
-        auth_token_obj.save()
-        cache.delete(f"access_token_{token_id}")
-        # Sockets opened with this token close; the user's other sessions
-        # keep theirs.
-        from sockets.membership import revalidate_user_sockets
+        from sockets.membership import close_sockets_for_tokens
 
-        revalidate_user_sockets(auth_token_obj.user_id)
+        retired_access_ids = {auth_token_obj.id}
+        retired_refresh_ids = set()
 
         # Retire the session's refresh credential whether or not the client
         # sent it in the body. Collect both an explicit refresh token and the
@@ -748,37 +744,84 @@ def user_logout(request):
                 # not a UUID): nothing to retire.
                 logger.warning("logout_refresh_not_retired", error=type(e).__name__)
 
-        for refresh_id in dict.fromkeys(refresh_ids_to_retire):
-            try:
-                if AuthToken.objects.filter(
-                    id=refresh_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    user_id=auth_token_obj.user_id,
-                    is_active=True,
-                ).update(is_active=False):
-                    cache.delete(f"refresh_token_{refresh_id}")
-            except (TypeError, ValueError, ValidationError) as e:
-                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+        with transaction.atomic():
+            # Match refresh and pair issuance lock order: user first, then tokens.
+            User.objects.select_for_update(no_key=True).filter(
+                pk=auth_token_obj.user_id
+            ).first()
+            family_ids = set()
+            if auth_token_obj.refresh_family is not None:
+                family_ids.add(auth_token_obj.refresh_family)
 
-        # Legacy non-SOS access tokens issued before refresh_id binding still
-        # retire the account's active regular refresh row when refresh is omitted,
-        # without touching independent support (SOS) sessions.
-        if not refresh_ids_to_retire and auth_token_obj.auth_origin != SOS_ORIGIN:
-            stale_refresh_ids = list(
-                AuthToken.objects.filter(
-                    user_id=auth_token_obj.user_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    is_active=True,
-                )
-                .exclude(auth_origin=SOS_ORIGIN)
-                .values_list("id", flat=True)
+            AuthToken.objects.filter(id=auth_token_obj.id, is_active=True).update(
+                is_active=False
             )
-            if stale_refresh_ids:
-                AuthToken.objects.filter(
-                    id__in=stale_refresh_ids, is_active=True
-                ).update(is_active=False)
-                for stale_id in stale_refresh_ids:
-                    cache.delete(f"refresh_token_{stale_id}")
+
+            # Only a refresh row of this same account is retired, so other
+            # sessions keep working; anything unreadable is ignored.
+            for refresh_id in dict.fromkeys(refresh_ids_to_retire):
+                try:
+                    refresh_row = (
+                        AuthToken.objects.select_for_update()
+                        .filter(
+                            id=refresh_id,
+                            auth_type=AuthTokenType.REFRESH.value,
+                            user_id=auth_token_obj.user_id,
+                        )
+                        .first()
+                    )
+                except (TypeError, ValueError, ValidationError) as e:
+                    logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+                    continue
+                if refresh_row is None:
+                    continue
+                family_ids.add(refresh_row.refresh_family or refresh_row.id)
+                if refresh_row.is_active:
+                    AuthToken.objects.filter(id=refresh_row.id, is_active=True).update(
+                        is_active=False
+                    )
+                    retired_refresh_ids.add(refresh_row.id)
+
+            # Legacy non-SOS access tokens issued before refresh_id binding still
+            # retire the account's active regular refresh row when refresh is
+            # omitted, without touching independent support (SOS) sessions.
+            if not refresh_ids_to_retire and auth_token_obj.auth_origin != SOS_ORIGIN:
+                stale_refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user_id=auth_token_obj.user_id,
+                        auth_type=AuthTokenType.REFRESH.value,
+                        is_active=True,
+                    )
+                    .exclude(auth_origin=SOS_ORIGIN)
+                    .values_list("id", flat=True)
+                )
+                if stale_refresh_ids:
+                    AuthToken.objects.filter(
+                        id__in=stale_refresh_ids, is_active=True
+                    ).update(is_active=False)
+                    retired_refresh_ids.update(stale_refresh_ids)
+
+            if family_ids:
+                sibling_access_ids = list(
+                    AuthToken.objects.filter(
+                        user_id=auth_token_obj.user_id,
+                        auth_type=AuthTokenType.ACCESS.value,
+                        refresh_family__in=family_ids,
+                        is_active=True,
+                    ).values_list("id", flat=True)
+                )
+                if sibling_access_ids:
+                    AuthToken.objects.filter(id__in=sibling_access_ids).update(
+                        is_active=False
+                    )
+                    retired_access_ids.update(sibling_access_ids)
+
+            close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
+
+        for rid in retired_access_ids:
+            cache.delete(f"access_token_{rid}")
+        for rid in retired_refresh_ids:
+            cache.delete(f"refresh_token_{rid}")
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
