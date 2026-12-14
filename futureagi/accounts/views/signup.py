@@ -1413,7 +1413,11 @@ def resend_invitation_emails(request):
 
 
 def _account_deletion_error(
-    actor: User, target: User, organization: Organization
+    actor: User,
+    target: User,
+    organization: Organization,
+    *,
+    check_dependents: bool = True,
 ) -> str | None:
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
@@ -1464,7 +1468,9 @@ def _account_deletion_error(
         or (actor_level < Level.OWNER and actor_level <= max(target_levels))
     ):
         return "You cannot delete a user at or above your own level."
-    if has_other_membership or _account_has_deletion_dependents(target):
+    if has_other_membership or (
+        check_dependents and _account_has_deletion_dependents(target)
+    ):
         return "This account cannot be deleted from this organization."
     return None
 
