@@ -13,6 +13,8 @@ Token lifecycle:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -61,6 +63,7 @@ class ServiceToken:
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
+    heartbeat_secret: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def refresh_due(self) -> bool:
@@ -137,6 +140,20 @@ def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     return None
 
 
+def compute_activation_proof(license_key: str, instance_id: str, timestamp: int) -> str:
+    """Prove possession of the raw license key without sending only its stored verifier."""
+    message = f"futureagi-activation-v2:{instance_id}:{timestamp}".encode()
+    return hmac.new(license_key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def get_heartbeat_secret() -> bytes | None:
+    """Return the per-instance heartbeat secret issued during activation, if any."""
+    token = get_service_token()
+    if token is not None and token.heartbeat_secret:
+        return token.heartbeat_secret.encode()
+    return None
+
+
 def invalidate_token() -> None:
     global _cached_token
     with _lock:
@@ -178,9 +195,19 @@ def _activate() -> ServiceToken | None:
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
-        payload = {"instance_id": str(state.instance_id), "version": get_version()}
-        if key_hash:
-            payload["license_key_hash"] = key_hash
+        instance_id = str(state.instance_id)
+        payload: dict[str, object] = {
+            "instance_id": instance_id,
+            "version": get_version(),
+        }
+        license_key = _get_configured_license_key()
+        if license_key and key_hash:
+            ts = int(time.time())
+            payload["license_key"] = license_key
+            payload["activation_timestamp"] = ts
+            payload["activation_proof"] = compute_activation_proof(
+                license_key, instance_id, ts
+            )
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         _failure_state.lookup_detail = "Could not prepare license activation"
@@ -227,6 +254,12 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
     if not access_token:
         return None
 
+    raw_hb_secret = data.get("heartbeat_secret")
+    hb_secret = (
+        raw_hb_secret.strip()
+        if isinstance(raw_hb_secret, str) and raw_hb_secret.strip()
+        else None
+    )
     return ServiceToken(
         access_token=access_token,
         gateway_url=data.get("gateway_url", "https://gateway.futureagi.com"),
@@ -235,6 +268,7 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         allowed_models=data.get("allowed_models", []),
         scope=data.get("scope", "oss"),
         activation_config=config,
+        heartbeat_secret=hb_secret,
     )
 
 

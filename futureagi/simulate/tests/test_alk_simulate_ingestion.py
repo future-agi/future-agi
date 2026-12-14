@@ -4257,6 +4257,95 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         calls = CallExecution.objects.filter(test_execution_id=execution_id)
         assert calls.count() == 2
 
+    def test_a_legacy_zero_call_sdk_execution_takes_its_first_page(
+        self, user, organization, workspace, run_test, scenario
+    ):
+        client = _org_key_client(user, organization, workspace)
+        execution_id, next_page = _start_paged_run(client, run_test)
+        # An SDK run started before executions recorded result_sink and before
+        # its first /batch page has zero calls and picked_up_by_executor=True.
+        execution = SimTestExecution.objects.get(id=execution_id)
+        metadata = dict(execution.execution_metadata)
+        metadata.pop("result_sink")
+        SimTestExecution.objects.filter(id=execution_id).update(
+            execution_metadata=metadata
+        )
+        assert not CallExecution.objects.filter(test_execution_id=execution_id).exists()
+
+        first_call_id = next_page()
+
+        assert first_call_id
+        assert CallExecution.objects.filter(test_execution_id=execution_id).count() == 1
+
+        # Negative controls: a native PENDING execution (picked_up_by_executor=False)
+        # and an execution with hosted-harness metadata keys are still refused.
+        native_pending = SimTestExecution.objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=SimTestExecution.ExecutionStatus.PENDING,
+            picked_up_by_executor=False,
+            total_scenarios=1,
+            scenario_ids=[str(scenario.id)],
+        )
+        harness_shaped = SimTestExecution.objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=SimTestExecution.ExecutionStatus.PENDING,
+            picked_up_by_executor=True,
+            total_scenarios=1,
+            scenario_ids=[str(scenario.id)],
+            execution_metadata={"environment_job_id": str(uuid.uuid4())},
+        )
+        for other in (native_pending, harness_shaped):
+            refused = client.post(
+                f"{ALK_BASE}/test-executions/{other.id}/batch/", {}, format="json"
+            )
+            assert refused.status_code == 404, refused.content
+            assert not CallExecution.objects.filter(test_execution=other).exists()
+
+    def test_a_call_with_external_runner_and_platform_sink_is_refused(
+        self, user, organization, workspace, run_test
+    ):
+        """A call that still carries external_runner='alk' alongside a call-level
+        platform result_sink is refused by sdk_writable_calls even without a
+        CreateCallExecution row."""
+        from unittest.mock import MagicMock
+
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            with_result_sink,
+        )
+
+        client = _org_key_client(user, organization, workspace)
+        _, call_ids = _start_and_batch(client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.call_metadata.get("external_runner") == "alk"
+        call.call_metadata = with_result_sink(
+            dict(call.call_metadata), HOSTED_RUNNER_RESULT_SINK
+        )
+        call.save(update_fields=["call_metadata", "updated_at"])
+        assert call.call_metadata["external_runner"] == "alk"
+        assert call.call_metadata["result_sink"] == HOSTED_RUNNER_RESULT_SINK
+        before = _finished_call_snapshot(call)
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            answers = _per_call_responses(client, call.id)
+
+        for answer in answers:
+            assert answer.status_code == 404, answer.content
+        deduct.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+
     def test_the_internal_runner_s_duration_is_taken_as_reported(
         self, api_client, run_test, scenario
     ):
@@ -4608,13 +4697,19 @@ class TestHostedRerunHandsOverOnlyItsCalls:
             for index, sql in enumerate(statements)
             if '"simulate_test_execution"' in sql and "FOR UPDATE" in sql
         )
+        call_locks = [
+            index
+            for index, sql in enumerate(statements)
+            if '"simulate_call_execution"' in sql and "FOR UPDATE" in sql
+        ]
         call_writes = [
             index
             for index, sql in enumerate(statements)
             if sql.startswith('UPDATE "simulate_call_execution"')
         ]
+        assert call_locks
         assert call_writes
-        assert execution_lock < min(call_writes)
+        assert execution_lock < min(call_locks) < min(call_writes)
         call.refresh_from_db()
         assert call.call_metadata["result_sink"] == "hosted_runner"
 

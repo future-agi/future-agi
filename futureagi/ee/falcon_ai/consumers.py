@@ -1027,11 +1027,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
         try:
-            # Build ToolContext
+            # Build ToolContext. Only the organization id of a bound
+            # credential is passed on, never the credential.
+            auth_scope = self.scope.get("auth_scope")
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                scoped_organization_id=(
+                    auth_scope.org_id if auth_scope is not None else None
+                ),
                 support_session=bool(self.scope.get("support_session")),
             )
 

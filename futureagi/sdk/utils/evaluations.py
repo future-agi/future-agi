@@ -4,6 +4,7 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -863,13 +864,21 @@ def _run_protect(
         except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
             from model_hub.views.utils.evals import failed_evaluation_reason
 
-            # The judge's text can quote a provider's reply: log the class only.
-            logger.error(
-                "Protect Eval | Failed",
-                user_id=str(user.id),
-                error_type=type(e).__name__,
-                exception_traceback=sanitized_exception_traceback(e),
-            )
+            if isinstance(e, UpstreamUnavailableError):
+                # A gateway transport outage: not a server bug, so no
+                # error-level log (and no error alert) for it. Auth/4xx and
+                # a missing gateway client stay on the error path below.
+                logger.warning(
+                    "protect_eval_upstream_unavailable", user_id=str(user.id)
+                )
+            else:
+                # The judge's text can quote a provider's reply: log the class only.
+                logger.error(
+                    "Protect Eval | Failed",
+                    user_id=str(user.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -885,6 +894,9 @@ def _run_protect(
                 api_call_log_row.config = json.dumps(config_dict)
                 api_call_log_row.save()
 
+            if isinstance(e, UpstreamUnavailableError):
+                # Kept as is: the view answers 503, not a server error.
+                raise
             raise StandaloneEvaluationError(e)  # noqa: B904
 
         formatted = {
@@ -997,7 +1009,7 @@ def _run_protect(
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted
-    except EvaluationDenied:
+    except (EvaluationDenied, UpstreamUnavailableError):
         raise
     except Exception as e:
         logger.error(

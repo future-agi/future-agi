@@ -3480,6 +3480,13 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
+            synthetic_error = (
+                dataset_config.get("synthetic_generation_error")
+                if isinstance(dataset_config, dict)
+                else None
+            )
+            if synthetic_error and synthetic_error not in error_messages:
+                error_messages.append(synthetic_error)
             response_data = {
                 "metadata": {
                     "dataset_name": dataset.name,
@@ -3593,6 +3600,12 @@ class GetDatasetTableView(APIView):
                 if isinstance(dataset.dataset_config, dict)
                 else {}
             )
+            synthetic_error = dataset_config.get("synthetic_generation_error")
+            if synthetic_error:
+                return {
+                    "dataset_status": DatasetStatus.FAILED.value,
+                    "reason": synthetic_error,
+                }
             if dataset_config.get("dataset_source_local"):
                 if deadline is not None:
                     deadline.set_statement_timeout()

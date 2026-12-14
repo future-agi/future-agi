@@ -377,6 +377,11 @@ def _compute_cost(entry):
 
         try:
             result = calculate_total_cost(model, token_usage) or {}
+            # Do not store generic default fallback estimates (such as the
+            # $15/1M character TTS default) as a known request cost; leave
+            # unpriced requests at 0 so they stay marked unpriced.
+            if result.get("pricing_source") == "default":
+                continue
             total = result.get("total_cost")
             if total is None and result.get("pricing_source") == "unknown":
                 logger.warning(

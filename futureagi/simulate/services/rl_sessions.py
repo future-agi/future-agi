@@ -2872,17 +2872,40 @@ def relay(
 def relay_buffered(
     session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
 ):
-    """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
-    string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=False, query=query)
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        raise _too_large()
-    return (
-        upstream.status_code,
-        upstream.content,
-        upstream.headers.get("Content-Type", "application/json"),
+    """A call whose answer names the session: read into memory up to the size limit, so the
+    caller can answer with the trainer's session id instead of the sandbox's. ``query`` is an
+    already-vetted query string (a test evaluation asks for its tools in one format)."""
+    # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
+    # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    upstream, prefix, prefix_eof = _send_upstream(
+        session, method, path, body, stream=True, query=query
     )
+    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
+    # 64 KiB chunk over it), so an oversized answer is never held whole.
+    try:
+        try:
+            declared = int(upstream.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        parts: list[bytes] = [prefix] if prefix else []
+        total = len(prefix)
+        if total > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        if not prefix_eof:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise _too_large()
+                parts.append(chunk)
+        return (
+            upstream.status_code,
+            b"".join(parts),
+            upstream.headers.get("Content-Type", "application/json"),
+        )
+    finally:
+        upstream.close()
 
 
 # --- the episode's record ----------------------------------------------------------------
@@ -2939,7 +2962,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         sent = json.loads(request_body or b"{}")
     except ValueError:
         sent = {}
-    output = answer.get("output") or {}
+    raw_output = answer.get("output")
+    # The answer is the sandbox's: a non-object output must not stop the move or the
+    # episode's charge from being recorded.
+    output: Mapping[str, Any] = raw_output if isinstance(raw_output, Mapping) else {}
     raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
     raw_answer_obs = answer.get("observation")
     observation: Mapping[str, Any] = (
@@ -2990,20 +3016,24 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             moves.append(move)
         fields: dict[str, Any] = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
-            metadata = output.get("metadata") or {}
-            grading = metadata.get("futureagi_grading") or {}
-            billable = bool(grading.get("graded")) or bool(
-                (session.grading or {}).get("customer_spoke")
-            )
+            metadata = output.get("metadata")
+            if not isinstance(metadata, Mapping):
+                metadata = {}
+            grading = metadata.get("futureagi_grading")
+            if not isinstance(grading, Mapping):
+                grading = {}
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
-                grading=grading,
+                grading=dict(grading),
             )
+            # Charged whatever the answer says about grading: the relay carried this
+            # terminal answer itself, so the episode ran on the platform (OME-1938).
+            # Platform gateway usage and server-recorded moves set the floor.
             _emit_episode_usage(
                 session,
                 metadata.get("futureagi_usage"),
-                billable=billable,
+                billable=True,
                 server_move_count=prior_move_count,
                 server_platform_failure=_is_server_platform_failure(session),
             )
@@ -3085,8 +3115,8 @@ def _usage_event_id(session: RlSession) -> uuid.UUID:
 
 
 def _judge_usage_record(session: RlSession) -> dict:
-    """Fallback single text_call usage record when a judge call or customer turn ran
-    without a positive simulator token count."""
+    """The one-unit text_call record a finished episode is charged when the sandbox's own
+    record is missing or refused, and an interrupted one after a customer turn ran."""
     return {
         "id": str(_usage_event_id(session)),
         "action": "text_call",
@@ -3343,7 +3373,10 @@ def _emit_episode_usage(
             if server_min_amount <= 0:
                 return
             valid = _valid_usage_record(session, _judge_usage_record(session))
-    if valid is None:
+    if valid is None:  # pragma: no cover - the platform's own record always passes
+        logger.error(
+            "rl_episode_usage_floor_record_rejected", session_id=str(session.id)
+        )
         return
     # Never trust a sandbox-claimed platform failure domain to waive billing.
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
@@ -3352,7 +3385,7 @@ def _emit_episode_usage(
             session_id=str(session.id),
             claimed_failure_domain=valid.get("failure_domain"),
         )
-        valid["failure_domain"] = "agent"
+        valid["failure_domain"] = None
     # Never allow sandbox code to forge customer-funded billing when platform
     # gateway calls or a server-minted ephemeral gateway key were used.
     if (gateway_observed or gateway_usage.key_id) and valid.get(

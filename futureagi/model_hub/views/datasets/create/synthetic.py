@@ -2,7 +2,9 @@ import traceback
 import uuid
 
 import structlog
+from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -281,6 +283,15 @@ class CreateSyntheticDataset(APIView):
                         logger.exception(
                             f" ===== Error : {traceback.format_exc()} ===== "
                         )
+                        from model_hub.tasks.develop_dataset import (
+                            mark_synthetic_dataset_failed,
+                        )
+
+                        error_msg = get_error_message(
+                            "FAILED_TO_CREATE_SYNTHETIC_DATASET"
+                        )
+                        mark_synthetic_dataset_failed(dataset.id, error_msg)
+                        return self._gm.internal_server_error_response(error_msg)
 
                     return self._gm.success_response(
                         {
@@ -384,54 +395,62 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 # Add regenerate flag when regenerate is true
                 task_manager.operation_regenerate_key(str(dataset_id), "add")
 
-                # Re-running full generation
-                # Clear and recreate everything
-                Column.objects.filter(dataset=dataset).delete()
-                Row.objects.filter(
-                    dataset=dataset
-                ).delete()  # This will cascade delete cells
-
-                column_order = []
-                column_config = {}
-                for column_data in validated_data["columns"]:
-                    data_type = determine_data_type_syn_data(column_data["data_type"])
-                    column = Column.objects.create(
-                        id=uuid.uuid4(),
-                        name=column_data["name"],
-                        data_type=data_type,
-                        source=SourceChoices.OTHERS.value,
-                        dataset=dataset,
-                        status=StatusType.RUNNING.value,
+                # Re-running full generation: soft-delete existing structure and
+                # recreate columns, rows, and cells atomically.
+                with transaction.atomic():
+                    now = timezone.now()
+                    Cell.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
                     )
-                    column_order.append(str(column.id))
-                    column_config[str(column.id)] = {
-                        "is_visible": True,
-                        "is_frozen": None,
-                    }
-
-                dataset.column_order = column_order
-                dataset.column_config = column_config
-                dataset.save()
-
-                for i in range(validated_data["num_rows"]):
-                    new_row = Row.objects.create(
-                        id=uuid.uuid4(), dataset=dataset, order=i
+                    Row.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
                     )
-                    for col_id in column_order:
-                        Cell.objects.create(
-                            id=uuid.uuid4(),
-                            dataset=dataset,
-                            column_id=col_id,
-                            row=new_row,
-                            value=None,
-                            status=CellStatus.RUNNING.value,
+                    Column.objects.filter(dataset=dataset, deleted=False).update(
+                        deleted=True, deleted_at=now
+                    )
+
+                    column_order = []
+                    column_config = {}
+                    for column_data in validated_data["columns"]:
+                        data_type = determine_data_type_syn_data(
+                            column_data["data_type"]
                         )
+                        column = Column.objects.create(
+                            id=uuid.uuid4(),
+                            name=column_data["name"],
+                            data_type=data_type,
+                            source=SourceChoices.OTHERS.value,
+                            dataset=dataset,
+                            status=StatusType.RUNNING.value,
+                        )
+                        column_order.append(str(column.id))
+                        column_config[str(column.id)] = {
+                            "is_visible": True,
+                            "is_frozen": None,
+                        }
 
-                config_data = dict(validated_data)
-                if config_data.get("kb_id"):
-                    config_data["kb_id"] = str(config_data["kb_id"])
-                dataset.synthetic_dataset_config = config_data
-                dataset.save()
+                    dataset.column_order = column_order
+                    dataset.column_config = column_config
+
+                    for i in range(validated_data["num_rows"]):
+                        new_row = Row.objects.create(
+                            id=uuid.uuid4(), dataset=dataset, order=i
+                        )
+                        for col_id in column_order:
+                            Cell.objects.create(
+                                id=uuid.uuid4(),
+                                dataset=dataset,
+                                column_id=col_id,
+                                row=new_row,
+                                value=None,
+                                status=CellStatus.RUNNING.value,
+                            )
+
+                    config_data = dict(validated_data)
+                    if config_data.get("kb_id"):
+                        config_data["kb_id"] = str(config_data["kb_id"])
+                    dataset.synthetic_dataset_config = config_data
+                    dataset.save()
 
                 request_uuid = task_manager.start_task(str(dataset.id))
                 create_synthetic_dataset.delay(
@@ -514,10 +533,15 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 col for col in existing_columns if col.name not in new_column_names
             ]
 
-            for column in columns_to_remove:
-                column.deleted = True
-                column.save()
-                Cell.objects.filter(column=column, dataset=dataset).update(deleted=True)
+            if columns_to_remove:
+                now = timezone.now()
+                for column in columns_to_remove:
+                    column.deleted = True
+                    column.deleted_at = now
+                    column.save(update_fields=["deleted", "deleted_at"])
+                    Cell.objects.filter(
+                        column=column, dataset=dataset, deleted=False
+                    ).update(deleted=True, deleted_at=now)
 
             newly_created_columns = []
             new_column_ids = []
@@ -630,10 +654,13 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 rows_to_remove_count = current_row_count - new_row_count
                 rows_to_remove = existing_rows.order_by("-order")[:rows_to_remove_count]
                 row_ids_to_remove = [r.id for r in rows_to_remove]
-                Row.objects.filter(id__in=row_ids_to_remove).update(deleted=True)
+                now = timezone.now()
+                Row.objects.filter(id__in=row_ids_to_remove, deleted=False).update(
+                    deleted=True, deleted_at=now
+                )
                 Cell.objects.filter(
-                    row_id__in=row_ids_to_remove, dataset=dataset
-                ).update(deleted=True)
+                    row_id__in=row_ids_to_remove, dataset=dataset, deleted=False
+                ).update(deleted=True, deleted_at=now)
 
             # Update column order and config
             current_column_order = dataset.column_order or []
