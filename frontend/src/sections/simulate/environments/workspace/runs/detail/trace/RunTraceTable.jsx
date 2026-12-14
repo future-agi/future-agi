@@ -1200,7 +1200,6 @@ export default function RunTraceTable({
               <TraceTable
                 key={groupBy}
                 columns={tableColumns}
-                fitContent={tableColumns !== shownColumns}
                 groups={groups}
                 rows={groupBy ? null : tasks}
                 evals={shownEvals}
