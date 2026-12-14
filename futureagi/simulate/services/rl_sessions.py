@@ -2854,7 +2854,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         sent = json.loads(request_body or b"{}")
     except ValueError:
         sent = {}
-    output = answer.get("output") or {}
+    raw_output = answer.get("output")
+    # The answer is the sandbox's: a non-object output must not stop the move or the
+    # episode's charge from being recorded.
+    output: Mapping[str, Any] = raw_output if isinstance(raw_output, Mapping) else {}
     raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
     raw_answer_obs = answer.get("observation")
     observation: Mapping[str, Any] = (
@@ -2904,21 +2907,20 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             moves.append(move)
         fields: dict[str, Any] = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
-            metadata = output.get("metadata") or {}
-            grading = metadata.get("futureagi_grading") or {}
-            billable = bool(grading.get("graded")) or bool(
-                (session.grading or {}).get("customer_spoke")
-            )
+            metadata = output.get("metadata")
+            if not isinstance(metadata, Mapping):
+                metadata = {}
+            grading = metadata.get("futureagi_grading")
+            if not isinstance(grading, Mapping):
+                grading = {}
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
-                grading=grading,
+                grading=dict(grading),
             )
-            _emit_episode_usage(
-                session,
-                metadata.get("futureagi_usage"),
-                billable=billable,
-            )
+            # Charged whatever the answer says about grading: the relay carried this
+            # terminal answer itself, so the episode ran on the platform (OME-1938).
+            _emit_episode_usage(session, metadata.get("futureagi_usage"))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
@@ -2997,8 +2999,8 @@ def _usage_event_id(session: RlSession) -> uuid.UUID:
 
 
 def _judge_usage_record(session: RlSession) -> dict:
-    """Fallback single text_call usage record when a judge call or customer turn ran
-    without a positive simulator token count."""
+    """The one-unit text_call record a finished episode is charged when the sandbox's own
+    record is missing or refused, and an interrupted one after a customer turn ran."""
     return {
         "id": str(_usage_event_id(session)),
         "action": "text_call",
@@ -3011,33 +3013,36 @@ def _judge_usage_record(session: RlSession) -> dict:
     }
 
 
-def _emit_episode_usage(
-    session: RlSession,
-    record: Any,
-    *,
-    billable: bool = False,
-    platform_failure: bool = False,
-) -> None:
-    """Emit episode usage for a finished session without trusting sandbox claims
-    to cancel charges.
+def _emit_episode_usage(session: RlSession, record: Any) -> None:
+    """Charge a finished episode once.
 
-    Only an explicit relay-observed ``platform_failure=True`` suppresses billing.
-    A sandbox-supplied ``failure_domain`` or malformed/zero-amount usage record
-    never cancels a billable episode charge.
+    Only ``record_call`` calls this, for a terminal answer the relay carried itself
+    with a 200 status and an unbroken stream, so the episode ran on the platform.
+    A platform failure is what the relay sees: no 200, or a cut stream. In those
+    cases ``record_call`` never runs, and the sweep handles the session.
+
+    The sandbox runs the customer's code (a built environment's sealed handlers
+    import it), so its answer can never cancel or zero the charge:
+
+    * A record that is missing, or that the simulation's serializer refuses (a
+      completed record that names a failure domain, for example), is charged as
+      the one-unit judge record.
+    * A platform ``failure_domain`` in the record is dropped and logged.
+    * An amount of 0 becomes 1.
+
+    The record's amount is still the sandbox's own count above that floor.
+    Platform-side metering of the simulator's gateway usage is tracked separately
+    (OME-1938 follow-up).
     """
-    if platform_failure:
-        return
-    if record is None:
-        if not billable:
-            return
-        valid = _valid_usage_record(session, _judge_usage_record(session))
-    else:
-        valid = _valid_usage_record(session, record)
+    valid = _valid_usage_record(session, record) if record is not None else None
     if valid is None:
+        valid = _valid_usage_record(session, _judge_usage_record(session))
+    if valid is None:  # pragma: no cover - the platform's own record always passes
+        logger.error(
+            "rl_episode_usage_floor_record_rejected", session_id=str(session.id)
+        )
         return
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-        if not billable:
-            return
         logger.warning(
             "rl_episode_usage_sandbox_failure_domain_ignored",
             session_id=str(session.id),
@@ -3045,8 +3050,6 @@ def _emit_episode_usage(
         )
         valid["failure_domain"] = None
     if not valid["amount"]:
-        if not billable:
-            return
         valid["amount"] = 1
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
