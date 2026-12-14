@@ -168,7 +168,9 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    affected, checks, tools = [], set(), set()
+    affected: list[str] = []
+    checks: set[str] = set()
+    tools: set[str] = set()
     for key, entry in entries.items():
         unverified = never_verified(entry)
         if unverified:
@@ -544,7 +546,7 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
-    composition_selection = None
+    composition_selection: dict[str, Any] | None = None
     if (composition := composition_of(environment)) is not None:
         # Ready releases don't use authored readiness. Their binding proof is the
         # authority used by run admission, including for an explicitly ticked subset.

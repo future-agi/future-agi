@@ -195,6 +195,7 @@ _ACTIVE_JOB_STATES = frozenset(
     {
         HostedHarnessJob.State.RECEIVED,
         HostedHarnessJob.State.QUEUED,
+        HostedHarnessJob.State.WAITING_FOR_CAPACITY,
         HostedHarnessJob.State.ADMITTED,
         HostedHarnessJob.State.PROVISIONING,
         HostedHarnessJob.State.RUNNING,
@@ -1959,7 +1960,12 @@ def build_job_sandbox_logs(
         and not job.stage_outputs
         and not job.failure
         and job.state
-        in {HostedHarnessJob.State.RECEIVED, HostedHarnessJob.State.QUEUED}
+        in {
+            HostedHarnessJob.State.RECEIVED,
+            HostedHarnessJob.State.QUEUED,
+            HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+            HostedHarnessJob.State.ADMITTED,
+        }
     ):
         return build_unavailable_sandbox_logs(
             scope=resolved_scope,

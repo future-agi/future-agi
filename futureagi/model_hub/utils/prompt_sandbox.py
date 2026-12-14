@@ -7,7 +7,10 @@ inside an isolated template-render worker subprocess without booting Django.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import update_wrapper
 from typing import Any
 
@@ -33,6 +36,8 @@ from jinja2.sandbox import (
 from markupsafe import EscapeFormatter, Markup, soft_str
 
 DEFAULT_MAX_JINJA_RENDER_CHARS = 1_000_000
+DEFAULT_MAX_JINJA_RANGE = 10_000
+DEFAULT_MAX_JINJA_LOOP_ITERATIONS = 50_000
 
 # Values whose size grows with "+" and "*" in a template.
 _SIZED_VALUE_TYPES = (str, bytes, bytearray, list, tuple)
@@ -64,6 +69,32 @@ class PromptRenderLimitError(ValueError):
 
     def __init__(self, limit: int = DEFAULT_MAX_JINJA_RENDER_CHARS) -> None:
         super().__init__(f"Prompt exceeds {limit} characters.")
+
+
+@dataclass
+class _RenderBudget:
+    max_iterations: int
+    max_render_chars: int
+    deadline: float | None = None
+    iterations: int = 0
+
+    def step(self) -> None:
+        self.iterations += 1
+        if self.iterations > self.max_iterations:
+            raise PromptRenderLimitError(self.max_render_chars)
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise PromptRenderLimitError(self.max_render_chars)
+
+
+_active_render_budget: ContextVar[_RenderBudget | None] = ContextVar(
+    "_active_render_budget", default=None
+)
+
+
+def _check_render_budget() -> None:
+    budget = _active_render_budget.get()
+    if budget is not None:
+        budget.step()
 
 
 def _text_size(value: Any) -> int:
@@ -277,7 +308,12 @@ def _bounded_join(
 
 
 class _BoundedCodeGenerator(CodeGenerator):
-    """Checks the size of "~" joins and of each printed value before it is built."""
+    """Checks the size of "~" joins, printed values, and per-render loop budgets."""
+
+    def blockvisit(self, nodes_list: Iterable[nodes.Node], frame: Frame) -> None:
+        if frame.loop_frame:
+            self.writeline("environment.check_render_budget()")
+        super().blockvisit(nodes_list, frame)
 
     def _output_child_pre(
         self,
@@ -320,11 +356,14 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
         self,
         *args: Any,
         max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
+        max_range: int = DEFAULT_MAX_JINJA_RANGE,
+        max_loop_iterations: int = DEFAULT_MAX_JINJA_LOOP_ITERATIONS,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.max_render_chars = max_render_chars
-        self._loop_steps = 0
+        self.max_range = max_range
+        self.max_loop_iterations = max_loop_iterations
         self.globals.pop("lipsum", None)
         self.globals["range"] = self._bounded_range
         self.filters["format"] = _bounded_format_filter
@@ -336,19 +375,21 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
         self.filters["join"] = _bounded_join
         self.concat = self._bounded_concat  # type: ignore[method-assign]
 
+    def check_render_budget(self) -> None:
+        _check_render_budget()
+
     def _bounded_range(self, *args: Any) -> Iterable[int]:
-        raw_range = range(*args)
-        if len(raw_range) > 100_000:
+        rng = range(*args)
+        if len(rng) > self.max_range:
             raise PromptRenderLimitError(self.max_render_chars)
+        _check_render_budget()
 
-        def _iter() -> Iterable[int]:
-            for item in raw_range:
-                self._loop_steps += 1
-                if self._loop_steps > 100_000:
-                    raise PromptRenderLimitError(self.max_render_chars)
-                yield item
+        def _iter_bounded() -> Iterable[int]:
+            for value in rng:
+                _check_render_budget()
+                yield value
 
-        return _iter()
+        return _iter_bounded()
 
     def _bounded_concat(self, parts: Iterable[str]) -> str:
         collected: list[str] = []
@@ -418,21 +459,46 @@ def render_in_sandbox(
     variables: dict[str, Any],
     *,
     max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
+    max_range: int = DEFAULT_MAX_JINJA_RANGE,
+    max_loop_iterations: int = DEFAULT_MAX_JINJA_LOOP_ITERATIONS,
+    timeout_seconds: float | None = None,
 ) -> str:
     """Compile and stream-render a Jinja2 template inside PromptSandbox."""
-    env = PromptSandbox(max_render_chars=max_render_chars)
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        raise PromptRenderLimitError(max_render_chars)
+    env = PromptSandbox(
+        max_render_chars=max_render_chars,
+        max_range=max_range,
+        max_loop_iterations=max_loop_iterations,
+    )
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
+    budget_token = _active_render_budget.set(
+        _RenderBudget(
+            max_iterations=max_loop_iterations,
+            max_render_chars=max_render_chars,
+            deadline=deadline,
+        )
+    )
     remaining = max_render_chars
     chunks: list[str] = []
-    for chunk in env.from_string(template_str).generate(**variables):
-        if len(chunk) > remaining:
-            raise PromptRenderLimitError(max_render_chars)
-        if chunk:
-            remaining -= len(chunk)
-            chunks.append(chunk)
+    try:
+        for chunk in env.from_string(template_str).generate(**variables):
+            _check_render_budget()
+            if len(chunk) > remaining:
+                raise PromptRenderLimitError(max_render_chars)
+            if chunk:
+                remaining -= len(chunk)
+                chunks.append(chunk)
+    finally:
+        _active_render_budget.reset(budget_token)
     return "".join(chunks)
 
 
 __all__ = [
+    "DEFAULT_MAX_JINJA_LOOP_ITERATIONS",
+    "DEFAULT_MAX_JINJA_RANGE",
     "DEFAULT_MAX_JINJA_RENDER_CHARS",
     "JsonStr",
     "PromptRenderLimitError",

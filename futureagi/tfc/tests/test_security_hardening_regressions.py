@@ -187,6 +187,7 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
                 "amount": 1,
                 "funding": "platform",
                 "outcome": "completed",
+                "failure_domain": None,
             },
         ),
         patch.object(rl_sessions.transaction, "on_commit", side_effect=lambda fn: fn()),

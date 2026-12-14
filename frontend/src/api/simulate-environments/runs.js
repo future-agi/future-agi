@@ -149,7 +149,9 @@ export function executionToRun(raw) {
           }
         : null,
       raw?.status_reason,
+      raw?.capacity_queue,
     ),
+    capacityQueue: raw?.capacity_queue ?? null,
     statusReason: raw?.status_reason ?? null,
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,

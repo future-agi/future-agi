@@ -29,6 +29,7 @@ from simulate.credential_validation import (
     check_variable_values,
     filter_user_environment_names,
     is_runner_reserved_environment,
+    is_sensitive_environment_name,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -379,6 +380,16 @@ class HarnessSourceSerializer(serializers.Serializer):
         problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
+        sensitive = sorted(
+            name for name in values if is_sensitive_environment_name(name)
+        )
+        if sensitive:
+            raise serializers.ValidationError(
+                "credential-looking names are not allowed in inline "
+                "source.environment_values; submit them via secret_values "
+                "(or credential_values / agent.secret_refs): "
+                f"{', '.join(sensitive)}"
+            )
         return values
 
     def validate(self, attrs):
@@ -2062,6 +2073,17 @@ class HarnessJobInfoSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField(allow_null=True)
 
 
+class CapacityQueueSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(choices=("waiting_for_capacity",))
+    position = serializers.IntegerField(min_value=1)
+    reason = serializers.ChoiceField(
+        choices=("platform_capacity", "org_capacity", "provider_rate_limited"),
+    )
+    queued_at = serializers.DateTimeField()
+    max_wait_seconds = serializers.IntegerField(min_value=1)
+    wait_exceeded = serializers.BooleanField()
+
+
 class HarnessBuildFailureSummarySerializer(serializers.Serializer):
     """Actionable, secret-safe diagnosis of a failed environment build."""
 
@@ -2215,6 +2237,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
+    capacity_queue = CapacityQueueSerializer(allow_null=True, required=False)
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
     attempt_started_at = serializers.CharField(

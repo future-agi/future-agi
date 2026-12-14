@@ -12,6 +12,7 @@ import io
 import ipaddress
 import math
 import os
+import re
 import socket
 import threading
 import time
@@ -57,6 +58,8 @@ _MINIO_URL_DEFAULT = "http://localhost:9005"
 _DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
 _ENDPOINT_ERROR = "Storage endpoint must be a host[:port] or an HTTP(S) URL"
 _SENSITIVE_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
+_URLLIB3_PATH_RE = re.compile(r"(with url:\s*)\S+", re.IGNORECASE)
 
 _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -615,6 +618,35 @@ def _reject_disallowed_encoding(response: Any, host: str) -> None:
         raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
 
 
+def _redact_url_match(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    trimmed = raw.rstrip(".,;:)")
+    suffix = raw[len(trimmed) :]
+    try:
+        parsed = urlsplit(trimmed)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return "[redacted-url]" + suffix
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not host:
+        return "[redacted-url]" + suffix
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    if parsed.path and parsed.path != "/":
+        return f"{scheme}://{authority}/[redacted]{suffix}"
+    return f"{scheme}://{authority}{suffix}"
+
+
+def _redact_transport_error(exc: object) -> str:
+    text = str(exc)
+    if not text:
+        return ""
+    text = _URL_RE.sub(_redact_url_match, text)
+    return _URLLIB3_PATH_RE.sub(r"\1/[redacted]", text)
+
+
 def _exchange(
     open_pool: Callable[[], Any],
     scheme: str,
@@ -659,7 +691,10 @@ def _exchange(
     except urllib3.exceptions.HTTPError as e:
         _remaining(deadline)
         logger.warning(
-            "outbound_fetch_transport_error", host=host, error_type=type(e).__name__
+            "outbound_fetch_transport_error",
+            host=host,
+            error_type=type(e).__name__,
+            error=_redact_transport_error(e),
         )
         raise FetchError(_FETCH_FAILED_MESSAGE) from None
     finally:

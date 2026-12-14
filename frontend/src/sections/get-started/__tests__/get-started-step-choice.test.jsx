@@ -95,10 +95,11 @@ const renderView = (seed) => {
   );
 };
 
+const QUERY_KEY = ["get-started", "first-checks", "org-1", "ws-1"];
 const openStep = () => screen.getByTestId("open-step").textContent;
 const tabInUrl = () => new URLSearchParams(window.location.search).get("tab");
 const checkUpdates = () =>
-  client.getQueryState(["get-started", "first-checks", "org-1", "ws-1"])?.dataUpdateCount ?? 0;
+  client.getQueryState(QUERY_KEY)?.dataUpdateCount ?? 0;
 
 beforeEach(() => {
   checks = { ...NO_DATASET_YET };
@@ -152,7 +153,7 @@ describe("Get started step choice", () => {
     const cached = response(NO_DATASET_YET);
     checks = { ...NO_DATASET_YET, dataset: true };
     renderView((queryClient) =>
-      queryClient.setQueryData(["get-started", "first-checks", "org-1", "ws-1"], cached, {
+      queryClient.setQueryData(QUERY_KEY, cached, {
         updatedAt: Date.now() - 30 * 1000,
       }),
     );

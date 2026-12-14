@@ -55,8 +55,11 @@ from simulate.services.hosted_harness_ingestion import (
 )
 from simulate.temporal.activities.hosted_harness_gateway import (
     _bounded_poll_seconds,
+    acquire_hosted_harness_slot,
+    cancel_waiting_hosted_harness_job,
     launch_hosted_harness_job,
     poll_hosted_harness_attempt,
+    recover_or_release_hosted_harness_launch,
 )
 from simulate.temporal.client import signal_hosted_harness_terminal
 from simulate.temporal.constants import QUEUE_RUNNER
@@ -69,6 +72,8 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessLaunchOutput,
     HostedHarnessLaunchRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows import hosted_harness_gateway_workflow as wf_module
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
@@ -782,6 +787,14 @@ async def test_real_signal_hosted_harness_terminal_wakes_workflow_and_ignores_no
         def __init__(self) -> None:
             self.polls = 0
 
+        @activity.defn(name="acquire_hosted_harness_slot")
+        async def acquire(
+            self, _input: HostedHarnessSlotAcquireInput
+        ) -> HostedHarnessSlotAcquireOutput:
+            return HostedHarnessSlotAcquireOutput(
+                admitted=True, slot_id="slot-real-client"
+            )
+
         @activity.defn(name="launch_hosted_harness_job")
         async def launch(
             self, _input: HostedHarnessGatewayInput
@@ -823,7 +836,7 @@ async def test_real_signal_hosted_harness_terminal_wakes_workflow_and_ignores_no
                 env.client,
                 task_queue=QUEUE_RUNNER,
                 workflows=[HostedHarnessGatewayWorkflow],
-                activities=[acts.launch, acts.poll],
+                activities=[acts.acquire, acts.launch, acts.poll],
                 workflow_runner=UnsandboxedWorkflowRunner(),
             ):
                 with env.auto_time_skipping_disabled():
@@ -1433,6 +1446,12 @@ async def test_steady_state_poll_backoff_and_authoring_fixed_interval(
         def __init__(self) -> None:
             self.polls = 0
 
+        @activity.defn(name="acquire_hosted_harness_slot")
+        async def acquire(
+            self, _input: HostedHarnessSlotAcquireInput
+        ) -> HostedHarnessSlotAcquireOutput:
+            return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-backoff")
+
         @activity.defn(name="launch_hosted_harness_job")
         async def launch(
             self, _input: HostedHarnessGatewayInput
@@ -1462,7 +1481,7 @@ async def test_steady_state_poll_backoff_and_authoring_fixed_interval(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll],
+            activities=[acts.acquire, acts.launch, acts.poll],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -1499,6 +1518,12 @@ async def test_terminal_signal_wakes_backed_off_wait_immediately_and_fast_polls_
     class _WakeActivities:
         def __init__(self) -> None:
             self.polls = 0
+
+        @activity.defn(name="acquire_hosted_harness_slot")
+        async def acquire(
+            self, _input: HostedHarnessSlotAcquireInput
+        ) -> HostedHarnessSlotAcquireOutput:
+            return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-wake")
 
         @activity.defn(name="launch_hosted_harness_job")
         async def launch(
@@ -1539,7 +1564,7 @@ async def test_terminal_signal_wakes_backed_off_wait_immediately_and_fast_polls_
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll],
+            activities=[acts.acquire, acts.launch, acts.poll],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             with env.auto_time_skipping_disabled():
@@ -1594,6 +1619,14 @@ async def test_retry_attempt_ignores_stale_terminal_signal_from_prior_attempt(
             self.launches = 0
             self.polls: list[str] = []
 
+        @activity.defn(name="acquire_hosted_harness_slot")
+        async def acquire(
+            self, _input: HostedHarnessSlotAcquireInput
+        ) -> HostedHarnessSlotAcquireOutput:
+            return HostedHarnessSlotAcquireOutput(
+                admitted=True, slot_id=f"slot-retry-{self.launches + 1}"
+            )
+
         @activity.defn(name="launch_hosted_harness_job")
         async def launch(
             self, _input: HostedHarnessGatewayInput
@@ -1630,7 +1663,7 @@ async def test_retry_attempt_ignores_stale_terminal_signal_from_prior_attempt(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll],
+            activities=[acts.acquire, acts.launch, acts.poll],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             handle = await env.client.start_workflow(
@@ -1678,6 +1711,14 @@ async def test_rollover_preserves_steady_state_poll_backoff_step(
         def __init__(self) -> None:
             self.polls = 0
 
+        @activity.defn(name="acquire_hosted_harness_slot")
+        async def acquire(
+            self, _input: HostedHarnessSlotAcquireInput
+        ) -> HostedHarnessSlotAcquireOutput:
+            return HostedHarnessSlotAcquireOutput(
+                admitted=True, slot_id="slot-rollover"
+            )
+
         @activity.defn(name="launch_hosted_harness_job")
         async def launch(
             self, _input: HostedHarnessGatewayInput
@@ -1708,7 +1749,7 @@ async def test_rollover_preserves_steady_state_poll_backoff_step(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll],
+            activities=[acts.acquire, acts.launch, acts.poll],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -1854,7 +1895,13 @@ async def test_e2e_simulation_only_workflow_real_temporal_postgres_and_django_ac
                 env.client,
                 task_queue=QUEUE_RUNNER,
                 workflows=[HostedHarnessGatewayWorkflow],
-                activities=[launch_hosted_harness_job, poll_hosted_harness_attempt],
+                activities=[
+                    acquire_hosted_harness_slot,
+                    cancel_waiting_hosted_harness_job,
+                    recover_or_release_hosted_harness_launch,
+                    launch_hosted_harness_job,
+                    poll_hosted_harness_attempt,
+                ],
                 workflow_runner=UnsandboxedWorkflowRunner(),
             ):
                 with env.auto_time_skipping_disabled():

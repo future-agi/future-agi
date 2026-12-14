@@ -629,16 +629,19 @@ class ExperimentsTableView(APIView):
                 experiment.user_eval_template_ids.set(eval_metrics)
 
             # Start Temporal workflow immediately (don't wait for periodic task)
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_workflow
 
-                workflow_id = start_experiment_workflow(
+                started_id = start_experiment_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
                     "Started Temporal workflow %s for new experiment %s",
-                    workflow_id,
+                    started_id,
                     experiment.id,
                 )
             except Exception as e:
@@ -647,7 +650,14 @@ class ExperimentsTableView(APIView):
                     "Will be picked up by periodic task."
                 )
 
-            return self._gm.success_response("Experiment created successfully.")
+            return self._gm.success_response(
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in creating experiment: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_EXP"))
@@ -3854,14 +3864,18 @@ class ExperimentRerunView(APIView):
                     status=StatusType.QUEUED.value
                 )
 
-                workflow_ids = []
+                run_ids: list[str] = []
                 for experiment_id in experiment_ids:
                     try:
                         workflow_id = start_experiment_workflow(
                             experiment_id=str(experiment_id),
                             max_concurrent_rows=max_concurrent_rows,
                         )
-                        workflow_ids.append(workflow_id)
+                        run_ids.append(
+                            workflow_id
+                            if isinstance(workflow_id, str) and workflow_id
+                            else str(experiment_id)
+                        )
                         logger.info(
                             f"Started Temporal workflow {workflow_id} for experiment {experiment_id}"
                         )
@@ -3877,9 +3891,17 @@ class ExperimentRerunView(APIView):
                             status=StatusType.RUNNING.value
                         )
                         process_experiments.apply_async(args=([str(experiment_id)],))
+                        run_ids.append(str(experiment_id))
 
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": run_ids[0] if run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
             else:
                 # Use Celery (legacy)
@@ -3888,7 +3910,14 @@ class ExperimentRerunView(APIView):
                 )
                 process_experiments.apply_async(args=(experiment_ids,))
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": experiment_ids[0] if experiment_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": list(experiment_ids),
+                        "status": StatusType.RUNNING.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except Exception as e:
@@ -4875,7 +4904,8 @@ def _check_eval_entries_before_write(
     Every knowledge base must be in the organization, every template must be
     built-in or owned by the organization, and every required mapping key must
     be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
-    keeps its stored kb_id is left as is, so older rows keep working.
+    keeps its stored kb_id, or its template and stored params, is left as is
+    for that check, so older rows keep working.
 
     Returns the templates keyed by template id. Raises ValueError on the first
     refusal; a template refusal raises _EvalTemplateOutOfScope.

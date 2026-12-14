@@ -77304,6 +77304,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -99524,6 +99525,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -99549,6 +99551,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -105921,6 +105924,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -105956,6 +105960,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -143178,6 +143183,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },
+        instrumentation: {
+          title: "Instrumentation",
+          type: "string",
+          enum: ["traceai", "opentelemetry", "none"],
+          readOnly: true,
+          default: "none",
+        },
         connected_agent_id: {
           title: "Connected agent id",
           type: "string",
@@ -162916,6 +162928,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
+        },
         updated_at: {
           title: "Updated at",
           type: "string",
@@ -176181,6 +176196,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         regrade_available: {
           $ref: "#/definitions/RunRegradeAvailable",
         },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
+        },
         scenarios_total: {
           title: "Scenarios total",
           type: "integer",
@@ -176970,6 +176988,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           ],
           readOnly: true,
           "x-nullable": true,
+        },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
         },
         run_number: {
           title: "Run number",
@@ -202987,6 +203008,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    CapacityQueue: {
+      required: [
+        "state",
+        "position",
+        "reason",
+        "queued_at",
+        "max_wait_seconds",
+        "wait_exceeded",
+      ],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["waiting_for_capacity"],
+        },
+        position: {
+          title: "Position",
+          type: "integer",
+          minimum: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["platform_capacity", "org_capacity", "provider_rate_limited"],
+        },
+        queued_at: {
+          title: "Queued at",
+          type: "string",
+          format: "date-time",
+        },
+        max_wait_seconds: {
+          title: "Max wait seconds",
+          type: "integer",
+          minimum: 1,
+        },
+        wait_exceeded: {
+          title: "Wait exceeded",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessBuildCheckpoint: {
       required: [

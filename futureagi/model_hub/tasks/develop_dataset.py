@@ -661,10 +661,10 @@ def create_synthetic_dataset(
             dataset.dataset_config = cfg
             dataset.save()
             Column.objects.filter(
-                dataset=dataset, status=StatusType.RUNNING.value
+                dataset=dataset, status=StatusType.RUNNING.value, deleted=False
             ).update(status=StatusType.FAILED.value)
             Cell.objects.filter(
-                dataset=dataset, status=CellStatus.RUNNING.value
+                dataset=dataset, status=CellStatus.RUNNING.value, deleted=False
             ).update(
                 status=CellStatus.ERROR.value,
                 value_infos={"reason": user_error[:1000]},

@@ -15,6 +15,7 @@ import structlog
 from django.conf import settings
 
 from .base import (
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -47,7 +48,7 @@ _COMMAND_LOG_OVER_CEILING = (
 # An exit status is a few digits.
 _EXIT_FILE_CAP_BYTES = 32
 
-
+_E2B_STATUS_PREFIX_RE = re.compile(r"^(\d{3}):")
 _PLATFORM_SLOT_KEY = "alk:hosted_sandbox:e2b:slots"
 _DEFAULT_PLATFORM_CONCURRENCY_CAP = 80
 _PENDING_SLOT_MIN_LEASE_SECONDS = 180
@@ -219,7 +220,7 @@ class _PlatformSandboxSlotStore:
                             str(key_ttl_ms),
                         )
                         if int(raw[0]) != 1:
-                            raise SandboxProviderRetryableError(
+                            raise SandboxCapacityError(
                                 f"E2B platform concurrency cap reached ({cap})",
                                 status_code=429,
                             )
@@ -231,7 +232,7 @@ class _PlatformSandboxSlotStore:
                     if client.zscore(self._key, slot_id) is None:
                         active = int(client.zcard(self._key))
                         if active >= cap:
-                            raise SandboxProviderRetryableError(
+                            raise SandboxCapacityError(
                                 f"E2B platform concurrency cap reached ({cap})",
                                 status_code=429,
                             )
@@ -249,7 +250,7 @@ class _PlatformSandboxSlotStore:
         with self._local_lock:
             self._prune_local_locked(now)
             if slot_id not in self._local_slots and len(self._local_slots) >= cap:
-                raise SandboxProviderRetryableError(
+                raise SandboxCapacityError(
                     f"E2B platform concurrency cap reached ({cap})",
                     status_code=429,
                 )
@@ -478,46 +479,73 @@ def _extract_retry_after(exc: Exception) -> float | None:
     return value if value >= 0 else None
 
 
+def _parse_e2b_status_code(exc: Exception) -> int | None:
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code
+    match = _E2B_STATUS_PREFIX_RE.match(str(exc).strip())
+    if match:
+        return int(match.group(1))
+    return None
+
+
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
     import e2b as e2b_sdk
 
-    sandbox_exc_cls = getattr(e2b_sdk, "SandboxException", None)
-    not_found_cls = getattr(e2b_sdk, "SandboxNotFoundException", None)
-    not_running_cls = getattr(e2b_sdk, "SandboxNotRunningException", None)
-    file_not_found_cls = getattr(e2b_sdk, "FileNotFoundException", None)
-    rate_limit_cls = getattr(e2b_sdk, "RateLimitException", None)
-    service_busy_cls = getattr(e2b_sdk, "ServiceBusyException", None)
+    sandbox_not_found = getattr(e2b_sdk, "SandboxNotFoundException", None)
+    not_running = getattr(e2b_sdk, "SandboxNotRunningException", None)
+    file_not_found = getattr(e2b_sdk, "FileNotFoundException", None)
+    rate_limit = getattr(e2b_sdk, "RateLimitException", None)
+    service_busy = getattr(e2b_sdk, "ServiceBusyException", None)
+    auth_error = getattr(e2b_sdk, "AuthenticationException", None)
+    invalid_arg = getattr(e2b_sdk, "InvalidArgumentException", None)
+    template_error = getattr(e2b_sdk, "TemplateException", None)
+    timeout_error = getattr(e2b_sdk, "TimeoutException", None)
+    not_enough_space = getattr(e2b_sdk, "NotEnoughSpaceException", None)
+    sandbox_error = getattr(e2b_sdk, "SandboxException", None)
 
-    status_code = getattr(exc, "status_code", None)
-    if (not_found_cls is not None and isinstance(exc, not_found_cls)) or (
-        not_running_cls is not None and isinstance(exc, not_running_cls)
-    ):
-        return SandboxNotFoundError(str(exc), status_code=status_code)
-    if file_not_found_cls is not None and isinstance(exc, file_not_found_cls):
-        return SandboxFileNotFoundError(str(exc), status_code=status_code)
-    is_rate_limited = (
-        (rate_limit_cls is not None and isinstance(exc, rate_limit_cls))
-        or type(exc).__name__ == "RateLimitException"
-        or status_code == 429
-    )
-    is_service_busy = (
-        service_busy_cls is not None and isinstance(exc, service_busy_cls)
-    ) or type(exc).__name__ == "ServiceBusyException"
-    is_server_error = is_service_busy or (
-        isinstance(status_code, int) and 500 <= status_code < 600
-    )
-    if is_rate_limited or is_server_error:
-        resolved_status = (
-            status_code
-            if isinstance(status_code, int)
-            else (503 if is_service_busy else 429)
+    status_code = _parse_e2b_status_code(exc)
+    retry_after = _extract_retry_after(exc)
+    if (rate_limit is not None and isinstance(exc, rate_limit)) or type(
+        exc
+    ).__name__ == "RateLimitException":
+        return SandboxCapacityError(
+            str(exc),
+            status_code=status_code or 429,
+            retry_after_seconds=retry_after,
         )
+    if auth_error is not None and isinstance(exc, auth_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 401)
+    if invalid_arg is not None and isinstance(exc, invalid_arg):
+        return SandboxProviderError(str(exc), status_code=status_code or 400)
+    if template_error is not None and isinstance(exc, template_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 422)
+    if (sandbox_not_found is not None and isinstance(exc, sandbox_not_found)) or (
+        not_running is not None and isinstance(exc, not_running)
+    ):
+        return SandboxNotFoundError(str(exc), status_code=status_code or 404)
+    if file_not_found is not None and isinstance(exc, file_not_found):
+        return SandboxFileNotFoundError(str(exc), status_code=status_code or 404)
+    if timeout_error is not None and isinstance(exc, timeout_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 408)
+    if not_enough_space is not None and isinstance(exc, not_enough_space):
+        return SandboxProviderError(str(exc), status_code=status_code or 507)
+    if status_code == 429:
+        return SandboxCapacityError(
+            str(exc),
+            status_code=429,
+            retry_after_seconds=retry_after,
+        )
+    is_service_busy = (
+        service_busy is not None and isinstance(exc, service_busy)
+    ) or type(exc).__name__ == "ServiceBusyException"
+    if is_service_busy or (isinstance(status_code, int) and 500 <= status_code < 600):
         return SandboxProviderRetryableError(
             str(exc),
-            status_code=resolved_status,
-            retry_after=_extract_retry_after(exc),
+            status_code=status_code if isinstance(status_code, int) else 503,
+            retry_after=retry_after,
         )
-    if sandbox_exc_cls is not None and isinstance(exc, sandbox_exc_cls):
+    if sandbox_error is not None and isinstance(exc, sandbox_error):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
@@ -533,7 +561,12 @@ def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
     return random.uniform(ceiling * 0.5, ceiling)
 
 
-def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _call(
+    operation: Callable[..., Any],
+    *args: Any,
+    retry_capacity: bool = True,
+    **kwargs: Any,
+) -> Any:
     max_attempts = max(
         1, int(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4) or 1)
     )
@@ -544,6 +577,8 @@ def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
             translated = _translate_error(exc)
             if translated is None:
                 raise
+            if not retry_capacity and isinstance(translated, SandboxCapacityError):
+                raise translated from exc
             if (
                 isinstance(translated, SandboxProviderRetryableError)
                 and attempt + 1 < max_attempts
@@ -567,10 +602,11 @@ def _call_sandbox(
     sandbox_id: str | None,
     operation: Callable[..., Any],
     *args: Any,
+    retry_capacity: bool = True,
     **kwargs: Any,
 ) -> Any:
     try:
-        return _call(operation, *args, **kwargs)
+        return _call(operation, *args, retry_capacity=retry_capacity, **kwargs)
     except SandboxNotFoundError:
         if sandbox_id:
             _release_platform_slot(sandbox_id)
@@ -923,8 +959,10 @@ class E2BSandbox:
     def delete(self) -> None:
         try:
             _call_sandbox(self.id, self._sandbox.kill)
-        finally:
+        except SandboxNotFoundError:
             _release_platform_slot(self.id)
+            raise
+        _release_platform_slot(self.id)
 
 
 class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
@@ -1076,7 +1114,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         if _supports_kwarg(Sandbox.create, "idempotency_key"):
             create_kwargs["idempotency_key"] = pending_slot
         try:
-            sandbox = _call(Sandbox.create, **create_kwargs)
+            sandbox = _call(Sandbox.create, retry_capacity=False, **create_kwargs)
         except Exception:
             if reserved:
                 _release_platform_slot(pending_slot)
@@ -1115,24 +1153,46 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     "E2B sandbox runtime initialization failed",
                     status_code=502,
                 )
-        except Exception:
-            if reserved:
-                _release_platform_slot(sandbox_id)
-                _release_platform_slot(pending_slot)
+        except Exception as exc:
             try:
                 _call_sandbox(sandbox_id, sandbox.kill)
+            except SandboxNotFoundError:
+                if reserved:
+                    _release_platform_slot(sandbox_id)
+                    _release_platform_slot(pending_slot)
             except Exception:
-                pass
+                logger.warning(
+                    "e2b_init_cleanup_kill_failed",
+                    sandbox_id=sandbox_id,
+                    exc_info=True,
+                )
+                if sandbox_id and isinstance(exc, SandboxProviderError):
+                    exc.unverified_sandbox_id = sandbox_id
+                elif sandbox_id:
+                    raise SandboxProviderError(
+                        str(exc), unverified_sandbox_id=sandbox_id
+                    ) from exc
+            else:
+                if reserved:
+                    _release_platform_slot(sandbox_id)
+                    _release_platform_slot(pending_slot)
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
-    def get(self, sandbox_id: str, *, request_timeout: int | None = None) -> E2BSandbox:
+    def get(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> E2BSandbox:
         from e2b import Sandbox
 
         sandbox = _call_sandbox(
             sandbox_id,
             Sandbox.connect,
             sandbox_id,
+            retry_capacity=not fail_fast_429,
             api_key=self.api_key,
             request_timeout=request_timeout,
         )
@@ -1145,9 +1205,13 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         del timeout, wait
         sandbox_id = str(getattr(sandbox, "id", "") or "")
         try:
-            return bool(_call_sandbox(sandbox_id, sandbox._sandbox.kill))
-        finally:
+            deleted = bool(_call_sandbox(sandbox_id, sandbox._sandbox.kill))
+        except SandboxNotFoundError:
             _release_platform_slot(sandbox_id)
+            raise
+        if deleted:
+            _release_platform_slot(sandbox_id)
+        return deleted
 
     def create_preview_url(
         self, sandbox: E2BSandbox, port: int, *, expires_in_seconds: int

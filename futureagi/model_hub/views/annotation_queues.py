@@ -2676,10 +2676,14 @@ def _build_annotation_queue_export_fields(
     sample_items=None,
     recording_gate=None,
     *,
-    organization,
-    workspace,
+    organization=None,
+    workspace=None,
     ch_cache=None,
 ):
+    if organization is None:
+        organization = queue.organization
+    if workspace is None:
+        workspace = queue.workspace
     fields = []
     used_columns = set()
 

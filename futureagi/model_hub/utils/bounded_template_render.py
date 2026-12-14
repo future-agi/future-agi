@@ -311,6 +311,8 @@ def render_jinja_bounded(
     """Render a Jinja2 template in an isolated, bounded 1-shot worker subprocess."""
     encoded_vars = normalize_variables_for_worker(variables)
     eff_timeout = _configured_timeout() if timeout_seconds is None else timeout_seconds
+    if eff_timeout <= 0:
+        raise PromptRenderLimitError(max_render_chars)
     eff_mem = (
         _configured_memory_bytes() if max_memory_bytes is None else max_memory_bytes
     )

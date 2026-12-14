@@ -221,6 +221,7 @@ def download_audio_from_url(
                 "audio_download_attempt_failed",
                 attempt=attempt + 1,
                 error_type=type(e).__name__,
+                error=outbound_guard._redact_transport_error(e),
             )
             _remaining_budget(deadline)
             if attempt + 1 < max_retries:

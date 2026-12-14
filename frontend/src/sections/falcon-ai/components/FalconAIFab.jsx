@@ -39,9 +39,12 @@ export default function FalconAIFab() {
   const hasOpenDrawer = useHasOpenDrawer();
   const openFalconAI = useOpenFalconAI();
 
-  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
+  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows) — only intercept
+  // when Falcon AI is licensed so unlicensed self-hosted deployments keep
+  // Cmd/Ctrl+K free for the command palette instead of routing to an upsell.
   useEffect(() => {
     if (!falconAllowed) return undefined;
+
     const handleKeyDown = (e) => {
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -59,6 +62,7 @@ export default function FalconAIFab() {
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [falconAllowed, openFalconAI]);
 
+  // Hide FAB when Falcon AI is not licensed for this deployment
   if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
