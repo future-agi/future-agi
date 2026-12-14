@@ -29,10 +29,11 @@ vi.mock("src/components/ag-grid/AgGridLoadingOverlay", () => ({
 describe("ag-grid-setup", () => {
   beforeEach(() => {
     vi.resetModules();
-    registerModulesMock.mockClear();
-    provideGlobalGridOptionsMock.mockClear();
-    setLicenseKeyMock.mockClear();
+    setLicenseKeyMock.mockReset();
+    registerModulesMock.mockReset();
+    provideGlobalGridOptionsMock.mockReset();
     if (typeof window !== "undefined") {
+      delete window.__FUTURE_AGI_CONFIG__;
       delete window._env_;
     }
   });
@@ -69,5 +70,21 @@ describe("ag-grid-setup", () => {
       true,
     );
     expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-license-key");
+  });
+
+  it("registers only Community modules when __FUTURE_AGI_CONFIG__.VITE_AG_GRID_COMMUNITY_ONLY=true and no key is set", async () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_AG_GRID_LICENSE_KEY: "",
+      VITE_AG_GRID_COMMUNITY_ONLY: "true",
+    };
+    vi.doMock("src/config-global", () => ({ AG_GRID_LICENSE_KEY: "" }));
+
+    await import("../ag-grid-setup");
+
+    expect(setLicenseKeyMock).not.toHaveBeenCalled();
+    const registered = registerModulesMock.mock.calls[0][0].map(
+      (m) => m.moduleName,
+    );
+    expect(registered).toEqual(["AllCommunityModule"]);
   });
 });
