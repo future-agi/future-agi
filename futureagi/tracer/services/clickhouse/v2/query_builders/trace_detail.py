@@ -468,8 +468,12 @@ def retrieve_trace_detail_ch(
             return None
         from model_hub.models.develop_annotations import AnnotationsLabels
 
+        # Resolve by organization only. _base_manager skips the request
+        # workspace filter and the soft-delete filter, so scores on labels
+        # with workspace NULL, in another workspace of the org, or soft
+        # deleted keep reaching the response as before (label_name None).
         raw_label_ids = list(
-            AnnotationsLabels.all_objects.filter(
+            AnnotationsLabels._base_manager.filter(
                 organization_id=request_org_id
             ).values_list("id", flat=True)[: MAX_TRACE_DETAIL_ANNOTATION_LABELS + 1]
         )

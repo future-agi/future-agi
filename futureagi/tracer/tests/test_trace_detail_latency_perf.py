@@ -275,7 +275,7 @@ class TestClickHouseKeyPruningAndSettings:
                 label_id
             ]
             stack.enter_context(
-                patch.object(AnnotationsLabels, "all_objects", labels_mgr)
+                patch.object(AnnotationsLabels._meta, "base_manager", labels_mgr)
             )
             stack.enter_context(
                 patch(
@@ -303,6 +303,110 @@ class TestClickHouseKeyPruningAndSettings:
             project_pinned=False,
             has_unserved_span_rows=False,
         )
+
+
+def _numeric_label(name, organization, workspace, *, deleted=False):
+    from model_hub.models.choices import AnnotationTypeChoices
+
+    return AnnotationsLabels.no_workspace_objects.create(
+        name=name,
+        type=AnnotationTypeChoices.NUMERIC.value,
+        organization=organization,
+        workspace=workspace,
+        deleted=deleted,
+        settings={"min": 0, "max": 1, "step_size": 0.1, "display_type": "slider"},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+class TestTraceDetailAnnotationLabelResolution:
+    def test_non_default_workspace_request_resolves_every_org_label(
+        self, user, organization, workspace
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            set_workspace_context,
+        )
+
+        # Create the rows with no workspace bound, so BaseModel.save keeps
+        # workspace NULL on the legacy org-level label.
+        clear_workspace_context()
+        request_ws = Workspace.no_workspace_objects.create(
+            name="Trace detail request workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_ws = Workspace.no_workspace_objects.create(
+            name="Trace detail sibling workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_org = Organization.objects.create(name="Trace detail other org")
+        legacy = _numeric_label("legacy-org-level", organization, None)
+        in_request_ws = _numeric_label("request-ws", organization, request_ws)
+        in_sibling_ws = _numeric_label("sibling-ws", organization, sibling_ws)
+        in_default_ws = _numeric_label("default-ws", organization, workspace)
+        soft_deleted = _numeric_label(
+            "soft-deleted", organization, request_ws, deleted=True
+        )
+        foreign = _numeric_label("other-org", other_org, None)
+        assert legacy.workspace_id is None
+
+        project_id = str(uuid.uuid4())
+        analytics = _RecordingAnalytics(
+            [
+                [_sample_identity_row(project_id)],
+                [_sample_span_row(project_id)],
+                [],
+            ]
+        )
+        request = SimpleNamespace(organization=organization)
+
+        set_workspace_context(
+            workspace=request_ws, organization=organization, user=user
+        )
+        # The bound non-default workspace hides the legacy label from the
+        # workspace-filtered managers; the resolver must not depend on them.
+        assert not AnnotationsLabels.all_objects.filter(id=legacy.id).exists()
+
+        with ExitStack() as stack:
+            proj_mgr = MagicMock()
+            proj_mgr.filter.return_value.values_list.return_value.__getitem__.return_value = [
+                project_id
+            ]
+            stack.enter_context(patch.object(Project, "no_workspace_objects", proj_mgr))
+            trace_mgr = MagicMock()
+            trace_mgr.filter.return_value.first.return_value = None
+            stack.enter_context(patch.object(Trace, "objects", trace_mgr))
+            cfg_mgr = MagicMock()
+            cfg_mgr.filter.return_value.select_related.return_value.__getitem__.return_value = []
+            stack.enter_context(patch.object(CustomEvalConfig, "objects", cfg_mgr))
+            stack.enter_context(
+                patch(
+                    "tracer.views.trace._project_workspace_scope_q",
+                    lambda _req, project_prefix="": Q(),
+                )
+            )
+            retrieve_trace_detail_ch(MagicMock(), request, "T1", analytics)
+
+        ann_sql, ann_params, _ = analytics.calls[2]
+        assert "label_id IN %(detail_annotation_label_ids)s" in ann_sql
+        resolved = set(ann_params["detail_annotation_label_ids"])
+        assert str(legacy.id) in resolved
+        assert {
+            str(in_request_ws.id),
+            str(in_sibling_ws.id),
+            str(in_default_ws.id),
+            str(soft_deleted.id),
+        } <= resolved
+        assert str(foreign.id) not in resolved
 
 
 @pytest.mark.django_db
