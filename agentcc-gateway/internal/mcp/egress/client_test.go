@@ -121,7 +121,7 @@ func TestHTTPSRequired(t *testing.T) {
 	d := mustNew(t)
 
 	t.Run("the decision, for public addresses", func(t *testing.T) {
-		for _, addr := range []string{"192.0.2.10:80", "[2001:db8::1]:8080"} {
+		for _, addr := range []string{"192.0.2.10:80", "[2606:4700:4700::1111]:8080"} {
 			var refused *RefusedError
 			if err := d.check("api.example.com", addr, true); !errors.As(err, &refused) ||
 				refused.Reason != ReasonHTTPSRequired || refused.Class != netguard.Public {

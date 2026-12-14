@@ -1754,6 +1754,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                             obj.release_conn()
                     else:
                         import httpx
+
                         from tfc.utils.redaction import http_client_span_url_scope
 
                         with http_client_span_url_scope(redact_path=True):

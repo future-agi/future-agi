@@ -613,7 +613,9 @@ class ExperimentsTableView(APIView):
                     max_concurrent_rows=10,
                 )
                 logger.info(
-                    f"Started Temporal workflow {workflow_id} for new experiment {experiment.id}"
+                    "Started Temporal workflow %s for new experiment %s",
+                    workflow_id,
+                    experiment.id,
                 )
             except Exception as e:
                 logger.warning(

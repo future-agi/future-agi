@@ -11,9 +11,8 @@ from urllib.parse import urlparse
 
 import structlog
 
-from tfc.utils.ssrf_guard import safe_fetch
-
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
 

@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
+	"github.com/futureagi/agentcc-gateway/internal/toolview"
 )
 
 const (
@@ -81,7 +82,8 @@ func createCommittedResponse(t *testing.T, h *Handlers, provider *responsesCommi
 	rc.EndpointType = "responses"
 	w := httptest.NewRecorder()
 	h.handleResponseNonStream(context.Background(), w, rc, provider,
-		[]byte(`{"model":"gpt-5.5","input":"synthetic question"}`), commitResponseOrg)
+		toolview.Responses([]byte(`{"model":"gpt-5.5","input":"synthetic question"}`)),
+		commitResponseOrg, false, nil, false)
 	return w
 }
 

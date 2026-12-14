@@ -38,7 +38,7 @@ from model_hub.utils.annotation_queue_helpers import (
 )
 from model_hub.utils.score_recording_gate import ScoreRecordingGate, ScoreTarget
 from tfc.constants.roles import OrganizationRoles
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
@@ -373,6 +373,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
     @validated_request(
         query_serializer=ScoreListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
         framework_query_params=("page", "limit"),
     )
     def list(self, request, *args, **kwargs):

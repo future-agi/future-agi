@@ -74,7 +74,7 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 	capture := &audioSecondsCapturePlugin{}
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), cost, capture)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, nil, nil)
-	cost.SetPriceTables(srv.ServedPriceTableName)
+	cost.SetPriceTables(srv.PriceTableName)
 	srv.ready.Store(true)
 	return srv, capture
 }

@@ -987,6 +987,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     UPLOAD_BUCKET_NAME, object_key
                 )
 
+            safe_disp_name = re.sub(r'["\\\r\n]', "_", file_name)
             try:
                 storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
                 client.put_object(
@@ -995,6 +996,18 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     io.BytesIO(file_bytes),
                     len(file_bytes),
                     content_type=content_type,
+                    metadata={
+                        "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+                presigned_url = storage_client.get_presigned_object_url(
+                    UPLOAD_BUCKET_NAME,
+                    object_key,
+                    response_headers={
+                        "response-content-disposition": f'attachment; filename="{safe_disp_name}"',
+                        "response-content-type": content_type,
+                    },
                 )
             except (MinioException, StorageTransportError) as error:
                 return _storage_unavailable(error)

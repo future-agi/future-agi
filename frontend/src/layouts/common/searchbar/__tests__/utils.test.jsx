@@ -54,7 +54,7 @@ describe("searchbar command index for RL Environments", () => {
       expect.arrayContaining(["Environment", "Epochs"]),
     );
     for (const item of rlMatches) {
-      expect(item.group).toBe("RL Environments");
+      expect(item.group).toBe("Environments");
       expect(item.group).not.toMatch(/simulate/i);
     }
 
@@ -75,7 +75,7 @@ describe("searchbar command index for RL Environments", () => {
       expect.arrayContaining([
         expect.objectContaining({
           title: "Epochs",
-          group: "RL Environments",
+          group: "Environments",
           path: "/dashboard/simulate/improvements",
         }),
       ]),
