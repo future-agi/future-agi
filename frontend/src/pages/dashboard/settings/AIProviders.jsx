@@ -22,6 +22,7 @@ import {
   filterAndSortProviders,
   normalizeProviderStatus,
   emptyStateContent,
+  DIRECT_PROVIDER_CALL_NOTICE,
 } from "src/components/custom-model-dropdown/KeysHelper";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import EmptyState from "src/components/empty-state";
@@ -489,7 +490,7 @@ const AIProviders = () => {
       >
         <PageHeader
           title="AI Providers"
-          description="Manage your AI providers"
+          description={`Manage your AI providers. ${DIRECT_PROVIDER_CALL_NOTICE}`}
           sx={{ mb: 0 }}
         />
 
