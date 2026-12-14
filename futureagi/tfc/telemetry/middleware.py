@@ -38,6 +38,11 @@ from django.http import HttpRequest, HttpResponse
 
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
+from tfc.utils.private_paths import (
+    INSIGHTS_PATH_PREFIXES,
+    is_insights_path,
+    sensitive_path_pattern,
+)
 
 from .context import set_request_context, set_user_context
 
@@ -77,6 +82,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # Insights requests carry the customer's own trace text (see private_paths).
+    *INSIGHTS_PATH_PREFIXES,
     # A bulk span create carries every span's raw content, before PII redaction.
     "/tracer/observation-span/bulk_create/",
     # A bulk trace create carries each trace's raw input, output and metadata.
@@ -105,15 +112,6 @@ ANY_ID_SEGMENT = r"[^/.]+"
 # A segment a UUID primary key accepts: 32 hex digits, with any hyphens, braces
 # or "urn:"/"uuid:" prefix that uuid.UUID ignores. No action name has this shape.
 UUID_ID_SEGMENT = r"(?i:(?:[{}-]|urn:|uuid:)*(?:[0-9a-f](?:[{}-]|urn:|uuid:)*){32})"
-
-
-def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
-    """``prefix`` as a pattern, ``*`` standing for one path segment. It ends at a
-    segment boundary rather than at the trailing slash, so every routed form of
-    the resource is covered: with no trailing slash (the body is read before
-    Django redirects it), with a format suffix such as ".json", or before a query."""
-    stem = re.escape(prefix.rstrip("/")).replace(r"\*", "[^/]+")
-    return re.compile(stem + r"(?:[/.?#]|$)")
 
 
 def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
@@ -359,8 +357,9 @@ class OTelContextMiddleware:
             url: str = redact_token_path(request.build_absolute_uri(path))
             span.set_attribute("http.url", url)
 
-            # Query parameters (masked)
-            if request.GET:
+            # Query parameters (masked). An Insights query carries filter values,
+            # split labels and topic names, so none of it is recorded.
+            if request.GET and not is_insights_path(request.path):
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute("http.query_params", _safe_json(params))
 
