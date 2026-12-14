@@ -377,6 +377,7 @@ class PrivacyConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     mode: str | None = None
     redact_patterns: list[RedactPatternConfig] | None = Field(None, validation_alias=AliasChoices('redact_patterns', 'redactPatterns'))
+    gateway_log_storage_mode: str | None = Field(None, validation_alias=AliasChoices('gateway_log_storage_mode', 'gatewayLogStorageMode'))
 
 
 class ToolPolicyConfig(GatewayAdminContractModel):

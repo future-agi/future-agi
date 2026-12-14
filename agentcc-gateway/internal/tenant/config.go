@@ -460,6 +460,33 @@ type PrivacyConfig struct {
 	Enabled  bool                   `json:"enabled"`
 	Mode     string                 `json:"mode,omitempty"` // "full", "patterns", "none"
 	Patterns []*RedactPatternConfig `json:"redact_patterns,omitempty"`
+	// GatewayLogStorageMode is the org's Data retention setting for gateway
+	// logs: "off", "raw_050" or "observe_100". Empty means not set, and logs
+	// are shipped as before. See LogContentWithheld.
+	GatewayLogStorageMode string `json:"gateway_log_storage_mode,omitempty"`
+}
+
+// Gateway log storage modes Django sends in privacy.gateway_log_storage_mode.
+const (
+	GatewayLogStorageOff        = "off"
+	GatewayLogStorageRaw050     = "raw_050"
+	GatewayLogStorageObserve100 = "observe_100"
+)
+
+// LogContentWithheld reports whether request content must stay out of the
+// request logs the gateway ships: true when the mode is "off", and for any
+// value it does not know, so a typo or a newer mode never ships content the
+// org asked not to keep. An unset mode withholds nothing.
+func (p *PrivacyConfig) LogContentWithheld() bool {
+	if p == nil {
+		return false
+	}
+	switch p.GatewayLogStorageMode {
+	case "", GatewayLogStorageRaw050, GatewayLogStorageObserve100:
+		return false
+	default:
+		return true
+	}
 }
 
 // RedactPatternConfig defines a named regex pattern for PII redaction.

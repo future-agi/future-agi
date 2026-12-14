@@ -105,6 +105,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		markRedacted(&record)
 	}
 
+	// Gateway log storage OFF: the request logs this plugin ships (the trace
+	// emitter and the webhook to ingestion) carry no request content. Both
+	// get the stripped record; ingestion's own drop is not the only guard.
+	if p.tenantStore.LogContentWithheld(rc.Metadata[tenant.MetadataKeyOrgID]) {
+		withholdContent(&record)
+	}
+
 	p.emitter.Emit(record)
 
 	if p.flusher != nil {
@@ -112,6 +119,32 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// withholdContent strips everything that can carry request or response
+// content from a log record: the bodies in both forms, the request headers,
+// the error text and each guardrail result's message. What is left — model,
+// provider, key, status, error code, tokens, latency, timings, flags and
+// guardrail names, scores and actions — is what metering and analytics need.
+func withholdContent(record *TraceRecord) {
+	record.RequestBody = nil
+	record.ResponseBody = nil
+	record.RequestBodyJSON = nil
+	record.ResponseBodyJSON = nil
+	record.RequestHeaders = nil
+	record.ErrorMessage = ""
+	if len(record.GuardrailResults) > 0 {
+		results := make([]models.GuardrailResult, len(record.GuardrailResults))
+		copy(results, record.GuardrailResults)
+		for i := range results {
+			results[i].Message = ""
+		}
+		record.GuardrailResults = results
+	}
+	if record.Metadata == nil {
+		record.Metadata = make(map[string]string, 1)
+	}
+	record.Metadata["log_content_withheld"] = "true"
 }
 
 // markRedacted records on the log record that its bodies were redacted.

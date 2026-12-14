@@ -343,9 +343,10 @@ type RedactPatternConfig struct {
 }
 
 type PrivacyConfig struct {
-	Enabled        *bool                  `json:"enabled,omitempty"`
-	Mode           *string                `json:"mode,omitempty"`
-	RedactPatterns []*RedactPatternConfig `json:"redact_patterns,omitempty"`
+	Enabled               *bool                  `json:"enabled,omitempty"`
+	Mode                  *string                `json:"mode,omitempty"`
+	RedactPatterns        []*RedactPatternConfig `json:"redact_patterns,omitempty"`
+	GatewayLogStorageMode *string                `json:"gateway_log_storage_mode,omitempty"`
 }
 
 type ToolPolicyConfig struct {

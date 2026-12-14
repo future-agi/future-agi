@@ -291,6 +291,19 @@ func (s *Store) Redactor(orgID string) *privacy.Redactor {
 	return redactor
 }
 
+// LogContentWithheld reports whether the org's Gateway log storage mode keeps
+// request content out of the request logs the gateway ships (see
+// PrivacyConfig.LogContentWithheld). An org with no config withholds nothing.
+func (s *Store) LogContentWithheld(orgID string) bool {
+	if s == nil || orgID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cfg := s.configs[orgID]
+	return cfg != nil && cfg.Privacy.LogContentWithheld()
+}
+
 // redactionEnabled reports whether a config asks for any redaction at all.
 func redactionEnabled(cfg *OrgConfig) bool {
 	return cfg != nil && cfg.Privacy != nil && cfg.Privacy.Enabled

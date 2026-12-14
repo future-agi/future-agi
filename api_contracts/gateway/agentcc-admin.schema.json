@@ -527,7 +527,8 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "mode": { "type": "string" },
-        "redact_patterns": { "type": "array", "items": { "$ref": "#/$defs/RedactPatternConfig" } }
+        "redact_patterns": { "type": "array", "items": { "$ref": "#/$defs/RedactPatternConfig" } },
+        "gateway_log_storage_mode": { "type": "string" }
       }
     },
     "ToolPolicyConfig": {
