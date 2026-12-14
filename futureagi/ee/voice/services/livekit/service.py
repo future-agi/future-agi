@@ -833,9 +833,11 @@ class LivekitService(VoiceServiceBlueprint):
             )
 
         # Read token usage from provider_call_data
-        usage = provider_data_raw.get("usage", {})
+        raw_usage = provider_data_raw.get("usage")
+        usage = raw_usage if isinstance(raw_usage, dict) else {}
         token_usage: dict[str, Any] = {}
-        llm_usage = usage.get("llm", {})
+        raw_llm = usage.get("llm")
+        llm_usage = raw_llm if isinstance(raw_llm, dict) else {}
         if llm_usage:
             token_usage["llm"] = {
                 "prompt_tokens": llm_usage.get("prompt_tokens", 0)
@@ -988,16 +990,17 @@ class LivekitService(VoiceServiceBlueprint):
             elif track_name == "customer":
                 result.customer_recording_url = outcome
 
-        # 6. Store recording URLs in provider_call_data.
-        # Individual keys for internal use, plus a "recording" dict with the
-        # standard keys (stereo/assistant/customer/combined) that the
-        # CallExecutionDetailSerializer.get_recordings() returns to the frontend.
-        existing_data = call.provider_call_data or {}
-        lk_data = existing_data.get(PROVIDER_KEY, {})
+        # 6. Merge only recording keys into provider_call_data under a row lock so
+        # a late finish cannot overwrite a rerun's bound workflow_id.
+        from simulate.repositories.call_execution import CallExecutionRepository
+
+        recording_updates: dict[str, Any] = {}
         if result.assistant_recording_url:
-            lk_data["assistant_recording_url"] = result.assistant_recording_url
+            recording_updates["assistant_recording_url"] = (
+                result.assistant_recording_url
+            )
         if result.customer_recording_url:
-            lk_data["customer_recording_url"] = result.customer_recording_url
+            recording_updates["customer_recording_url"] = result.customer_recording_url
 
         recording_dict: dict[str, str] = {}
         if result.stereo_recording_url:
@@ -1008,11 +1011,11 @@ class LivekitService(VoiceServiceBlueprint):
             recording_dict["customer"] = result.customer_recording_url
         if result.recording_url:
             recording_dict["combined"] = result.recording_url
-        lk_data["recording"] = recording_dict
+        recording_updates["recording"] = recording_dict
 
-        existing_data[PROVIDER_KEY] = lk_data
-        call.provider_call_data = existing_data
-        await call.asave(update_fields=["provider_call_data"])
+        await CallExecutionRepository.merge_provider_call_data(
+            call_execution_id, PROVIDER_KEY, recording_updates
+        )
 
         # 7. Cleanup: delete raw egress file from S3
         try:
@@ -1053,7 +1056,8 @@ class LivekitService(VoiceServiceBlueprint):
             if call.provider_call_data
             else {}
         )
-        usage = provider_data.get("usage", {})
+        raw_usage = provider_data.get("usage")
+        usage = raw_usage if isinstance(raw_usage, dict) else {}
 
         if not usage:
             return CostBreakdown(usage_snapshot={})
@@ -1095,18 +1099,16 @@ class LivekitService(VoiceServiceBlueprint):
         from asgiref.sync import sync_to_async
 
         from simulate.models.test_execution import CallExecution, CallTranscript
+        from simulate.repositories.call_execution import CallExecutionRepository
 
         call = await CallExecution.objects.aget(id=call_execution_id)
-        update_fields: list[str] = []
-
-        # Store provider data (room metadata from initiate_call)
         existing_data = call.provider_call_data or {}
-        lk_data = existing_data.get(PROVIDER_KEY, {})
+        raw_lk = existing_data.get(PROVIDER_KEY)
+        lk_data = dict(raw_lk) if isinstance(raw_lk, dict) else {}
         if provider_data:
             lk_data.update(provider_data)
-        existing_data[PROVIDER_KEY] = lk_data
-        call.provider_call_data = existing_data
-        update_fields.append("provider_call_data")
+        scalar_updates: dict[str, Any] = {}
+        only_if_unset_scalars: dict[str, Any] = {}
 
         # Clean up LiveKit resources on failure/cancellation
         failed_statuses = {
@@ -1156,22 +1158,18 @@ class LivekitService(VoiceServiceBlueprint):
                 or (provider_data or {}).get("room_name")
                 or _room_name(str(call_execution_id))
             )
-            call.service_provider_call_id = room_name
-            update_fields.append("service_provider_call_id")
+            only_if_unset_scalars["service_provider_call_id"] = room_name
 
         # Store basic fields
         if end_reason:
-            call.ended_reason = end_reason
-            update_fields.append("ended_reason")
+            scalar_updates["ended_reason"] = end_reason
 
         from django.utils import timezone
 
-        call.ended_at = timezone.now()
-        update_fields.append("ended_at")
+        scalar_updates["ended_at"] = timezone.now()
 
         if duration_seconds is not None:
-            call.duration_seconds = int(duration_seconds)
-            update_fields.append("duration_seconds")
+            scalar_updates["duration_seconds"] = int(duration_seconds)
 
         # NOTE: Do NOT set call.status here. The Temporal workflow owns status
         # transitions via update_call_status activity (ONGOING → ANALYZING → COMPLETED).
@@ -1210,10 +1208,17 @@ class LivekitService(VoiceServiceBlueprint):
             )
         )()
 
-        call.transcript_available = message_count > 0
-        call.message_count = message_count
-        update_fields.extend(["transcript_available", "message_count"])
+        scalar_updates["transcript_available"] = message_count > 0
+        scalar_updates["message_count"] = message_count
 
-        await call.asave(update_fields=update_fields)
+        # Merge only the new provider_data keys and changed scalars under a row
+        # lock so a late first-run finish cannot overwrite a rerun's workflow_id.
+        await CallExecutionRepository.merge_provider_call_data(
+            call_execution_id,
+            PROVIDER_KEY,
+            dict(provider_data) if provider_data else {},
+            scalar_updates=scalar_updates,
+            only_if_unset_scalars=only_if_unset_scalars,
+        )
 
         return message_count, has_agent_message, has_customer_message

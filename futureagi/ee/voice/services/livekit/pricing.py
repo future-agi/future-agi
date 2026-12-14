@@ -160,26 +160,52 @@ def calculate_call_costs(
         ``{"stt": ..., "llm": ..., "tts": ..., "storage": ..., "total": ...}``
         with all values as ``Decimal`` in USD.
     """
-    models = usage.get("models", {})
 
+    def _non_neg_float(raw: object) -> float:
+        if isinstance(raw, int | float) and not isinstance(raw, bool):
+            val = float(raw)
+            if val == val and val != float("inf") and val > 0:
+                return val
+        return 0.0
+
+    def _non_neg_int(raw: object) -> int:
+        if isinstance(raw, int | float) and not isinstance(raw, bool):
+            val = float(raw)
+            if val == val and val != float("inf") and val > 0:
+                return int(val)
+        return 0
+
+    raw_usage: object = usage
+    usage_map: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
+    raw_models = usage_map.get("models")
+    models = raw_models if isinstance(raw_models, dict) else {}
+    raw_stt = usage_map.get("stt")
+    stt_section = raw_stt if isinstance(raw_stt, dict) else {}
+    raw_llm = usage_map.get("llm")
+    llm_section = raw_llm if isinstance(raw_llm, dict) else {}
+    raw_tts = usage_map.get("tts")
+    tts_section = raw_tts if isinstance(raw_tts, dict) else {}
+
+    stt_duration = _non_neg_float(stt_section.get("duration", 0.0))
     stt_cost = calculate_stt_cost(
-        duration_seconds=usage.get("stt", {}).get("duration", 0.0),
-        model=models.get("stt", ""),
+        duration_seconds=stt_duration,
+        model=models.get("stt", "") if isinstance(models.get("stt"), str) else "",
         rates=rates,
     )
     llm_cost = calculate_llm_cost(
-        prompt_tokens=usage.get("llm", {}).get("prompt_tokens", 0),
-        completion_tokens=usage.get("llm", {}).get("completion_tokens", 0),
-        model=models.get("llm", ""),
+        prompt_tokens=_non_neg_int(llm_section.get("prompt_tokens", 0)),
+        completion_tokens=_non_neg_int(llm_section.get("completion_tokens", 0)),
+        model=models.get("llm", "") if isinstance(models.get("llm"), str) else "",
     )
     tts_cost = calculate_tts_cost(
-        characters=usage.get("tts", {}).get("characters", 0),
-        model=models.get("tts", ""),
+        characters=_non_neg_int(tts_section.get("characters", 0)),
+        model=models.get("tts", "") if isinstance(models.get("tts"), str) else "",
         rates=rates,
     )
 
     # Storage cost: use explicit duration or fall back to STT audio duration
-    storage_duration = duration_seconds or usage.get("stt", {}).get("duration", 0.0)
+    safe_duration = _non_neg_float(duration_seconds)
+    storage_duration = safe_duration or stt_duration
     storage_cost = calculate_storage_cost(
         duration_seconds=storage_duration,
         rates=rates,
