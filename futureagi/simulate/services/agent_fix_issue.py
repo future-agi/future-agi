@@ -847,7 +847,10 @@ def advance_issue_job(job_id: str) -> bool:
         if tree_check is None:
             # Finished since the unlocked read. Check its tree on the next look.
             return False
-        launch = IssueLaunch.model_validate(stored_budget_in_usd_credits(job.launch))
+        stored_launch = job.launch
+        if isinstance(stored_launch, dict):
+            stored_launch = stored_budget_in_usd_credits(stored_launch)
+        launch = IssueLaunch.model_validate(stored_launch)
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
         # The issue's last root-cause analysis, as the feed shows the issue now.

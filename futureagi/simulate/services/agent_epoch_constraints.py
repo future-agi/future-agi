@@ -63,8 +63,8 @@ def set_epoch_constraints(
             .first()
         )
         merged = merge_epoch_constraints(
-            stored_budget_in_usd_credits(existing.constraints)
-            if existing is not None
+            stored_budget_in_usd_credits(dict(existing.constraints))
+            if existing is not None and isinstance(existing.constraints, Mapping)
             else None,
             patch,
         )

@@ -2,7 +2,7 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Any, Literal, overload
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -54,18 +54,8 @@ def legacy_cent_credits_to_usd_credits(value: Any) -> int:
     return max(1, cents // LEGACY_CENTS_PER_CREDIT)
 
 
-@overload
-def stored_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]: ...
-
-
-@overload
-def stored_budget_in_usd_credits(raw: Any) -> Any: ...
-
-
-def stored_budget_in_usd_credits(raw: Any) -> Any:
+def stored_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
     """Return a stored Epoch dict with ``budget_credits`` in $1.00 credits."""
-    if not isinstance(raw, dict):
-        return raw
     if raw.get(BUDGET_CREDIT_UNIT_KEY) == BUDGET_CREDIT_UNIT_USD:
         return raw
     upgraded = dict(raw)
