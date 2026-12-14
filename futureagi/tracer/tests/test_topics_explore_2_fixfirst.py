@@ -178,9 +178,10 @@ def test_answer_names_a_topic_that_is_45_percent_or_more():
     items = ranked(
         ("Refund status", 2132), ("Promo code", 1000), ("Track an order", 968)
     )
+    # "lost", not "unresolved": the total counts no-tool escalations too.
     assert (
         fixfirst.answer_for(items, 4100, "want")["text"]
-        == "Refund status · 52% of 4.1k unresolved"
+        == "Refund status · 52% of 4.1k lost"
     )
 
 
@@ -188,10 +189,8 @@ def test_answer_top_two_on_falls_short():
     items = ranked(
         ("Tool failed", 1500), ("No tool", 1000), ("Wrong answer", 800), ("Looped", 800)
     )
-    assert (
-        fixfirst.answer_for(items, 4100, "short")["text"]
-        == "Top 2 · 61% of 4.1k unresolved"
-    )
+    out = fixfirst.answer_for(items, 4100, "short")
+    assert out["text"] == "Top 2 · 61% of 4.1k lost"
 
 
 def test_answer_top_three():
@@ -203,13 +202,14 @@ def test_answer_top_three():
         ("Track", 300),
     )
     out = fixfirst.answer_for(items, 4100, "want")
-    assert out["text"] == "Top 3 · 62% of 4.1k unresolved"
+    assert out["text"] == "Top 3 · 62% of 4.1k lost"
     assert out["tone"] == "neutral"
     assert out["value"] == 4100
 
 
-def test_answer_with_nothing_unresolved():
-    assert fixfirst.answer_for([], 0, "want")["text"] == "Nothing unresolved this week"
+def test_answer_with_nothing_lost():
+    # The total is called "lost", and the window may be a day or a month.
+    assert fixfirst.answer_for([], 0, "want")["text"] == "Nothing lost in this window"
 
 
 def test_compact():
@@ -307,10 +307,17 @@ def test_compute_live(monkeypatch):
     assert items["h"]["ranked"] is False
     extra = out["extra"]
     assert extra["total_lost"] == 5232 + 3920 + 3200 + 2400 + 2200 + 300
+    # The two parts of "lost": unresolved (hidden topics' too) and the
+    # escalations on the no-tool topic.
+    assert extra["total_unresolved"] == 5232 + 3920 + 2700 + 2400 + 2200 + 300
+    assert extra["total_no_tool_escalated"] == 500
+    assert extra["lost_note"] == fixfirst.LOST_NOTE
     assert extra["not_ranked"] == [{"topic_id": "h", "name": "Talk to a human"}]
+    assert extra["not_ranked_note"] == "Not ranked: Talk to a human (hand-off expected)"
     assert extra["hidden_count"] == 2
     assert extra["sessions"] == 60000
-    assert out["scope_tag"] == f"What users want · {extra['total_lost']:,} unresolved"
+    lost = f"{extra['total_lost']:,}"
+    assert out["scope_tag"] == f"What users want · {lost} sessions lost"
     assert out["answer"]["text"].startswith("Top 3 · ")
     assert all("expected_handoff" not in i for i in out["items"])
 

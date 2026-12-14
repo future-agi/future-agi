@@ -151,6 +151,15 @@ function bucketEpochMs(bucket) {
   return isValid(instant) ? instant.getTime() : null;
 }
 
+// Whether a plotted bucket holds anything: traffic, a cost the bucket could
+// not fully price, or a reading. With no traffic, a zero reading counts only
+// where the bucket does not report its traffic at all. A range whose every
+// bucket is empty (no traces in it) shows the empty state, not a flat line.
+function bucketHasData(point, traffic) {
+  if (traffic > 0 || isIncompleteCost(point.cost_coverage)) return true;
+  return point.y != null && (point.y !== 0 || traffic == null);
+}
+
 const graphMetricIdentity = (metric) =>
   metric?.propertyId || metric?.property_id || metric?.id || "";
 
@@ -1169,7 +1178,9 @@ const PrimaryGraph = ({
     ],
   );
 
-  const hasData = metricData.length > 0;
+  const hasData = metricData.some((point, index) =>
+    bucketHasData(point, trafficData[index]?.y),
+  );
 
   // Order of category groups in the dropdown
   const groupOrder = ["system_metric", "eval_metric", "annotation_metric"];

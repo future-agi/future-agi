@@ -8,7 +8,7 @@ needed.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -387,13 +387,29 @@ def test_labels():
         "This week",
         "What moved this week",
     )
-    assert moved.labels_for("prev30", {}, WEEK)[0] == "Last 30 days"
+    # The compare is as long as the window: on a week, prev30 is the same
+    # week 30 days before, not the last 30 days.
+    assert moved.labels_for("prev30", {}, WEEK)[0] == "30 days before"
+    month = (WEEK[1] - timedelta(days=30), WEEK[1])
+    assert moved.labels_for("prev30", {}, month)[0] == "Last 30 days"
     marker = {
         "label": "Before Prompt v2.4",
         "marker": {"id": "m1", "name": "Prompt v2.4"},
     }
     assert moved.labels_for("release:m1", marker, WEEK)[0] == "Before Prompt v2.4"
     assert moved.labels_for("prev7", {}, DAY)[1:] == ("Today", "What moved today")
+    # A day is set against one day, never a whole week: the start step says
+    # which day, from the compare window's label when it has one.
+    assert moved.labels_for("prev7", {}, DAY) == (
+        "Same day last week",
+        "Today",
+        "What moved today",
+    )
+    assert moved.labels_for("prev30", {}, DAY)[0] == "Same day, 30 days before"
+    half = (DAY[1] - timedelta(hours=12), DAY[1])
+    span = {"label": "Same 12 hours last week", "marker": None}
+    assert moved.labels_for("prev7", span, half)[0] == "Same 12 hours last week"
+    assert moved.labels_for("release:m1", marker, DAY)[0] == "Before Prompt v2.4"
 
 
 # --------------------------------------------------------------------------

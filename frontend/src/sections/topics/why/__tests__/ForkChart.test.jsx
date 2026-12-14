@@ -837,6 +837,76 @@ describe("ForkChart", () => {
     // The title, then rows of a name and a value.
     expect(wordsIn(readout)).toBeLessThanOrEqual(24);
   });
+
+  it("draws a daily point at its day's middle, and reads it as that day", () => {
+    const HALF_DAY = 12 * 3600 * 1000;
+    const model = forkChartModel(explanation().result, { bucket: "day" });
+    expect(model.offset).toBe(HALF_DAY);
+    expect(model.points.map((p) => p.x)).toEqual(
+      [23, 24, 25, 26].map((day) => at(day) + HALF_DAY),
+    );
+    expect(model.from).toBe(at(23) + HALF_DAY);
+    // The fall from Nov 24 to Nov 25 crosses the onset at Nov 24, 22:00.
+    expect(model.points[1].x).toBeLessThan(model.onset);
+    expect(model.points[2].x).toBeGreaterThan(model.onset);
+    // Any time in a day reads that day, named by its start.
+    const early = readoutAt(model, at(25) + 2 * 3600 * 1000, "%");
+    expect(early.when).toBe("Nov 25, 00:00 UTC");
+    expect(early.side).toBe("After");
+    expect(readoutAt(model, at(24) + 20 * 3600 * 1000, "%").when).toBe(
+      "Nov 24, 00:00 UTC",
+    );
+    // Hourly points stay where they are.
+    expect(forkChartModel(explanation().result).offset).toBe(0);
+  });
+
+  it("writes the axis's days as the page does", () => {
+    renderChart(explanation().result);
+    const { xaxis } = state.apex.at(-1).options;
+    expect(xaxis.labels.datetimeFormatter).toEqual({
+      year: "MMM d",
+      month: "MMM d",
+      day: "MMM d",
+      hour: "HH:mm",
+    });
+  });
+
+  it("puts a release beside the onset right of its line, and drops After for it", () => {
+    const near = { id: "r1", name: "v1.4.2", t: ONSET - 60 * 1000 };
+    const far = { id: "r2", name: "v1.4.1", t: at(23) + 6 * 3600 * 1000 };
+    const draw = (releases) =>
+      render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart
+            result={explanation().result}
+            worse
+            bucket="hour"
+            releases={releases}
+          />
+        </ThemeProvider>,
+      );
+    const annotations = () => state.apex.at(-1).options.annotations.xaxis;
+    const label = (text) =>
+      annotations().find((a) => a.label?.text?.startsWith(text)).label;
+    const { unmount } = draw([near, far]);
+    measure();
+    expect(label("v1.4.2")).toMatchObject({ textAnchor: "start", offsetX: 6 });
+    expect(label("v1.4.1").textAnchor).toBeUndefined();
+    expect(screen.queryByTestId("why-fork-after")).toBeNull();
+    expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
+    unmount();
+    // A release away from the onset leaves After in place.
+    draw([far]);
+    measure();
+    expect(screen.getByTestId("why-fork-after")).toBeInTheDocument();
+    // The rollout's label starts right of the band's edge, off the axis.
+    const rollout = annotations().find((a) => a.x2);
+    expect(rollout.label).toMatchObject({
+      textAnchor: "start",
+      offsetX: 6,
+      offsetY: -4,
+    });
+  });
 });
 
 // Eval version breaks and the expected note (mark-expected).

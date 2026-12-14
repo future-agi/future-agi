@@ -352,10 +352,18 @@ export default function AskPage() {
     setStartError(null);
     go({ [ASK_NEW_PARAM]: "1", [ASK_UNIT_PARAM]: nextUnit });
   };
-  // A fresh question from the rail or the welcome: the past week again.
+  // A fresh question from the rail or the welcome: the past week again. In
+  // the hub the whole draft starts again with it (questions, answer type,
+  // labels, what Jev reads), so New question never keeps a typed draft over a
+  // date range it has just reset.
   const startOver = (nextUnit = unit) => {
     setEdited(null);
     setCarriedQuestions(null);
+    if (inHub) {
+      typedQuestions.current = null;
+      setComposerConfirm(null);
+      setDraftVersion((version) => version + 1);
+    }
     newQuestion(nextUnit);
   };
   const recreateQuestions = (questions, nextUnit) => {

@@ -1005,9 +1005,10 @@ describe("the hub's How they fit together popover", () => {
       expect(dialog).toContainElement(document.activeElement),
     );
 
-    // Tab and Shift+Tab wrap between the first and the last link.
+    // Tab and Shift+Tab wrap between the first control, the Close button
+    // beside the title, and the last link.
     const links = within(dialog).getAllByRole("link");
-    const first = links[0];
+    const first = within(dialog).getByRole("button", { name: "Close" });
     const last = links[links.length - 1];
     await user.tab();
     expect(first).toHaveFocus();
@@ -1021,6 +1022,17 @@ describe("the hub's How they fit together popover", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(infoButton()).toHaveFocus());
     expect(infoButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes from its Close button and returns focus", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports");
+    infoButton().focus();
+    fireEvent.click(infoButton());
+    fireEvent.click(within(fit()).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(infoButton()).toHaveFocus());
+    expect(location()).toBe("/dashboard/insights/p1/reports");
   });
 
   it("closes on Escape pressed inside it", async () => {

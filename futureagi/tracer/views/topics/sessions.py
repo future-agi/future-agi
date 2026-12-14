@@ -101,11 +101,26 @@ def _fallback_ask(fact) -> str:
     return transcript.cut(answer or fact.summary or "", CARD_CHARS)
 
 
+def _turn(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _fallback_reply(fact) -> str:
-    quotes = fact.quotes or []
-    first = quotes[0] if quotes else None
-    quote = first.get("quote") if isinstance(first, dict) else first
-    return transcript.cut(quote or "", CARD_CHARS)
+    """The quote at the turn where the unit broke, as the cross view reads
+    it; '' without one. Any other quote (often the user's own words) is
+    never shown as the agent's reply."""
+    turn = fact.broke_turn
+    if turn is None:
+        return ""
+    for quote in fact.quotes or []:
+        if isinstance(quote, dict) and _turn(quote.get("turn")) == turn:
+            return transcript.cut(str(quote.get("quote") or ""), CARD_CHARS)
+    return ""
 
 
 def example_card(fact, *, ask=None, reply=None, broke=None) -> dict:

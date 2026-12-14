@@ -187,9 +187,9 @@ const ObserveTabBar = ({
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
-  // With the insightsHub flag on, "Insights ↗" opens this project in the hub,
-  // on the tab the hub opens for it (Ask for voice projects, which have no
-  // Reports). It is marked when that tab's feature is denied.
+  // With the insightsHub flag on, "Insights hub ↗" opens this project in the
+  // hub, on the tab the hub opens for it (Ask for voice projects, which have
+  // no Reports). It is marked when that tab's feature is denied.
   const insightsHubEnabled = useInsightsHubEnabled();
   const topicsTabEnabled = useTopicsTabEnabled();
   const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
@@ -487,8 +487,9 @@ const ObserveTabBar = ({
               }
             />
           ))}
-          {/* A link, not a tab: it leaves Observe for the Insights hub. Its
-              own name keeps it apart from the Insights tab. Like a tab, it
+          {/* A link, not a tab: it leaves Observe for the Insights hub. It
+              is bordered like the tabs, with the hub's own icon and name and
+              a ↗, so it is not read as a second Insights tab. Like a tab, it
               carries the Enterprise mark when it opens onto an upgrade gate. */}
           {insightsHubEnabled && (
             <CustomTooltip
@@ -515,32 +516,40 @@ const ObserveTabBar = ({
                 sx={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: 0.5,
+                  gap: 0.75,
                   height: 26,
                   px: "5px",
+                  // The tabs' chip (FixedTab): border, radius and surface.
+                  border: "1px solid",
+                  borderColor: "divider",
                   borderRadius: "4px",
-                  color: "text.secondary",
+                  bgcolor: "background.paper",
+                  color: "text.primary",
+                  flexShrink: 0,
                   transition: "background-color 100ms",
-                  "&:hover": {
-                    bgcolor: "background.neutral",
-                    color: "text.primary",
-                  },
+                  "&:hover": { bgcolor: "background.neutral" },
                 }}
               >
+                {/* The Insights hub's icon in the sidebar. */}
+                <Iconify icon="solar:chart-2-linear" width={16} />
                 <Typography
                   component="span"
                   variant="s1"
                   sx={{
                     fontWeight: 500,
-                    // The same typeface as the Insights tab beside it (FixedTab).
+                    // The same typeface as the tabs beside it (FixedTab).
                     fontFamily: "'IBM Plex Sans', sans-serif",
                     color: "inherit",
                     whiteSpace: "nowrap",
                   }}
                 >
-                  Insights
+                  Insights hub
                 </Typography>
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify
+                  icon="solar:arrow-right-up-linear"
+                  width={14}
+                  sx={{ color: "text.secondary" }}
+                />
                 {hubLinkLocked && <EnterpriseMark compact />}
               </ButtonBase>
             </CustomTooltip>

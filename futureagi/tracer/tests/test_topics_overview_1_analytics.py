@@ -112,15 +112,53 @@ def test_compare_none(observe_project):
     }
 
 
+def test_compare_previous_7_days_on_a_week(observe_project):
+    result = analytics.compare_window(observe_project, WINDOW, "prev7")
+    assert result["mode"] == "prev7"
+    assert result["label"] == "Previous 7 days"
+    assert result["start"] == WINDOW[0] - timedelta(days=7)
+    assert result["end"] == WINDOW[0]
+
+
+def test_compare_previous_30_days_on_30_days(observe_project):
+    month = (NOW - timedelta(days=30), NOW)
+    result = analytics.compare_window(observe_project, month, "prev30")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == month[0] - timedelta(days=30)
+    assert result["end"] == month[0]
+
+
+# The compare is always as long as the window, so a count is never set
+# against a span of another length (one day against seven read as -84%).
 @pytest.mark.parametrize(
     "compare,days,label",
-    [("prev7", 7, "Previous 7 days"), ("prev30", 30, "Previous 30 days")],
+    [("prev7", 7, "Same day last week"), ("prev30", 30, "Same day, 30 days before")],
 )
-def test_compare_previous_days(observe_project, compare, days, label):
-    result = analytics.compare_window(observe_project, WINDOW, compare)
+def test_compare_on_a_day_is_the_same_day_earlier(
+    observe_project, compare, days, label
+):
+    day = (NOW - timedelta(hours=24), NOW)
+    result = analytics.compare_window(observe_project, day, compare)
+    assert result["mode"] == compare
     assert result["label"] == label
-    assert result["start"] == WINDOW[0] - timedelta(days=days)
-    assert result["end"] == WINDOW[0]
+    assert result["start"] == day[0] - timedelta(days=days)
+    assert result["end"] == day[1] - timedelta(days=days)
+    assert result["end"] - result["start"] == day[1] - day[0]
+
+
+def test_compare_previous_30_days_on_a_week_is_a_week(observe_project):
+    result = analytics.compare_window(observe_project, WINDOW, "prev30")
+    assert result["label"] == "Same week, 30 days before"
+    assert result["start"] == WINDOW[0] - timedelta(days=30)
+    assert result["end"] == WINDOW[1] - timedelta(days=30)
+
+
+def test_compare_previous_7_days_on_30_days_never_overlaps(observe_project):
+    month = (NOW - timedelta(days=30), NOW)
+    result = analytics.compare_window(observe_project, month, "prev7")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == month[0] - timedelta(days=30)
+    assert result["end"] == month[0]
 
 
 def test_compare_before_a_release(observe_project):
@@ -261,6 +299,20 @@ def test_a_silent_failure_chip(observe_project):
     assert "silent_failure" not in rows[str(loud.id)]["chips"]
 
 
+def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    day = (NOW - timedelta(hours=24), NOW)
+    many(observe_project, refunds, 40, 30)
+    # The same day last week, then the rest of the week before today.
+    many(observe_project, refunds, 40, 30, started_at=THIS_WEEK - timedelta(days=7))
+    many(observe_project, refunds, 200, 150, started_at=NOW - timedelta(days=3))
+    row = rows_by_id(observe_project, window=day)[str(refunds.id)]
+    assert row["sessions"] == 40
+    assert "fewer" not in row["chips"]
+    assert row["measure"]["previous"] == pytest.approx(0.75)
+
+
 def test_with_why_and_no_lookup_module_gives_no_why(observe_project, monkeypatch):
     monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", None)
     live(observe_project)
@@ -319,6 +371,7 @@ def test_overview_counts_other_and_totals(observe_project):
     assert result["measure"]["id"] == "resolution_rate"
     assert result["compare"]["label"] == "Previous 7 days"
     assert result["no_problem"] is None and result["feelings"] is None
+    assert result["outcome_labels"]["escalated"] == "Escalated"
 
 
 def test_overview_narrows_to_the_filtered_units(observe_project):

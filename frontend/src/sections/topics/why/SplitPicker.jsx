@@ -160,6 +160,16 @@ export default function SplitPicker({
   onRefused = IGNORE_REFUSAL,
 }) {
   const [anchor, setAnchor] = useState(null);
+  // The tooltip is held here, above the button: it never shows while the
+  // menu is open. A hover just before the click, or while the menu is open,
+  // can still ask for it, and the pointer leaving is not heard while it is
+  // hidden, so opening and closing the menu both put it away; otherwise it
+  // would come back over the first row once the menu closes.
+  const [tipOpen, setTipOpen] = useState(false);
+  const closeMenu = () => {
+    setAnchor(null);
+    setTipOpen(false);
+  };
   const id = useId();
   const buttonId = `${id}-button`;
   const menuId = `${id}-menu`;
@@ -173,8 +183,12 @@ export default function SplitPicker({
       <Tooltip
         title={tip}
         describeChild
-        disableHoverListener={!tip || open}
-        disableFocusListener={!tip || open}
+        open={Boolean(tip) && tipOpen && !open}
+        onOpen={() => setTipOpen(true)}
+        onClose={() => setTipOpen(false)}
+        disableHoverListener={!tip}
+        disableFocusListener={!tip}
+        placement="top"
         arrow
       >
         <Button
@@ -186,7 +200,10 @@ export default function SplitPicker({
           aria-expanded={open ? "true" : undefined}
           aria-controls={open ? menuId : undefined}
           endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-          onClick={(event) => setAnchor(event.currentTarget)}
+          onClick={(event) => {
+            setTipOpen(false);
+            setAnchor(event.currentTarget);
+          }}
           data-testid="why-where-split"
           sx={{
             typography: "s1",
@@ -230,7 +247,7 @@ export default function SplitPicker({
           autoWord={autoWord}
           onPick={onPick}
           onRefused={onRefused}
-          onClose={() => setAnchor(null)}
+          onClose={closeMenu}
         />
       )}
     </>

@@ -62,10 +62,16 @@ export default function TopicEvidence({ explanation }) {
       sx={{ py: 2, borderTop: "1px solid", borderColor: "divider" }}
     >
       <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        {/* The same title as the page's other sections (Section's 14/600). */}
         <Typography
           component="h2"
-          variant="m3"
-          sx={{ flex: 1, fontWeight: 600 }}
+          sx={{
+            flex: 1,
+            fontSize: 14,
+            lineHeight: "20px",
+            fontWeight: 600,
+            color: "text.primary",
+          }}
         >
           Inside this topic
         </Typography>

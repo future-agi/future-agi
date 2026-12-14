@@ -252,6 +252,16 @@ def test_rows_and_columns_without_a_worse_cell_are_pruned():
     assert grid["unit_label"] == UNITS
 
 
+def test_the_measure_takes_the_project_words():
+    assert hurt_grid.measure_label("resolution_rate", UNITS) == "Resolution rate"
+    runs = {"one": "run", "many": "runs"}
+    calls = {"one": "call", "many": "calls"}
+    assert hurt_grid.measure_label("resolution_rate", runs) == "Task completed"
+    assert hurt_grid.measure_label("resolution_rate", calls) == "Call resolved"
+    assert hurt_grid.measure_label("escalation_rate", calls) == "Transfer rate"
+    assert hurt_grid.measure_label("ended_badly", runs) == "Ended badly"
+
+
 def test_all_low_marks_a_topic_ten_points_under_the_project():
     facts = _facts("bad", 100, 50, {"k": "a"}) + _facts("good", 400, 380, {"k": "a"})
     topics = [{"topic_id": "good", "name": "Good"}, {"topic_id": "bad", "name": "Bad"}]

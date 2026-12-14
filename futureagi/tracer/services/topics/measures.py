@@ -241,6 +241,72 @@ RATE_OUTCOMES = {
     "escalation_rate": ESCALATED,
     "unresolved_rate": UNRESOLVED,
 }
+# The words a project that counts runs or calls uses instead of the support
+# chat's (C2), keyed by the unit's own word ("run", "call"); a measure not
+# named keeps its label and hint above. The outcome measures name the
+# buckets as OUTCOME_WORDS does, so the Measure menu and the outcome bars
+# agree (Returned and Failed on runs, Transferred on calls).
+UNIT_WORDS: dict[str, dict[str, dict[str, str]]] = {
+    "run": {
+        "resolution_rate": {"label": "Task completed"},
+        "ended_badly": {
+            "hint": "Returned or failed: handed back unfinished, or ended "
+            "without the task done.",
+        },
+        "escalation_rate": {
+            "label": "Return rate",
+            "hint": "Handed back to the user unfinished",
+        },
+        "unresolved_rate": {
+            "label": "Failure rate",
+            "hint": "Ended without the task done, or the user stopped the run",
+        },
+        "signal_left_mid": {
+            "label": "Left mid-run",
+            "hint": "The user stopped the run before it finished",
+        },
+    },
+    "call": {
+        "resolution_rate": {"label": "Call resolved"},
+        "ended_badly": {
+            "hint": "Transferred or unresolved: handed to staff, or ended "
+            "without what the caller came for.",
+        },
+        "escalation_rate": {"label": "Transfer rate", "hint": "Handed to staff"},
+        "signal_left_mid": {
+            "label": "Left mid-call",
+            "hint": "The caller hung up before the request was done",
+        },
+        "signal_asked_human": {
+            "label": "Asked for a person",
+            "hint": "The caller asked for staff",
+        },
+    },
+}
+# Outcome buckets in the project's words, for legends and bars.
+OUTCOME_WORDS: dict[str, dict[str, str]] = {
+    "session": {
+        "resolved": "Resolved",
+        "partial": "Partly",
+        "escalated": "Escalated",
+        "unresolved": "Unresolved",
+        "unclear": "Unclear",
+    },
+    "run": {
+        "resolved": "Completed",
+        "partial": "Partly",
+        "escalated": "Returned",
+        "unresolved": "Failed",
+        "unclear": "Unclear",
+    },
+    "call": {
+        "resolved": "Resolved",
+        "partial": "Partly",
+        "escalated": "Transferred",
+        "unresolved": "Unresolved",
+        "unclear": "Unclear",
+    },
+}
 BUILTIN_ORDER = (
     "resolution_rate",
     "ended_badly",
@@ -688,6 +754,32 @@ def unit_words(project, unit: str | None) -> dict:
     return {"one": "run", "many": "runs"}
 
 
+def builtin_words(measure_id: str, words: dict) -> tuple[str, str]:
+    """(label, hint) of a built-in measure in the project's words: "Task
+    completed" on a project that counts runs, "Call resolved" on calls."""
+    spec = BUILTIN[measure_id]
+    own = UNIT_WORDS.get(str(words.get("one") or ""), {}).get(measure_id, {})
+    label = str(own.get("label") or spec["label"]).format(one=words["one"])
+    return label, str(own.get("hint") or spec["hint"])
+
+
+def outcome_words(project, unit: str | None) -> dict[str, str]:
+    """{bucket: word} for the outcome buckets in the project's words:
+    Completed / Partly / Returned / Failed on runs, Transferred on calls."""
+    one = unit_words(project, unit)["one"]
+    return dict(OUTCOME_WORDS.get(one) or OUTCOME_WORDS["session"])
+
+
+def signal_labels(project, unit: str | None) -> dict[str, str]:
+    """{signal: label} for the behaviour signals, as the measure menu names
+    them in the project's words ("Left mid-call" on calls)."""
+    words = unit_words(project, unit)
+    return {
+        signal: builtin_words(measure_id, words)[0]
+        for measure_id, signal in SIGNAL_OF.items()
+    }
+
+
 def humanise(key: str) -> str:
     text = str(key).replace("_", " ").replace(".", " ").strip()
     text = re.sub(r"\s+", " ", text)
@@ -707,12 +799,13 @@ def _item(measure_id: str, label: str, unit: str, hib: bool, hint, default_id) -
 
 def _builtin_item(measure_id: str, words: dict, default_id: str) -> dict:
     spec = BUILTIN[measure_id]
+    label, hint = builtin_words(measure_id, words)
     return _item(
         measure_id,
-        spec["label"].format(one=words["one"]),
+        label,
         spec["unit"],
         spec["hib"],
-        spec["hint"],
+        hint,
         default_id,
     )
 
@@ -912,8 +1005,13 @@ def describe(project, measure_id: str, lens: str = "want") -> dict:
                     "higher_is_better": bool(item["higher_is_better"]),
                 }
     if measure_id in BUILTIN:
-        words = unit_words(project, None)
-        label = BUILTIN[measure_id]["label"].format(one=words["one"])
+        # In the project's words, as the catalog would name it ("Left
+        # mid-run" on runs), not the support chat's.
+        try:
+            unit: str | None = _project_unit(project)
+        except (LookupError, TypeError, ValueError):
+            unit = None
+        label = builtin_words(measure_id, unit_words(project, unit))[0]
     elif measure_id.startswith(EVAL_PREFIX):
         label = "Eval"
     else:

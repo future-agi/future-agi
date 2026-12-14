@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
 import {
@@ -97,12 +104,14 @@ function FitTab({
   const { pathname, search, hash } = useLocation();
   const disabled = !projectId;
   // Compact is one line: the icon, then the question and the tab's name.
+  // Either way its content starts at the left (and top), not the centre.
   const sx = {
     flex: 1,
     minWidth: 0,
     display: "flex",
     flexDirection: compact ? "row" : { xs: "row", sm: "column" },
     alignItems: compact ? "center" : "flex-start",
+    justifyContent: "flex-start",
     gap: compact ? 1.25 : 1,
     ...(compact ? { py: 0.75, px: 1 } : { p: 1 }),
     borderRadius: 1,
@@ -424,14 +433,32 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
         }}
       >
         <Box>
-          <Typography
-            id={titleId}
-            variant="m3"
-            component="h2"
-            sx={{ fontWeight: 600, color: "text.primary", mb: 1 }}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 1,
+              mb: 1,
+            }}
           >
-            How they fit together
-          </Typography>
+            <Typography
+              id={titleId}
+              variant="m3"
+              component="h2"
+              sx={{ fontWeight: 600, color: "text.primary" }}
+            >
+              How they fit together
+            </Typography>
+            <IconButton
+              size="small"
+              aria-label="Close"
+              onClick={popover.onClose}
+              sx={{ color: "text.disabled" }}
+            >
+              <Iconify icon="solar:close-linear" width={16} />
+            </IconButton>
+          </Box>
           <HubFitColumns
             projectId={projectId}
             activeTab={activeTab}
@@ -585,11 +612,21 @@ function AssistantButton() {
 
 // Keep a stable header when the displayed report or question owns its scope.
 // The live date and filter controls replace this slot once a Topics view mounts.
+// Where the page owns its scope, the inert date control names no range: the
+// page's own (a question's Past 30D, a report's week) is the one that counts,
+// and a range named here could contradict it.
+const TOPICS_DATE_LABEL = "Past 7D";
+const OWN_SCOPE_DATE_LABEL = "Date range";
+
 function InactiveScope({ tab, projectId }) {
   const { pathname } = useLocation();
+  const explaining = pathname.includes("/reports/why");
+  const ownScope =
+    Boolean(projectId) &&
+    (explaining || tab === HUB_TABS.ASK || tab === HUB_TABS.REPORTS);
   const tip = !projectId
     ? "Pick a project first"
-    : pathname.includes("/reports/why")
+    : explaining
       ? "Set by the change being explained"
       : tab === HUB_TABS.ASK
         ? "Set in the question’s scope"
@@ -600,7 +637,10 @@ function InactiveScope({ tab, projectId }) {
     <CustomTooltip show describeChild title={tip} arrow placement="bottom">
       <Box component="span" tabIndex={0} sx={{ display: "flex", gap: 1 }}>
         {[
-          ["solar:calendar-linear", "Past 7D"],
+          [
+            "solar:calendar-linear",
+            ownScope ? OWN_SCOPE_DATE_LABEL : TOPICS_DATE_LABEL,
+          ],
           ["solar:filter-linear", "Filter"],
         ].map(([icon, label]) => (
           <ButtonBase
@@ -658,9 +698,10 @@ function ChangeBadge({ projectId }) {
           fontWeight: 500,
           lineHeight: "16px",
           textDecoration: "none",
-          bgcolor: "background.neutral",
+          // A pill at rest too: background.neutral barely shows on the page.
+          bgcolor: "background.muted",
           color: "text.secondary",
-          "&:hover": { color: "text.primary", bgcolor: "action.selected" },
+          "&:hover": { color: "text.primary", bgcolor: "action.focus" },
           "&:focus-visible": {
             outline: "2px solid",
             outlineColor: "border.focus",
@@ -685,6 +726,16 @@ export default function HubFrame({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const fitButtonRef = useRef(null);
+  const scrollRef = useRef(null);
+
+  // The frame stays mounted from page to page, and so would its scroll: a
+  // topic opened from a scrolled list would open part-way down. A new page
+  // starts at its top; a change to the query alone (a filter, a view, a
+  // report) keeps the reader's place.
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [pathname]);
+
   const { enabled: whyEnabled } = useWhyExplainerFlag();
   const desktop = useMediaQuery("(min-width: 1040px)");
   const [scopeActions, setScopeActions] = React.useState(null);
@@ -921,6 +972,7 @@ export default function HubFrame({
             <AssistantButton />
           </Box>
           <Box
+            ref={scrollRef}
             sx={{
               flex: 1,
               minHeight: 0,

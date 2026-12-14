@@ -204,6 +204,77 @@ def test_a_drop_without_a_release_keeps_the_plain_title(observe_project):
     assert first["marker"] is None
 
 
+def test_a_release_title_drops_only_a_prefix_before_a_version():
+    assert changes._short_marker("Prompt v2.4") == "v2.4"
+    assert changes._short_marker("Voice model v3") == "v3"
+    # "after 1.9" would name nothing: the release keeps its whole name.
+    assert changes._short_marker("Agent 1.9") == "Agent 1.9"
+    assert changes._short_marker("Prompt vivid") == "Prompt vivid"
+    assert changes._short_marker("Checkout 2") == "Checkout 2"
+
+
+def test_a_drop_after_a_release_without_a_version_names_it_whole(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    attributed(monkeypatch, name="Agent 1.9")
+    upgrade = topic(observe_project, "Upgrade a dependency")
+    many(observe_project, upgrade, 100, 61)
+    many(observe_project, upgrade, 100, 92, started_at=LAST_WEEK)
+    first = cards(observe_project)["cards"][0]
+    assert first["title"] == "Upgrade a dependency dropped after Agent 1.9"
+
+
+def test_a_worse_rise_is_called_a_rise(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    first = cards(observe_project, measure_id="unresolved_rate")["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["title"] == "Refund status: unresolved rate up"
+    tooltip = first["tooltip"]
+    assert tooltip.startswith("Unresolved rate 8% to 39% this week.")
+    assert "Biggest rise this week: picked by the rise in unresolved rate" in tooltip
+    assert "drop" not in tooltip
+
+
+@pytest.mark.parametrize("handoff", [False, True])
+def test_an_expected_handoff_is_never_concentrated_or_the_hero(
+    observe_project, monkeypatch, handoff
+):
+    live(observe_project)
+    nurse = topic(observe_project, "Speak to a nurse", expected_handoff=handoff)
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, nurse, 100, 20)
+    many(observe_project, nurse, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "language = English is 11 points lower than the rest",
+                "label": "English",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result)[str(nurse.id)]
+    if handoff:
+        # Its low rate is by design: no "worst on" card, and never the hero.
+        assert card["kind"] != "concentration"
+        assert result["hero_id"] is None
+        assert card["action"]["id"] == "open_topic"
+    else:
+        assert card["kind"] == "concentration"
+        assert card["title"] == "Speak to a nurse: worst on English"
+        assert result["hero_id"] == card["id"]
+
+
 def test_a_new_topic_card(observe_project):
     live(observe_project)
     fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=2))

@@ -102,12 +102,32 @@ export function liveTopicPath(scope, topic, action, example) {
 export function liveRows(overview, changes, split, basic = false, days = 14) {
   const cards = new Map((changes?.cards ?? []).map((c) => [c.topic_id, c]));
   const splitRows = new Map((split?.rows ?? []).map((r) => [r.topic_id, r]));
+  const units = overview?.unit_label?.many ? overview.unit_label : null;
+  const filtered = Boolean(overview?.filters_note);
   return (overview?.topics ?? []).map((topic) => {
     const card = cards.get(topic.id);
     const series = card?.series ?? [];
-    const aligned =
-      card?.value?.unit === overview.measure.unit &&
-      ["regression", "mix_changed"].includes(card.kind);
+    // A card's 14 days are the selected measure a day, except on a card that
+    // counts (a new topic, a change in volume, a count on falls short): those
+    // are units a day, and carry the measure only when the server sends it.
+    const counts = card?.value?.unit === "count";
+    const daily = !card
+      ? []
+      : counts
+        ? series
+            .filter((p) => p.measure !== undefined)
+            .map((p) => ({
+              date: p.date,
+              value: p.measure,
+              sessions: p.sessions,
+            }))
+        : series;
+    // A drop, and the hero of any kind, say what fixing the topic means: its
+    // goal and its release on the measure. The other cards' numbers are not
+    // the measure the goal is set on. Only a drop's title leads its card.
+    const same = Boolean(card) && card.value?.unit === overview.measure.unit;
+    const drop = same && ["regression", "mix_changed"].includes(card.kind);
+    const aligned = drop || (same && card.id === changes?.hero_id);
     const day = card?.marker?.at?.slice(0, 10);
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
@@ -127,14 +147,21 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       tooltip: card?.tooltip || null,
       filteredNote: card?.filtered_note || null,
       sparkline: (topic.sparkline ?? []).slice(-days),
-      daily: aligned ? series : [],
+      // The server's 14 days whatever the period, so a card's chart spans the
+      // same days with a change card or without one.
+      trend: topic.sparkline ?? [],
+      // What this project counts ("runs", "calls"), and whether filters
+      // narrow the scope.
+      units,
+      filtered,
+      daily,
       marker:
         day && aligned
           ? { date: day, label: card.marker.name, release: true }
           : null,
-      goal: aligned ? card.goal : null,
+      goal: aligned ? (card.goal ?? null) : null,
       why: topic.why ?? card?.why ?? null,
-      headline: aligned ? card.title : topic.name,
+      headline: drop ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
       cells: (split?.values ?? []).map(({ v }) => {
@@ -218,10 +245,16 @@ export const CHIP_LABELS = {
 };
 export const CHIP_TIPS = {
   sorting: "Still sorting past sessions into this topic",
+  new: "First seen this period",
+  got_worse: "Its measure got worse than in the period before",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
   silent_failure: "Users struggle here and no error is logged",
   no_errors: "Users struggle here and no error is logged",
   expected_handoff: "Handing these to a person is expected",
+  costs_most: "The biggest spend of any topic this period",
+  concentrated: "Most of the problem sits in one group, such as one version",
+  grew: "Came up more often than in the period before",
+  fewer: "Came up less often than in the period before",
 };
 
 // The chips an item shows: known ones, at most two, leaving out any in
@@ -240,25 +273,115 @@ const COMPACT = new Intl.NumberFormat("en-US", {
 export const compactCount = (value) =>
   Number.isFinite(value) ? COMPACT.format(value).replace(/K$/, "k") : "–";
 
-// The last day a new topic was seen on, and the days since it first
-// appeared, for its card's "N sessions on <day>" and daily bars.
-export function newTopicDays(sparkline) {
-  const points = (sparkline ?? []).slice(-14);
+const utcToday = () => new Date().toISOString().slice(0, 10);
+
+// The last whole day a new topic was seen on, and the days since it first
+// appeared, for its card's "N sessions on <day>" and daily bars. Today (UTC)
+// is still filling up, so it is left out, unless the topic was first seen
+// today: then `partial` says the count is so far today.
+export function newTopicDays(sparkline, today = utcToday()) {
+  const all = (sparkline ?? []).slice(-14);
+  const whole = all.at(-1)?.date === today ? all.slice(0, -1) : all;
+  const points = whole.some((p) => p.value > 0) ? whole : all;
   const first = points.findIndex((p) => p.value > 0);
+  const last = points.at(-1) ?? null;
   return {
-    last: points.at(-1) ?? null,
+    last,
     days: first < 0 ? [] : points.slice(first),
+    partial: last?.date === today,
   };
 }
 
+// The order a split's columns read in: versions oldest to newest ("v2.3"
+// before "v2.4"), every other value as the server sent it, after them. The
+// result is the columns' indexes.
+const VERSION = /^v?\d+(\.\d+)*([-+][\w.]+)?$/i;
+export function splitOrder(labels) {
+  const indexes = (labels ?? []).map((_, i) => i);
+  const versions = indexes.filter((i) => VERSION.test(String(labels[i])));
+  if (versions.length < 2) return indexes;
+  versions.sort((a, b) =>
+    String(labels[a]).localeCompare(String(labels[b]), "en", {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+  return [...versions, ...indexes.filter((i) => !versions.includes(i))];
+}
+
+// How one group of a split compares with its topic overall: better, same or
+// worse, and how strongly (0 to 1, full at 10 points on a rate or a fifth of
+// the value on any other measure). Null when there is nothing to compare or
+// no better direction.
+export function splitTone(value, all, measure) {
+  if (!Number.isFinite(value) || !Number.isFinite(all)) return null;
+  if (measure?.higher_is_better == null) return null;
+  const gap = value - all;
+  const rate = measure.unit === "pct";
+  const size = rate
+    ? Math.abs(gap) / 0.1
+    : Math.abs(gap) / (0.2 * Math.abs(all || 1));
+  if (rate ? Math.abs(gap) < 0.01 - 1e-9 : size < 0.1)
+    return { tone: "same", level: 0 };
+  const better = measure.higher_is_better ? gap > 0 : gap < 0;
+  return { tone: better ? "better" : "worse", level: Math.min(1, size) };
+}
+
+const xy = ([x, y]) => `${Number(x.toFixed(2))},${Number(y.toFixed(2))}`;
+
+// An SVG path through `points` ([x, y] pairs) from index `from` to `to`, as
+// a smooth line that never overshoots a reading (a monotone cubic). The
+// slopes come from every point, so two stretches of one line meet smoothly.
+export function smoothPath(points, from = 0, to = points.length - 1) {
+  if (!points.length || to < from) return "";
+  const n = points.length;
+  const slope = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = points[i + 1][0] - points[i][0];
+    slope.push(dx ? (points[i + 1][1] - points[i][1]) / dx : 0);
+  }
+  const tangent = points.map((_, i) => {
+    if (i === 0) return slope[0] ?? 0;
+    if (i === n - 1) return slope[n - 2];
+    return slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  });
+  for (let i = 0; i < n - 1; i += 1) {
+    if (!slope[i]) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+    } else {
+      const a = tangent[i] / slope[i];
+      const b = tangent[i + 1] / slope[i];
+      const length = a * a + b * b;
+      if (length > 9) {
+        const scale = 3 / Math.sqrt(length);
+        tangent[i] = scale * a * slope[i];
+        tangent[i + 1] = scale * b * slope[i];
+      }
+    }
+  }
+  let path = `M${xy(points[from])}`;
+  for (let i = from; i < to; i += 1) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[i + 1];
+    const third = (x1 - x0) / 3;
+    const start = [x0 + third, y0 + tangent[i] * third];
+    const end = [x1 - third, y1 - tangent[i + 1] * third];
+    path += ` C${xy(start)} ${xy(end)} ${xy(points[i + 1])}`;
+  }
+  return path;
+}
+
 // The text "Copy feature request" puts on the clipboard: the topic, what is
-// missing and how many sessions asked for it.
+// missing and how many sessions (or the project's own unit, "runs") asked
+// for it.
 export function featureRequest(topic) {
+  const many = topic.units?.many || "sessions";
   return [
     `Feature request: ${topic.name}`,
     topic.tooltip,
     Number.isFinite(topic.sessions)
-      ? `${topic.sessions.toLocaleString("en-US")} sessions in this period.`
+      ? `${topic.sessions.toLocaleString("en-US")} ${many} in this period.`
       : null,
   ]
     .filter(Boolean)

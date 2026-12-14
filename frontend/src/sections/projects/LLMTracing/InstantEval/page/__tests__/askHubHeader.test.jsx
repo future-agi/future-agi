@@ -620,3 +620,117 @@ describe("the hub Ask button", () => {
     expect(onAsk).not.toHaveBeenCalled();
   });
 });
+
+describe("a hub Ask with nothing to read", () => {
+  const NONE = {
+    ...ESTIMATE,
+    population: 0,
+    rows_to_read: 0,
+    choices: [{ ...ESTIMATE.choices[0], rows_to_read: 0 }],
+  };
+  const settled = () => screen.findByText(/No sessions match this date range/);
+  // The size choices' place under the count, as laid out.
+  const choicesPlace = () =>
+    getComputedStyle(screen.getByTestId("scope-choices")).display;
+
+  it("names no count or time on Ask, and says why in its tooltip", async () => {
+    fakes.estimate.mockResolvedValue(NONE);
+    render(wrapper()(composer()));
+    await settled();
+    const ask = screen.getByRole("button", { name: "Ask Jev" });
+    expect(ask).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /about 0/ })).toBeNull();
+    // The disabled button's wrapper takes the hover.
+    fireEvent.mouseOver(ask.parentElement);
+    const tip = await screen.findByRole("tooltip");
+    expect(within(tip).getByText("No sessions to read")).toBeInTheDocument();
+    expect(within(tip).queryByText(/Reads|about \d+ s/)).toBeNull();
+  });
+
+  it("keeps no empty place for size choices that won't come", async () => {
+    fakes.estimate.mockResolvedValue(NONE);
+    render(wrapper()(composer()));
+    await settled();
+    expect(
+      screen.queryByRole("radiogroup", { name: "How many to read" }),
+    ).toBeNull();
+    expect(choicesPlace()).toBe("none");
+  });
+
+  it("doesn't open the place again while another date is counted", async () => {
+    fakes.estimate.mockResolvedValue(NONE);
+    const wrap = wrapper();
+    const view = render(wrap(composer()));
+    await settled();
+    // The next count never lands: the 0 stays on screen while it is read.
+    fakes.estimate.mockImplementation(() => new Promise(() => {}));
+    view.rerender(
+      wrap(composer({ scope: { filters: [], dateOption: "30D" } })),
+    );
+    await waitFor(() =>
+      expect(fakes.estimate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ datePreset: "30D" }),
+      ),
+    );
+    expect(choicesPlace()).toBe("none");
+    expect(
+      screen.queryByRole("button", { name: /about 0 sessions/ }),
+    ).toBeNull();
+  });
+
+  it("keeps the size choices' place while the view is counted", async () => {
+    fakes.estimate.mockImplementation(() => new Promise(() => {}));
+    render(wrapper()(composer()));
+    expect(
+      await screen.findByTestId("scope-choices-loading"),
+    ).toBeInTheDocument();
+    expect(choicesPlace()).toBe("grid");
+  });
+
+  it("leaves the Observe composer as it was", async () => {
+    fakes.estimate.mockResolvedValue(NONE);
+    render(wrapper({ hub: false })(composer()));
+    await settled();
+    expect(
+      screen.getByRole("button", { name: "Ask Jev about 0 sessions" }),
+    ).toBeDisabled();
+    expect(choicesPlace()).toBe("grid");
+  });
+});
+
+describe("a hub Ask handed over from a topic", () => {
+  const TOPIC_PAGE = "/dashboard/insights/project-1/topics/lens-1/topic-1";
+  const seed = {
+    unit: "sessions",
+    label: "Refund status",
+    source: "Topics",
+    back: {
+      label: "Back to topic",
+      href: TOPIC_PAGE,
+      from: "From topic: Refund status",
+    },
+  };
+
+  it("says where it came from, with a link back to the topic", async () => {
+    render(wrapper()(composer({ seed })));
+    await askButton();
+    expect(screen.getByText("From topic: Refund status")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Back to topic" });
+    expect(link).toHaveAttribute("href", TOPIC_PAGE);
+  });
+
+  it("offers no way back that leaves the app", async () => {
+    const away = { ...seed.back, href: "https://example.com/topic" };
+    render(wrapper()(composer({ seed: { ...seed, back: away } })));
+    await askButton();
+    expect(screen.queryByText("From topic: Refund status")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+  });
+
+  it("leaves the Observe composer without it", async () => {
+    render(wrapper({ hub: false })(composer({ seed })));
+    await askButton();
+    expect(screen.queryByText("From topic: Refund status")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+  });
+});

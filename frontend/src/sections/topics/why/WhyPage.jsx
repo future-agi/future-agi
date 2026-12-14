@@ -25,6 +25,7 @@ import {
   ListItemIcon,
   Menu,
   MenuItem,
+  Skeleton,
   Stack,
   Tooltip,
   Typography,
@@ -124,8 +125,16 @@ const isTopic = (explanation) =>
   explanation?.request?.metric?.type === "topic_measure";
 
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is the hub itself, whose home is Topics.
-function rootCrumb(from, observeId) {
+// With no known origin it is the hub itself, whose home is Topics. A topic's
+// explanation opened from the project's changes goes back to them: its
+// second crumb is the topic, so the changes would be out of reach otherwise.
+function rootCrumb(from, observeId, explanation = null) {
+  if (from === "weekly-changes" && isTopic(explanation)) {
+    return {
+      label: CHANGES_TITLE,
+      to: paths.dashboard.insightsHub.whyList(observeId),
+    };
+  }
   if (from === "observe-graph") {
     return { label: "Observe", to: paths.dashboard.observe, back: true };
   }
@@ -240,10 +249,13 @@ function Frame({
   title,
   fullTitle,
   badge,
+  loading = false,
   children,
 }) {
-  const root = rootCrumb(from, observeId);
-  const subject = subjectCrumb(explanation, observeId);
+  const root = rootCrumb(from, observeId, explanation);
+  // While the explanation is read, nothing says what it is about yet: no
+  // second crumb, and a placeholder for the question.
+  const subject = loading ? null : subjectCrumb(explanation, observeId);
   return (
     <Box
       sx={{
@@ -265,7 +277,7 @@ function Frame({
         }}
       >
         <Crumb crumb={root} />
-        <Crumb crumb={subject} />
+        {subject && <Crumb crumb={subject} />}
       </Breadcrumbs>
       <Stack
         direction="row"
@@ -274,15 +286,24 @@ function Frame({
         gap={1}
         sx={{ mt: 1, mb: 1.5, minWidth: 0 }}
       >
-        <Typography
-          variant="m1"
-          component="h2"
-          aria-label={fullTitle}
-          title={fullTitle}
-          sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
-        >
-          {title}
-        </Typography>
+        {loading ? (
+          <Skeleton
+            variant="text"
+            width={320}
+            data-testid="why-title-loading"
+            sx={{ typography: "m1" }}
+          />
+        ) : (
+          <Typography
+            variant="m1"
+            component="h2"
+            aria-label={fullTitle}
+            title={fullTitle}
+            sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+          >
+            {title}
+          </Typography>
+        )}
         {badge}
       </Stack>
       {children}
@@ -294,7 +315,8 @@ Frame.propTypes = {
   observeId: PropTypes.string,
   /**
    * location.state.from: "topics", "ask" or "observe-graph" names the first
-   * crumb; any other origin starts at the hub.
+   * crumb, and "weekly-changes" does for a topic's explanation; any other
+   * origin starts at the hub.
    */
   from: PropTypes.string,
   /** The explanation on the page, for the second crumb; null while unread. */
@@ -302,6 +324,8 @@ Frame.propTypes = {
   title: PropTypes.node.isRequired,
   fullTitle: PropTypes.string.isRequired,
   badge: PropTypes.node,
+  /** The explanation is still being read: a placeholder for the question. */
+  loading: PropTypes.bool,
   children: PropTypes.node,
 };
 
@@ -1050,7 +1074,7 @@ export default function WhyPage() {
   // The flag turned out off while the route was still registered.
   if (!flag.enabled) return <Navigate to="/404" replace />;
 
-  const frame = (content, badge = null) => (
+  const frame = (content, badge = null, loading = false) => (
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
@@ -1058,6 +1082,7 @@ export default function WhyPage() {
       title={shortQuestionOf(refused ? null : explanation)}
       fullTitle={questionOf(refused ? null : explanation)}
       badge={badge}
+      loading={loading}
     >
       {content}
     </Frame>
@@ -1074,7 +1099,7 @@ export default function WhyPage() {
   };
 
   if (preview === "loading") {
-    return frame(<Loading label="Loading the explanation" />);
+    return frame(<Loading label="Loading the explanation" />, null, true);
   }
   if (preview === "error") {
     return frame(
@@ -1102,14 +1127,12 @@ export default function WhyPage() {
     );
   }
   if (!explanation) {
-    // A read that answered with nothing has nothing to wait for.
-    return frame(
-      query.isPending ? (
-        <Loading label="Loading the explanation" />
-      ) : (
-        <NothingToExplain />
-      ),
-    );
+    // A read that answered with nothing has nothing to wait for. While it is
+    // read, the page names neither a question nor what it is about.
+    if (query.isPending) {
+      return frame(<Loading label="Loading the explanation" />, null, true);
+    }
+    return frame(<NothingToExplain />);
   }
   if (elsewhere) {
     // The page it moves to keeps the way back.

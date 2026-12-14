@@ -64,8 +64,9 @@ export const newReportSeed = (topic, rows) => ({
 });
 
 /**
- * The seeds' way back to the topic page (observeHandoff.handoffBack): the
- * hub's Ask and New report say where they came from, with a link back.
+ * The seeds' way back to the topic page, `{label, href, from}`: the hub's Ask
+ * composer shows `from` with a `label` link to `href` (an in-app path), so
+ * it says where it came from, with a link back.
  */
 export const topicBack = (observeId, lens, topic, from) => ({
   label: "Back to topic",

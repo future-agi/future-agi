@@ -4,9 +4,10 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,13 +57,14 @@ const renderFrame = ({
   projectId = "p1",
   activeTab = "topics",
   tabs = ALL_TABS,
+  children = <div>tab page</div>,
 } = {}) =>
   render(
     <HelmetProvider>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[url]}>
           <HubFrame projectId={projectId} activeTab={activeTab} tabs={tabs}>
-            <div>tab page</div>
+            {children}
           </HubFrame>
           <LocationProbe />
         </MemoryRouter>
@@ -196,5 +198,110 @@ describe("the hub's project picker", () => {
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
     ).toEqual(["Alpha", "Voice concierge"]);
+  });
+});
+
+describe("the How they fit together popover", () => {
+  const NAME = "How they fit together";
+
+  it("starts each tab's link at its left and closes from its Close button", async () => {
+    renderFrame();
+    fireEvent.click(screen.getByRole("button", { name: NAME }));
+    const dialog = screen.getByRole("dialog", { name: NAME });
+    const links = within(dialog).getAllByRole("link");
+    expect(links).toHaveLength(3);
+    links.forEach((link) =>
+      expect(window.getComputedStyle(link).justifyContent).toBe("flex-start"),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+});
+
+// The frame stays mounted while the pages below it change.
+describe("the frame's scroll", () => {
+  function Pages() {
+    const navigate = useNavigate();
+    return (
+      <>
+        <div>tab page</div>
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/insights/p1/topics?days=30")}
+        >
+          Change period
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/insights/p1/topics/want/t1")}
+        >
+          Open topic
+        </button>
+      </>
+    );
+  }
+
+  it("keeps the place on a query change and opens a new page at its top", () => {
+    renderFrame({ children: <Pages /> });
+    const scroller = screen.getByText("tab page").parentElement;
+    scroller.scrollTop = 480;
+
+    fireEvent.click(screen.getByRole("button", { name: "Change period" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics?days=30");
+    expect(scroller.scrollTop).toBe(480);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open topic" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics/want/t1");
+    expect(screen.getByText("tab page").parentElement).toBe(scroller);
+    expect(scroller.scrollTop).toBe(0);
+  });
+});
+
+// On a wide screen the header keeps inert date and filter controls where a
+// tab owns its scope, so the header does not jump between tabs.
+describe("the header's inert scope controls", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: query.includes("min-width: 1040px"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["Ask", "/dashboard/insights/p1/ask", "ask"],
+    ["a report", "/dashboard/insights/p1/reports", "reports"],
+    ["an explanation", "/dashboard/insights/p1/reports/why/e1", "topics"],
+  ])(
+    "names no date range on %s, whose own scope is the one that counts",
+    (_label, url, activeTab) => {
+      renderFrame({ url, activeTab });
+      const date = screen.getByText("Date range").closest("button");
+      expect(date).toBeDisabled();
+      expect(screen.getByText("Filter").closest("button")).toBeDisabled();
+      expect(screen.queryByText("Past 7D")).toBeNull();
+    },
+  );
+
+  // Topics' own controls take this place once its view mounts; until then
+  // (and with no project picked) the placeholder keeps Topics' range.
+  it.each([
+    ["Topics", "/dashboard/insights/p1/topics", "p1"],
+    ["the pick page", "/dashboard/insights/ask", null],
+  ])("keeps Topics' range on %s", (_label, url, projectId) => {
+    renderFrame({ url, projectId, activeTab: projectId ? "topics" : "ask" });
+    expect(screen.getByText("Past 7D").closest("button")).toBeDisabled();
+    expect(screen.queryByText("Date range")).toBeNull();
   });
 });

@@ -118,9 +118,12 @@ def _day(value) -> str:
 
 
 def _short_marker(name: str) -> str:
+    """A release's name as a card title says it: "Prompt v2.4" is "v2.4",
+    but "Agent 1.9" keeps its prefix, since "after 1.9" names nothing."""
     for prefix in ("Prompt ", "Agent ", "Voice model "):
         if name.startswith(prefix):
-            return name[len(prefix) :]
+            rest = name[len(prefix) :]
+            return rest if rest[:1] == "v" and rest[1:2].isdigit() else name
     return name
 
 
@@ -378,6 +381,8 @@ def cards(
     hib = bool(meta["higher_is_better"])
     m_unit = meta["unit"]
     m_label = meta["label"]
+    # A worse change is a drop where higher is better, else a rise.
+    move = "drop" if hib else "rise"
     start, end = window
     this_period, period_before = _period_words(window)
     store = _store()
@@ -401,6 +406,11 @@ def cards(
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
+    }
+    # A topic where handing over to a person is expected is never a
+    # concentration card or the hero: its low rate is by design.
+    handoffs = {
+        tid for tid, t in topics.items() if getattr(t, "expected_handoff", False)
     }
 
     facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
@@ -564,7 +574,7 @@ def cards(
             title=f"{name} dropped" if hib else f"{name}: {m_label.lower()} up",
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
-                f"{this_period}. Biggest drop {this_period}: picked by the drop in "
+                f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
                 f"{m_label.lower()} times {words['many']}, where a fix can be tested."
             ),
             value={
@@ -874,7 +884,7 @@ def cards(
                     candidates,
                     by_id,
                     frame,
-                    used,
+                    used | handoffs,
                     project,
                     lens,
                     window,
@@ -909,6 +919,7 @@ def cards(
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
+            and card["topic_id"] not in handoffs
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
         )

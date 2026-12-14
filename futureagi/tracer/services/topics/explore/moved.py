@@ -67,6 +67,9 @@ PROJECT_AVERAGE = "Project average"
 THIS_TOPIC = "This topic"
 NO_PROBLEM = "No problem found"
 OTHER = "Other"
+# A day's start step when the compare window has no label of its own: the
+# same day a week (30 days) before, as analytics.compare_window names it.
+DAY_BEFORE = {"prev7": "Same day last week", "prev30": "Same day, 30 days before"}
 
 # The unit a step is printed in, per measure unit, and its decimals.
 STEP_UNIT = {"pct": "points", "usd": "usd", "ms": "ms", "score": "score"}
@@ -667,13 +670,23 @@ def answer_for(
 
 
 def labels_for(compare: str, cw: dict | None, window) -> tuple[str, str, str]:
-    """(start label, end label, title) for the compare mode and window."""
+    """(start label, end label, title) for the compare mode and window. The
+    compare is as long as the window (analytics.compare_window): prev30 on a
+    shorter window is the same span 30 days before, not the last 30 days,
+    and a day is set against one day ("Same day last week"), never a week."""
     cw = cw or {}
     days = (window[1] - window[0]).total_seconds() / 86400
-    if compare == "prev7":
+    if compare in DAY_BEFORE and days <= 1:
+        start = cw.get("label") or DAY_BEFORE[compare]
+    elif compare == "prev7":
         start = "Last week" if days <= 8 else (cw.get("label") or "Previous 7 days")
     elif compare == "prev30":
-        start = "Last 30 days"
+        if days < 29:
+            start = "30 days before"
+        elif days <= 31:
+            start = "Last 30 days"
+        else:
+            start = cw.get("label") or "Last 30 days"
     elif str(compare).startswith("release:"):
         marker = cw.get("marker") or {}
         start = (

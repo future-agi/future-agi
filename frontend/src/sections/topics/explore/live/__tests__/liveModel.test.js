@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { displayGroup, spatialLabels } from "../mapDisplay";
 import {
   CHIP_LABELS,
+  CHIP_TIPS,
   compactCount,
   featureRequest,
   liveCsv,
@@ -14,6 +15,9 @@ import {
   reportWindow,
   scopeParams,
   shownChips,
+  smoothPath,
+  splitOrder,
+  splitTone,
   strongChange,
   worsened,
 } from "../liveModel";
@@ -109,19 +113,107 @@ describe("live Topics", () => {
     expect(reportWindow("invalid", Date.parse(scope.end))).toEqual(range);
   });
 
-  it("joins changes by id, and only displays a series for the selected rate", () => {
+  it("joins changes by id; only a drop or the hero sets a goal and release", () => {
     const topics = liveRows(overview, changes);
     expect(rankedHighlights(topics, changes).map((t) => t.id)).toEqual([
       "b",
       "a",
     ]);
-    expect(topics[0].daily).toEqual([]);
+    // A cost card's series is still the selected measure a day (the server
+    // reads every card that does not count units that way), so the lead can
+    // plot it. Its own figure is a cost, so it sets no goal or headline.
+    expect(topics[0]).toMatchObject({
+      daily: changes.cards[0].series,
+      goal: null,
+      marker: null,
+      headline: "=Refunds",
+    });
     expect(topics[1]).toMatchObject({
       goal: 0.85,
       headline: "Shipping dropped",
       marker: { date: "2026-06-01", label: "Version 7" },
     });
     expect(topics[1].daily).toEqual(changes.cards[1].series);
+  });
+
+  it("keeps a counting card's units a day out of the measure's chart", () => {
+    const count = {
+      id: "c1",
+      kind: "regression",
+      title: "Shipping: 1.4×",
+      topic_id: "b",
+      goal: 510,
+      value: { unit: "count", now: 700, before: 500 },
+      series: [
+        { date: "2026-06-01", value: 900, sessions: 900 },
+        { date: "2026-06-02", value: 950, sessions: 950 },
+      ],
+    };
+    const [, shipping] = liveRows(overview, { hero_id: "c1", cards: [count] });
+    // Units a day are not the measure, and a count a day is not its goal.
+    expect(shipping).toMatchObject({
+      daily: [],
+      goal: null,
+      headline: "Shipping",
+    });
+    // When the server sends the measure a day too, the chart reads it.
+    const measured = {
+      ...count,
+      series: count.series.map((p, i) => ({ ...p, measure: 0.5 + i / 10 })),
+    };
+    const [, read] = liveRows(overview, { hero_id: "c1", cards: [measured] });
+    expect(read.daily).toEqual([
+      { date: "2026-06-01", value: 0.5, sessions: 900 },
+      { date: "2026-06-02", value: 0.6, sessions: 950 },
+    ]);
+  });
+
+  it("gives the hero of any kind its goal on the measure", () => {
+    const hero = {
+      id: "c2",
+      kind: "concentration",
+      title: "Shipping: worst on English",
+      topic_id: "b",
+      goal: 0.8,
+      value: { unit: "pct" },
+      series: [{ date: "2026-06-01", value: 0.6 }],
+    };
+    const [, shipping] = liveRows(overview, { hero_id: "c2", cards: [hero] });
+    // Only a drop's title leads the card; the topic's name leads this one.
+    expect(shipping).toMatchObject({
+      goal: 0.8,
+      headline: "Shipping",
+      daily: hero.series,
+    });
+    // The same card when it is not the hero says nothing of a goal.
+    const [, side] = liveRows(overview, { hero_id: null, cards: [hero] });
+    expect(side).toMatchObject({ goal: null, headline: "Shipping" });
+  });
+
+  it("carries the project's unit words, the filters and the 14 days", () => {
+    const sparkline = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-06-${String(i + 1).padStart(2, "0")}`,
+      value: i,
+    }));
+    const [row] = liveRows(
+      {
+        ...overview,
+        unit_label: { one: "run", many: "runs" },
+        filters_note: "Duration > 60",
+        topics: [{ ...overview.topics[0], sparkline }],
+      },
+      null,
+      null,
+      false,
+      7,
+    );
+    expect(row.units).toEqual({ one: "run", many: "runs" });
+    expect(row.filtered).toBe(true);
+    // The table's days follow the period; the cards' chart keeps 14.
+    expect(row.sparkline).toHaveLength(7);
+    expect(row.trend).toHaveLength(14);
+    const [plain] = liveRows(overview, null);
+    expect(plain).toMatchObject({ units: null, filtered: false });
   });
 
   it("carries each card's kind, chip, action and explanation onto its topic", () => {
@@ -424,10 +516,44 @@ describe("attention side cards", () => {
       { date: "2026-11-27", value: 0 },
       { date: "2026-12-01", value: 1240 },
     ];
-    const { last, days } = newTopicDays(sparkline);
+    const { last, days } = newTopicDays(sparkline, "2026-12-08");
     expect(last).toEqual({ date: "2026-12-01", value: 1240 });
     expect(days.map((d) => d.value)).toEqual([1100, 0, 1240]);
-    expect(newTopicDays([])).toEqual({ last: null, days: [] });
+    expect(newTopicDays([])).toEqual({ last: null, days: [], partial: false });
+  });
+  it("leaves out today, which is still filling up", () => {
+    const sparkline = [
+      { date: "2026-12-12", value: 1100 },
+      { date: "2026-12-13", value: 1240 },
+      { date: "2026-12-14", value: 0 },
+    ];
+    expect(newTopicDays(sparkline, "2026-12-14")).toEqual({
+      last: { date: "2026-12-13", value: 1240 },
+      days: sparkline.slice(0, 2),
+      partial: false,
+    });
+    // First seen today: today's count is all there is, and says so.
+    const today = [
+      { date: "2026-12-13", value: 0 },
+      { date: "2026-12-14", value: 35 },
+    ];
+    expect(newTopicDays(today, "2026-12-14")).toEqual({
+      last: { date: "2026-12-14", value: 35 },
+      days: [{ date: "2026-12-14", value: 35 }],
+      partial: true,
+    });
+  });
+  it("explains every chip a topic can show", () => {
+    for (const id of [
+      "new",
+      "got_worse",
+      "grew",
+      "fewer",
+      "costs_most",
+      "concentrated",
+    ])
+      expect(CHIP_TIPS[id]).toEqual(expect.any(String));
+    expect(CHIP_TIPS.new).toBe("First seen this period");
   });
   it("copies a feature request with the topic, the gap and its sessions", () => {
     expect(
@@ -446,6 +572,79 @@ describe("attention side cards", () => {
     expect(featureRequest({ name: "Refunds", tooltip: null })).toBe(
       "Feature request: Refunds",
     );
+  });
+  it("counts a feature request in the project's own unit", () => {
+    expect(
+      featureRequest({
+        name: "Fix CI",
+        tooltip: null,
+        sessions: 60,
+        units: { one: "run", many: "runs" },
+      }),
+    ).toBe(["Feature request: Fix CI", "60 runs in this period."].join("\n"));
+    // No unit from the server: sessions.
+    expect(featureRequest({ name: "CI", sessions: 60 })).toContain(
+      "60 sessions in this period.",
+    );
+  });
+});
+
+describe("live split columns", () => {
+  it("reads versions oldest to newest, other values after them", () => {
+    expect(splitOrder(["v2.4", "v2.3", "Other"])).toEqual([1, 0, 2]);
+    expect(splitOrder(["v2.10", "v2.9", "Not set"])).toEqual([1, 0, 2]);
+    // Not versions: the server's order stays.
+    expect(splitOrder(["web", "mobile"])).toEqual([0, 1]);
+    expect(splitOrder(["v1"])).toEqual([0]);
+    expect(splitOrder([])).toEqual([]);
+  });
+  it("colours a group better, same or worse than its topic overall", () => {
+    const rate = { unit: "pct", higher_is_better: true };
+    expect(splitTone(0.56, 0.61, rate)).toEqual({
+      tone: "worse",
+      level: expect.closeTo(0.5, 5),
+    });
+    expect(splitTone(0.9, 0.61, rate)).toEqual({ tone: "better", level: 1 });
+    expect(splitTone(0.605, 0.61, rate)).toEqual({ tone: "same", level: 0 });
+    // Lower is better: more is worse.
+    expect(
+      splitTone(0.2, 0.1, { unit: "pct", higher_is_better: false }).tone,
+    ).toBe("worse");
+    // Any other measure compares by a share of the value.
+    expect(
+      splitTone(0.08, 0.05, { unit: "usd", higher_is_better: false }),
+    ).toEqual({ tone: "worse", level: 1 });
+    expect(
+      splitTone(0.0505, 0.05, { unit: "usd", higher_is_better: false }).tone,
+    ).toBe("same");
+    expect(splitTone(null, 0.61, rate)).toBeNull();
+    expect(
+      splitTone(0.5, 0.61, { unit: "pct", higher_is_better: null }),
+    ).toBeNull();
+  });
+});
+
+describe("smooth chart line", () => {
+  const points = [
+    [0, 10],
+    [10, 0],
+    [20, 0],
+    [30, 10],
+  ];
+  it("passes through every reading", () => {
+    const path = smoothPath(points);
+    expect(path.startsWith("M0,10")).toBe(true);
+    for (const point of ["10,0", "20,0", "30,10"])
+      expect(path).toContain(` ${point}`);
+    expect(path.match(/ C/g)).toHaveLength(3);
+  });
+  it("never overshoots a flat stretch", () => {
+    // The middle segment, from 10,0 to 20,0, stays on y = 0.
+    expect(smoothPath(points, 1, 2)).toBe("M10,0 C13.33,0 16.67,0 20,0");
+  });
+  it("draws a single point as a start only", () => {
+    expect(smoothPath(points, 3, 3)).toBe("M30,10");
+    expect(smoothPath([])).toBe("");
   });
 });
 

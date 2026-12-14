@@ -2,9 +2,10 @@
 
 Every checked attribute at once: for each topic and attribute, the group
 (one value of the attribute) that does worst against the rest of its topic,
-ranked by the gap. The gaps come from ``split.split``, so they equal Split
-view's. On the falls-short grouping a group is ranked by how many times as
-often it hits the problem as everyone else (``ratio``, F163).
+ranked by the gap. The gaps come from ``split`` (the units read once for
+every attribute, ``split.read_batch``), so they equal Split view's. On the
+falls-short grouping a group is ranked by how many times as often it hits
+the problem as everyone else (``ratio``, F163).
 
 Live Topics only (D6): on a report sample this answers
 ``state: "bridge_unavailable"`` and the card hides.
@@ -53,6 +54,9 @@ logger = structlog.get_logger(__name__)
 
 TITLE = "Who is hit hardest"
 CACHE_S = 120
+# An answer cut short by the time budget is kept briefly, so the next open
+# checks every attribute again instead of showing the partial one for long.
+PARTIAL_CACHE_S = 15
 # Benjamini-Hochberg q below this keeps a gap.
 Q = 0.1
 # Falls-short: called out from 1.5x as often; ranked above 1.05x.
@@ -60,7 +64,8 @@ RATIO_CLEAR = 1.5
 RATIO_MIN = 1.05
 DEFAULT_MAX = 16
 CHECK_MAX = 24
-# Seconds of split work before the view answers with what it has.
+# Seconds of split work, after the units are read, before the view answers
+# with what it has.
 BUDGET_S = 10
 TOP = 10
 SAMPLE = 2000
@@ -778,6 +783,34 @@ def call_grid(project, *, lens, window, unit_ids, attributes, measure_id):
     return grid_for(project, **kwargs)
 
 
+def read_units(
+    project, *, row_lens: str, props: list, measure_id: str, window, unit_ids, topic_ids
+):
+    """The scope's units read once with every attribute to check (split's
+    batch), so each attribute is grouped in memory instead of reading the
+    units again; None where split has no batch or the read fails, and each
+    attribute then reads its own."""
+    read_batch = getattr(split, "read_batch", None)
+    if read_batch is None or getattr(split, "split_batch", None) is None:
+        return None
+    splittable = [p for p in props if split.eligible(p)[0]]
+    if not splittable:
+        return None
+    try:
+        return read_batch(
+            project,
+            lens=row_lens,
+            props=splittable,
+            measure_id=measure_id,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+        )
+    except (ValueError, LookupError):
+        logger.warning("topics_explore_hurt_batch_failed", project_id=str(project.id))
+        return None
+
+
 def _accepts(fn, name: str) -> bool:
     """Whether ``fn`` takes the keyword ``name`` (False when unreadable)."""
     try:
@@ -829,22 +862,22 @@ def compute(
         filters=params.get("filters") or [],
         source=source,
     )
-    result = cache.get_or_set(
-        key,
-        lambda: _compute(
-            project,
-            lens=lens,
-            window=window,
-            measure_id=measure_id,
-            unit_ids=unit_ids,
-            topic_id=topic_id,
-            params=params,
-            source=source,
-        ),
-        CACHE_S,
+    cached = cache.get(key)
+    if cached is not None:
+        return cast(dict, cached)
+    result = _compute(
+        project,
+        lens=lens,
+        window=window,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        topic_id=topic_id,
+        params=params,
+        source=source,
     )
-    # _compute always answers a dict, so get_or_set never gives None here.
-    return cast(dict, result)
+    partial = bool((result.get("extra") or {}).get("partial"))
+    cache.set(key, result, PARTIAL_CACHE_S if partial else CACHE_S)
+    return result
 
 
 def _compute(
@@ -907,6 +940,19 @@ def _compute(
     candidates: list[dict] = []
     results: dict = {}
     checked = 0
+    # One read of the units for every attribute; each is then grouped in
+    # memory (split.split per attribute read them all again each time).
+    batch = read_units(
+        project,
+        row_lens=row_lens,
+        props=props,
+        measure_id=m,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=list(names),
+    )
+    # The budget is for the splits, so it starts after the one read: a slow
+    # read on a large scope must still leave time to check an attribute.
     started = time.monotonic()
     for prop in props:
         if time.monotonic() - started > BUDGET_S:
@@ -917,18 +963,23 @@ def _compute(
         if not ok:
             continue
         try:
-            res = split.split(
-                project,
-                lens=row_lens,
-                prop=prop,
-                measure_id=m,
-                window=window,
-                unit_ids=unit_ids,
-                topic_ids=list(names),
-                source="live",
-                run_id=None,
-                filters=params.get("filters") or [],
-            )
+            if batch is not None:
+                res = split.split_batch(
+                    batch, prop=prop, filters=params.get("filters") or []
+                )
+            else:
+                res = split.split(
+                    project,
+                    lens=row_lens,
+                    prop=prop,
+                    measure_id=m,
+                    window=window,
+                    unit_ids=unit_ids,
+                    topic_ids=list(names),
+                    source="live",
+                    run_id=None,
+                    filters=params.get("filters") or [],
+                )
         except (ValueError, LookupError):
             logger.warning(
                 "topics_explore_hurt_split_failed",

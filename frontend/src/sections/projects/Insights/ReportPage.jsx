@@ -322,10 +322,11 @@ export function ReportHeader({
         alignItems="center"
         sx={{ flexShrink: 0 }}
       >
+        {/* In the hub Run now is a secondary action beside Edit. */}
         <Button
           size="small"
-          variant="contained"
-          color="primary"
+          variant={inHub ? "outlined" : "contained"}
+          color={inHub ? "inherit" : "primary"}
           startIcon={<Iconify icon="solar:play-linear" width={16} />}
           onClick={onRunNow}
           disabled={busy || !canRun}
@@ -725,10 +726,13 @@ export default function ReportPage({
     .slice(1)
     .every((r) => r.taxonomy_mode === "classify");
   const singleRun = runs.filter((r) => r.status === "completed").length < 2;
+  // In the hub the bar names the run's largest categories and folds the
+  // rest into "N more", so Other is only what matched no category.
   const currentSegments = completed
     ? buildSegments(resultTops(model.categories), {
         order: model.order,
         mode: model.mode,
+        foldBySize: inHub,
       })
     : [];
   const showExplorer = Boolean(categoryId) && completed;

@@ -163,9 +163,13 @@ def _examples_topic(project):
         3,
         hours_ago=3,
         outcome="escalated",
+        broke_turn=2,
         attrs={"prompt_version": "v2.3"},
         want="Get my money back",
-        quotes=[{"quote": "I can't help with that", "turn": 1}],
+        quotes=[
+            {"quote": "Where is my money?", "turn": 1},
+            {"quote": "I can't help with that", "turn": 2},
+        ],
     )
     reading(project, refunds, 4, hours_ago=4, outcome="resolved")
     reading(project, refunds, 5, hours_ago=5, outcome="partially_resolved")
@@ -208,9 +212,10 @@ def test_examples_cover_how_the_topic_ends(auth_client, observe_project, monkeyp
     assert first["chips"] == [
         {"key": "prompt_version", "label": "Prompt version", "value": "v2.4"}
     ]
-    # No text for it: the reading's answer and first quote.
+    # No text for it: the reading's answer and the quote at the turn it broke.
     assert second["ask"] == "Get my money back"
     assert second["broke_reply"] == "I can't help with that"
+    assert second["broke_turn"] == 2
     assert all(card["moved_out"] is False for card in result["rows"])
     assert asked == [[sid(1), sid(3), sid(4)]]
 
@@ -233,6 +238,52 @@ def test_examples_fall_back_to_the_reading_when_the_text_fails(
     assert first["unit_id"] == sid(1)
     assert first["ask"] == "Summary 1"
     assert first["broke_reply"] == ""
+
+
+def test_the_reply_where_it_broke_is_only_the_quote_at_that_turn(
+    auth_client, observe_project
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    # The user's words, with no turn where it broke.
+    reading(
+        observe_project,
+        refunds,
+        1,
+        hours_ago=1,
+        outcome="resolved",
+        quotes=[{"quote": "Where is my refund?", "turn": 1}],
+    )
+    # It broke at turn 3, but no quote was kept from that turn.
+    reading(
+        observe_project,
+        refunds,
+        2,
+        hours_ago=2,
+        outcome="unresolved",
+        broke_turn=3,
+        quotes=[{"quote": "Still nothing", "turn": 2}],
+    )
+    reading(
+        observe_project,
+        refunds,
+        3,
+        hours_ago=3,
+        outcome="unresolved",
+        broke_turn=2,
+        quotes=[
+            {"quote": "Still nothing", "turn": 1},
+            {"quote": "Your refund is done.", "turn": "2"},
+        ],
+    )
+
+    response = read(auth_client, observe_project, refunds.id, kind="all")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    replies = {
+        row["unit_id"]: row["broke_reply"] for row in response.json()["result"]["rows"]
+    }
+    assert replies == {sid(1): "", sid(2): "", sid(3): "Your refund is done."}
 
 
 def test_all_pages_newest_first_by_cursor(auth_client, observe_project):

@@ -2,6 +2,7 @@
 saved explanation and the report all read the seeded story back, and a reset
 rebuilds the same rows without touching anything else."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -155,6 +156,97 @@ def test_refund_outcomes_split_by_version():
     assert not any(on for _, on in before)
 
 
+def _entry(**changes) -> dict:
+    """A report unit as the seed keeps it, with only what a transcript
+    reads."""
+    entry = {
+        "ask": "Where is my order?",
+        "reply": "",
+        "failed": False,
+        "bucket": "resolved",
+        "outcome": "resolved",
+        "broke_turn": None,
+        "pushback": "",
+        "answer": "It arrives Thursday.",
+        "metrics": {"turns": 3},
+    }
+    entry.update(changes)
+    return entry
+
+
+def _turns(content: str) -> list[tuple[str, str, str]]:
+    """(turn number, customer line, agent line) for each turn."""
+    return re.findall(r"\[Turn (\d+)\] Customer: (.*)\nAgent: (.*)", content)
+
+
+def test_report_transcripts_hold_as_many_turns_as_the_unit_counts():
+    for turns in range(1, 10):
+        found = _turns(seed._transcript(_entry(metrics={"turns": turns})))
+        assert [number for number, _, _ in found] == [
+            str(n) for n in range(1, turns + 1)
+        ]
+        assert found[0][1] == "Where is my order?"
+        assert found[max(1, turns - 1) - 1][2] == "It arrives Thursday."
+        if turns > 1:
+            assert found[-1][1:] == seed.CHAT_THANKS
+    endings = (
+        ("partial", "partially_resolved"),
+        ("escalated", "escalated"),
+        ("unresolved", "unresolved"),
+        ("unresolved", "abandoned"),
+    )
+    for turns in range(4, 10):
+        broke = 2 if turns < 6 else 3
+        for bucket, outcome in endings:
+            found = _turns(
+                seed._transcript(
+                    _entry(
+                        failed=True,
+                        bucket=bucket,
+                        outcome=outcome,
+                        reply="Done, it's refunded.",
+                        broke_turn=broke,
+                        pushback="It still shows as pending.",
+                        metrics={"turns": turns},
+                    )
+                )
+            )
+            assert [number for number, _, _ in found] == [
+                str(n) for n in range(1, turns + 1)
+            ]
+            assert found[0][1] == "Where is my order?"
+            # The reply it broke on sits on its broke turn, and the user
+            # answers it next.
+            assert found[broke - 1][2] == "Done, it's refunded."
+            assert found[broke][1] == "It still shows as pending."
+            if bucket == "unresolved":
+                assert found[broke][2] == "Done, it's refunded."
+            ending = seed.CHAT_AFTER[bucket][2]
+            if outcome == "abandoned":
+                assert found[-1][1:] != ending
+            else:
+                assert found[-1][1:] == ending
+
+
+def test_a_handover_reply_is_not_said_twice_in_a_row():
+    handover = seed.CHAT_AFTER["escalated"][1][0]
+    found = _turns(
+        seed._transcript(
+            _entry(
+                failed=True,
+                bucket="escalated",
+                outcome="escalated",
+                reply=handover,
+                broke_turn=2,
+                metrics={"turns": 5},
+            )
+        )
+    )
+    assert len(found) == 5
+    assert found[1][2] == handover
+    assert handover not in {agent for _, _, agent in found[2:]}
+
+
 # ── The story, through the readers ──────────────────────────────────────────
 def test_live_overview_and_cards_read_the_seeded_story(organization, workspace):
     from tracer.services.topics import analytics, changes
@@ -290,8 +382,27 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     summary = run.result["summary"]
     assert len(summary["findings"]) == 3
     assert all(finding["action"] for finding in summary["findings"])
+    # The findings count the sample, not every unit, and say so.
+    assert all(
+        "sampled conversation" in item["headline"] for item in summary["findings"]
+    )
     cited = {ref["unit_id"] for item in summary["findings"] for ref in item["refs"]}
     assert cited and cited <= units
+
+    # Each unit's conversation has as many turns as its metrics count, and a
+    # quoted reply sits on the turn where the unit broke.
+    by_id = {unit.unit_id: unit for unit in InsightUnit.objects.filter(run=run)}
+    for unit in by_id.values():
+        numbers = re.findall(r"\[Turn (\d+)\]", unit.content)
+        assert numbers == [str(n) for n in range(1, unit.metrics["turns"] + 1)]
+        broke = unit.facets["broke_at_turn"]
+        assert (broke is not None) == unit.facets["failure_present"]
+    quoted = [item for finding in summary["findings"] for item in finding["evidence"]]
+    assert quoted
+    for item in quoted:
+        unit = by_id[item["unit_id"]]
+        turn = unit.content.split("\n\n")[unit.facets["broke_at_turn"] - 1]
+        assert f"Agent: {item['quote']}" in turn
     assert summary["highlights"]
     assert {item["unit_id"] for item in summary["highlights"]} <= units
     categories = {item["id"]: item for item in run.result["categories"]}

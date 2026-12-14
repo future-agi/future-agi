@@ -127,14 +127,20 @@ const unitPanel = (mode, tab, extra) => {
   };
 };
 
-// TraceFilterPanel props per unit, as each view's toolbar sets them.
+// TraceFilterPanel props per unit, as each view's toolbar sets them. Sessions
+// and users get an AI hint in their own words; traces and spans keep the
+// panel's own.
 export const OBSERVE_FILTER_CONFIG = {
   traces: unitPanel("traces", "trace"),
   spans: unitPanel("traces", "spans", { isSpansView: true }),
   sessions: unitPanel("sessions", undefined, {
     filterFields: SESSION_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show sessions with errors'",
   }),
-  users: unitPanel("users", undefined, { filterFields: USER_FILTER_FIELDS }),
+  users: unitPanel("users", undefined, {
+    filterFields: USER_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show users with more than 5 sessions'",
+  }),
 };
 
 export const filterConfigFor = (unit) =>

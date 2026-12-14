@@ -171,9 +171,22 @@ def higher_is_better(measure_id: str) -> bool:
         return _local_higher_is_better(measure_id)
 
 
-def measure_label(measure_id: str) -> str:
+def _project_word(measure_id: str, units: dict | None) -> str | None:
+    """The project's own name for a measure ("Task completed" on runs,
+    "Call resolved" on calls; measures.UNIT_WORDS), or None."""
+    try:
+        from tracer.services.topics import measures
+    except ImportError:
+        return None
+    one = str((units or {}).get("one") or "")
+    words = getattr(measures, "UNIT_WORDS", {}).get(one) or {}
+    label = (words.get(measure_id) or {}).get("label")
+    return str(label) if label else None
+
+
+def measure_label(measure_id: str, units: dict | None = None) -> str:
     if measure_id in RATE_MEASURES:
-        return RATE_MEASURES[measure_id][0]
+        return _project_word(measure_id, units) or RATE_MEASURES[measure_id][0]
     if measure_id.startswith("eval:"):
         return "Eval"
     return key_label(measure_id[len("attr:") :])
@@ -661,7 +674,7 @@ def build_grid(
         "mode": mode,
         "measure": {
             "id": measure_id,
-            "label": measure_label(measure_id),
+            "label": measure_label(measure_id, units),
             "unit": "pct",
             "higher_is_better": hib,
         },

@@ -2,6 +2,7 @@ import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
+import { visuallyHidden } from "@mui/utils";
 import {
   formatCount,
   formatPercent,
@@ -27,6 +28,8 @@ const MEANING = {
   unresolved: "Left without it, or gave up",
   rest: "The report could not tell",
 };
+// Live Topics reads every session, not a report.
+const LIVE_MEANING = { ...MEANING, rest: "Not enough to tell" };
 
 // Live Topics draws Resolved and Partly in lighter greens, so Escalated and
 // Unresolved stand out. On a calm row (one that did not get worse) those two
@@ -72,8 +75,12 @@ const LEGEND_LABEL = "What the colours mean";
  * The outcomes of all topics, one swatch and share each. Clicking it opens
  * what each colour means. A lens with no outcomes shows no legend; one whose
  * outcomes are all unclear shows Unclear.
+ *
+ * `live` (live Topics) names the colours without their shares, which the
+ * popover and the screen reader still give, and keeps Unclear in the key
+ * whenever some sessions are unclear.
  */
-export function OutcomeLegend({ topics, soft = false }) {
+export function OutcomeLegend({ topics, soft = false, live = false }) {
   const theme = useTheme();
   const popover = usePopover();
   const keyId = useId();
@@ -88,9 +95,10 @@ export function OutcomeLegend({ topics, soft = false }) {
   const parts = segments(theme, total, { soft });
   const outcomes = parts.slice(0, 4);
   // With no outcome counted the key shows Unclear (Legend drops empty parts).
-  const shown = outcomes.some((p) => p.count > 0) ? outcomes : parts;
+  const shown = live || !outcomes.some((p) => p.count > 0) ? parts : outcomes;
   const recorded = topics.some((topic) => topic.outcomes);
   if (!recorded || !shown.some((p) => p.count > 0)) return null;
+  const meaning = live ? LIVE_MEANING : MEANING;
   return (
     <>
       <Tooltip title={LEGEND_LABEL} arrow>
@@ -110,9 +118,46 @@ export function OutcomeLegend({ topics, soft = false }) {
           }}
         >
           {/* The shares, read out after the button's name. */}
-          <Box component="span" id={keyId} sx={{ display: "block" }}>
-            <Legend dense segments={shown} />
-          </Box>
+          {live ? (
+            <>
+              <Box component="span" id={keyId} sx={visuallyHidden}>
+                {shown
+                  .filter((p) => p.count > 0)
+                  .map((p) => `${p.name} ${formatPercent(p.share)}`)
+                  .join(", ")}
+              </Box>
+              <Stack
+                component="span"
+                direction="row"
+                aria-hidden
+                useFlexGap
+                flexWrap="wrap"
+                columnGap={1.5}
+                rowGap={0.5}
+              >
+                {shown
+                  .filter((p) => p.count > 0)
+                  .map((part) => (
+                    <Stack
+                      key={part.id}
+                      component="span"
+                      direction="row"
+                      spacing={0.75}
+                      alignItems="center"
+                    >
+                      <Swatch color={part.color} size={8} />
+                      <Typography variant="caption" color="text.primary">
+                        {part.name}
+                      </Typography>
+                    </Stack>
+                  ))}
+              </Stack>
+            </>
+          ) : (
+            <Box component="span" id={keyId} sx={{ display: "block" }}>
+              <Legend dense segments={shown} />
+            </Box>
+          )}
         </ButtonBase>
       </Tooltip>
       <CustomPopover
@@ -133,8 +178,13 @@ export function OutcomeLegend({ topics, soft = false }) {
               <Typography variant="s1" sx={{ fontWeight: 500 }}>
                 {part.name}
               </Typography>
+              {live && (
+                <Typography variant="s1" color="text.secondary">
+                  {formatPercent(part.share)}
+                </Typography>
+              )}
               <Typography variant="s1" color="text.secondary">
-                {MEANING[part.id]}
+                {meaning[part.id]}
               </Typography>
             </Stack>
           ))}
@@ -147,6 +197,7 @@ export function OutcomeLegend({ topics, soft = false }) {
 OutcomeLegend.propTypes = {
   topics: PropTypes.array.isRequired,
   soft: PropTypes.bool,
+  live: PropTypes.bool,
 };
 
 // A click that opens a new tab or window is left to the row's link.
@@ -159,7 +210,8 @@ const isPlainClick = (event) =>
   !event.altKey;
 
 /**
- * Hovering a segment reads "Topic · Outcome · N sessions (x%)"; clicking one
+ * Hovering a segment reads "Topic · Outcome · N sessions (x%)", in the
+ * project's own unit when the topic carries one ("N runs"); clicking one
  * calls `onOpen(topic)` in place of the surrounding row link. `soft` draws the
  * greens lighter; `muted` also draws Escalated and Unresolved lighter, for a
  * row that did not get worse. Neither changes what the bar reads out.
@@ -178,6 +230,7 @@ export default function OutcomeBar({
     plain && part.id === "rest" ? { ...part, name: topic.name } : part,
   );
   const visible = parts.filter((p) => p.count > 0);
+  const many = topic.units?.many || "sessions";
   return (
     <Box
       role="img"
@@ -198,7 +251,7 @@ export default function OutcomeBar({
           describeChild
           arrow
           key={part.id}
-          title={`${plain ? "" : topic.name + " · "}${part.name} · ${formatCount(part.count)} sessions (${formatPercent(part.share)})`}
+          title={`${plain ? "" : topic.name + " · "}${part.name} · ${formatCount(part.count)} ${many} (${formatPercent(part.share)})`}
         >
           <Box
             onClick={

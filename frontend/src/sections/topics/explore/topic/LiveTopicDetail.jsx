@@ -1,6 +1,7 @@
 import { paths } from "src/routes/paths";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
   useNavigate,
@@ -23,6 +24,8 @@ import {
   MenuItem,
   Skeleton,
   Stack,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -63,6 +66,8 @@ const row = {
   flexWrap: "wrap",
 };
 const section = { ...panel, p: 2 };
+// A block inside a section: plain, as a panel never sits in a panel.
+const inner = { minWidth: 0, fontVariantNumeric: "tabular-nums" };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
 const PAGE_SIZE = 6;
@@ -107,13 +112,27 @@ const ORIGINS = {
 const MAX_CHIPS = 2;
 
 // The sections in the order that tells this topic's story first. The
-// server names the story; anything else reads as the default.
+// server names the story; anything else reads as the default. Concentrated
+// and falls-short topics read as the design does (metrics, chart, Close the
+// loop, then the breakdown); a silent failure leads with the breakdown,
+// since only behaviour shows it.
+const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "subs"];
 const STORY_ORDER = {
   silent: ["bd", "time", "loop", "cause", "subs"],
-  concentrated: ["loop", "bd", "time", "cause", "subs"],
-  falls_short: ["loop", "bd", "time", "cause", "subs"],
-  default: ["time", "loop", "cause", "bd", "subs"],
+  concentrated: DEFAULT_ORDER,
+  falls_short: DEFAULT_ORDER,
+  default: DEFAULT_ORDER,
 };
+
+// The behaviour signals the server reads in every session, and how far
+// over the project's rate counts as a lift (5 points, the server's rule).
+const SIGNALS = {
+  reasked: "Re-asked",
+  corrected: "Corrected the agent",
+  left_mid: "Left mid-conversation",
+  asked_human: "Asked for a human",
+};
+const SIGNAL_LIFT = 0.05;
 
 function headerChips(topic, alert) {
   const chips = topic?.chips ?? [];
@@ -148,9 +167,10 @@ function headerChips(topic, alert) {
   return found.slice(0, MAX_CHIPS);
 }
 
-// A metric's change as a short chip: "↓ 31" for a rate (points) and
-// "↑ 17%" for anything else (relative). Colour only when the server calls
-// the move significant; the colour says better or worse, not up or down.
+// A metric's change as a short chip: "↓ 31 pts" for a rate (points) and
+// "↑ 17%" for anything else (relative), so every chip carries its unit.
+// Colour only when the server calls the move significant; the colour says
+// better or worse, not up or down.
 function changeOf(cell, compare) {
   if (!cell || !Number.isFinite(cell.delta)) return null;
   const points = (cell.delta_unit || cell.unit) === "pct";
@@ -167,12 +187,32 @@ function changeOf(cell, compare) {
   const before = Number.isFinite(cell.previous)
     ? ` (${metric(cell.previous, cell.unit)} before)`
     : "";
+  const unit = points ? (size === 1 ? " pt" : " pts") : "%";
   return {
-    label: moved ? `${down ? "↓" : "↑"} ${size}${points ? "" : "%"}` : "–",
+    label: moved ? `${down ? "↓" : "↑"} ${size}${unit}` : "–",
     color:
       moved && cell.significant ? (worse ? "error" : "success") : "default",
     moved,
     tip: `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`,
+  };
+}
+
+// The chart header's "92% → 61%": the same two figures as the metric strip
+// (the compared period's rate, then this period's), not the chart's first
+// and last days. The end value takes a colour only when the move is
+// significant, as the strip's chip does.
+function chartPeriod(cell, compare) {
+  if (!cell || cell.unit !== "pct") return undefined;
+  if (!Number.isFinite(cell.previous) || !Number.isFinite(cell.value))
+    return undefined;
+  const down = cell.value < cell.previous;
+  const moved = cell.value !== cell.previous && cell.significant;
+  const against = COMPARED[compare] || "the previous period";
+  return {
+    from: cell.previous,
+    to: cell.value,
+    worse: moved ? (cell.higher_is_better ? down : !down) : undefined,
+    tip: `Over ${against}, then over this time range`,
   };
 }
 
@@ -213,8 +253,346 @@ function releaseMarker(markers, series) {
   return { cohorts: [{ date: series[0].day, label: "Before" }, ...releases] };
 }
 
+// The topic as an earlier read of this project already knows it (the
+// Topics list it was opened from, or this page in another window), so the
+// page can name it while its own read loads.
+function knownTopic(client, projectId, topicId) {
+  if (!client || !projectId || !topicId) return null;
+  const reads = client.getQueriesData({ queryKey: ["topics", projectId] });
+  for (const [, data] of reads) {
+    const found =
+      data?.topic?.id === topicId
+        ? data.topic
+        : Array.isArray(data?.topics)
+          ? data.topics.find((item) => item?.id === topicId)
+          : null;
+    if (found?.name) return found;
+  }
+  return null;
+}
+
+function Crumbs({ back, lensName, name }) {
+  return (
+    <Breadcrumbs
+      aria-label="Breadcrumb"
+      separator="/"
+      sx={{
+        typography: "s1",
+        minWidth: 0,
+        "& .MuiBreadcrumbs-separator": {
+          mx: 0.75,
+          color: "text.disabled",
+        },
+      }}
+    >
+      <Link
+        component={RouterLink}
+        to={back}
+        color="text.secondary"
+        underline="hover"
+        variant="s1"
+      >
+        Topics
+      </Link>
+      <Link
+        component={RouterLink}
+        to={back}
+        color="text.secondary"
+        underline="hover"
+        variant="s1"
+      >
+        {lensName}
+      </Link>
+      {name ? (
+        <Typography
+          component="span"
+          variant="s1"
+          color="text.primary"
+          aria-current="page"
+          sx={{ overflowWrap: "anywhere" }}
+        >
+          {name}
+        </Typography>
+      ) : (
+        <Skeleton variant="text" width={120} />
+      )}
+    </Breadcrumbs>
+  );
+}
+Crumbs.propTypes = {
+  back: PropTypes.string.isRequired,
+  lensName: PropTypes.string,
+  name: PropTypes.string,
+};
+
+// A thin 0-100% bar for a share.
+function ShareBar({ value, color = "primary.main" }) {
+  return (
+    <Box
+      aria-hidden="true"
+      sx={{
+        flex: 1,
+        minWidth: 40,
+        height: 6,
+        borderRadius: "3px",
+        bgcolor: "action.hover",
+        overflow: "hidden",
+      }}
+    >
+      <Box
+        sx={{
+          width: `${Math.max(0, Math.min(1, value || 0)) * 100}%`,
+          height: "100%",
+          bgcolor: color,
+        }}
+      />
+    </Box>
+  );
+}
+ShareBar.propTypes = { value: PropTypes.number, color: PropTypes.string };
+
+// One "Which groups" card: an attribute's values, worst in red, with the
+// server's one-line answer. An incidence card says what its share means.
+function GroupCard({ group, unit, units, measureLabel }) {
+  const incidence = group.kind === "incidence";
+  return (
+    <Stack sx={inner} gap={1}>
+      <Stack {...row}>
+        <Typography component="h4" sx={{ ...titleStyle, flex: 1 }}>
+          {group.property.label}
+        </Typography>
+        <Box sx={subtitle}>{incidence ? "In this topic" : measureLabel}</Box>
+      </Stack>
+      {incidence && (
+        <Box sx={subtitle}>
+          Share of each value’s {units} that are in this topic
+        </Box>
+      )}
+      {group.values.slice(0, 5).map((item, i) => (
+        <Stack key={i} {...row}>
+          <Typography variant="s1" noWrap title={item.label} sx={{ flex: 1 }}>
+            {item.label}
+          </Typography>
+          <Box sx={subtitle}>{formatCount(item.sessions)}</Box>
+          <Typography
+            variant="s1"
+            color={item.worse ? "error.main" : "text.primary"}
+          >
+            {metric(item.value, incidence ? "pct" : unit)}
+          </Typography>
+        </Stack>
+      ))}
+      {group.answer && group.answer !== "No values" && (
+        <Typography
+          variant="s1"
+          color={group.worst ? "error.main" : "text.secondary"}
+          data-testid="group-answer"
+        >
+          {group.answer}
+        </Typography>
+      )}
+      {group.note && <Box sx={subtitle}>{group.note}</Box>}
+    </Stack>
+  );
+}
+GroupCard.propTypes = {
+  group: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  units: PropTypes.string,
+  measureLabel: PropTypes.string,
+};
+
+// "Re-asked 16%, 7 points above average": each behaviour signal in this
+// topic against every session in scope.
+function SignalsGrid({ signals, units }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,200px),1fr))",
+        gap: 1.5,
+      }}
+    >
+      {Object.entries(SIGNALS)
+        .filter(([key]) => Number.isFinite(signals[key]?.rate))
+        .map(([key, label]) => {
+          const { rate, project_rate: usual } = signals[key];
+          const gap = Number.isFinite(usual) ? rate - usual : null;
+          const points = gap == null ? null : Math.round(Math.abs(gap) * 100);
+          const lifted = gap != null && gap >= SIGNAL_LIFT - 1e-9;
+          return (
+            <Stack key={key} sx={inner} gap={0.75}>
+              <Box sx={subtitle}>{label}</Box>
+              <Stack direction="row" alignItems="baseline" gap={0.75}>
+                <Typography
+                  sx={{
+                    fontSize: 20,
+                    lineHeight: "28px",
+                    fontWeight: 600,
+                    color: lifted ? "error.main" : "text.primary",
+                  }}
+                >
+                  {metric(rate, "pct")}
+                </Typography>
+                {points != null && (
+                  <Box sx={subtitle}>
+                    {points === 0
+                      ? "Same as average"
+                      : `${points} ${points === 1 ? "point" : "points"} ${gap > 0 ? "above" : "below"} average`}
+                  </Box>
+                )}
+              </Stack>
+              <Stack {...row} flexWrap="nowrap">
+                <Box sx={{ ...subtitle, width: 76 }}>This topic</Box>
+                <ShareBar
+                  value={rate}
+                  color={lifted ? "error.main" : "primary.main"}
+                />
+                <Box sx={subtitle}>{metric(rate, "pct")}</Box>
+              </Stack>
+              {Number.isFinite(usual) && (
+                <Stack {...row} flexWrap="nowrap">
+                  <Box sx={{ ...subtitle, width: 76 }}>All {units}</Box>
+                  <ShareBar value={usual} color="text.disabled" />
+                  <Box sx={subtitle}>{metric(usual, "pct")}</Box>
+                </Stack>
+              )}
+            </Stack>
+          );
+        })}
+    </Box>
+  );
+}
+SignalsGrid.propTypes = {
+  signals: PropTypes.object.isRequired,
+  units: PropTypes.string,
+};
+
+// The other lens inside this topic: the share of its sessions in each,
+// red where it is far over that topic's usual share.
+function CrossLens({ items }) {
+  return (
+    <Stack gap={0.75} sx={inner}>
+      {items.map((item) => (
+        <Stack key={item.topic_id} {...row} flexWrap="nowrap">
+          <Typography
+            variant="s1"
+            noWrap
+            title={item.name}
+            sx={{ flex: "0 1 40%", minWidth: 0 }}
+          >
+            {item.name}
+          </Typography>
+          <ShareBar
+            value={item.share}
+            color={item.high ? "error.main" : "primary.main"}
+          />
+          <Typography
+            variant="s1"
+            color={item.high ? "error.main" : "text.primary"}
+            title={
+              Number.isFinite(item.usual_share)
+                ? `${metric(item.usual_share, "pct")} across the project`
+                : undefined
+            }
+          >
+            {metric(item.share, "pct")}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+CrossLens.propTypes = { items: PropTypes.array.isRequired };
+
+// One Breakdown card with a tab for each way the server breaks the topic
+// down: Which groups, What users did, and the other lens (Falls short on a
+// request topic, Requests on a falls-short one). A silent failure opens on
+// what users did.
+function Breakdown({ data, lens, unit, measureLabel, silent }) {
+  const units = data.unit_label?.many || "sessions";
+  const groups = Array.isArray(data.concentration) ? data.concentration : [];
+  const signals =
+    data.signals && typeof data.signals === "object" ? data.signals : {};
+  const cross = Array.isArray(data.cross_lens) ? data.cross_lens : [];
+  const hasSignals = Object.keys(SIGNALS).some((key) =>
+    Number.isFinite(signals[key]?.rate),
+  );
+  const tabs = [
+    groups.length > 0 && { id: "groups", label: "Which groups" },
+    hasSignals && { id: "did", label: "What users did" },
+    cross.length > 0 && {
+      id: "cross",
+      label: lens === "want" ? "Falls short" : "Requests",
+    },
+  ].filter(Boolean);
+  const [picked, setPicked] = useState(null);
+  if (!tabs.length) return null;
+  const first =
+    silent && tabs.some((tab) => tab.id === "did") ? "did" : tabs[0].id;
+  const current = tabs.some((tab) => tab.id === picked) ? picked : first;
+  return (
+    <Stack gap={1.5} sx={section} component="section" aria-label="Breakdown">
+      <Stack {...row}>
+        <Typography component="h3" sx={titleStyle}>
+          Breakdown
+        </Typography>
+        {tabs.length > 1 && (
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={current}
+            aria-label="Break the topic down by"
+            onChange={(_, next) => next && setPicked(next)}
+          >
+            {tabs.map((tab) => (
+              <ToggleButton key={tab.id} value={tab.id}>
+                {tab.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        )}
+      </Stack>
+      {current === "groups" && (
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns:
+              "repeat(auto-fit,minmax(min(100%,260px),1fr))",
+            gap: 1.5,
+          }}
+        >
+          {groups.map((group) => (
+            <GroupCard
+              key={group.property.key}
+              group={group}
+              unit={unit}
+              units={units}
+              measureLabel={measureLabel}
+            />
+          ))}
+        </Box>
+      )}
+      {current === "did" && <SignalsGrid signals={signals} units={units} />}
+      {current === "cross" && <CrossLens items={cross} />}
+    </Stack>
+  );
+}
+Breakdown.propTypes = {
+  data: PropTypes.object.isRequired,
+  lens: PropTypes.string,
+  unit: PropTypes.string,
+  measureLabel: PropTypes.string,
+  silent: PropTypes.bool,
+};
+
 function Transcript({ projectId, lens, id, close }) {
   const query = useTranscript(projectId, id, lens);
+  // A conversation with no stored transcript is a 404: there is nothing to
+  // retry, so it reads as the empty state, with the server's message.
+  const gone =
+    query.isError &&
+    Number(query.error?.statusCode ?? query.error?.response?.status) === 404;
   return (
     <Drawer
       anchor="right"
@@ -234,7 +612,18 @@ function Transcript({ projectId, lens, id, close }) {
           Close
         </Button>
       </Stack>
-      {query.isError ? (
+      {gone ? (
+        <Stack gap={0.5}>
+          <Typography variant="s1" fontWeight={600}>
+            No retained transcript
+          </Typography>
+          {query.error?.message && (
+            <Typography variant="s1" color="text.secondary">
+              {query.error.message}
+            </Typography>
+          )}
+        </Stack>
+      ) : query.isError ? (
         <ErrorState title="Conversation unavailable" onRetry={query.refetch} />
       ) : query.isLoading ? (
         <Skeleton height={160} />
@@ -347,17 +736,21 @@ function Evidence({ projectId, topicId, range, open, unit }) {
         <Typography component="h3" sx={{ ...titleStyle, flex: 1 }}>
           Conversations
         </Typography>
-        <Button
+        {/* A filter, so both choices show and the selected one reads as on. */}
+        <ToggleButtonGroup
+          exclusive
           size="small"
-          color="inherit"
-          aria-pressed={failed}
-          onClick={() => {
-            setFailed(!failed);
+          value={failed ? "ended_badly" : "all"}
+          aria-label="Which conversations"
+          onChange={(_, next) => {
+            if (!next) return;
+            setFailed(next === "ended_badly");
             setCursors([]);
           }}
         >
-          {failed ? "Show all" : "Ended badly"}
-        </Button>
+          <ToggleButton value="all">All</ToggleButton>
+          <ToggleButton value="ended_badly">Ended badly</ToggleButton>
+        </ToggleButtonGroup>
       </Stack>
       {query.isError ? (
         <ErrorState
@@ -571,7 +964,8 @@ export default function LiveTopicDetail() {
         ...PERIODS,
       ];
   // A new window or a new set of filters is a new address, so the topic
-  // reads again.
+  // reads again. The goal the Topics list suggested was set for its own
+  // window and filters, so it does not carry over to new ones.
   const choosePeriod = (id) => {
     if (!PERIODS.some((period) => period.id === id)) return;
     const span = reportWindow(id, Math.floor(Date.now() / 30000) * 30000);
@@ -579,6 +973,7 @@ export default function LiveTopicDetail() {
     next.set("start", span.start);
     next.set("end", span.end);
     next.delete("example");
+    next.delete("goal");
     setParams(next);
   };
   const applyRows = (nextRows) => {
@@ -589,6 +984,7 @@ export default function LiveTopicDetail() {
       if (key) next.set("cohort", key);
       else next.delete("cohort");
       next.delete("example");
+      next.delete("goal");
       setParams(next);
     } catch {
       enqueueSnackbar(
@@ -680,6 +1076,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
   });
   const data = query.data;
   const topic = data?.topic;
+  // No provider in some embeds; then the page simply has no earlier read.
+  const client = useContext(QueryClientContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const canRun = useCanStartRuns();
@@ -692,8 +1090,40 @@ function ScopedTopic({ cohort, filters, start, end }) {
   if ([1, 7, 14, 30].includes(days)) backParams.set("days", String(days));
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
-  if (query.isLoading)
-    return <Skeleton variant="rounded" sx={{ m: 3 }} height={360} />;
+  const lensName =
+    (config.data?.lenses ?? []).find((item) => item?.id === lens)?.name ||
+    lens;
+  // While the topic reads, the way back and its name (when an earlier read
+  // knows it) show at once; only the numbers and sections wait.
+  if (query.isLoading) {
+    const known = knownTopic(client, projectId, topicId);
+    return (
+      <Stack
+        spacing={2}
+        aria-busy="true"
+        sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}
+      >
+        <Crumbs back={back} lensName={lensName} name={known?.name} />
+        {known?.name ? (
+          <Typography
+            component="h2"
+            variant="m1"
+            sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {known.name}
+          </Typography>
+        ) : (
+          <Skeleton variant="text" width={240} height={24} />
+        )}
+        <Skeleton
+          variant="rounded"
+          height={96}
+          aria-label="Loading topic metrics"
+        />
+        <Skeleton variant="rounded" height={240} />
+      </Stack>
+    );
+  }
   if (query.isError || !topic || topic.id !== topicId || topic.lens !== lens)
     return (
       <Stack sx={{ m: 3 }} gap={2}>
@@ -756,10 +1186,16 @@ function ScopedTopic({ cohort, filters, start, end }) {
         time: "",
         user_id: "",
       }));
+      // Ask and Reports already lead with the count handed over, so the
+      // label names the topic, and how many it has when only the newest go.
+      const of =
+        selected.truncated && topic.sessions > population.length
+          ? ` · newest of ${formatCount(topic.sessions)}`
+          : "";
       const base = {
         unit: data.unit,
         population,
-        label: `${topic.name} · ${selected.truncated ? "newest " : ""}${formatCount(population.length)} ${data.unit_label.many}`,
+        label: `${topic.name}${of}`,
         source: "Topics",
         back: {
           label: "Back to topic",
@@ -854,6 +1290,9 @@ function ScopedTopic({ cohort, filters, start, end }) {
         <DetailChart
           series={dailyResolution}
           marker={releaseMarker(data.markers, dailyResolution)}
+          period={chartPeriod(value, compare)}
+          fit
+          smooth
         />
       ) : (
         entries.length > 1 && (
@@ -925,91 +1364,26 @@ function ScopedTopic({ cohort, filters, start, end }) {
         ))}
       </Stack>
     ),
-    bd: data.concentration?.length > 0 && (
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,260px),1fr))",
-          gap: 1.5,
-        }}
-      >
-        {data.concentration.map((group) => (
-          <Stack key={group.property.key} sx={section} gap={1}>
-            <Typography component="h3" sx={titleStyle}>
-              {group.property.label}
-            </Typography>
-            {group.values.slice(0, 5).map((item, i) => (
-              <Stack key={i} {...row}>
-                <Typography
-                  variant="s1"
-                  noWrap
-                  title={item.label}
-                  sx={{ flex: 1 }}
-                >
-                  {item.label}
-                </Typography>
-                <Box sx={subtitle}>{formatCount(item.sessions)}</Box>
-                <Typography
-                  variant="s1"
-                  color={item.worse ? "error.main" : "text.primary"}
-                >
-                  {metric(
-                    item.value,
-                    group.kind === "incidence" ? "pct" : unit,
-                  )}
-                </Typography>
-              </Stack>
-            ))}
-            {group.note && <Box sx={subtitle}>{group.note}</Box>}
-          </Stack>
-        ))}
-      </Box>
+    bd: (
+      <Breakdown
+        data={data}
+        lens={lens}
+        unit={unit}
+        measureLabel={value?.label}
+        silent={data.story === "silent"}
+      />
     ),
   };
   const order = STORY_ORDER[data.story] ?? STORY_ORDER.default;
+  const changed = strip.some((item) => item.hint);
   return (
     <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
       <Stack {...row}>
-        <Breadcrumbs
-          aria-label="Breadcrumb"
-          separator="/"
-          sx={{
-            typography: "s1",
-            minWidth: 0,
-            "& .MuiBreadcrumbs-separator": {
-              mx: 0.75,
-              color: "text.disabled",
-            },
-          }}
-        >
-          <Link
-            component={RouterLink}
-            to={back}
-            color="text.secondary"
-            underline="hover"
-            variant="s1"
-          >
-            Topics
-          </Link>
-          <Link
-            component={RouterLink}
-            to={back}
-            color="text.secondary"
-            underline="hover"
-            variant="s1"
-          >
-            {data.lens?.name || lens}
-          </Link>
-          <Typography
-            component="span"
-            variant="s1"
-            color="text.primary"
-            aria-current="page"
-            sx={{ overflowWrap: "anywhere" }}
-          >
-            {topic.name}
-          </Typography>
-        </Breadcrumbs>
+        <Crumbs
+          back={back}
+          lensName={data.lens?.name || lens}
+          name={topic.name}
+        />
         {cohort && (
           <Box sx={{ ...subtitle, ml: "auto" }}>
             {filters.length} active filter{filters.length === 1 ? "" : "s"}
@@ -1079,6 +1453,16 @@ function ScopedTopic({ cohort, filters, start, end }) {
           </Stack>
         )}
       </Stack>
+      {topic.description && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          data-testid="topic-description"
+          sx={{ overflowWrap: "anywhere" }}
+        >
+          {topic.description}
+        </Typography>
+      )}
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
@@ -1091,6 +1475,12 @@ function ScopedTopic({ cohort, filters, start, end }) {
           {strip.length > 0 && (
             <Box component="section" aria-label="Topic metrics">
               <MetricStrip items={strip} />
+              {changed && (
+                <Box sx={{ ...subtitle, mt: 0.75 }}>
+                  Changes are against{" "}
+                  {COMPARED[compare] || "the previous period"}.
+                </Box>
+              )}
             </Box>
           )}
           {order.map((id) => (

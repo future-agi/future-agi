@@ -95,7 +95,8 @@ export const useUpdateErrorFeedEscalationSettings = () => {
 
 /**
  * Fetch the list of observe projects the user has access to.
- * Used to populate the Project filter dropdown.
+ * Used to populate the Project filter dropdown. `source` is the project's
+ * kind ("simulator" for voice), null where the list does not say.
  */
 export const useObserveProjectList = (options = {}) => {
   return useQuery({
@@ -108,6 +109,7 @@ export const useObserveProjectList = (options = {}) => {
         label: project.name,
         last30DaysVol: project.last_30_days_vol ?? null,
         lastActive: project.last_active ?? null,
+        source: project.source ?? null,
       })),
     staleTime: 5 * 60 * 1000,
     retry: false,
@@ -172,13 +174,15 @@ const toCatalogRow = (project) => ({
     ? project.daily_volume
     : null,
   last_active: project.last_active ?? null,
+  source: project.source ?? null,
 });
 const selectProjectCatalog = (rows) => rows.map(toCatalogRow);
 
 /**
  * The same observe projects as useObserveProjectList (one cache entry, one
- * request), with each project's 30-day trace count, daily counts and last
- * activity: `{ id, name, last_30_days_vol, daily_volume, last_active }`.
+ * request), with each project's 30-day trace count, daily counts, last
+ * activity and kind:
+ * `{ id, name, last_30_days_vol, daily_volume, last_active, source }`.
  */
 export const useObserveProjectCatalog = (options = {}) => {
   return useQuery({

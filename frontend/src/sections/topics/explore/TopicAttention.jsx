@@ -5,6 +5,7 @@ import {
   Button,
   ButtonBase,
   IconButton,
+  Link,
   ListItemIcon,
   ListItemText,
   Menu,
@@ -29,6 +30,8 @@ import {
   featureRequest,
   newTopicDays,
   shownChips,
+  smoothPath,
+  strongChange,
 } from "./live/liveModel";
 
 export const panel = {
@@ -55,13 +58,40 @@ const number = {
   lineHeight: 1.3,
 };
 
+// What a project counts when the rows do not say: sessions.
+const SESSIONS = { one: "session", many: "sessions" };
+const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+
+// Keeps a tooltip 8px inside the window, never against its edge.
+const KEEP_IN_VIEW = {
+  popper: {
+    modifiers: [{ name: "preventOverflow", options: { padding: 8 } }],
+  },
+};
+
 // A new topic, a missing tool, a cheaper route or a change in the mix has
 // no fix that a simulation can test.
 const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
 
+// "Down 31 points from 92% (previous 7 days)": which way, how far and what
+// the change is measured against. `shown` is the chip's own amount ("31" on
+// a rate, "$0.012" on any other measure), so the two always agree.
+function changeTip(delta, previous, unit, comparison, shown) {
+  const size =
+    unit === "pct" ? `${shown} ${shown === "1" ? "point" : "points"}` : shown;
+  const from = Number.isFinite(previous)
+    ? ` from ${metric(previous, unit)}`
+    : "";
+  const against = comparison
+    ? ` (${comparison.charAt(0).toLowerCase()}${comparison.slice(1)})`
+    : "";
+  return `${delta < 0 ? "Down" : "Up"} ${size}${from}${against}`;
+}
+
 /**
  * The change since the comparison, as a toned chip. `compact` reads "↓ 31"
- * for a rate and keeps "31 points" for the tooltip.
+ * for a rate, and its tooltip says the direction, the points and the value
+ * before.
  */
 export function Delta({ reading, measure, comparison, compact = false }) {
   const { delta, previous } = reading;
@@ -74,15 +104,15 @@ export function Delta({ reading, measure, comparison, compact = false }) {
         ? "success.main"
         : "error.main";
   const full = deltaText(delta, measure.unit);
-  const points = compact && full.endsWith(" pp") ? full.slice(2, -3) : null;
-  const text = points == null ? full : full.slice(0, -3);
-  const tip =
-    `${comparison || "Previous report"} · ${metric(previous, measure.unit)}` +
-    (points == null
-      ? ""
-      : ` · ${points} ${points === "1" ? "point" : "points"}`);
+  // A compact rate drops its " pp": "↓ 31".
+  const text = compact && full.endsWith(" pp") ? full.slice(0, -3) : full;
+  // A saved report keeps its "Previous report · 92%". A compact chip's tip
+  // reads the chip's own amount, after its arrow.
+  const tip = compact
+    ? changeTip(delta, previous, measure.unit, comparison, text.slice(2))
+    : `${comparison || "Previous report"} · ${metric(previous, measure.unit)}`;
   return (
-    <Tooltip title={tip} arrow>
+    <Tooltip title={tip} arrow slotProps={KEEP_IN_VIEW}>
       <Box
         component="span"
         sx={{
@@ -116,8 +146,11 @@ Delta.propTypes = {
   compact: PropTypes.bool,
 };
 
-/** One topic chip ("New", "No tool"…). Unknown ids draw nothing. */
-export function TopicChip({ id, tip, dense = false }) {
+/**
+ * One topic chip ("New", "No tool"…). Unknown ids draw nothing. A saved
+ * report's New means new since the last report, so it takes no live tip.
+ */
+export function TopicChip({ id, tip, dense = false, live = false }) {
   const label = CHIP_LABELS[id];
   if (!label) return null;
   const worse = id === "got_worse";
@@ -139,7 +172,7 @@ export function TopicChip({ id, tip, dense = false }) {
       {label}
     </Box>
   );
-  const title = tip || CHIP_TIPS[id];
+  const title = tip || (live || id !== "new" ? CHIP_TIPS[id] : null);
   return title ? (
     <Tooltip title={title} arrow describeChild>
       {chip}
@@ -152,16 +185,53 @@ TopicChip.propTypes = {
   id: PropTypes.string.isRequired,
   tip: PropTypes.string,
   dense: PropTypes.bool,
+  live: PropTypes.bool,
 };
 
-function Trend({ topic, measure }) {
+// What the lead's chart draws: the selected measure a day when the server
+// sends it, else the topic's units a day over the server's 14 days.
+function trendOf(topic, measure, units) {
+  const observations = topic.daily.filter((d) => Number.isFinite(d.value));
+  if (observations.length >= 2)
+    return {
+      points: observations,
+      unit: measure.unit,
+      label: measure.label,
+      daily: true,
+    };
+  return {
+    points: topic.trend ?? topic.sparkline,
+    unit: "count",
+    label: `Daily ${units.many}`,
+    daily: false,
+  };
+}
+
+// The value axis. A rate has a gridline every 10 points, so a goal of 90%
+// sits on one: all labelled up to six lines, else every other one (the top
+// one always). Any other measure has five lines, three of them labelled.
+function axisTicks(lo, hi, unit) {
+  if (unit !== "pct")
+    return [0, 0.25, 0.5, 0.75, 1].map((f, i) => ({
+      value: lo + f * (hi - lo),
+      label: i % 2 === 0,
+    }));
+  const steps = Math.max(1, Math.round((hi - lo) * 10));
+  return Array.from({ length: steps + 1 }, (_, k) => ({
+    value: Math.round((lo + k / 10) * 10) / 10,
+    label: steps <= 6 || (steps - k) % 2 === 0,
+  }));
+}
+
+function Trend({ topic, measure, units }) {
   const theme = useTheme();
   const [cursor, setCursor] = useState(null);
-  const observations = topic.daily.filter((d) => Number.isFinite(d.value));
-  const daily = observations.length >= 2;
-  const points = daily ? observations : topic.sparkline;
-  const unit = daily ? measure.unit : "count";
-  const peakSessions = daily
+  const { points, unit, label, daily } = trendOf(topic, measure, units);
+  const live = Boolean(topic.live);
+  // A saved report draws its daily sessions behind the line; a live chart
+  // draws the line alone.
+  const withBars = daily && !live;
+  const peakSessions = withBars
     ? Math.max(
         0,
         ...points.map((p) => (Number.isFinite(p.sessions) ? p.sessions : 0)),
@@ -175,7 +245,7 @@ function Trend({ topic, measure }) {
     return (
       <Stack gap={1} justifyContent="center" sx={{ flex: 1, py: 2 }}>
         <Typography variant="s1" color="text.secondary">
-          {formatCount(topic.sessions)} sessions
+          {formatCount(topic.sessions)} {units.many}
         </Typography>
         <OutcomeBar topic={topic} max={topic.sessions || 1} />
       </Stack>
@@ -197,33 +267,56 @@ function Trend({ topic, measure }) {
     unit === "pct"
       ? Math.min(1, Math.ceil((max + margin) * 10) / 10)
       : max + margin;
+  const ticks = axisTicks(lo, hi, unit);
+  const tickLabels = ticks.filter((t) => t.label);
+  const widest = tickLabels
+    .map((t) => metric(t.value, unit))
+    .reduce((a, b) => (b.length > a.length ? b : a), "");
   const start = Date.parse(points[0].date),
     duration = Date.parse(points.at(-1).date) - start;
   const x = (p) =>
     duration ? (596 * (Date.parse(p.date) - start)) / duration + 2 : 300;
   const y = (v) => 4 + 132 * (1 - (v - lo) / (hi - lo || 1));
-  const coordinates = points.map((p) => `${x(p)},${y(p.value)}`);
+  const coordinates = points.map((p) => [x(p), y(p.value)]);
   const last = points.length - 1;
   const index = cursor == null ? last : Math.min(last, cursor);
   const active = points[index];
-  const label = daily ? measure.label : "Daily sessions";
   const valueText = `${shortDay(active.date)} · ${metric(active.value, unit)}`;
+  const hib = measure.higher_is_better;
+  // A live line turns red only for a change big enough for its chip, so the
+  // line, the number and the chip agree.
   const belowTarget =
     Number.isFinite(previous) &&
-    measure.higher_is_better != null &&
-    (measure.higher_is_better
-      ? topic.measure.value < previous
-      : topic.measure.value > previous);
+    hib != null &&
+    (hib ? topic.measure.value < previous : topic.measure.value > previous) &&
+    (!live || strongChange(topic.measure, measure.unit));
   const line = belowTarget ? theme.palette.error.main : color;
   const onset =
     daily && topic.marker && points.find((p) => p.date === topic.marker.date);
-  const cut = onset ? points.indexOf(onset) : 0;
-  // Start the highlighted segment at the last reading before the marker.
-  const beforeChange = Math.max(0, cut - 1);
+  // Where the line takes the alarm colour: at the release, or else (live)
+  // after the last reading on the right side of the goal or of the value
+  // before, so a stretch that was fine is never drawn as the problem.
+  let cut = onset ? points.indexOf(onset) : 0;
+  if (!onset && live && belowTarget && Number.isFinite(reference)) {
+    const fine = (v) => (hib ? v >= reference : v <= reference);
+    cut = points.reduce((at, p, i) => (fine(p.value) ? i : at), -1) + 1;
+  }
+  const marked = Boolean(onset) && cut > 0;
+  // Start the highlighted segment at the last reading before the change.
+  const beforeChange = Math.min(last, Math.max(0, cut - 1));
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
   // The goal is a stat beside the title and a label on its line, so the
-  // caption row stays empty until the chart is read point by point.
+  // caption row names only the chart's span until the chart is read point by
+  // point.
   const quiet = goal != null && cursor == null;
+  // The days the chart spans, first day to last, counting days with no
+  // reading.
+  const spanDays = Math.round(duration / 86400000) + 1;
+  const span =
+    live &&
+    Number.isFinite(spanDays) &&
+    `${spanDays} ${spanDays === 1 ? "day" : "days"}`;
+  const heading = [!quiet && label, span].filter(Boolean).join(" · ");
   // The label sits above the goal line, or below it when the line ends just
   // above the goal, so the two never overlap.
   const goalY = goal == null ? 0 : y(goal);
@@ -246,17 +339,12 @@ function Trend({ topic, measure }) {
         justifyContent="space-between"
         sx={{ ...caption, mb: 0.75, minHeight: 18 }}
       >
-        {!quiet && (
-          <span>
-            {label}
-            {!daily && topic.basic && ` · ${points.length} days`}
-          </span>
-        )}
+        {heading && <span>{heading}</span>}
         {cursor != null ? (
           <span>
             {valueText}
             {daily && Number.isFinite(active.sessions)
-              ? ` · ${formatCount(active.sessions)} sessions`
+              ? ` · ${formatCount(active.sessions)} ${units.many}`
               : ""}
           </span>
         ) : (
@@ -270,14 +358,45 @@ function Trend({ topic, measure }) {
         )}
       </Stack>
       <Box sx={{ display: "flex", gap: 1, flex: 1, py: 0.5 }}>
-        <Stack
-          justifyContent="space-between"
-          sx={{ ...caption, textAlign: "right", minWidth: 32 }}
+        <Box
+          sx={{
+            ...caption,
+            position: "relative",
+            textAlign: "right",
+            minWidth: 32,
+          }}
         >
-          {[1, 0.5, 0].map((k) => (
-            <span key={k}>{metric(lo + k * (hi - lo), unit)}</span>
+          {/* Holds the column at its widest label; the labels sit on their
+              lines. */}
+          <Box
+            component="span"
+            aria-hidden
+            sx={{
+              display: "block",
+              height: 0,
+              overflow: "hidden",
+              visibility: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {widest}
+          </Box>
+          {tickLabels.map((tick) => (
+            <Box
+              key={tick.value}
+              component="span"
+              sx={{
+                position: "absolute",
+                right: 0,
+                top: `${(100 * y(tick.value)) / 140}%`,
+                transform: "translateY(-50%)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {metric(tick.value, unit)}
+            </Box>
           ))}
-        </Stack>
+        </Box>
         <Box
           role="slider"
           tabIndex={0}
@@ -338,13 +457,13 @@ function Trend({ topic, measure }) {
               overflow: "visible",
             }}
           >
-            {[4, 37, 70, 103, 136].map((v) => (
+            {ticks.map((tick) => (
               <line
-                key={v}
+                key={tick.value}
                 x1="0"
                 x2="600"
-                y1={v}
-                y2={v}
+                y1={y(tick.value)}
+                y2={y(tick.value)}
                 stroke={theme.palette.divider}
                 strokeDasharray="4 3"
                 vectorEffect="non-scaling-stroke"
@@ -385,28 +504,28 @@ function Trend({ topic, measure }) {
               />
             )}
             {cut > 0 && (
-              <>
-                <polyline
-                  points={coordinates.slice(0, beforeChange + 1).join(" ")}
-                  stroke={color}
-                  fill="none"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <line
-                  x1={x(onset)}
-                  x2={x(onset)}
-                  y1="0"
-                  y2="140"
-                  stroke={theme.palette.text.secondary}
-                  strokeDasharray="3 3"
-                  vectorEffect="non-scaling-stroke"
-                />
-              </>
+              <path
+                d={smoothPath(coordinates, 0, beforeChange)}
+                stroke={color}
+                fill="none"
+                strokeWidth="2"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
             )}
-            <polyline
-              points={coordinates.slice(beforeChange).join(" ")}
+            {marked && (
+              <line
+                x1={x(onset)}
+                x2={x(onset)}
+                y1="0"
+                y2="140"
+                stroke={theme.palette.text.secondary}
+                strokeDasharray="3 3"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            <path
+              d={smoothPath(coordinates, beforeChange, last)}
               stroke={line}
               strokeWidth="2"
               strokeLinejoin="round"
@@ -445,27 +564,37 @@ function Trend({ topic, measure }) {
               Goal
             </Box>
           )}
-          {cut > 0 && (
-            <Box
+          {marked && (
+            <Tooltip
               title={`${topic.marker.release ? "Release" : "First seen in this sample"} on ${shortDay(onset.date)}`}
-              sx={{
-                ...caption,
-                position: "absolute",
-                left: fraction(onset),
-                top: 0,
-                px: 0.5,
-                maxWidth: "42%",
-                bgcolor: "background.paper",
-                pointerEvents: "auto",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                transform: x(onset) > 335 ? "translateX(-100%)" : "none",
-              }}
+              arrow
             >
-              {topic.marker.label}
-              {!topic.marker.release && " · first seen"}
-            </Box>
+              <Box
+                onPointerMove={(event) => {
+                  // Over its label the chart reads the release's own day,
+                  // not the day the label happens to cover.
+                  event.stopPropagation();
+                  setCursor(cut);
+                }}
+                sx={{
+                  ...caption,
+                  position: "absolute",
+                  left: fraction(onset),
+                  top: 0,
+                  px: 0.5,
+                  maxWidth: "42%",
+                  bgcolor: "background.paper",
+                  pointerEvents: "auto",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  transform: x(onset) > 335 ? "translateX(-100%)" : "none",
+                }}
+              >
+                {topic.marker.label}
+                {!topic.marker.release && " · first seen"}
+              </Box>
+            </Tooltip>
           )}
           <Box
             sx={{
@@ -473,7 +602,8 @@ function Trend({ topic, measure }) {
               width: 8,
               height: 8,
               borderRadius: "50%",
-              bgcolor: line,
+              // The dot takes the colour of the stretch it sits on.
+              bgcolor: index < cut ? color : line,
               border: "1.5px solid",
               borderColor: "background.paper",
               left: fraction(active),
@@ -500,15 +630,18 @@ function Trend({ topic, measure }) {
 Trend.propTypes = {
   topic: PropTypes.object.isRequired,
   measure: PropTypes.object.isRequired,
+  units: PropTypes.object.isRequired,
 };
 
+// One narrow bar a day, spread across the card.
 function DayBars({ days, color, label }) {
   const top = Math.max(1, ...days.map((d) => d.value));
+  const width = `min(24px, ${100 / (2 * days.length)}%)`;
   return (
     <Stack
       direction="row"
       alignItems="end"
-      gap={0.5}
+      justifyContent="space-between"
       role={label ? "img" : undefined}
       aria-label={label}
       sx={{ height: 30, width: "100%" }}
@@ -518,8 +651,9 @@ function DayBars({ days, color, label }) {
           key={d.date}
           title={`${shortDay(d.date)} · ${d.value}`}
           sx={{
-            flex: 1,
-            bgcolor: alpha(color, 0.65),
+            width,
+            flexShrink: 0,
+            bgcolor: color,
             borderRadius: "2px 2px 0 0",
             height: `${(100 * d.value) / top}%`,
           }}
@@ -588,17 +722,29 @@ function resolvedShare(topic, measure) {
   return (topic.outcomes.resolved ?? 0) / topic.sessions;
 }
 
-function Side({ topic, measure, volume, onOpen }) {
-  const color = seriesColor(useTheme(), 0);
+function Side({ topic, measure, volume, onOpen, units }) {
+  const theme = useTheme();
+  const color = seriesColor(theme, 0);
   const { kind, live } = topic;
+  // A live card's daily bars are the full-strength series blue; a saved
+  // report's keep their colour.
+  const barColor = live ? seriesColor(theme, 1) : color;
   const fresh = kind === "new";
   const unmet = kind === "unmet";
-  const values = topic.sparkline.slice(-14);
+  // The server's 14 days, whatever the period.
+  const days = topic.trend ?? topic.sparkline;
+  const values = days.slice(-14);
   // A server card says what its figure is. Without one (a saved report, or
   // a ranking made from the topics alone) the first card shows volume.
   const byVolume = kind ? kind === "grew" || kind === "fewer" : volume;
   const counted =
     !fresh && !unmet && (Boolean(byVolume) || topic.measure.value == null);
+  // A missing tool reads the selected measure; its resolved share stands in
+  // only when that measure is the resolution rate or has no value here.
+  const measured =
+    unmet &&
+    measure.id !== "resolution_rate" &&
+    Number.isFinite(topic.measure.value);
   const story = [topic.tooltip, topic.filteredNote].filter(Boolean).join(" ");
   // The card's one chip, from the server; the drop itself is the delta chip.
   const chips = topic.chip
@@ -610,31 +756,38 @@ function Side({ topic, measure, volume, onOpen }) {
   let figure;
   let chart;
   if (fresh) {
-    const { last, days } = newTopicDays(topic.sparkline);
+    const { last, days: seen, partial } = newTopicDays(days);
     figure = last
-      ? [formatCount(last.value), `sessions on ${shortDay(last.date)}`]
-      : [formatCount(topic.sessions), "sessions"];
-    chart = days.length > 1 && (
+      ? [
+          formatCount(last.value),
+          partial
+            ? `${units.many} so far today`
+            : `${units.many} on ${shortDay(last.date)}`,
+        ]
+      : [formatCount(topic.sessions), units.many];
+    chart = seen.length > 1 && (
       <DayBars
-        days={days}
-        color={color}
-        label={`Sessions a day: ${days.map((d) => formatCount(d.value)).join(", ")}`}
+        days={seen}
+        color={barColor}
+        label={`${capital(units.many)} a day: ${seen.map((d) => formatCount(d.value)).join(", ")}`}
       />
     );
   } else if (unmet) {
-    const share = resolvedShare(topic, measure);
-    figure =
-      share == null
-        ? [formatCount(topic.sessions), "sessions"]
-        : [metric(share, "pct"), "resolved"];
+    if (!measured) {
+      const share = resolvedShare(topic, measure);
+      figure =
+        share == null
+          ? [formatCount(topic.sessions), units.many]
+          : [metric(share, "pct"), "resolved"];
+    }
     chart = <OutcomeBar topic={topic} max={topic.sessions || 1} soft muted />;
   } else if (counted) {
-    figure = [formatCount(topic.sessions), "sessions"];
+    figure = [formatCount(topic.sessions), units.many];
   }
   if (!chart && !fresh)
     chart =
       counted && values.length > 1 ? (
-        <DayBars days={values} color={color} />
+        <DayBars days={values} color={barColor} />
       ) : topic.basic &&
         measure.id === "error_share" &&
         Number.isFinite(topic.measure.value) ? (
@@ -664,6 +817,8 @@ function Side({ topic, measure, volume, onOpen }) {
           muted={Boolean(live)}
         />
       );
+  // A live card shows a change only as big as a table row would show.
+  const change = !live || strongChange(topic.measure, measure.unit);
   return (
     <Box sx={{ position: "relative", display: "flex", minWidth: 0 }}>
       <ButtonBase
@@ -687,7 +842,12 @@ function Side({ topic, measure, volume, onOpen }) {
             {topic.name}
           </Typography>
           {chips.map((id) => (
-            <TopicChip key={id} id={id} tip={story || undefined} />
+            <TopicChip
+              key={id}
+              id={id}
+              tip={story || undefined}
+              live={Boolean(live)}
+            />
           ))}
         </Stack>
         <Stack {...horizontal} alignItems="baseline">
@@ -700,12 +860,14 @@ function Side({ topic, measure, volume, onOpen }) {
             <>
               <Box sx={number}>{metric(topic.measure.value, measure.unit)}</Box>
               <Box sx={caption}>{measure.label.toLowerCase()}</Box>
-              <Delta
-                reading={topic.measure}
-                measure={measure}
-                comparison={topic.comparison}
-                compact={Boolean(live)}
-              />
+              {change && (
+                <Delta
+                  reading={topic.measure}
+                  measure={measure}
+                  comparison={topic.comparison}
+                  compact={Boolean(live)}
+                />
+              )}
             </>
           )}
         </Stack>
@@ -742,6 +904,7 @@ Side.propTypes = {
   measure: PropTypes.object.isRequired,
   volume: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
+  units: PropTypes.object.isRequired,
 };
 
 function Heading({ onMore }) {
@@ -750,13 +913,23 @@ function Heading({ onMore }) {
       <Typography component="h2" sx={{ ...titleStyle, flex: 1 }}>
         Worth your attention
       </Typography>
-      <Button
-        size="small"
+      <Link
+        component="button"
+        type="button"
+        variant="s1"
+        color="text.link"
+        underline="hover"
         onClick={onMore}
-        endIcon={<Iconify icon="solar:arrow-down-linear" width={15} />}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+          fontWeight: 500,
+        }}
       >
         More views
-      </Button>
+        <Iconify icon="solar:arrow-down-linear" width={15} />
+      </Link>
     </Stack>
   );
 }
@@ -806,6 +979,27 @@ function Loading({ onMore }) {
 }
 Loading.propTypes = { onMore: PropTypes.func.isRequired };
 
+// Topics in scope, none with a session: nothing is worth attention.
+function Empty({ onMore, units, filtered }) {
+  return (
+    <Box component="section" aria-label="Worth your attention">
+      <Heading onMore={onMore} />
+      <Box sx={{ ...panel, px: 2, py: 3, textAlign: "center" }}>
+        <Typography variant="s1" color="text.secondary">
+          {filtered
+            ? `No ${units.many} match these filters`
+            : `No ${units.many} in this period`}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+Empty.propTypes = {
+  onMore: PropTypes.func.isRequired,
+  units: PropTypes.object.isRequired,
+  filtered: PropTypes.bool,
+};
+
 export default function TopicAttention({
   topics,
   measure,
@@ -821,13 +1015,25 @@ export default function TopicAttention({
   // Live Topics passes null while the server ranks its cards, so a guessed
   // lead never swaps for the server's one.
   if (ranked === null) return <Loading onMore={onMore} />;
+  const units = topics.find((t) => t.units)?.units ?? SESSIONS;
+  // A topic with no sessions in scope is never worth attention.
   const [lead, ...others] = ranked?.length
     ? ranked
-    : highlights(topics, measure);
-  if (!lead) return null;
+    : highlights(topics.filter((t) => t.sessions > 0), measure);
+  if (!lead)
+    return topics.length ? (
+      <Empty
+        onMore={onMore}
+        units={units}
+        filtered={topics.some((t) => t.filtered)}
+      />
+    ) : null;
   const live = Boolean(lead.live);
   const volume = lead.measure.value == null;
+  // A live card shows a change only as big as a table row would show.
+  const change = !live || strongChange(lead.measure, measure.unit);
   const declining =
+    change &&
     Number.isFinite(lead.measure.delta) &&
     measure.higher_is_better != null &&
     (measure.higher_is_better
@@ -844,6 +1050,16 @@ export default function TopicAttention({
     ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
     : [];
   const story = [lead.tooltip, lead.filteredNote].filter(Boolean).join(" ");
+  const name = (
+    <>
+      {lead.headline || lead.name}
+      {!lead.headline && declining && measure.id === "resolution_rate"
+        ? " · Resolution fell"
+        : ""}
+    </>
+  );
+  // The story opens under the title, from the title's words only, so it
+  // never covers the heading above or opens over the space beside it.
   const title = (
     <Typography
       component="h3"
@@ -853,10 +1069,13 @@ export default function TopicAttention({
         overflowWrap: "anywhere",
       }}
     >
-      {lead.headline || lead.name}
-      {!lead.headline && declining && measure.id === "resolution_rate"
-        ? " · Resolution fell"
-        : ""}
+      {story ? (
+        <Tooltip title={story} arrow describeChild placement="bottom-start">
+          <Box component="span">{name}</Box>
+        </Tooltip>
+      ) : (
+        name
+      )}
     </Typography>
   );
   return (
@@ -876,15 +1095,9 @@ export default function TopicAttention({
       >
         <Stack sx={{ ...panel, p: 2, minHeight: 262 }}>
           <Stack {...horizontal} flexWrap="wrap">
-            {story ? (
-              <Tooltip title={story} arrow describeChild placement="top-start">
-                {title}
-              </Tooltip>
-            ) : (
-              title
-            )}
+            {title}
             {chips.map((id) => (
-              <TopicChip key={id} id={id} />
+              <TopicChip key={id} id={id} live={live} />
             ))}
             {!live &&
               !volume &&
@@ -912,16 +1125,19 @@ export default function TopicAttention({
                 ? formatCount(lead.sessions)
                 : metric(lead.measure.value, measure.unit)}
             </Box>
-            {volume && <Box sx={caption}>sessions</Box>}
-            {!volume && lead.basic && (
+            {volume && <Box sx={caption}>{units.many}</Box>}
+            {/* A live lead always names its measure beside its number. */}
+            {!volume && live && (
               <Box sx={caption}>{measure.label.toLowerCase()}</Box>
             )}
-            <Delta
-              reading={lead.measure}
-              measure={measure}
-              comparison={lead.comparison}
-              compact={live}
-            />
+            {change && (
+              <Delta
+                reading={lead.measure}
+                measure={measure}
+                comparison={lead.comparison}
+                compact={live}
+              />
+            )}
             {goalText && (
               <Tooltip title="Suggested goal" arrow describeChild>
                 <Box
@@ -937,7 +1153,12 @@ export default function TopicAttention({
               </Tooltip>
             )}
           </Stack>
-          <Trend key={lead.id} topic={lead} measure={measure} />
+          <Trend
+            key={lead.id}
+            topic={lead}
+            measure={measure}
+            units={units}
+          />
           <Stack
             {...horizontal}
             flexWrap="wrap"
@@ -1026,6 +1247,7 @@ export default function TopicAttention({
                 measure={measure}
                 volume={i === 0}
                 onOpen={onOpen}
+                units={units}
               />
             ))}
           </Box>

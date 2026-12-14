@@ -12,6 +12,7 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   Popover,
   Stack,
   Tooltip,
@@ -26,6 +27,8 @@ import Section from "src/components/section";
 import StatusBadge from "src/components/status-badge";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import {
   VIEWER_CANT_RUN,
@@ -39,6 +42,7 @@ import {
   LANE_ICON,
   isFinalError,
   questionOf,
+  shortQuestionOf,
   snapshotNotes,
   windowText,
 } from "./whyApi";
@@ -56,6 +60,7 @@ import {
   useWhyExplanations,
 } from "./whyList";
 import {
+  ALL_CHANGES_DAYS,
   cardDelta,
   changeRow,
   countLine,
@@ -110,11 +115,11 @@ function LicenseSettings() {
 }
 
 /**
- * "Save explanation" (or the empty state's "Explain a number"). A Viewer
- * can read explanations but not start one, so for them the button is
- * disabled and says why.
+ * "Explain a number": it starts a new explanation, in the header and in the
+ * empty state alike. A Viewer can read explanations but not start one, so
+ * for them the button is disabled and says why.
  */
-function SaveButton({ onClick, label = "Save explanation" }) {
+function SaveButton({ onClick, label = "Explain a number" }) {
   const canRun = useCanStartRuns();
   const button = (
     <Button
@@ -148,11 +153,24 @@ SaveButton.propTypes = {
 function Frame({ observeId, line, action, children }) {
   const { state } = useLocation();
   const navigate = useNavigate();
+  const { inHub, hasReports } = useInsightsHub();
   // Only a direct internal handoff has an origin. Pop history rather than
   // copying the source URL, which can contain private Observe filter text.
   const source = state?.sourceProjectId === observeId ? state?.from : null;
   const origin =
     source === "observe" ? "Observe" : source === "error-feed" ? "issue" : null;
+  // Otherwise the list sits under the hub's Reports tab, so its way back is
+  // Reports; a project with no Reports tab goes back to Topics.
+  const home =
+    inHub && hasReports
+      ? {
+          label: "Reports",
+          to: paths.dashboard.insightsHub.tab(observeId, HUB_TABS.REPORTS),
+        }
+      : {
+          label: "Topics",
+          to: paths.dashboard.insightsHub.overview(observeId),
+        };
   return (
     <Box
       sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 2400, mx: "auto" }}
@@ -160,17 +178,14 @@ function Frame({ observeId, line, action, children }) {
       <Button
         {...(origin
           ? { onClick: () => navigate(-1) }
-          : {
-              component: RouterLink,
-              to: paths.dashboard.insightsHub.overview(observeId),
-            })}
+          : { component: RouterLink, to: home.to })}
         size="small"
-        aria-label={`Back to ${origin || "Topics"}`}
+        aria-label={`Back to ${origin || home.label}`}
         color="inherit"
         startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ px: 0, color: "text.secondary" }}
       >
-        {origin || "Topics"}
+        {origin || home.label}
       </Button>
       {origin && (
         <Typography
@@ -500,6 +515,9 @@ const ExplanationCard = React.memo(function ExplanationCard({
   const line = rowLine(row, group);
   const span = windowText(row.window);
   const delta = snapshot ? cardDelta(snapshot) : null;
+  // The question as the explanation's own page asks it, once its snapshot
+  // says which way the number moved; the change itself is the delta beside.
+  const question = shortQuestionOf(snapshot ?? row);
   return (
     <Box component="li" sx={{ listStyle: "none", minWidth: 0 }}>
       <Box
@@ -576,7 +594,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
           <Typography
             variant="s1"
             component="div"
-            title={questionOf(row)}
+            title={question}
             sx={{
               flex: "0 1 auto",
               minWidth: 0,
@@ -589,7 +607,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
               color: grey ? "text.secondary" : "text.primary",
             }}
           >
-            {questionOf(row)}
+            {question}
           </Typography>
           {delta && <CardDelta delta={delta} grey={grey} />}
         </Stack>
@@ -832,12 +850,15 @@ AllChangesRow.propTypes = {
 /**
  * "All changes (N)": every change of the last two weeks in a popover, each
  * with its lane, its day and the role the explanation that names it gave
- * it. A named change opens that explanation.
+ * it. A named change opens that explanation. Its title names its span
+ * ("Last 14 days"), so it is not read as the week or as a card's days, and
+ * the days it covers sit under it.
  */
 function AllChanges({ changes, range, observeId }) {
   const [anchor, setAnchor] = useState(null);
   const titleId = useId();
   const open = Boolean(anchor);
+  const days = windowText(range);
   return (
     <>
       <Button
@@ -865,15 +886,33 @@ function AllChanges({ changes, range, observeId }) {
           },
         }}
       >
-        <Typography
-          id={titleId}
-          variant="m3"
-          component="div"
-          noWrap
-          sx={{ mb: 1 }}
-        >
-          {["All changes", windowText(range)].filter(Boolean).join(" · ")}
-        </Typography>
+        <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography id={titleId} variant="m3" component="div" noWrap>
+              {`All changes · Last ${ALL_CHANGES_DAYS} days`}
+            </Typography>
+            {days && (
+              <Typography
+                variant="s3"
+                component="div"
+                data-testid="why-all-changes-days"
+                sx={{
+                  color: "text.tertiary",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {days}
+              </Typography>
+            )}
+          </Box>
+          <IconButton
+            size="small"
+            aria-label="Close"
+            onClick={() => setAnchor(null)}
+          >
+            <Iconify icon="solar:close-linear" width={16} />
+          </IconButton>
+        </Stack>
         <Box
           component="ul"
           sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}

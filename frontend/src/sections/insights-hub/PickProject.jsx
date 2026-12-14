@@ -10,6 +10,8 @@ import { formatDistanceToNow } from "date-fns";
 import { LoadingScreen } from "src/components/loading-screen";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectCatalog } from "src/api/errorFeed/error-feed";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { paths } from "src/routes/paths";
@@ -18,7 +20,12 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import VolumeBarChart from "src/sections/project/VolumeBarChart";
 import HubFrame from "./HubFrame";
 import { rememberProject } from "./hubContext";
-import { HUB_TABS, hubPath, hubTabsFor } from "./insightsHubLinks";
+import {
+  HUB_TABS,
+  hubPath,
+  hubTabsFor,
+  projectKindLabel,
+} from "./insightsHubLinks";
 import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
@@ -53,6 +60,8 @@ function lastActiveText(project) {
 function ProjectCard({ project, tab, workspaceId }) {
   const statsId = useId();
   const count = project.last_30_days_vol;
+  // The project's kind where the list says it (Voice), as the picker shows it.
+  const kind = projectKindLabel(project.source);
   return (
     <ButtonBase
       component={RouterLink}
@@ -82,15 +91,28 @@ function ProjectCard({ project, tab, workspaceId }) {
         },
       }}
     >
-      <Typography
-        variant="m3"
-        component="span"
-        noWrap
-        title={project.name}
-        sx={{ display: "block", fontWeight: 600 }}
-      >
-        {project.name}
-      </Typography>
+      <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
+        <Typography
+          variant="m3"
+          component="span"
+          noWrap
+          title={project.name}
+          sx={{ display: "block", flex: 1, minWidth: 0, fontWeight: 600 }}
+        >
+          {project.name}
+        </Typography>
+        {/* Not part of the card's name, which is the project's alone. */}
+        {kind && (
+          <Typography
+            variant="s3"
+            component="span"
+            aria-hidden="true"
+            sx={{ flexShrink: 0, color: "text.tertiary" }}
+          >
+            {kind}
+          </Typography>
+        )}
+      </Box>
       <Box
         id={statsId}
         sx={{ display: "flex", flexDirection: "column", gap: 1 }}
@@ -137,45 +159,87 @@ ProjectCard.propTypes = {
     last_30_days_vol: PropTypes.number,
     daily_volume: PropTypes.arrayOf(PropTypes.number),
     last_active: PropTypes.string,
+    source: PropTypes.string,
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
 };
 
+const TAB_LABEL = {
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Reports",
+};
+
+// Three cards across, centred on a wide screen; on a narrower one the block
+// starts where the hub's title and tabs do.
+const PICK_MAX_WIDTH = 912;
+
 function ProjectCards({ projects, tab }) {
   const { currentWorkspaceId } = useWorkspace();
   return (
-    <Box sx={{ px: 2, py: 3 }}>
-      <Typography
-        variant="m1"
-        component="h2"
-        sx={{ fontWeight: 600, color: "text.primary", mb: 2 }}
-      >
-        Pick a project
-      </Typography>
-      <Box
-        component="ul"
-        aria-label="Projects"
-        sx={{
-          listStyle: "none",
-          m: 0,
-          p: 0,
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
-          gap: 2,
-        }}
-      >
-        {projects.map((project) => (
-          <Box component="li" key={project.id} sx={{ display: "flex" }}>
-            <ProjectCard
-              project={project}
-              tab={tab}
-              workspaceId={currentWorkspaceId}
-            />
-          </Box>
-        ))}
+    <Box sx={{ px: { xs: 1.5, sm: 3 }, py: 3 }}>
+      <Box sx={{ maxWidth: PICK_MAX_WIDTH, mx: "auto" }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 2 }}>
+          <Typography
+            variant="m1"
+            component="h2"
+            sx={{ fontWeight: 600, color: "text.primary" }}
+          >
+            Pick a project
+          </Typography>
+          <CustomTooltip
+            show
+            describeChild
+            title={`${TAB_LABEL[tab]} reads one project at a time`}
+            placement="bottom"
+            arrow
+            size="small"
+            type="black"
+          >
+            <Box
+              component="span"
+              role="img"
+              aria-label="About picking a project"
+              tabIndex={0}
+              sx={{
+                display: "inline-flex",
+                color: "text.disabled",
+                borderRadius: "50%",
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                },
+              }}
+            >
+              <Iconify icon="solar:info-circle-linear" width={14} />
+            </Box>
+          </CustomTooltip>
+        </Box>
+        <Box
+          component="ul"
+          aria-label="Projects"
+          sx={{
+            listStyle: "none",
+            m: 0,
+            p: 0,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+            gap: 2,
+          }}
+        >
+          {projects.map((project) => (
+            <Box component="li" key={project.id} sx={{ display: "flex" }}>
+              <ProjectCard
+                project={project}
+                tab={tab}
+                workspaceId={currentWorkspaceId}
+              />
+            </Box>
+          ))}
+        </Box>
+        {tab === HUB_TABS.ASK && <RecentQuestions />}
       </Box>
-      {tab === HUB_TABS.ASK && <RecentQuestions />}
     </Box>
   );
 }

@@ -280,6 +280,43 @@ describe("PrimaryGraph", () => {
     expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
   });
 
+  // An empty trace list must not sit under a flat zero line and its legend.
+  it("shows the empty state, not a flat line, when no bucket saw traffic", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-03T00:00:00Z", null, 0),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(
+      await screen.findByText("No data available for this time range"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("apex-chart")).not.toBeInTheDocument();
+  });
+
+  it("plots a range once any bucket saw traffic, its zero buckets included", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()).toHaveLength(2);
+  });
+
+  it("still plots a zero reading from buckets that report no traffic", async () => {
+    serveLatencyBuckets([{ timestamp: "2026-09-01T00:00:00Z", value: 0 }]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()[0].y).toBe(0);
+  });
+
   it("requests the version split on the active trace graph only after the operator chooses it", async () => {
     const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
       filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };

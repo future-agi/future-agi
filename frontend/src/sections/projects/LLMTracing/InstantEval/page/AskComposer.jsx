@@ -66,6 +66,16 @@ import { scopeWords } from "./askFormat";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
 
+// The way back a hand-off carries (`{label, href, from}`, as a topic's
+// hand-offs build it), when it says where it came from and leads to a page
+// of this app.
+const handoffBack = (seed) => {
+  const back = seed?.back;
+  const href = typeof back?.href === "string" ? back.href : "";
+  const inApp = href.startsWith("/") && !href.startsWith("//");
+  return back?.from && inApp ? back : null;
+};
+
 const ALL = "all";
 // The least a size choice's skeleton fills (padding, title row and its
 // one-line cost); the hidden reserve row sets the real height.
@@ -408,6 +418,7 @@ function ScopeCard({
   sizeNotice,
   onChoose,
   questions,
+  empty = false,
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
@@ -527,11 +538,12 @@ function ScopeCard({
           cell with what shows: the skeleton
           while counting, nothing after a failed or empty count, the real
           cards once counted. The cell is never shorter than a counted row,
-          so the question box and suggestions below never jump. */}
+          so the question box and suggestions below never jump. In the hub a
+          count settled at 0 has no choices coming, so the place goes too. */}
       <Box
         data-testid="scope-choices"
         sx={{
-          display: "grid",
+          display: empty ? "none" : "grid",
           mt: 1.75,
           containerType: "inline-size",
           "& > *": { gridArea: "1 / 1" },
@@ -818,6 +830,8 @@ ScopeCard.propTypes = {
   sizeNotice: PropTypes.string,
   onChoose: PropTypes.func.isRequired,
   questions: PropTypes.number.isRequired,
+  // The count settled at 0 in the hub: the size choices keep no place.
+  empty: PropTypes.bool,
 };
 
 /**
@@ -1118,11 +1132,31 @@ export default function AskComposer({
     ? `${cost.rows.toLocaleString()} ${unit === "users" ? "sessions" : meta.plural}`
     : "";
   const questionWords = `${filled} question${filled === 1 ? "" : "s"}`;
+  const nothingInView =
+    !population.isLoading &&
+    !population.isError &&
+    !population.isUpdating &&
+    Boolean(estimate) &&
+    !count;
+  // In the hub, a count of 0 (not a first count still loading, a failed one
+  // or one still climbing) has nothing to read: Ask names no count or time,
+  // and the size choices keep no place. It stays so while a new date or
+  // filter is counted again, so the place doesn't open and shut on each
+  // edit; it opens once, if the new count finds rows.
+  const nothingToRead =
+    inHub &&
+    Boolean(estimate) &&
+    !count &&
+    !population.isLoading &&
+    !population.isError &&
+    !population.counting;
   // The hub's Ask tooltip: what it reads, costs and takes, and what it saves.
   const askTip = canRun
     ? [
         // The size cards' words: a user question's sessions are a bound.
-        costLine(cost, unit, estimate),
+        nothingToRead
+          ? `No ${meta.plural} to read`
+          : costLine(cost, unit, estimate),
         "Saved as a reusable Jev evaluator",
         "TypeSafe bills its tokens to your own key",
       ].filter(Boolean)
@@ -1137,12 +1171,8 @@ export default function AskComposer({
     questions.length < MAX_QUESTIONS ||
     questions.some((question) => !question.question.trim());
   const recent = (saved.items || []).slice(0, 6);
-  const nothingInView =
-    !population.isLoading &&
-    !population.isError &&
-    !population.isUpdating &&
-    Boolean(estimate) &&
-    !count;
+  // Where a hand-off in the hub came from, with its way back.
+  const cameFrom = inHub ? handoffBack(seed) : null;
 
   const scopeCard = (
     <ScopeCard
@@ -1173,6 +1203,7 @@ export default function AskComposer({
         setConfirming(false);
       }}
       questions={filled}
+      empty={nothingToRead}
     />
   );
 
@@ -1211,6 +1242,25 @@ export default function AskComposer({
           </Typography>
         )}
       </Box>
+
+      {cameFrom && (
+        <Alert
+          severity="info"
+          icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              component={RouterLink}
+              to={cameFrom.href}
+            >
+              {cameFrom.label || "Back"}
+            </Button>
+          }
+        >
+          {cameFrom.from}
+        </Alert>
+      )}
 
       {!jev.isLoading && !jev.available && (
         <Alert
@@ -1514,7 +1564,7 @@ export default function AskComposer({
                   ? "Starting…"
                   : population.isLoading || population.isUpdating
                     ? `Counting the ${meta.plural}…`
-                    : cost
+                    : cost && !nothingToRead
                       ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
                           asked === 1 ? meta.noun : meta.plural
                         }`

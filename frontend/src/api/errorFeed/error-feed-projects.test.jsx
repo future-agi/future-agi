@@ -34,6 +34,7 @@ describe("Error Feed observe project picker", () => {
         name: "Tertiary fixture",
         last_30_days_vol: 42,
         last_active: "2026-12-08T10:00:00Z",
+        source: "simulator",
       },
       { id: "project-2", name: "Primary fixture" },
     ]);
@@ -44,18 +45,22 @@ describe("Error Feed observe project picker", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
+    // The kind rides along, so the hub's picker can tag a voice project;
+    // null where the list does not say.
     expect(result.current.data).toEqual([
       {
         value: "project-1",
         label: "Tertiary fixture",
         last30DaysVol: 42,
         lastActive: "2026-12-08T10:00:00Z",
+        source: "simulator",
       },
       {
         value: "project-2",
         label: "Primary fixture",
         last30DaysVol: null,
         lastActive: null,
+        source: null,
       },
     ]);
     expect(fetchAllObserveProjects).toHaveBeenCalledOnce();
@@ -78,6 +83,7 @@ describe("Observe project catalog", () => {
         last_active: "2026-12-06T10:00:00+00:00",
         activity_query_complete: true,
         run_count: 3,
+        source: "simulator",
       },
       {
         id: "project-2",
@@ -102,6 +108,7 @@ describe("Observe project catalog", () => {
         last_30_days_vol: 42,
         daily_volume: [0, 2, 40],
         last_active: "2026-12-06T10:00:00+00:00",
+        source: "simulator",
       },
       {
         id: "project-2",
@@ -109,6 +116,7 @@ describe("Observe project catalog", () => {
         last_30_days_vol: null,
         daily_volume: null,
         last_active: null,
+        source: null,
       },
     ]);
   });
@@ -136,6 +144,7 @@ describe("Observe project catalog", () => {
         label: "Only fixture",
         last30DaysVol: 0,
         lastActive: null,
+        source: null,
       },
     ]);
     expect(result.current.catalog.data[0].last_30_days_vol).toBe(0);

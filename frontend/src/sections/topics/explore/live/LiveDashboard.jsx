@@ -37,9 +37,9 @@ import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
-import TopicAttention from "../TopicAttention";
+import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
-import { VIEWS } from "../exploreModel";
+import { VIEWS, highlights } from "../exploreModel";
 import { useLiveRead } from "./liveApi";
 import {
   PERIODS,
@@ -54,6 +54,7 @@ import {
   liveTopicPath,
   liveRows,
   rankedHighlights,
+  strongChange,
   liveCsv,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
@@ -74,36 +75,93 @@ const loading = (
 const fields = (config) => config.lenses?.some((l) => l.map_only);
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
-const COMPACT = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-// "508", "9,870", "184k", "1.2m": exact below 10,000, short above it.
+const COMPACT = [0, 1].map(
+  (digits) =>
+    new Intl.NumberFormat("en-US", {
+      notation: "compact",
+      maximumFractionDigits: digits,
+    }),
+);
+// "508", "9,870", "12.5k", "184k", "1.2m": exact below 10,000, short above
+// it, with no decimal once three whole digits show.
 const compactCount = (n) => {
   if (!Number.isFinite(n)) return "–";
-  if (Math.abs(n) < 10000) return formatCount(n);
-  return COMPACT.format(n).toLowerCase();
+  const size = Math.abs(n);
+  if (size < 10000) return formatCount(n);
+  const lead = size / 1000 ** Math.floor(Math.log10(size) / 3);
+  return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
 };
 
-// The one line of status on the toolbar: a coloured dot and the sessions
-// sorted in the last 7 days ("● 184k sessions"). Sorting and paused keep a
-// state word, since a viewer sees no other sign of them. The detail (how
-// many of all sessions, when, coverage, Basic) sits in the tooltip.
-function statusText(config) {
+const WINDOW_MS = 30000;
+// A window read in the last two minutes (the cache keeps a read that long)
+// is read again when the page opens, so a return shows the cached topics at
+// once instead of waiting for a window no cache holds.
+const KEEP_WINDOW_MS = 120000;
+const lastWindow = new Map();
+const currentWindow = () => Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS;
+function openingWindow(projectId) {
+  const kept = lastWindow.get(projectId);
+  return Number.isFinite(kept) && Date.now() - kept < KEEP_WINDOW_MS
+    ? kept
+    : currentWindow();
+}
+
+// The last data a read returned for one scope: `key` names everything the
+// read depends on except its window's end. A newer window that is still
+// loading, or a refresh that failed, keeps it on screen; another scope drops
+// it.
+function useHeld(query, key) {
+  const held = useRef(null);
+  if (query.data !== undefined) held.current = { key, data: query.data };
+  return held.current?.key === key ? held.current.data : undefined;
+}
+
+// Whether the page shows the default scope: Past 7D and no filters.
+const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
+
+// What the status counts. On the default scope, the sessions sorted in the
+// last 7 days ("184k sessions"). Another period counts that period's
+// sessions, and filters count how many of them match ("Filtered · 0 of 184k
+// sessions"), once the page has read them; until then the 7-day count says
+// that it is one.
+function countText(config, view) {
   const words = unitWords(config);
+  const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
   const { sessions_sorted: sorted } = config.coverage ?? {};
+  const week = Number.isFinite(sorted) ? units(sorted) : null;
+  if (defaultScope(view)) return week;
+  const { all, matched } = view;
+  if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
+    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+  if (!view.filtered && Number.isFinite(all)) return units(all);
+  return week && `${week} · last 7 days`;
+}
+
+// The one line of status on the toolbar: a coloured dot and the count
+// ("● 184k sessions"). Sorting and paused keep a state word, since a viewer
+// sees no other sign of them. The detail (how many of all sessions, when,
+// coverage, Basic) sits in the tooltip.
+function statusText(config, view) {
+  const words = unitWords(config);
   const { done = 0, total: scheduled } = config.backfill ?? {};
   if (config.status === "backfilling")
     return `Sorting · ${asNumber(done)}${scheduled ? ` of ${asNumber(scheduled)}` : ""} ${words.many}`;
-  const count = Number.isFinite(sorted)
-    ? `${compactCount(sorted)} ${sorted === 1 ? words.one : words.many}`
-    : null;
+  const count = countText(config, view);
   if (config.status === "paused_credits")
     return count ? `Paused · ${count}` : "Paused";
   return count ?? "Live";
 }
 
-function statusDetail(config) {
+// The tooltip's line for a period or filters other than the default.
+function scopeDetail(config, view) {
+  if (defaultScope(view) || !Number.isFinite(view.all)) return null;
+  const words = unitWords(config);
+  if (view.filtered && Number.isFinite(view.matched))
+    return `${asNumber(view.matched)} of ${asNumber(view.all)} ${words.many} in ${view.label} match the filters`;
+  return `${asNumber(view.all)} ${view.all === 1 ? words.one : words.many} in ${view.label}`;
+}
+
+function statusDetail(config, view) {
   const words = unitWords(config);
   const {
     sessions_sorted: sorted,
@@ -121,6 +179,7 @@ function statusDetail(config) {
     Number.isFinite(sorted)
       ? `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} sorted in the last 7 days`
       : "Coverage pending",
+    scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
       `${formatPercent(config.coverage_rate)} coverage`,
@@ -130,11 +189,11 @@ function statusDetail(config) {
     .join(" · ");
 }
 
-function StatusItem({ config }) {
+function StatusItem({ config, view }) {
   const backfill = config.status === "backfilling";
   const paused = config.status === "paused_credits";
   return (
-    <Tooltip title={statusDetail(config)} describeChild arrow>
+    <Tooltip title={statusDetail(config, view)} describeChild arrow>
       <Stack
         direction="row"
         gap={0.75}
@@ -163,13 +222,72 @@ function StatusItem({ config }) {
           role="status"
           sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
         >
-          {statusText(config)}
+          {statusText(config, view)}
         </Typography>
       </Stack>
     </Tooltip>
   );
 }
-StatusItem.propTypes = { config: PropTypes.object.isRequired };
+StatusItem.propTypes = {
+  config: PropTypes.object.isRequired,
+  // The page's period and filters, and the sessions it read for them.
+  view: PropTypes.shape({
+    days: PropTypes.string,
+    label: PropTypes.string,
+    filtered: PropTypes.bool,
+    all: PropTypes.number,
+    matched: PropTypes.number,
+  }),
+};
+
+// The lead card Worth your attention shows: the first of the server's cards
+// that matches a row shown, or else its own pick from the topics with
+// sessions. None while the server's cards load.
+function attentionLead(shown, ranked, measure) {
+  if (ranked === null || !measure) return null;
+  if (ranked?.length) return ranked[0];
+  return highlights(shown.filter((t) => t.sessions > 0), measure)[0] ?? null;
+}
+
+// A refresh failed: the topics shown are the last ones read.
+function StaleNote({ onRetry }) {
+  return (
+    <Alert
+      severity="warning"
+      action={
+        <Button color="inherit" size="small" onClick={onRetry}>
+          Retry
+        </Button>
+      }
+    >
+      Couldn&apos;t refresh. These are the last topics read.
+    </Alert>
+  );
+}
+StaleNote.propTypes = { onRetry: PropTypes.func.isRequired };
+
+// What changed could not be read and nothing was read before: say so, rather
+// than rank the topics another way without a word.
+function ChangesUnread({ onRetry }) {
+  return (
+    <Box component="section" aria-label="Worth your attention">
+      <Typography component="h2" sx={{ ...titleStyle, mb: 1.25 }}>
+        Worth your attention
+      </Typography>
+      <Alert
+        severity="warning"
+        action={
+          <Button color="inherit" size="small" onClick={onRetry}>
+            Retry
+          </Button>
+        }
+      >
+        Couldn&apos;t read what changed.
+      </Alert>
+    </Box>
+  );
+}
+ChangesUnread.propTypes = { onRetry: PropTypes.func.isRequired };
 
 // Sorting progress and the paused notice, under the toolbar.
 function StatusNotices({ config, canWrite, onSettings }) {
@@ -363,9 +481,11 @@ function ReadyDashboard({
   const [applied, setApplied] = useState(rows);
   // Align each auto-refresh to a shared 30-second window. Different
   // viewers can reuse one overview while manual refresh remains immediate.
-  const [stamp, setStamp] = useState(
-    () => Math.floor(Date.now() / 30000) * 30000,
-  );
+  // Opening the page again soon keeps the window it read last.
+  const [stamp, setStamp] = useState(() => openingWindow(projectId));
+  useEffect(() => {
+    lastWindow.set(projectId, stamp);
+  }, [projectId, stamp]);
   const section = useRef(null);
   const top = useRef(null);
   const interval = useTopicsRefetchInterval(projectId);
@@ -373,7 +493,7 @@ function ReadyDashboard({
   useEffect(() => {
     if (!refreshEvery) return undefined;
     const timer = setInterval(() => {
-      if (!document.hidden) setStamp(Math.floor(Date.now() / 30000) * 30000);
+      if (!document.hidden) setStamp(currentWindow());
     }, refreshEvery);
     return () => clearInterval(timer);
   }, [refreshEvery]);
@@ -439,24 +559,37 @@ function ReadyDashboard({
     compare: compare.id,
   });
   const enabled = Boolean(lens) && !filtering;
+  // What the reads are about apart from their window's end. A read for a
+  // newer window of the same scope keeps the last one on screen until it
+  // lands, and a failed refresh keeps it too.
+  const sameScope = JSON.stringify([
+    projectId,
+    lensId,
+    periods.id,
+    measure,
+    compare.id,
+    cohort ?? "",
+  ]);
   const overview = useLiveRead(
     "overview",
     { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 },
     enabled && grid,
   );
+  const source = useHeld(
+    overview,
+    JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
+  );
   const showHero = view === "bars" && !split && !topicQuery(query);
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there.
   const changesOff = basic && measure === "error_share";
+  // Read beside the overview, not after it: the cards join its rows by id.
   const changes = useLiveRead(
     "changes",
     scope,
-    enabled &&
-      showHero &&
-      !changesOff &&
-      !overview.isError &&
-      Boolean(overview.data?.topics?.length),
+    enabled && showHero && !changesOff,
   );
+  const heldChanges = useHeld(changes, sameScope);
   const breakDown = useLiveRead(
     "split",
     {
@@ -469,12 +602,12 @@ function ReadyDashboard({
     },
     enabled && grid && Boolean(split),
   );
-  const source = overview.data;
-  const breakdown = split && !breakDown.isError ? breakDown.data : null;
-  // No cards (null) when the read is off or failed; undefined only while it
-  // loads.
-  const cards =
-    !showHero || changesOff || changes.isError ? null : changes.data;
+  const heldSplit = useHeld(breakDown, JSON.stringify([sameScope, split]));
+  const breakdown = split ? (heldSplit ?? null) : null;
+  // No cards (null) when the read is off; undefined while it loads, or when
+  // it failed with nothing read before (then the page says so).
+  const cards = !showHero || changesOff ? null : heldChanges;
+  const changesFailed = cards === undefined && changes.isError;
   const topics = useMemo(
     () => liveRows(source, cards, breakdown, basic, Number(periods.id)),
     [source, cards, breakdown, basic, periods.id],
@@ -482,6 +615,13 @@ function ReadyDashboard({
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
   const columns = breakdown?.values?.map((item) => item.label || item.v) ?? [];
   const goalCards = rankedHighlights(shown, cards, measure);
+  // The lead card offers to explain its change only when it shows one: the
+  // same lead and the same size of change that the card draws.
+  const lead = showHero
+    ? attentionLead(shown, goalCards, source?.measure)
+    : null;
+  const leadMoved =
+    Boolean(lead) && strongChange(lead.measure, source?.measure?.unit);
   const reading = measures.find((m) => m.id === measure) ?? source?.measure;
   const change = (updates) =>
     setParams((before) => {
@@ -538,6 +678,12 @@ function ReadyDashboard({
       variant: "success",
     });
   };
+  // Topics already read for this scope stay on screen through a newer
+  // window's read and a failed refresh; the error page is for a scope with
+  // nothing read yet. Wherever the kept read shows (its topics, none, or a
+  // split it cannot draw), a failed refresh says so with a retry.
+  const reread = () => overview.refetch();
+  const stale = overview.isError && source && <StaleNote onRetry={reread} />;
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
@@ -567,15 +713,16 @@ function ReadyDashboard({
         onOpen={open}
       />
     );
-  else if (overview.isError || (!overview.isLoading && !source))
+  else if (!source && (overview.isError || !overview.isLoading))
     body = (
       <ErrorState
         title="Could not read live topics"
         onRetry={overview.refetch}
       />
     );
-  else if (overview.isLoading || (split && breakDown.isLoading)) body = loading;
-  else if (split && breakDown.isError)
+  else if (!source || (split && !heldSplit && breakDown.isLoading))
+    body = loading;
+  else if (split && !heldSplit && breakDown.isError)
     body = (
       <ErrorState
         title="Could not compare groups"
@@ -584,42 +731,52 @@ function ReadyDashboard({
     );
   else if (breakdown?.blocked)
     body = (
-      <Alert
-        severity="info"
-        action={<Button onClick={() => setSplit(null)}>Clear split</Button>}
-      >
-        {breakdown.blocked.message}
-      </Alert>
+      <>
+        {stale}
+        <Alert
+          severity="info"
+          action={<Button onClick={() => setSplit(null)}>Clear split</Button>}
+        >
+          {breakdown.blocked.message}
+        </Alert>
+      </>
     );
   else if (!shown.length)
     body = (
-      <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
-        <Typography variant="m3">
-          {query ? "No matching topics" : "No topics in this period"}
-        </Typography>
-        {query ? (
-          <Button onClick={() => setQuery("")}>Clear search</Button>
-        ) : (
-          rows.length > 0 && (
-            <Button onClick={() => setRows([])}>Clear filters</Button>
-          )
-        )}
-      </Stack>
+      <>
+        {stale}
+        <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
+          <Typography variant="m3">
+            {query ? "No matching topics" : "No topics in this period"}
+          </Typography>
+          {query ? (
+            <Button onClick={() => setQuery("")}>Clear search</Button>
+          ) : (
+            rows.length > 0 && (
+              <Button onClick={() => setRows([])}>Clear filters</Button>
+            )
+          )}
+        </Stack>
+      </>
     );
   else
     body = (
       <>
-        {showHero && (
-          <TopicAttention
-            topics={shown}
-            ranked={goalCards}
-            measure={model.measure}
-            onOpen={(t) => open(t)}
-            onWhy={whyOn ? handoffs.explain : undefined}
-            onFix={canWrite ? (t) => open(t, "simulate") : undefined}
-            onMore={jump}
-          />
-        )}
+        {stale}
+        {showHero &&
+          (changesFailed ? (
+            <ChangesUnread onRetry={() => changes.refetch()} />
+          ) : (
+            <TopicAttention
+              topics={shown}
+              ranked={goalCards}
+              measure={model.measure}
+              onOpen={(t) => open(t)}
+              onWhy={whyOn && leadMoved ? handoffs.explain : undefined}
+              onFix={canWrite ? (t) => open(t, "simulate") : undefined}
+              onMore={jump}
+            />
+          ))}
         {breakdown?.note && (
           <Typography variant="s1" color="text.secondary">
             {breakdown.note}
@@ -652,10 +809,17 @@ function ReadyDashboard({
     );
   const exportable =
     grid &&
-    !overview.isError &&
+    Boolean(source) &&
     shown.length > 0 &&
     !filtering &&
     (!split || (!!breakdown && !breakdown.blocked));
+  const statusView = {
+    days: periods.id,
+    label: periods.label,
+    filtered: filters.length > 0,
+    all: source?.totals?.sessions,
+    matched: source?.totals?.matched_sessions,
+  };
   // One toolbar row of selects, then a quiet row with the status, Sort and
   // Find. The ⋯ goes to the hub's tab row where there is one.
   return (
@@ -733,7 +897,7 @@ function ReadyDashboard({
           </TopicsActionSlot>
         </Stack>
         <Stack {...row} sx={{ minHeight: 28 }}>
-          <StatusItem config={config} />
+          <StatusItem config={config} view={statusView} />
           {grid && (
             <SortButton
               sort={sort}

@@ -56,6 +56,7 @@ import {
   splitRequest,
   whereModel,
 } from "../whyApi";
+import SplitPicker from "../SplitPicker";
 import WhyPage from "../WhyPage";
 import {
   MODEL_EVENT,
@@ -791,5 +792,61 @@ describe("splitOptions and splitErrorText", () => {
         reason: null,
       }),
     ).toBeNull();
+  });
+});
+
+describe("The Split by tooltip", () => {
+  it("names Auto's key, and is gone once the menu opens", async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <SplitPicker projectId="p1" autoWord="channel" onPick={vi.fn()} />
+      </ThemeProvider>,
+    );
+    const button = screen.getByRole("button", { name: "Split by: Auto" });
+    fireEvent.mouseOver(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Auto: by channel",
+    );
+    fireEvent.click(button);
+    const menu = screen.getByRole("menu");
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    // Hovering the button again while the menu is open shows nothing over it.
+    fireEvent.mouseOver(button);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(
+      within(menu).getByRole("menuitem", { name: /^Auto/ }),
+    ).toBeInTheDocument();
+    // Picking closes the menu, and that hover does not bring the tooltip
+    // back over the rows below.
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Auto/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("does not come back after a click quicker than the hover delay", async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <SplitPicker projectId="p1" autoWord="channel" onPick={vi.fn()} />
+      </ThemeProvider>,
+    );
+    const button = screen.getByRole("button", { name: "Split by: Auto" });
+    // The click lands before the hover's delay runs out, as a recorder's does.
+    fireEvent.mouseOver(button);
+    fireEvent.click(button);
+    const menu = screen.getByRole("menu");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Auto/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });

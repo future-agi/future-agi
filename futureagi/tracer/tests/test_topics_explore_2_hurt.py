@@ -31,9 +31,16 @@ def project():
 
 @pytest.fixture(autouse=True)
 def no_cache(monkeypatch):
+    stored = []
     monkeypatch.setattr(
-        hurt, "cache", SimpleNamespace(get_or_set=lambda key, fn, timeout: fn())
+        hurt,
+        "cache",
+        SimpleNamespace(
+            get=lambda key: None,
+            set=lambda key, value, timeout: stored.append((value, timeout)),
+        ),
     )
+    return stored
 
 
 @pytest.fixture
@@ -743,3 +750,134 @@ def test_time_budget_answers_with_what_it_has(fakes, monkeypatch):
     assert out["note"] == "Checked 1 of 3 attributes"
     assert [c["key"] for c in fakes.calls] == ["prompt_version"]
     assert len(out["items"]) == 1
+
+
+def test_a_partial_answer_is_cached_briefly(fakes, monkeypatch, no_cache):
+    fakes.splits = {"prompt_version": SPLIT}
+    ticks = iter([0.0, 0.0])
+    monkeypatch.setattr(
+        hurt, "time", SimpleNamespace(monotonic=lambda: next(ticks, 100.0))
+    )
+    run()
+    assert [timeout for _value, timeout in no_cache] == [hurt.PARTIAL_CACHE_S]
+
+
+def test_a_full_answer_is_cached_for_the_usual_time(fakes, no_cache):
+    fakes.splits = {"prompt_version": SPLIT}
+    run()
+    assert [timeout for _value, timeout in no_cache] == [hurt.CACHE_S]
+
+
+def test_the_units_are_read_once_for_every_attribute(fakes, monkeypatch):
+    fakes.splits = {"prompt_version": SPLIT}
+    reads = []
+    split_calls = []
+
+    def read_batch(project, *, lens, props, measure_id, window, unit_ids, topic_ids):
+        reads.append(
+            {
+                "keys": [p["key"] for p in props],
+                "lens": lens,
+                "measure": measure_id,
+                "topic_ids": topic_ids,
+            }
+        )
+        return "batch"
+
+    def split_batch(batch, *, prop, filters):
+        assert batch == "batch"
+        split_calls.append(prop["key"])
+        return fakes.splits.get(
+            prop["key"], {"values": [], "rows": [], "blocked": None}
+        )
+
+    def no_split(*args, **kwargs):
+        raise AssertionError("each attribute must not read the units again")
+
+    monkeypatch.setattr(
+        hurt,
+        "split",
+        SimpleNamespace(
+            eligible=lambda prop: (True, None),
+            split=no_split,
+            read_batch=read_batch,
+            split_batch=split_batch,
+        ),
+    )
+    out = run()
+    assert reads == [
+        {
+            "keys": ["prompt_version", "model", "metadata.plan_tier"],
+            "lens": "want",
+            "measure": "resolution_rate",
+            "topic_ids": ["t1"],
+        }
+    ]
+    assert split_calls == ["prompt_version", "model", "metadata.plan_tier"]
+    assert len(out["items"]) == 1
+    assert out["answer"]["text"].startswith("Prompt v2.4 in Refund status · 55% vs ")
+
+
+def test_a_failed_batch_read_falls_back_to_one_split_per_attribute(fakes, monkeypatch):
+    def read_batch(project, **kwargs):
+        raise LookupError("unreadable")
+
+    def split_batch(batch, *, prop, filters):
+        raise AssertionError("no batch was read")
+
+    fake_split = hurt.split
+    monkeypatch.setattr(
+        hurt,
+        "split",
+        SimpleNamespace(
+            eligible=fake_split.eligible,
+            split=fake_split.split,
+            read_batch=read_batch,
+            split_batch=split_batch,
+        ),
+    )
+    run()
+    assert [c["key"] for c in fakes.calls] == [
+        "prompt_version",
+        "model",
+        "metadata.plan_tier",
+    ]
+
+
+def test_a_slow_read_leaves_the_budget_for_the_splits(fakes, monkeypatch, no_cache):
+    # The one read of a large scope can take longer than the whole budget;
+    # the splits after it still get their own, so the answer is not empty.
+    fakes.splits = {"prompt_version": SPLIT}
+    clock = {"now": 0.0}
+    split_calls = []
+
+    def read_batch(project, **kwargs):
+        clock["now"] += hurt.BUDGET_S + 5
+        return "batch"
+
+    def split_batch(batch, *, prop, filters):
+        split_calls.append(prop["key"])
+        return fakes.splits.get(
+            prop["key"], {"values": [], "rows": [], "blocked": None}
+        )
+
+    def no_split(*args, **kwargs):
+        raise AssertionError("the units were read once already")
+
+    monkeypatch.setattr(hurt, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(
+        hurt,
+        "split",
+        SimpleNamespace(
+            eligible=lambda prop: (True, None),
+            split=no_split,
+            read_batch=read_batch,
+            split_batch=split_batch,
+        ),
+    )
+    out = run()
+    assert out["extra"]["partial"] is False
+    assert out["note"] is None
+    assert split_calls == ["prompt_version", "model", "metadata.plan_tier"]
+    assert len(out["items"]) == 1
+    assert [timeout for _value, timeout in no_cache] == [hurt.CACHE_S]

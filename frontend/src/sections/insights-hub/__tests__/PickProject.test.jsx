@@ -201,6 +201,31 @@ describe("PickProject", () => {
     expect(menu.parentElement).toBe(document.body);
   });
 
+  it("tags a voice project's card with its kind, outside the card's name", () => {
+    state.projects.data[1] = { ...state.projects.data[1], source: "simulator" };
+    renderAt("/dashboard/insights/reports");
+    expect(within(card("Beta")).getByText("Voice")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(card("Beta")).toHaveAttribute("aria-label", "Beta");
+    // No tag where the list does not say the kind.
+    expect(within(card("Alpha")).queryByText("Voice")).toBeNull();
+  });
+
+  it("explains beside the heading that the tab reads one project at a time", async () => {
+    renderAt("/dashboard/insights/ask");
+    const info = screen.getByRole("img", { name: "About picking a project" });
+    fireEvent.mouseOver(info);
+    expect(
+      await screen.findByText("Ask reads one project at a time"),
+    ).toBeInTheDocument();
+    // The heading keeps its own name.
+    expect(
+      screen.getByRole("heading", { name: "Pick a project" }),
+    ).toBeInTheDocument();
+  });
+
   it("reads a trace in the current hour as this hour, not an hour ago", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-07T12:55:00Z"));

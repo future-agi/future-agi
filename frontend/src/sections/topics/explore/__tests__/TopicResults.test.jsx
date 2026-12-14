@@ -1,16 +1,21 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-// Row menus are covered elsewhere; a viewer sees none.
+// Row menus are covered elsewhere; a viewer sees none, unless a test lets
+// this member write.
+const access = vi.hoisted(() => ({ write: false }));
 vi.mock("src/sections/projects/runPermission", () => ({
-  useCanStartRuns: () => false,
+  useCanStartRuns: () => access.write,
 }));
+afterEach(() => {
+  access.write = false;
+});
 
 import { Results } from "../TopicViews";
 
@@ -59,7 +64,7 @@ const topics = [
   }),
 ];
 
-const renderTable = (model, rows = topics) =>
+const renderTable = (model, rows = topics, view = "bars") =>
   render(
     <ThemeProvider theme={theme}>
       <MemoryRouter>
@@ -71,7 +76,7 @@ const renderTable = (model, rows = topics) =>
             unit_label: { many: "Sessions" },
             ...model,
           }}
-          view="bars"
+          view={view}
           lens={lens}
           topicPath={(t) => `/topics/${t.id}`}
           onOpen={vi.fn()}
@@ -143,6 +148,120 @@ describe("live topics table", () => {
     expect(within(address).getByText("No errors")).toBeInTheDocument();
     expect(within(address).queryByText("Grew")).toBeNull();
     expect(within(rowOf("Cancel subscription")).getByText("New")).toBeVisible();
+  });
+
+  it("capitalises the project's unit in its column header", () => {
+    renderTable({ source: "live", unit_label: { one: "run", many: "runs" } });
+    expect(screen.getByText("Runs")).toBeInTheDocument();
+    expect(screen.queryByText("runs")).toBeNull();
+  });
+
+  it("keeps the measure's header on one line in the table", () => {
+    renderTable({ source: "live" }, topics, "table");
+    expect(screen.getByText("Resolution rate")).toHaveAttribute(
+      "title",
+      "Resolution rate",
+    );
+  });
+
+  it("names the colours without shares, which it still reads out", async () => {
+    const unclear = row("track", "Track an order", 1000, 0.5, 0.5, {
+      outcomes: { resolved: 500, partial: 0, escalated: 0, unresolved: 300 },
+    });
+    renderTable({ source: "live" }, [unclear]);
+    const key = screen.getByRole("button", { name: "What the colours mean" });
+    expect(within(key).getByText("Resolved")).toBeInTheDocument();
+    // 200 sessions with no outcome: Unclear is in the key.
+    expect(within(key).getByText("Unclear")).toBeInTheDocument();
+    expect(within(key).queryByText(/^\d+%$/)).toBeNull();
+    expect(key).toHaveAccessibleDescription(/Resolved 50%.*Unclear 20%/);
+    fireEvent.click(key);
+    expect(await screen.findByText("Not enough to tell")).toBeInTheDocument();
+    expect(screen.queryByText("The report could not tell")).toBeNull();
+  });
+
+  it("compares each version with the topic overall, oldest first", () => {
+    const split = (value, v23, v24) =>
+      row("refund", "Refund status", 12500, value, 0.92, {
+        cells: [
+          { n: 8000, value: v24 },
+          { n: 4500, value: v23 },
+        ],
+      });
+    renderTable({ source: "live", splits: ["v2.4", "v2.3"] }, [
+      split(0.61, 0.92, 0.56),
+    ]);
+    const headers = screen
+      .getAllByText(/^(All|v2\.3|v2\.4)$/)
+      .map((node) => node.textContent);
+    expect(headers).toEqual(["All", "v2.3", "v2.4"]);
+    const refund = rowOf("Refund status");
+    expect(within(refund).getByLabelText(/^v2\.3 · 92%/)).toHaveAttribute(
+      "data-tone",
+      "better",
+    );
+    expect(
+      within(refund).getByLabelText(/^v2\.4 · 56% .* worse than All \(61%\)$/),
+    ).toHaveAttribute("data-tone", "worse");
+    expect(within(refund).getByLabelText(/^All · 61%/)).not.toHaveAttribute(
+      "data-tone",
+    );
+    for (const name of ["Better", "Same", "Worse"])
+      expect(screen.getByText(name)).toBeInTheDocument();
+    expect(screen.getByText(/^Each cell is one group\./)).toBeInTheDocument();
+  });
+
+  it("fills a group level with All like the key's Same, in the project's unit", () => {
+    const level = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      units: { one: "run", many: "runs" },
+      cells: [
+        { n: 8000, value: 0.618 },
+        { n: 4500, value: 0.56 },
+      ],
+    });
+    renderTable({ source: "live", splits: ["v2.4", "v2.3"] }, [level]);
+    const same = within(rowOf("Refund status")).getByLabelText(
+      /^v2\.4 · 62% · 8000 runs$/,
+    );
+    expect(same).toHaveAttribute("data-tone", "same");
+    expect(same).toHaveStyle({ backgroundColor: theme.palette.divider });
+  });
+
+  it("describes no colours on a measure with no better direction", () => {
+    const split = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      cells: [
+        { n: 8000, value: 0.56 },
+        { n: 4500, value: 0.92 },
+      ],
+    });
+    renderTable(
+      {
+        source: "live",
+        splits: ["v2.4", "v2.3"],
+        measure: { ...measure, higher_is_better: null },
+      },
+      [split],
+    );
+    expect(screen.queryByText(/Red is worse/)).toBeNull();
+    for (const name of ["Better", "Same", "Worse"])
+      expect(screen.queryByText(name)).toBeNull();
+  });
+
+  it("marks the row whose ⋯ menu is open", () => {
+    access.write = true;
+    renderTable({ source: "live" });
+    // Read both rows first: the open menu hides the page from role queries.
+    const refund = rowOf("Refund status").parentElement;
+    const track = rowOf("Track an order").parentElement;
+    fireEvent.click(
+      within(refund).getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(refund).toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+    });
+    expect(track).not.toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+    });
   });
 });
 

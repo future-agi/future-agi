@@ -158,6 +158,74 @@ REPORT_PICKS = (
     ("address", "change-address", "unresolved", None, 1),
     ("track", "track-order", "resolved", None, 1),
 )
+# The report's conversations. A turn is one customer message and the agent's
+# reply to it, so each unit holds as many turns as its metrics count. The
+# lines are picked by turn number, never drawn, so the seed's own draws stay
+# the same.
+CHAT_OPEN = "Happy to help. Let me look into that."
+CHAT_WAIT_CUSTOMER = ("Thanks.", "Sure, take your time.", "OK, thanks.")
+CHAT_WAIT_AGENT = (
+    "I've found the details. One moment.",
+    "Thanks for waiting. Nearly there.",
+)
+CHAT_ANSWER = "Here's what I found. I've also sent the details to your email."
+CHAT_THANKS = ("That's what I needed, thanks.", "Happy to help. Anything else?")
+CHAT_RECHECK = "I understand. Let me check that again."
+# The turns after the one where it broke, by outcome bucket: what the
+# customer says, what the agent says, and the last turn. An unresolved
+# agent keeps coming back to the reply it broke on.
+CHAT_AFTER: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, str]]] = {
+    "partial": (
+        (
+            "So when will I know?",
+            "Can you check it now, please?",
+            "Is there anyone who can confirm it?",
+            "OK.",
+            "Right.",
+        ),
+        (
+            "It usually takes 3 to 5 business days. You'll get an email once "
+            "it's confirmed.",
+            "I can't see a confirmed date yet, but I've added a note to your account.",
+        ),
+        (
+            "OK, I'll wait for the email.",
+            "Thanks for your patience. Anything else I can help with?",
+        ),
+    ),
+    "escalated": (
+        (
+            "Can you not sort it out yourself?",
+            "How long will that take?",
+            "OK, I'm still here.",
+            "Is anyone there?",
+            "Hello?",
+        ),
+        (
+            "I'll pass you to a teammate who can help with this.",
+            "A teammate will join this chat in a few minutes.",
+            "Thanks for waiting. You're next in line.",
+        ),
+        (
+            "OK, I'll wait.",
+            "A teammate has joined the chat and will take it from here.",
+        ),
+    ),
+    "unresolved": (
+        (
+            "That doesn't help.",
+            "That's not what I asked.",
+            "So what am I supposed to do?",
+            "Is there anyone who can actually sort this?",
+            "This is going round in circles.",
+        ),
+        (),
+        (
+            "Forget it, I'll sort it out myself.",
+            "Sorry I couldn't help with that.",
+        ),
+    ),
+}
 PROMPT_NAME = "support-agent system prompt"
 PROMPT_ORIGIN = "Saved prompt version"
 PROMPT_TEXT = {
@@ -221,6 +289,10 @@ class TopicSpec:
     root_cause: tuple | None = None  # (text, fix)
     # Takes the units the named topics leave over.
     absorb: bool = False
+    # What the agent says when it sorts the request out, and what the user
+    # says back to ``broke``: lines of the report's conversations.
+    answer: str = ""
+    pushback: str = ""
 
 
 @dataclass(frozen=True)
@@ -250,6 +322,8 @@ class ReleaseSpec:
     broke: str = ""
     failure: str = ""
     failure_summary: str = ""
+    # What the user says back to ``broke`` in the report's conversations.
+    pushback: str = ""
 
 
 @dataclass(frozen=True)
@@ -345,6 +419,10 @@ SUPPORT = ProjectSpec(
             share=0.26,
             # Priced below a fifth of all spend, so it reads as an ordinary topic.
             cost=0.6,
+            answer=(
+                "I've checked with the carrier: it's on its way and arrives "
+                "Thursday by 8 pm. I've emailed you a fresh tracking link."
+            ),
         ),
         _t(
             "refund-status",
@@ -373,6 +451,10 @@ SUPPORT = ProjectSpec(
                 'Only confirm a refund after the refund tool returns "issued". For '
                 '"pending", say when it will settle and offer a reminder.',
             ),
+            answer=(
+                "The refund tool shows it as issued on Tuesday. It should reach "
+                "your card within 3 to 5 business days."
+            ),
         ),
         _t(
             "return-item",
@@ -391,6 +473,10 @@ SUPPORT = ProjectSpec(
                 "Can I swap these shoes for a bigger size instead of a refund?",
             ),
             share=0.11,
+            answer=(
+                "I've set that up and emailed you a prepaid return label. Drop "
+                "the parcel at any post office within 30 days."
+            ),
         ),
         _t(
             "cancel-sub",
@@ -425,6 +511,8 @@ SUPPORT = ProjectSpec(
                 'Add a cancel action, or hand over to a person after the first "no '
                 'thanks".',
             ),
+            answer="Done. It's cancelled and you won't be charged again.",
+            pushback="No thanks, I just want to cancel.",
         ),
         _t(
             "change-address",
@@ -453,6 +541,11 @@ SUPPORT = ProjectSpec(
                 "Add an address-change tool for unshipped orders and a carrier "
                 "redirect link for shipped ones.",
             ),
+            answer=(
+                "I can't edit a placed order, but the carrier can redirect it. "
+                "I've emailed you their link."
+            ),
+            pushback="So what can I do instead?",
         ),
         _t(
             "update-payment",
@@ -466,6 +559,10 @@ SUPPORT = ProjectSpec(
                 "Can I pay with PayPal instead?",
             ),
             share=0.06,
+            answer=(
+                "I've updated the payment method on your account, and your next "
+                "order will use it."
+            ),
         ),
         _t(
             "promo-code",
@@ -485,6 +582,11 @@ SUPPORT = ProjectSpec(
             silent=True,
             broke="That code should work. Please try it again.",
             failure="Asked the user to try the same code again",
+            answer=(
+                "That code needs a basket of $50 or more, and one code applies "
+                "per order. Add one more item and it will apply."
+            ),
+            pushback="I did, and it still says the code is invalid.",
         ),
         _t(
             "product-questions",
@@ -504,6 +606,10 @@ SUPPORT = ProjectSpec(
             ),
             share=0.12,
             cost=1.1,
+            answer=(
+                "Here's what the product page says. I've also emailed you the "
+                "link so you have it."
+            ),
         ),
         _t(
             "login",
@@ -518,6 +624,10 @@ SUPPORT = ProjectSpec(
             ),
             share=0.08,
             cost=0.8,
+            answer=(
+                "I've sent a new link to your email. It's valid for 30 minutes, "
+                "so check your spam folder too."
+            ),
         ),
         _t(
             "talk-human",
@@ -539,6 +649,10 @@ SUPPORT = ProjectSpec(
             cost=0.7,
             signals=(("asked_human", 0.96),),
             handoff=True,
+            answer=(
+                "Our team takes calls from 8 am to 8 pm on weekdays. The number "
+                "is on the Contact page."
+            ),
         ),
         _t(
             "warranty",
@@ -553,6 +667,10 @@ SUPPORT = ProjectSpec(
             ),
             share=0.03,
             cost=1.3,
+            answer=(
+                "It's still under its 2-year warranty, and your order counts as "
+                "proof of purchase. I've opened a claim for you."
+            ),
         ),
         _t(
             "gift-cards",
@@ -567,6 +685,10 @@ SUPPORT = ProjectSpec(
             ),
             share=0.03,
             cost=0.8,
+            answer=(
+                "Gift cards apply at the payment step, where the balance is "
+                "shown. You can buy one on the Gift cards page."
+            ),
         ),
         _t(
             "shipping-costs",
@@ -585,6 +707,10 @@ SUPPORT = ProjectSpec(
             ),
             share=0.05,
             cost=0.7,
+            answer=(
+                "We ship to Canada and Ireland. Express is $14.95, and orders "
+                "over $75 ship free."
+            ),
         ),
         _t(
             "other",
@@ -688,6 +814,7 @@ SUPPORT = ProjectSpec(
             "Refund status: the agent said the refund was issued while the refund "
             "tool still showed it as pending."
         ),
+        pushback="My bank still shows it as pending. Are you sure?",
     ),
     report=True,
 )
@@ -1529,16 +1656,19 @@ class ProjectSeed:
         turns = rng.randint(4, 9) if failed else rng.randint(2, 5)
         broke_turn = (2 if turns < 6 else 3) if failed else None
         reply = ""
+        pushback = ""
         failure_mode = ""
         summary = f"{topic.name}: {spec.outcome_words[b]}"
         if failed:
             reply = spec.broke_words[b - 1]
             if release_failure and release.broke:
                 reply = release.broke
+                pushback = release.pushback
                 failure_mode = release.failure
                 summary = release.failure_summary or summary
             elif bucket == "unresolved" and topic.broke:
                 reply = topic.broke
+                pushback = topic.pushback
                 failure_mode = topic.failure
                 summary = topic.failure_summary or summary
         quotes = [{"quote": ask, "turn": 1}]
@@ -1667,6 +1797,9 @@ class ProjectSeed:
                     "ask": ask,
                     "reply": reply,
                     "summary": summary,
+                    "broke_turn": broke_turn,
+                    "pushback": pushback,
+                    "answer": topic.answer,
                 },
             )
         if len(self.facts) >= self.batch:
@@ -1968,10 +2101,68 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     )
 
 
+def _cycle(lines: tuple[str, ...], i: int) -> str:
+    return lines[i % len(lines)]
+
+
+def _after_break(
+    entry: dict,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, str] | None]:
+    """(customer lines, agent lines, last turn or None) for the turns after
+    the one where a unit broke. A user who left has no last turn."""
+    reply: str = entry["reply"]
+    customers, agents, ending = CHAT_AFTER[entry["bucket"]]
+    if entry["bucket"] == "unresolved":
+        agents = (reply, CHAT_RECHECK)
+    else:
+        agents = tuple(line for line in agents if line != reply) or agents
+    pushback: str = entry.get("pushback") or ""
+    if pushback:
+        customers = (pushback, *customers)
+    return customers, agents, None if entry["outcome"] == "abandoned" else ending
+
+
+def _transcript(entry: dict) -> str:
+    """The unit's conversation as ``[Turn N] Customer: ...`` and ``Agent:
+    ...`` lines, as many turns as its metrics count. A failed unit has its
+    own reply on its ``broke_turn``; a resolved one has the topic's answer on
+    the turn before the last, then the customer's thanks."""
+    turns = max(1, int(entry["metrics"]["turns"] or 1))
+    customers: tuple[str, ...] = ()
+    agents: tuple[str, ...] = ()
+    ending: tuple[str, str] | None = CHAT_THANKS
+    if entry["failed"] and entry["reply"] and entry.get("broke_turn"):
+        key = min(int(entry["broke_turn"]), turns)
+        said: str = entry["reply"]
+        customers, agents, ending = _after_break(entry)
+    else:
+        key = max(1, turns - 1)
+        said = entry.get("answer") or CHAT_ANSWER
+    pairs: list[tuple[str, str]] = []
+    for n in range(1, key + 1):
+        customer = entry["ask"] if n == 1 else _cycle(CHAT_WAIT_CUSTOMER, n - 2)
+        if n == key:
+            agent = said
+        elif n == 1:
+            agent = CHAT_OPEN
+        else:
+            agent = _cycle(CHAT_WAIT_AGENT, n - 2)
+        pairs.append((customer, agent))
+    rest = turns - key
+    if ending is not None and rest:
+        rest -= 1
+    pairs.extend((_cycle(customers, i), _cycle(agents, i)) for i in range(rest))
+    if ending is not None and len(pairs) < turns:
+        pairs.append(ending)
+    return "\n\n".join(
+        f"[Turn {n}] Customer: {customer}\nAgent: {agent}"
+        for n, (customer, agent) in enumerate(pairs, start=1)
+    )
+
+
 def _report_unit(entry: dict) -> dict:
     keys = {item["key"] for item in REPORT_ATTRIBUTES}
     metrics = entry["metrics"]
-    reply = entry["reply"] or "Happy to help. Anything else?"
     return {
         "unit_id": entry["unit_id"],
         "session_id": entry["unit_id"],
@@ -1980,7 +2171,7 @@ def _report_unit(entry: dict) -> dict:
         "time": entry["time"],
         "excerpt": entry["ask"],
         "summary": entry["summary"],
-        "content": f"Customer: {entry['ask']}\nAgent: {reply}",
+        "content": _transcript(entry),
         "lens_answer": entry["topic_name"],
         "topic": entry["topic_name"],
         "category_id": entry["topic"],
@@ -1991,6 +2182,7 @@ def _report_unit(entry: dict) -> dict:
             "outcome": entry["outcome"],
             "failure_present": entry["failed"],
             "sentiment": entry["sentiment"],
+            "broke_at_turn": entry["broke_turn"] if entry["failed"] else None,
             "attributes": {
                 key: value for key, value in entry["attrs"].items() if key in keys
             },
@@ -2008,6 +2200,12 @@ def _resolved(entries) -> float | None:
     if not entries:
         return None
     return sum(1 for entry in entries if entry["bucket"] == "resolved") / len(entries)
+
+
+def _conversations(count: int, word: str = "") -> str:
+    """``"68 conversations"``, ``"1 sampled conversation"``."""
+    noun = "conversation" if count == 1 else "conversations"
+    return " ".join(part for part in (f"{count:,}", word, noun) if part)
 
 
 def _report_summary(seed: ProjectSeed) -> dict:
@@ -2041,12 +2239,19 @@ def _report_summary(seed: ProjectSeed) -> dict:
     by_topic: dict[str, list[dict]] = {}
     for entry in seed.sample:
         by_topic.setdefault(entry["topic"], []).append(entry)
+    # The numbers are the sample's, so each headline says how many sampled
+    # units it read: they can differ from the live Topics figures, which
+    # count every unit. Collapsed, a headline keeps to one line, so the
+    # qualifier is a word, not a clause.
     findings = []
     refund = by_topic.get(release.topic, [])
     if refund:
         before = [entry for entry in refund if not entry["on_release"]]
         rate = _pct(_resolved(refund))
-        headline = f"Refund status is resolved in {rate} of conversations"
+        headline = (
+            f"Refund status is resolved in {rate} of its "
+            f"{_conversations(len(refund), 'sampled')}"
+        )
         if before:
             headline += f", against {_pct(_resolved(before))} on {release.previous}"
         findings.append(
@@ -2074,7 +2279,8 @@ def _report_summary(seed: ProjectSeed) -> dict:
             {
                 "headline": (
                     f"Cancel subscription is new this week, and {_pct(unresolved)} "
-                    "of these conversations end unresolved."
+                    f"of its {_conversations(len(cancel), 'sampled')} end "
+                    "unresolved."
                 ),
                 "detail": (
                     "There is no cancel action in chat, so the agent repeats a "
@@ -2096,7 +2302,8 @@ def _report_summary(seed: ProjectSeed) -> dict:
             {
                 "headline": (
                     "Change delivery address is resolved in "
-                    f"{_pct(_resolved(address))} of conversations."
+                    f"{_pct(_resolved(address))} of its "
+                    f"{_conversations(len(address), 'sampled')}."
                 ),
                 "detail": (
                     "The agent cannot edit an order once it is placed, and does not "

@@ -19,6 +19,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { paths } from "src/routes/paths";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 
 const state = vi.hoisted(() => ({
   licensed: true,
@@ -54,7 +55,7 @@ import { enqueueSnackbar } from "notistack";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { changeCountKeys, changeWindow } from "../useChangeCount";
-import { allChangesWindow } from "../whatChanged";
+import { ALL_CHANGES_DAYS, allChangesWindow } from "../whatChanged";
 import { countWords, formatWhen, whyKeys, windowText } from "../whyApi";
 import { GROUP_TITLE, whyListKeys } from "../whyList";
 import WhyListPage from "../WhyListPage";
@@ -340,6 +341,37 @@ describe("The list of change explanations", () => {
     expect(screen.getByText("topics overview")).toBeInTheDocument();
   });
 
+  it("returns to the hub's Reports tab, which it sits under, from the hub", async () => {
+    const hub = { inHub: true, projectId: "p1", hasReports: true };
+    render(
+      <QueryClientProvider client={newClient()}>
+        <ThemeProvider theme={theme}>
+          <InsightsHubContext.Provider value={hub}>
+            <MemoryRouter initialEntries={[URL]}>
+              <Routes>
+                <Route
+                  path="/dashboard/insights/:observeId/reports/why"
+                  element={<WhyListPage />}
+                />
+                <Route
+                  path="/dashboard/insights/:observeId/reports"
+                  element={<div>reports tab</div>}
+                />
+              </Routes>
+            </MemoryRouter>
+          </InsightsHubContext.Provider>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    const back = await screen.findByRole("link", { name: "Back to Reports" });
+    expect(back).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.tab("p1", "reports"),
+    );
+    fireEvent.click(back);
+    expect(screen.getByText("reports tab")).toBeInTheDocument();
+  });
+
   it("reads the project's explanations", async () => {
     renderPage();
     await screen.findAllByTestId("why-list-row");
@@ -367,8 +399,11 @@ describe("The list of change explanations", () => {
 
   it("names each row by its question, and opens its explanation", async () => {
     renderPage();
-    const [first] = await screen.findAllByTestId("why-list-row");
-    expect(first).toHaveTextContent("Why did error rate change?");
+    await allRead();
+    const [first] = rowsIn("Moved your numbers");
+    // Asked as its own page asks it, once its snapshot says which way the
+    // number moved.
+    expect(first).toHaveTextContent("Why did error rate rise?");
     expect(within(first).getByTestId("why-row-family")).toHaveTextContent(
       /^Your agent changed$/,
     );
@@ -388,9 +423,10 @@ describe("The list of change explanations", () => {
 
   it("tells two explanations of one measure apart by their window", async () => {
     renderPage();
-    await screen.findAllByTestId("why-list-row");
+    await allRead();
     const [first, second] = rowsIn("Moved your numbers");
-    expect(first).toHaveTextContent("Why did error rate change?");
+    expect(first).toHaveTextContent("Why did error rate rise?");
+    // Its snapshot holds no change point, so it asks as the summary does.
     expect(second).toHaveTextContent("Why did error rate change?");
     expect(within(first).getByTestId("why-row-window")).toHaveTextContent(
       /^Nov 18 – Dec 1$/,
@@ -510,8 +546,10 @@ describe("The list of change explanations", () => {
     const [kept] = within(history).getAllByTestId("why-list-row");
     expect(kept).toHaveTextContent("Not a real change");
     expect(kept).toHaveAttribute("data-grey", "true");
+    await allRead();
     const [noise] = rowsIn(NOISE);
-    expect(noise).toHaveTextContent("Why did cost change?");
+    // Its snapshot found nothing that moved, as its own page asks.
+    expect(noise).toHaveTextContent("Did cost change?");
     expect(noise).not.toHaveTextContent("Not a real change");
     expect(noise).not.toHaveTextContent(NOISE);
   });
@@ -532,12 +570,16 @@ describe("The list of change explanations", () => {
     expect(rows[0]).toHaveTextContent(/^Why did this number change\?$/);
   });
 
-  it("offers one primary action, Save explanation, in the header", async () => {
+  it("offers one primary action, Explain a number, in the header", async () => {
     renderPage();
     await screen.findAllByTestId("why-list-row");
+    // It starts a new explanation, so it is not called saving one.
     expect(
-      screen.getAllByRole("button", { name: "Save explanation" }),
+      screen.getAllByRole("button", { name: "Explain a number" }),
     ).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Save explanation" }),
+    ).toBeNull();
   });
 });
 
@@ -796,9 +838,18 @@ describe("All changes", () => {
     await screen.findByRole("region", { name: UNEXPLAINED });
     fireEvent.click(screen.getByRole("button", { name: "All changes (4)" }));
     return screen.findByRole("dialog", {
-      name: `All changes · ${windowText(allChangesWindow())}`,
+      name: `All changes · Last ${ALL_CHANGES_DAYS} days`,
     });
   };
+
+  it("names its span, shows the days it covers, and closes from its ×", async () => {
+    renderPage();
+    const dialog = await openAll();
+    const days = within(dialog).getByTestId("why-all-changes-days");
+    expect(days).toHaveTextContent(windowText(allChangesWindow()));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
 
   it("lists every change of the last two weeks, oldest first", async () => {
     renderPage();
@@ -1109,7 +1160,7 @@ describe("Saving an explanation", () => {
     });
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByRole("combobox", { name: /Measure/ }),
@@ -1140,7 +1191,7 @@ describe("Saving an explanation", () => {
     });
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     // Taken before a menu opens: an open menu hides the dialog from roles.
     const measure = within(dialog).getByRole("combobox", { name: /Measure/ });
@@ -1173,7 +1224,7 @@ describe("Saving an explanation", () => {
     });
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(
@@ -1187,7 +1238,7 @@ describe("Saving an explanation", () => {
     vi.mocked(axios.post).mockRejectedValue({ statusCode: 400 });
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(
@@ -1204,7 +1255,7 @@ describe("Saving an explanation", () => {
     });
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(
@@ -1218,7 +1269,7 @@ describe("Saving an explanation", () => {
     renderPage();
     await screen.findAllByTestId("why-list-row");
     uncontracted();
-    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(
@@ -1233,10 +1284,10 @@ describe("A Viewer", () => {
     state.role = "workspace_viewer";
   });
 
-  it("cannot save an explanation, and is told why", async () => {
+  it("cannot start an explanation, and is told why", async () => {
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    const save = screen.getByRole("button", { name: "Save explanation" });
+    const save = screen.getByRole("button", { name: "Explain a number" });
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(screen.queryByRole("dialog")).toBeNull();

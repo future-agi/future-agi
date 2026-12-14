@@ -1,5 +1,12 @@
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   MemoryRouter,
   Outlet,
@@ -7,6 +14,7 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -19,11 +27,13 @@ const h = vi.hoisted(() => ({
   whyOn: true,
   detail: vi.fn(),
   sessions: vi.fn(),
+  transcript: vi.fn(),
   why: vi.fn(),
   plan: vi.fn(),
   units: vi.fn(),
   chart: vi.fn(),
   filter: vi.fn(),
+  ask: vi.fn(),
   filterMounts: 0,
 }));
 vi.mock("../../api/configApi", () => ({
@@ -38,7 +48,15 @@ vi.mock("../../api/topicApi", () => ({
 }));
 vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: h.sessions,
-  useTranscript: () => ({ isLoading: true }),
+  useTranscript: (...args) => h.transcript(...args),
+}));
+// The hand-off's seed, as Ask would receive it.
+vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => ({
+  ...(await importOriginal()),
+  askLink: (...args) => {
+    h.ask(...args);
+    return "/asked";
+  },
 }));
 vi.mock("../TopicFixPlan", () => ({
   default: (props) => {
@@ -211,7 +229,15 @@ function Where() {
 const search = () =>
   new URLSearchParams(screen.getByTestId("where").textContent);
 
-function mount({ store, cohort, start = range.start, end = range.end } = {}) {
+function mount({
+  store,
+  cohort,
+  start = range.start,
+  end = range.end,
+  goal,
+  example,
+  client,
+} = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
   const url = liveTopicPath(
     {
@@ -223,9 +249,11 @@ function mount({ store, cohort, start = range.start, end = range.end } = {}) {
       start,
       end,
     },
-    { id: "t1" },
+    { id: "t1", ...(goal != null ? { goal } : {}) },
+    undefined,
+    example,
   );
-  render(
+  const page = (
     <ThemeProvider theme={createTheme({ palette: palette("light") })}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
@@ -242,7 +270,14 @@ function mount({ store, cohort, start = range.start, end = range.end } = {}) {
           </Route>
         </Routes>
       </MemoryRouter>
-    </ThemeProvider>,
+    </ThemeProvider>
+  );
+  render(
+    client ? (
+      <QueryClientProvider client={client}>{page}</QueryClientProvider>
+    ) : (
+      page
+    ),
   );
   return liveCohorts;
 }
@@ -254,6 +289,7 @@ beforeEach(() => {
   h.filterMounts = 0;
   h.detail.mockReturnValue({ data: detail() });
   h.sessions.mockReturnValue({ data: { rows: [], total: 0 } });
+  h.transcript.mockReturnValue({ isLoading: true });
   h.units.mockResolvedValue({ unit_ids: [] });
 });
 
@@ -337,7 +373,7 @@ describe("live topic page header", () => {
     mount();
     expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
-    expect(within(strip).getByText("↓ 31").closest("a")).toBeNull();
+    expect(within(strip).getByText("↓ 31 pts").closest("a")).toBeNull();
     expect(h.why).toHaveBeenCalled();
   });
 
@@ -365,6 +401,80 @@ describe("live topic page header", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the topic's one-line description under its name", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { description: "Checking whether a refund was issued." },
+      }),
+    });
+    mount();
+    expect(screen.getByTestId("topic-description")).toHaveTextContent(
+      "Checking whether a refund was issued.",
+    );
+  });
+
+  it("keeps the way back and names the topic from an earlier read while it loads", () => {
+    h.detail.mockReturnValue({ isLoading: true });
+    const client = new QueryClient();
+    client.setQueryData(["topics", "p1", "overview", { lens: "want" }], {
+      topics: [
+        { id: "t0", name: "Track an order" },
+        { id: "t1", name: "Refund status" },
+      ],
+    });
+    mount({ client });
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(
+      within(crumb).getByRole("link", { name: "Topics" }).getAttribute("href"),
+    ).toContain("/dashboard/insights/p1/topics?");
+    expect(within(crumb).getByText("Refund status")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+    // Only the numbers wait for the topic's own read.
+    expect(screen.getByLabelText("Loading topic metrics")).toBeInTheDocument();
+  });
+
+  it("keeps the way back while it loads, even with no earlier read", () => {
+    h.detail.mockReturnValue({ isLoading: true });
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "Topics" })).toBeVisible();
+    expect(screen.queryByRole("heading")).toBeNull();
+  });
+
+  it("names the topic in the hand-off, and its size when only the newest go", async () => {
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1", "u2"],
+      truncated: true,
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(h.ask).toHaveBeenCalled());
+    const [, seed] = h.ask.mock.calls[0];
+    // Ask leads with the count, so the label never repeats it.
+    expect(seed.label).toBe("Refund status · newest of 12,480");
+    expect(seed.population).toHaveLength(2);
+  });
+
+  it("names only the topic when every session is handed over", async () => {
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1"],
+      truncated: false,
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(h.ask).toHaveBeenCalled());
+    expect(h.ask.mock.calls[0][1].label).toBe("Refund status");
+  });
+
   it("hands the topic's sessions to Ask from the ⋯ menu", async () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
@@ -382,12 +492,14 @@ describe("live topic page header", () => {
 });
 
 describe("live topic metric strip", () => {
+  // A rate's chip carries its unit ("pts"); before, "↓ 31" and "↑ 1" had
+  // none beside the "%" chips, so these assertions changed with it.
   it("shows each change as a short chip, coloured only when it matters", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
     expect(within(strip).getByText("61%")).toBeVisible();
-    const drop = within(strip).getByText("↓ 31");
+    const drop = within(strip).getByText("↓ 31 pts");
     expect(drop.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     // The resolution drop opens its saved explanation.
     expect(drop.closest("a").getAttribute("href")).toBe(
@@ -408,11 +520,19 @@ describe("live topic metric strip", () => {
       );
     });
     // Escalated moves by its share, in points.
-    const escalated = within(strip).getByText("↑ 1");
+    const escalated = within(strip).getByText("↑ 1 pt");
     expect(escalated.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorError",
     );
     expect(screen.queryByText(/Previous ·/)).toBeNull();
+  });
+
+  it("says what the changes are against", () => {
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(
+      within(strip).getByText("Changes are against the previous 7 days."),
+    ).toBeVisible();
   });
 
   it("shows no chip when there is nothing to compare with", () => {
@@ -428,6 +548,7 @@ describe("live topic metric strip", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).queryByText(/[↑↓]/)).toBeNull();
+    expect(within(strip).queryByText(/Changes are against/)).toBeNull();
   });
 });
 
@@ -442,6 +563,31 @@ describe("live topic chart", () => {
         { date: "2026-11-24", label: "Prompt v2.4" },
       ],
     });
+  });
+
+  it("heads the chart with the period's figures, not its first and last days", () => {
+    mount();
+    const props = h.chart.mock.calls.at(-1)[0];
+    // 92% → 61%, as the strip's chip says; the chart's days run 92% → 61%
+    // here too, but on real data its first day is not the period's rate.
+    expect(props.period).toMatchObject({ from: 0.92, to: 0.61, worse: true });
+    expect(props.period.tip).toContain("the previous 7 days");
+    expect(props.fit).toBe(true);
+    expect(props.smooth).toBe(true);
+  });
+
+  it("leaves the end value uncoloured when the move is not significant", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        metrics: metrics.map((cell) =>
+          cell.id === "measure" ? { ...cell, significant: false } : cell,
+        ),
+      }),
+    });
+    mount();
+    const { period } = h.chart.mock.calls.at(-1)[0];
+    expect(period).toMatchObject({ from: 0.92, to: 0.61 });
+    expect(period.worse).toBeUndefined();
   });
 
   it("draws no marker when no release is attributed", () => {
@@ -482,6 +628,32 @@ describe("live topic chart", () => {
     expect(after(plan, where)).toBe(true);
   });
 
+  it.each(["concentrated", "falls_short"])(
+    "puts the chart and Close the loop before the breakdown on a %s topic",
+    (story) => {
+      const concentration = [
+        {
+          property: { key: "plan", label: "Plan" },
+          kind: "measure",
+          values: [{ label: "free", sessions: 40, value: 0.5, worse: true }],
+        },
+      ];
+      h.detail.mockReturnValue({ data: detail({ concentration, story }) });
+      mount();
+      const after = (a, b) =>
+        Boolean(
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      const chart = screen.getByRole("region", {
+        name: "Resolution rate over time",
+      });
+      const plan = screen.getByRole("region", { name: "Close the loop" });
+      const where = screen.getByRole("region", { name: "Breakdown" });
+      expect(after(chart, plan)).toBe(true);
+      expect(after(plan, where)).toBe(true);
+    },
+  );
+
   it("leads with where it happens on a silent failure", () => {
     const concentration = [
       {
@@ -501,6 +673,81 @@ describe("live topic chart", () => {
     expect(
       where.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+});
+
+describe("live topic breakdown", () => {
+  const concentration = [
+    {
+      property: { key: "prompt_version", label: "Prompt version" },
+      kind: "incidence",
+      answer: "v2.4 12% vs 4%",
+      worst: { label: "v2.4", value: 0.12, rest: 0.04, sessions: 8146 },
+      values: [
+        { label: "v2.4", sessions: 8146, value: 0.12, worse: true },
+        { label: "v2.3", sessions: 1411, value: 0.04, worse: false },
+      ],
+    },
+  ];
+  const signals = {
+    reasked: { rate: 0.16, project_rate: 0.09 },
+    corrected: { rate: 0.1, project_rate: 0.1 },
+  };
+  const cross_lens = [
+    {
+      lens: "short",
+      topic_id: "s1",
+      name: "Said it was done but the tool failed",
+      sessions: 2870,
+      share: 0.23,
+      usual_share: 0.05,
+      high: true,
+    },
+  ];
+
+  it("is one card with a tab for each way it breaks the topic down", () => {
+    h.detail.mockReturnValue({
+      data: detail({ concentration, signals, cross_lens }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Breakdown" });
+    expect(
+      within(card).getByRole("button", { name: "Which groups" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    // An incidence card says what its share is, and gives the answer.
+    expect(
+      within(card).getByText(
+        "Share of each value’s sessions that are in this topic",
+      ),
+    ).toBeVisible();
+    expect(within(card).getByText("v2.4 12% vs 4%")).toBeVisible();
+    fireEvent.click(
+      within(card).getByRole("button", { name: "What users did" }),
+    );
+    expect(within(card).getByText("Re-asked")).toBeVisible();
+    expect(within(card).getByText("7 points above average")).toBeVisible();
+    expect(within(card).getByText("Same as average")).toBeVisible();
+    fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
+    expect(
+      within(card).getByText("Said it was done but the tool failed"),
+    ).toBeVisible();
+  });
+
+  it("opens a silent failure's breakdown on what users did", () => {
+    h.detail.mockReturnValue({
+      data: detail({ concentration, signals, story: "silent" }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Breakdown" });
+    expect(
+      within(card).getByRole("button", { name: "What users did" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(within(card).getByText("Re-asked")).toBeVisible();
+  });
+
+  it("shows no breakdown when the server breaks the topic down no way", () => {
+    mount();
+    expect(screen.queryByRole("region", { name: "Breakdown" })).toBeNull();
   });
 });
 
@@ -556,6 +803,65 @@ describe("live topic conversations", () => {
     fireEvent.click(screen.getByText("Where is my refund?"));
     expect(search().get("example")).toBe("u1");
   });
+
+  it("filters with a two-way switch that shows which is on", () => {
+    mount();
+    const all = screen.getByRole("button", { name: "All" });
+    const bad = screen.getByRole("button", { name: "Ended badly" });
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    expect(bad).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(bad);
+    expect(bad).toHaveAttribute("aria-pressed", "true");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    expect(h.sessions).toHaveBeenLastCalledWith(
+      "p1",
+      "t1",
+      expect.objectContaining({ kind: "ended_badly" }),
+    );
+    // Choosing the one already on keeps it on.
+    fireEvent.click(bad);
+    expect(bad).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(all);
+    expect(h.sessions).toHaveBeenLastCalledWith(
+      "p1",
+      "t1",
+      expect.objectContaining({ kind: "all" }),
+    );
+  });
+
+  it("shows a conversation with no stored transcript as empty, with no retry", () => {
+    h.transcript.mockReturnValue({
+      isError: true,
+      error: { statusCode: 404, message: "This conversation is not stored." },
+      refetch: vi.fn(),
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    expect(
+      within(drawer).getByText("No retained transcript"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("This conversation is not stored."),
+    ).toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
+    expect(within(drawer).queryByText("Conversation unavailable")).toBeNull();
+  });
+
+  it("keeps Retry for a conversation that failed to load", () => {
+    const refetch = vi.fn();
+    h.transcript.mockReturnValue({
+      isError: true,
+      error: { statusCode: 500 },
+      refetch,
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    expect(
+      within(drawer).getByText("Conversation unavailable"),
+    ).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole("button", { name: /Retry/ }));
+    expect(refetch).toHaveBeenCalled();
+  });
 });
 
 describe("live topic scope controls", () => {
@@ -577,6 +883,25 @@ describe("live topic scope controls", () => {
         end: next.get("end"),
       }),
     );
+  });
+
+  it("drops the list's goal when the window moves, as it was set for the old one", () => {
+    mount({ goal: 0.9 });
+    expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.9);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 24h" }));
+    expect(search().has("goal")).toBe(false);
+    expect(h.plan.mock.calls.at(-1)[0].goal).toBeNull();
+  });
+
+  it("drops the list's goal when new filters apply", () => {
+    mount({ goal: 0.9 });
+    const props = h.filter.mock.calls.at(-1)[0];
+    act(() => props.onApply([{ ...panelRow }]));
+    expect(search().has("goal")).toBe(false);
+    expect(h.plan.mock.calls.at(-1)[0].goal).toBeNull();
   });
 
   it("names a window that matches no preset by its dates", () => {

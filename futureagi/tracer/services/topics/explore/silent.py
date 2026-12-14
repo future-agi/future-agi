@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tracer.services.topics import measures
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     SHORT,
@@ -31,19 +32,11 @@ from tracer.services.topics.explore.trends import (
 
 TITLE = "Struggles with no error"
 SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
-SIGNAL_LABELS = {
-    "reasked": "Re-asked",
-    "corrected": "Corrected the agent",
-    "left_mid": "Left early",
-    "asked_human": "Asked for a person",
-}
-# Short nouns keep the answer line within 10 words (explore.js:1300).
-SIGNAL_NOUNS = {
-    "reasked": "re-asked",
-    "corrected": "corrected",
-    "left_mid": "left early",
-    "asked_human": "asked for help",
-}
+# The signals as the Measure menu names them (measures.py), in session words;
+# compute() passes the project's own ("Left mid-call" on calls).
+SIGNAL_LABELS = measures.signal_labels(None, "sessions")
+# Heads the topics after the quiet ones, which lead the list.
+OTHERS_LABEL = "Other topics"
 MIN_N = 30
 MAX_ERROR_RATE = 0.005
 LIFT = 1.5
@@ -56,6 +49,13 @@ FIELDS = ("n", "err", "no_tool", "basic", *SIGNALS)
 
 def _rate(part, whole) -> float:
     return (part or 0) / whole if whole else 0.0
+
+
+def signal_noun(label: str) -> str:
+    """A signal's menu label as the answer line says it ("Left mid-call" is
+    "left mid-call"), so the answer, the scope tag and the Signal menu name
+    one signal the same way."""
+    return label[:1].lower() + label[1:]
 
 
 def is_silent(stats: dict, signal: str, averages: dict) -> bool:
@@ -111,11 +111,18 @@ def shape_silent(
     requested_lens: str,
     signal: str | None,
     lens_names: dict[str, str],
+    signal_labels: dict[str, str] | None = None,
 ) -> dict:
     """The silent result. ``stats`` and ``previous`` are {lens: {topic_id:
     {n, err, no_tool, basic, <signals>}}} for want and short, this window and
     the one before; ``averages`` holds the same counts over every fact;
-    ``topics`` is {lens: {topic_id: {name, expected_handoff}}}. Pure."""
+    ``topics`` is {lens: {topic_id: {name, expected_handoff}}};
+    ``signal_labels`` names the signals in the project's words. Pure.
+
+    Every topic is listed (errors set against the signal), the quiet ones
+    first: ``extra.silent_count`` says how many lead, and the rest go under
+    ``extra.others_label``."""
+    labels = {**SIGNAL_LABELS, **(signal_labels or {})}
     rl = row_lens(requested_lens)
     other = WANT if rl == SHORT else SHORT
     chosen = signal if signal in SIGNALS else default_signal(stats, topics, averages)
@@ -149,7 +156,7 @@ def shape_silent(
                     "topic_id": best,
                     "name": topics[lens][best].get("name") or "",
                     "signal": sig,
-                    "signal_label": SIGNAL_LABELS[sig],
+                    "signal_label": labels[sig],
                     "rate": _rate(row.get(sig), row.get("n")),
                 }
                 break
@@ -197,6 +204,7 @@ def shape_silent(
         (r for r in rows if r["expected"]), key=lambda r: (-lift(r), r["name"].lower())
     )
     items = normal + expected_rows
+    silent_count = sum(1 for r in normal if r["silent"])
 
     used_name = lens_names.get(used, used)
     lead = next((r for r in normal if r["silent"]), None)
@@ -207,7 +215,7 @@ def shape_silent(
             [
                 strong(lead["name"]),
                 " · ",
-                strong(f"{pct(lead['signal_rate'])} {SIGNAL_NOUNS[chosen]}"),
+                strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
                 " · 0 errors",
             ],
             value=lead["signal_rate"],
@@ -227,7 +235,7 @@ def shape_silent(
     return result(
         title=TITLE,
         answer_=answer_,
-        scope_tag=f"{used_name} · {SIGNAL_LABELS[chosen]}",
+        scope_tag=f"{used_name} · {labels[chosen]}",
         state=state,
         note=note,
         items=items,
@@ -240,9 +248,13 @@ def shape_silent(
             "row_lens": used,
             "requested_lens": rl,
             "signals": [
-                {"id": s, "label": SIGNAL_LABELS[s], "default": s == chosen}
+                {"id": s, "label": labels[s], "default": s == chosen}
                 for s in SIGNALS
             ],
+            "silent_count": silent_count,
+            "others_label": (
+                OTHERS_LABEL if silent_count and len(items) > silent_count else None
+            ),
         },
     )
 
@@ -319,7 +331,10 @@ def compute(
         requested_lens=lens,
         signal=(params or {}).get("signal"),
         lens_names=names,
+        signal_labels=measures.signal_labels(project, unit_of(config)),
     )
     if topic_id:
         out["items"] = [i for i in out["items"] if i["topic_id"] == str(topic_id)]
+        out["extra"]["silent_count"] = sum(1 for i in out["items"] if i["silent"])
+        out["extra"]["others_label"] = None
     return out

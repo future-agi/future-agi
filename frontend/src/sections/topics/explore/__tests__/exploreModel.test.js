@@ -5,9 +5,15 @@ import { unitsFromRun } from "./fixtures/unitsFromRun";
 import { baselineFromRun } from "../compare";
 import { topicsOverview } from "../topicsFromInsights";
 import {
+  anchorText,
+  compactUsd,
+  deltaText,
   exploreData,
   highlights,
+  metric,
   splitGroups,
+  stepText,
+  waterfall,
   withinWindow,
   versionMarker,
 } from "../exploreModel";
@@ -154,4 +160,169 @@ it("marks a new version only when its first sampled day differs", () => {
   });
   expect(versionMarker([old, next, observation("v2", "10")], attrs)).toBeNull();
   expect(versionMarker([old], attrs)).toBeNull();
+});
+
+describe("change and amount formats", () => {
+  it("prints a rate change in whole points wherever it shows", () => {
+    expect(deltaText(-0.139, "pct")).toBe("↓ 14 pp");
+    expect(deltaText(0.078, "pct")).toBe("↑ 8 pp");
+    expect(deltaText(-0.31, "pct")).toBe("↓ 31 pp");
+    expect(deltaText(-0.001, "pct")).toBe("↓ <1 pp");
+  });
+
+  it("prints money and score changes to two significant figures", () => {
+    expect(deltaText(0.0062, "usd")).toBe("↑ $0.0062");
+    expect(deltaText(-0.06, "usd")).toBe("↓ $0.060");
+    expect(deltaText(0.21, "score")).toBe("↑ 0.21");
+    expect(deltaText(-120, "ms")).toBe("↓ 120 ms");
+  });
+
+  it("prints every score with the same precision", () => {
+    expect(metric(3.6, "score")).toBe("3.6");
+    expect(metric(3.81, "score")).toBe("3.8");
+    expect(metric(4.04, "score")).toBe("4.0");
+  });
+
+  it("keeps every digit of a score of 100 or more", () => {
+    // A numeric span attribute (a token count) shares the score unit.
+    expect(metric(45.67, "score")).toBe("46");
+    expect(metric(100, "score")).toBe("100");
+    expect(metric(1234, "score")).toBe("1,234");
+    expect(metric(1234.4, "score")).toBe("1,234");
+    expect(deltaText(-1234, "score")).toBe("↓ 1,234");
+    expect(stepText(1234, "score")).toBe("+1,234");
+    expect(stepText(-0.21, "score")).toBe("−0.21");
+    expect(anchorText(1234, "score")).toBe("1,234");
+    expect(anchorText(3.81, "score")).toBe("3.8");
+  });
+
+  it("shortens an amount for a column or a total", () => {
+    expect(compactUsd(1920.4)).toBe("$1.92k");
+    expect(compactUsd(7840)).toBe("$7.84k");
+    expect(compactUsd(884)).toBe("$884");
+    expect(compactUsd(0.0062)).toBe("$0.0062");
+    expect(compactUsd(null)).toBe("–");
+  });
+
+  it("prints What moved steps and anchors in the step unit", () => {
+    expect(stepText(-2.1, "points")).toBe("−2.1");
+    expect(stepText(0.2, "points")).toBe("+0.2");
+    expect(stepText(-48, "count")).toBe("−48");
+    expect(anchorText(0.751, "points")).toBe("75.1%");
+    expect(anchorText(412, "count")).toBe("412");
+  });
+});
+
+describe("What moved waterfall", () => {
+  const items = [
+    { kind: "start", topic_id: null, name: "Last week", value: 0.751 },
+    {
+      kind: "topic",
+      topic_id: "cancel",
+      name: "Cancel subscription",
+      value: -2.5,
+      parts: { rate: -2.5, volume: 0 },
+      is_new: true,
+    },
+    {
+      kind: "topic",
+      topic_id: "refund",
+      name: "Refund status",
+      value: -2.1,
+      parts: { rate: -2.0, volume: -0.1 },
+      is_new: false,
+    },
+    {
+      kind: "topic",
+      topic_id: "mix",
+      name: "Product questions",
+      value: -0.6,
+      parts: { rate: -0.1, volume: -0.5 },
+      is_new: false,
+    },
+    {
+      kind: "topic",
+      topic_id: "track",
+      name: "Track an order",
+      value: 0.1,
+      parts: { rate: 0.1, volume: 0 },
+      is_new: false,
+    },
+    {
+      kind: "others",
+      topic_id: null,
+      name: "Others (1)",
+      value: 0.8,
+      children: ["track"],
+    },
+    { kind: "end", topic_id: null, name: "This week", value: 0.707 },
+  ];
+  const extra = {
+    mode: "compare",
+    start: { label: "Last week", value: 0.751 },
+    end: { label: "This week", value: 0.707 },
+    step_unit: "points",
+    higher_is_better: true,
+  };
+
+  it("walks from one number to the other, folded topics inside Others", () => {
+    const model = waterfall(items, extra);
+    expect(model.columns.map((c) => c.name)).toEqual([
+      "Last week",
+      "Cancel subscription",
+      "Refund status",
+      "Product questions",
+      "Others (1)",
+      "This week",
+    ]);
+    // A new topic and a change in who asked are volume; the rest by direction.
+    expect(model.columns.map((c) => c.tone)).toEqual([
+      "anchor",
+      "volume",
+      "worse",
+      "volume",
+      "better",
+      "anchor",
+    ]);
+    const others = model.columns[4];
+    expect(others.from).toBeCloseTo(69.9);
+    expect(others.to).toBeCloseTo(70.7);
+  });
+
+  it("stands the anchors on one floor and keeps every bar in the chart", () => {
+    const { columns } = waterfall(items, extra);
+    for (const column of columns) {
+      expect(column.top).toBeGreaterThanOrEqual(0);
+      expect(column.top + column.height).toBeLessThanOrEqual(1 + 1e-9);
+    }
+    expect(columns[0].top + columns[0].height).toBeCloseTo(1);
+    expect(columns.at(-1).top + columns.at(-1).height).toBeCloseTo(1);
+    // The end stands lower than the start, as 70.7% is below 75.1%.
+    expect(columns.at(-1).top).toBeGreaterThan(columns[0].top);
+  });
+
+  it("has no end in pull mode and no direction when the measure has none", () => {
+    const pull = [
+      { kind: "start", topic_id: null, name: "Project average", value: 0.72 },
+      { kind: "topic", topic_id: "a", name: "A", value: 1.5 },
+      { kind: "topic", topic_id: "b", name: "B", value: -1.5 },
+    ];
+    const model = waterfall(pull, {
+      mode: "pull",
+      step_unit: "points",
+      start: { label: "Project average", value: 0.72 },
+      end: { label: "Project average", value: 0.72 },
+    });
+    const kinds = model.columns.map((c) => c.kind);
+    expect(kinds).toEqual(["start", "step", "step"]);
+    expect(model.columns.map((c) => c.tone)).toEqual([
+      "anchor",
+      "neutral",
+      "neutral",
+    ]);
+  });
+
+  it("draws nothing without a starting number", () => {
+    expect(waterfall([], {})).toBeNull();
+  });
 });

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -378,3 +379,76 @@ def test_the_catalog_names_the_unit_of_a_trace_project(observe_project):
     catalog = measures.catalog(observe_project, "want")
     labels = {i["id"]: i["label"] for g in catalog["groups"] for i in g["items"]}
     assert labels["cost_per_session"] in ("Cost per run", "Cost per call")
+    assert labels["resolution_rate"] in ("Task completed", "Call resolved")
+
+
+def test_describe_names_an_unlisted_builtin_in_the_project_words(observe_project):
+    # No unit was model-read, so the catalog leaves the signals out; the
+    # built-in fallback still names them in the project's words.
+    TopicConfig.objects.create(project=observe_project, unit="traces")
+    meta = measures.describe(observe_project, "signal_left_mid")
+    assert meta["label"] in ("Left mid-run", "Left mid-call")
+    assert meta["unit"] == "pct"
+    assert meta["higher_is_better"] is False
+
+
+# ── Words of a project that counts runs or calls ────────────────────────────
+SESSIONS = SimpleNamespace(source="")
+RUNS = SimpleNamespace(source="")
+CALLS = SimpleNamespace(source="simulator")
+
+
+def test_builtin_words_follow_the_unit():
+    session = measures.unit_words(SESSIONS, "sessions")
+    run = measures.unit_words(RUNS, "traces")
+    call = measures.unit_words(CALLS, "traces")
+    assert measures.builtin_words("resolution_rate", session) == (
+        "Resolution rate",
+        "Ended with what the user came for",
+    )
+    assert measures.builtin_words("resolution_rate", run)[0] == "Task completed"
+    assert measures.builtin_words("resolution_rate", call)[0] == "Call resolved"
+    assert measures.builtin_words("escalation_rate", call)[0] == "Transfer rate"
+    # The outcome measures name the buckets as the outcome bars do on runs
+    # (Returned, Failed); "Escalation rate" there named one bucket two ways.
+    assert measures.builtin_words("escalation_rate", run)[0] == "Return rate"
+    assert measures.builtin_words("unresolved_rate", run)[0] == "Failure rate"
+    assert measures.builtin_words("ended_badly", run)[0] == "Ended badly"
+    assert measures.builtin_words("ended_badly", run)[1].startswith(
+        "Returned or failed"
+    )
+    assert measures.builtin_words("ended_badly", call)[1].startswith(
+        "Transferred or unresolved"
+    )
+    assert measures.builtin_words("unresolved_rate", call)[0] == "Unresolved rate"
+    assert measures.builtin_words("signal_left_mid", run)[0] == "Left mid-run"
+    assert measures.builtin_words("signal_left_mid", call)[0] == "Left mid-call"
+    assert measures.builtin_words("cost_per_session", call)[0] == "Cost per call"
+
+
+def test_outcome_words_follow_the_unit():
+    assert measures.outcome_words(SESSIONS, "sessions") == {
+        "resolved": "Resolved",
+        "partial": "Partly",
+        "escalated": "Escalated",
+        "unresolved": "Unresolved",
+        "unclear": "Unclear",
+    }
+    run = measures.outcome_words(RUNS, "traces")
+    assert run["resolved"] == "Completed"
+    assert run["partial"] == "Partly"
+    assert run["escalated"] == "Returned"
+    assert run["unresolved"] == "Failed"
+    assert measures.outcome_words(CALLS, "traces")["escalated"] == "Transferred"
+
+
+def test_signal_labels_match_the_measure_menu():
+    assert measures.signal_labels(SESSIONS, "sessions") == {
+        "reasked": "Re-asked",
+        "corrected": "Corrected the agent",
+        "left_mid": "Left mid-conversation",
+        "asked_human": "Asked for a human",
+    }
+    calls = measures.signal_labels(CALLS, "traces")
+    assert calls["left_mid"] == "Left mid-call"
+    assert calls["asked_human"] == "Asked for a person"

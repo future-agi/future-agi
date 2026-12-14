@@ -931,8 +931,11 @@ def test_a_change_inside_the_onset_hour_still_fits():
     comparisons = {inside["id"]: compared(-36.0)}
     result = explain.explain(change(), sources(), [inside], comparisons)
     assert states(result)["prompt"] == explain.CAUSE
+    # Its part is held to the whole change, "30 of 30 points", so the
+    # sentence says all of it, not almost all.
+    assert result["verdict"]["headline"] == "Prompt v2.5 · 30 of 30 points"
     assert result["verdict"]["sentence"].startswith(
-        "Prompt v2.5 caused almost all of the drop: it landed Nov 25, 00:30 UTC, "
+        "Prompt v2.5 caused all of the drop: it landed Nov 25, 00:30 UTC, "
         "as the number started to drop"
     )
     assert check(result, "timing")["text"] == (
@@ -1192,3 +1195,96 @@ def test_a_gateway_cause_on_a_rise_is_the_one_cause():
         "before cache hits started to rise"
     )
     assert adds_up(result)
+
+
+def test_the_same_days_check_writes_levels_as_the_page_does_and_counts_whole():
+    # 55.5% against 92%, on 10,608 and 1,872 sessions.
+    big = {
+        "with": {"value": 55.5, "n": 10608},
+        "without": {"value": 92.0, "n": 1872},
+        "effect": -36.5,
+        "p": 1e-6,
+        "balance": {"balanced": True},
+    }
+    comparisons = {PROMPT["id"]: big}
+    result = explain.explain(change(), sources(), [PROMPT], comparisons, unit="%")
+    assert check(result, "same_days")["text"] == (
+        "With it 56% vs without 92%, same days, 10,608 vs 1,872 sessions."
+    )
+    # With no unit known a level of 10 or more is still a whole number.
+    result = explain.explain(change(), sources(), [PROMPT], comparisons)
+    assert check(result, "same_days")["text"] == (
+        "With it 56 vs without 92, same days, 10,608 vs 1,872 sessions."
+    )
+    # Small levels keep their decimals; each unit is written as the page does.
+    small = {
+        **big,
+        "with": {"value": 0.0423, "n": 10},
+        "without": {"value": 0.0311, "n": 12},
+        "effect": 0.0112,
+    }
+    cost = {PROMPT["id"]: small}
+    rise = change(delta=0.01, before=0.03)
+
+    def text_in(unit):
+        found = explain.explain(rise, sources(), [PROMPT], cost, unit=unit)
+        return check(found, "same_days")["text"]
+
+    assert text_in("").startswith("With it 0.0423 vs without 0.0311,")
+    assert text_in("USD").startswith("With it $0.042 vs without $0.031,")
+    assert explain._in_unit(1260.4, "ms") == "1,260 ms"
+    assert explain._in_unit(5.56, "%") == "5.6%"
+    # Half up, as the page rounds, not to the even number.
+    assert explain._in_unit(54.5, "%") == "55%"
+
+
+def test_a_cause_that_prints_as_the_whole_change_caused_all_of_it():
+    whole = {PROMPT["id"]: compared(-31.0, share=1.0)}
+    result = explain.explain(change(delta=-31.0), sources(), [PROMPT], whole)
+    assert result["verdict"]["headline"] == "Prompt v2.4 · 31 of 31 points"
+    assert result["verdict"]["sentence"].startswith("Prompt v2.4 caused all of")
+    # Just under the whole, the printed numbers differ, so it is almost all.
+    most = {PROMPT["id"]: compared(-29.4, share=1.0)}
+    result = explain.explain(change(), sources(), [PROMPT], most)
+    assert result["verdict"]["headline"] == "Prompt v2.4 · 29.4 of 30 points"
+    assert result["verdict"]["sentence"].startswith("Prompt v2.4 caused almost all")
+
+
+def test_changes_that_share_a_label_are_named_once():
+    # A release named as the prompt version it shipped, landed together.
+    release = event("agent", PROMPT["at"], "Prompt v2.4")
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    result = explain.explain(change(), sources(), [PROMPT, release], comparisons)
+    timing = check(result, "timing")["text"]
+    assert timing.startswith("Prompt v2.4 landed just before it moved")
+    assert "Prompt v2.4 and Prompt v2.4" not in timing
+    # Fitting by timing only, the open leads name it once too.
+    result = explain.explain(change(), sources(), [PROMPT, release])
+    assert result["verdict"]["sentence"] == (
+        "Prompt v2.4 landed just before the number started to drop; we have no "
+        "clear same-days comparison for it yet."
+    )
+
+
+def test_a_release_folded_into_its_prompt_version_reads_as_that_change():
+    landed = PROMPT["at"] + MINUTE
+    folded = {
+        **PROMPT,
+        explain.FOLDED: {
+            "kind": "agent",
+            "id": "agent:Prompt v2.4:abc",
+            "label": "Prompt v2.4",
+            # A saved explanation keeps times as ISO text.
+            "at": landed.isoformat(),
+        },
+    }
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    result = explain.explain(change(), sources(), [folded], comparisons)
+    assert states(result) == strip(prompt=explain.CAUSE)
+    agent = next(row for row in result["sources"] if row["source"] == "agent")
+    assert agent["event_id"] is None
+    assert agent["word"] == "Prompt v2.4, Nov 24 · same change as the prompt version"
+    # A lane not connected still says so.
+    result = explain.explain(change(), sources("agent"), [folded], comparisons)
+    agent = next(row for row in result["sources"] if row["source"] == "agent")
+    assert agent["state"] == explain.NOT_CONNECTED

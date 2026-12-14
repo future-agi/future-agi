@@ -103,6 +103,11 @@ ODDS = (
     (0.01, "1 in 100"),
     (0.05, "1 in 20"),
 )
+# The key under which a change keeps the release that named it, once the two
+# are folded into one change (``events.fold_releases``): ``{kind, id, label,
+# at}``. That release's own lane then reads it as the same change.
+FOLDED = "release"
+SAME_AS = {"prompt": "the prompt version", "model": "the model"}
 
 
 def odds(p: float) -> str:
@@ -129,13 +134,54 @@ def _num(value: float, sign: bool = False) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def _count(value: float) -> str:
+    """A count of sessions with thousands separators: "10,608"."""
+    return f"{value:,.0f}" if float(value).is_integer() else _num(value)
+
+
+def _in_unit(value: float, unit: str = "") -> str:
+    """A level as the page writes it: "56%", "1,260 ms", "$0.042", rounded
+    half up. With no unit known, a level of 10 or more is a whole number and
+    a smaller one keeps three significant digits."""
+    size = abs(value)
+    if unit == "ms":
+        digits = 0
+    elif unit == "USD":
+        digits = 2 if size >= 1 else 3
+    elif unit:
+        digits = 1 if size < 10 else 0
+    elif size >= 10:
+        digits = 0
+    else:
+        return _num(value)
+    scale = 10**digits
+    rounded = math.floor(size * scale + 0.5) / scale
+    text = f"{rounded:,.{digits}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    sign = "-" if value < 0 and rounded else ""
+    if unit == "%":
+        return f"{sign}{text}%"
+    if unit == "ms":
+        return f"{sign}{text} ms"
+    if unit == "USD":
+        return f"{sign}${text}"
+    return f"{sign}{text}"
+
+
 def _join(names: list[str]) -> str:
     head = ", ".join(names[:-1])
     return f"{head} and {names[-1]}" if len(names) > 2 else " and ".join(names)
 
 
+def _names(events: list[dict]) -> list[str]:
+    """The events' labels in order, each once: a release and the prompt
+    version it named can carry the same label."""
+    return list(dict.fromkeys(str(event["label"]) for event in events))
+
+
 def _labels(events: list[dict]) -> str:
-    return _join([str(event["label"]) for event in events])
+    return _join(_names(events))
 
 
 def _hangs(word: str) -> bool:
@@ -158,7 +204,7 @@ def _named(leads: list[dict], points: str) -> str:
     """The cause or part causes and their points in at most ten words: the
     labels are cut word by word until the headline fits. The full labels stay
     in the sentence, the source rows and the waterfall."""
-    names = [str(event["label"]) for event in leads]
+    names = _names(leads)
     tail = f" · {points}"
     if len(names) > 2:
         names, tail = names[:1], f" and {len(names) - 1} more{tail}"
@@ -472,6 +518,38 @@ def _held_tools(fits, roles, comparisons, lead, cmp, delta) -> dict[str, dict]:
     return reasons
 
 
+def _at(value) -> datetime | None:
+    """A time, also as the ISO text a saved explanation keeps; None when it
+    is neither."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    at: datetime = lanes.utc(value)
+    return at
+
+
+def _folded(lane: str, events: list[dict]) -> str | None:
+    """The row's words for a lane whose latest change was folded into the
+    change it named on another lane ("Prompt v2.4, Dec 6 · same change as
+    the prompt version"), or None when none was."""
+    found = []
+    for event in events:
+        release = event.get(FOLDED)
+        if not isinstance(release, dict) or release.get("kind") != lane:
+            continue
+        at = _at(release.get("at"))
+        if at is not None and str(release.get("label") or "").strip():
+            found.append((at, str(release["label"]), event["kind"]))
+    if not found:
+        return None
+    at, label, kind = max(found, key=lambda item: item[0])
+    return f"{label}, {_day(at)} · same change as {SAME_AS.get(kind, 'it')}"
+
+
 def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict:
     """The lane's row in the strip. A lane nobody connected reads "Connect",
     never "no change", and neither does a lane with events in view: with no
@@ -499,6 +577,9 @@ def _lane(lane, source, events, roles, onset, last_change, reasons=None) -> dict
         if reasons and event["id"] in reasons:
             row.update(reasons[event["id"]])
         return row
+    folded = _folded(lane, events)
+    if folded is not None:
+        return {**row, "state": NO_CHANGE, "word": folded}
     word = "No change"
     if mine:
         last = _day(max(lanes.utc(event["at"]) for event in mine))
@@ -541,7 +622,7 @@ def _quiet(at, delta, later, unread, missing) -> str:
     move = "drop" if delta < 0 else "rise"
     found: list[str] = []
     if later:
-        names = [str(event["label"]) for event in later]
+        names = _names(later)
         if len(names) > 2:
             names = [names[0], f"{len(names) - 1} more"]
         found.append(f"{_join(names)} landed after it started")
@@ -581,8 +662,12 @@ def _verdict(
         # Only the cause is named; part causes show on the strip.
         name, landed = leads[0]["label"], lanes.utc(leads[0]["at"])
         headline = _named(leads[:1], points)
+        # Read from the numbers the headline prints, so "31 of 31 points"
+        # never sits next to "almost all".
+        whole = shown_part == shown_change
+        share = "all of" if whole else _share_word(explained / delta)
         sentence = (
-            f"{name} caused {_share_word(explained / delta)} the {move}: it "
+            f"{name} caused {share} the {move}: it "
             f"landed {_when(landed)}, {_before(leads[:1], at)} {metric} started "
             f"to {move}, and sessions that had it differ from sessions on the "
             "same days that did not."
@@ -619,7 +704,7 @@ def _verdict(
         sentence = quiet
         open_leads = [event for event in fits if roles[event["id"]] == NOT_TESTED]
         if open_leads:
-            it = "them" if len(open_leads) > 1 else "it"
+            it = "them" if len(_names(open_leads)) > 1 else "it"
             sentence = (
                 f"{_labels(open_leads)} landed {_before(open_leads, at)} "
                 f"{metric} started to {move}; we have no clear same-days "
@@ -627,7 +712,7 @@ def _verdict(
             )
         elif fits:
             # A change that holds none of the metric may still show a gap.
-            it = "them" if len(fits) > 1 else "it"
+            it = "them" if len(_names(fits)) > 1 else "it"
             shown = "explain" if idle else "show"
             sentence = (
                 f"{_labels(fits)} landed {_before(fits, at)} it moved, but on the "
@@ -654,7 +739,7 @@ def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
     if kind == OVERLAP:
         joint = {
             "kind": "joint",
-            "label": " + ".join(event["label"] for event in leads),
+            "label": " + ".join(_names(leads)),
             "d": delta,
             "event_ids": [event["id"] for event in leads],
             "sources": [event["kind"] for event in leads],
@@ -677,10 +762,13 @@ def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
     ]
 
 
-def _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle) -> list[dict]:
+def _checks(
+    kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit=""
+) -> list[dict]:
     """Timing, the same-days comparison, and replay (not built yet). ``band``
     is the last point against the normal band, when there is a band; ``idle``
-    holds the changes ruled out because they hold none of the metric."""
+    holds the changes ruled out because they hold none of the metric. The
+    groups' levels are written in ``unit`` when it is known."""
     same = "Same days, side by side"
     if kind == NOISE:
         state, text = FAIL, "It stays within its normal ups and downs."
@@ -710,8 +798,9 @@ def _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle) -> list[d
         got, other = _sides(lead_cmp)
         text = f"Sessions that had it differ by {_num(_gap(lead_cmp) or 0.0, True)}"
         if _finite(got.get("value")) and _finite(other.get("value")):
-            text = f"With it {_num(got['value'])} vs without {_num(other['value'])}"
-        text += f", same days, {_num(got['n'])} vs {_num(other['n'])} sessions."
+            with_it = _in_unit(got["value"], unit)
+            text = f"With it {with_it} vs without {_in_unit(other['value'], unit)}"
+        text += f", same days, {_count(got['n'])} vs {_count(other['n'])} sessions."
         balanced = (lead_cmp.get("balance") or {}).get("balanced")
         if balanced is False:
             text += " The two groups are not alike, so this stays at Likely."
@@ -762,6 +851,7 @@ def explain(
     last_change: dict[str, datetime] | None = None,
     eval_config_id: str | None = None,
     compared: bool = True,
+    unit: str = "",
 ) -> dict:
     """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
     odds, replay_confirmed, checks, sources, waterfall}`` for one change.
@@ -798,6 +888,9 @@ def explain(
     time in the comparison's ``without.series`` (``[{t, value, n}]``); its
     lane row then carries the ``reason``. With no such points before and
     after the step it stays ``not_tested``.
+
+    ``unit`` is the series' unit ("%", "ms", "USD"), so the same-days check
+    writes the groups' levels as the page does; "" when it is not known.
     """
     comparisons = comparisons or {}
     last_change = last_change or {}
@@ -912,7 +1005,9 @@ def explain(
         "confidence_capped_by": unchecked if confidence == LIKELY else [],
         "odds": chance,
         "replay_confirmed": False,
-        "checks": _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle),
+        "checks": _checks(
+            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit
+        ),
         "sources": rows,
         "waterfall": waterfall,
     }

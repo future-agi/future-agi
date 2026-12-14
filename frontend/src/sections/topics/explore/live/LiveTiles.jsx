@@ -8,6 +8,9 @@ import { DIAGNOSTICS } from "./liveModel";
 
 // Preview only what the overview already contains. In particular, never
 // generate or retrieve a map, evals or a cohort query just to draw a tile.
+// Evals and Silent failures have nothing in the overview, so their tiles
+// draw a fixed sketch of their chart in quiet ink; the Map tile draws its
+// icon until the caller knows a layout exists.
 const icons = {
   moved: "solar:sort-vertical-linear",
   hurt: "solar:users-group-rounded-linear",
@@ -44,15 +47,114 @@ function previewValues(id, topics) {
       return [];
   }
 }
-function Preview({ id, topics }) {
+// The fixed sketches: Evals is an eval line (dashed) over a users line that
+// drops away from it; Silent failures is errors to the left of a centre
+// line and the struggle signal to the right.
+const EVALS_SKETCH = {
+  eval: "2,15 30,14 60,15 90,14 118,13",
+  users: "2,17 40,16 56,17 64,34 90,33 118,32",
+};
+const SILENT_SKETCH = [
+  [10, 46],
+  [22, 34],
+  [6, 28],
+  [14, 20],
+  [8, 14],
+];
+function Sketch({ id }) {
+  const theme = useTheme();
+  const quiet = theme.palette.text.disabled;
+  const ink = theme.palette.text.tertiary;
+  return (
+    <Box
+      component="svg"
+      viewBox="0 0 120 48"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      data-testid={`tile-sketch-${id}`}
+      sx={{ display: "block", height: 48, width: "100%" }}
+    >
+      {id === "evals" ? (
+        <>
+          <polyline
+            points={EVALS_SKETCH.eval}
+            fill="none"
+            stroke={quiet}
+            strokeWidth={1.5}
+            strokeDasharray="3 2"
+            vectorEffect="non-scaling-stroke"
+          />
+          <polyline
+            points={EVALS_SKETCH.users}
+            fill="none"
+            stroke={ink}
+            strokeWidth={1.75}
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </>
+      ) : (
+        <>
+          <line
+            x1="60"
+            x2="60"
+            y1="0"
+            y2="48"
+            stroke={theme.palette.divider}
+            vectorEffect="non-scaling-stroke"
+          />
+          {SILENT_SKETCH.map(([left, right], i) => (
+            <React.Fragment key={i}>
+              <rect
+                x={59 - left}
+                y={i * 9 + 3}
+                width={left}
+                height={5}
+                rx={1.5}
+                fill={quiet}
+              />
+              <rect
+                x={61}
+                y={i * 9 + 3}
+                width={right}
+                height={5}
+                rx={1.5}
+                fill={ink}
+              />
+            </React.Fragment>
+          ))}
+        </>
+      )}
+    </Box>
+  );
+}
+Sketch.propTypes = { id: PropTypes.oneOf(["evals", "silent"]).isRequired };
+
+// The colour of a "What moved" bar: worse or better by the measure's
+// direction, one colour for both when the direction is unknown.
+function movedTone(delta, measure) {
+  const hib = measure?.higher_is_better;
+  if (typeof hib !== "boolean" || !delta) return "neutral";
+  const up = delta > 0;
+  return up === hib ? "better" : "worse";
+}
+
+function Preview({ id, topics, measure, mapReady }) {
   const theme = useTheme();
   const ink = seriesColor(theme, 0);
-  if (id === "map" && topics.some((topic) => topic.sessions > 0)) {
+  const tones = {
+    worse: theme.palette.status.danger.solid,
+    better: theme.palette.status.success.solid,
+    neutral: ink,
+  };
+  if (id === "evals" || id === "silent") return <Sketch id={id} />;
+  if (id === "map" && mapReady && topics.some((topic) => topic.sessions > 0)) {
     const peak = Math.max(...topics.map((topic) => topic.sessions));
     return (
       <Box
         component="svg"
         aria-hidden="true"
+        data-testid="tile-map-preview"
         viewBox="0 0 120 48"
         sx={{ height: 48, width: "100%" }}
       >
@@ -85,7 +187,10 @@ function Preview({ id, topics }) {
   const normalized = values.map((v) => v / max);
   if (!values.length || !values.some(Boolean))
     return (
-      <Box sx={{ display: "flex", alignItems: "center", height: 48 }}>
+      <Box
+        data-testid={`tile-icon-${id}`}
+        sx={{ display: "flex", alignItems: "center", height: 48 }}
+      >
         <Iconify width={28} icon={icons[id]} sx={{ color: "text.tertiary" }} />
       </Box>
     );
@@ -121,18 +226,22 @@ function Preview({ id, topics }) {
             stroke={theme.palette.divider}
             strokeDasharray="3 2"
           />
-          {normalized.map((v, i) => (
-            <rect
-              key={i}
-              x={(i * 120) / normalized.length}
-              y={v > 0 ? 24 - v * 22 : 24}
-              rx={1.5}
-              width={120 / normalized.length - 3}
-              height={Math.abs(v) * 22}
-              fill={v < 0 ? seriesColor(theme, 1) : ink}
-              opacity={0.85}
-            />
-          ))}
+          {normalized.map((v, i) => {
+            const tone = movedTone(v, measure);
+            return (
+              <rect
+                key={i}
+                data-tone={tone}
+                x={(i * 120) / normalized.length}
+                y={v > 0 ? 24 - v * 22 : 24}
+                rx={1.5}
+                width={120 / normalized.length - 3}
+                height={Math.abs(v) * 22}
+                fill={tones[tone]}
+                opacity={0.85}
+              />
+            );
+          })}
         </>
       ) : (
         normalized
@@ -162,9 +271,17 @@ function Preview({ id, topics }) {
 Preview.propTypes = {
   id: PropTypes.string.isRequired,
   topics: PropTypes.array.isRequired,
+  measure: PropTypes.object,
+  mapReady: PropTypes.bool,
 };
 
-export default function LiveTiles({ options, topics, onView }) {
+export default function LiveTiles({
+  options,
+  topics,
+  onView,
+  measure,
+  mapReady = false,
+}) {
   const views = [...DIAGNOSTICS, { id: "map", label: "Map" }].filter((item) =>
     options.some((v) => v.id === item.id),
   );
@@ -227,7 +344,12 @@ export default function LiveTiles({ options, topics, onView }) {
               ↗
             </Box>
           </Box>
-          <Preview id={item.id} topics={sample} />
+          <Preview
+            id={item.id}
+            topics={sample}
+            measure={measure}
+            mapReady={mapReady}
+          />
         </ButtonBase>
       ))}
     </Box>
@@ -237,4 +359,9 @@ LiveTiles.propTypes = {
   options: PropTypes.array.isRequired,
   topics: PropTypes.array.isRequired,
   onView: PropTypes.func.isRequired,
+  // The selected measure, so What moved colours worse and better.
+  measure: PropTypes.object,
+  // Whether a map layout exists for this scope; the Map tile draws its
+  // icon until it does.
+  mapReady: PropTypes.bool,
 };

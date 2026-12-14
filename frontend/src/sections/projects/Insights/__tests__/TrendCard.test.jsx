@@ -196,6 +196,60 @@ describe("TrendCard with one completed run", () => {
     expect(screen.getByText(/Run 1 of 2/)).toBeInTheDocument();
   });
 
+  it("lists a size-folded bar as the hub draws it: N more, then Other apart", () => {
+    // Ten categories (20 down to 11) and 10 that matched none, of 165.
+    const run = {
+      id: "run-9",
+      status: "completed",
+      taxonomy_mode: "discover",
+      created_at: "2026-12-13T05:28:00Z",
+      finished_at: "2026-12-13T05:31:00Z",
+      analysed_count: 165,
+      distribution: [
+        ...Array.from({ length: 10 }, (_, i) =>
+          top(`c${i + 1}`, `Topic ${i + 1}`, 20 - i, 165),
+        ),
+        {
+          category_id: "u",
+          name: "Other",
+          count: 10,
+          share: 10 / 165,
+          status: "unmatched",
+        },
+      ],
+    };
+    const order = Array.from({ length: 10 }, (_, i) => `c${i + 1}`);
+    render(
+      <ThemeProvider theme={theme}>
+        <TrendCard
+          runs={[run]}
+          runId={run.id}
+          order={order}
+          currentSegments={buildSegments(runTops(run), {
+            order,
+            foldBySize: true,
+          })}
+          onSelectRun={() => {}}
+          onCategory={() => {}}
+        />
+      </ThemeProvider>,
+    );
+    const entries = within(screen.getByRole("list"))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(entries).toHaveLength(10);
+    // Topics 9 and 10 (12 and 11) are the 2 more; Other is only the 10.
+    expect(entries.slice(-2)).toEqual(["2 more14%", "Other6%"]);
+    expect(screen.getByRole("img")).toHaveAttribute(
+      "aria-label",
+      expect.stringMatching(/, 2 more 14%, Other 6%$/),
+    );
+    // A named category opens; neither remainder does.
+    expect(screen.getByRole("button", { name: "Topic 8" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "2 more" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Other" })).toBeNull();
+  });
+
   it("doesn't call a run with no categories one that didn't complete", () => {
     // Completed, but its lens left every unit out: no failures found.
     const empty = {

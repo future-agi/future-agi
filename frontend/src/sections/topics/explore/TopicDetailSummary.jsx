@@ -183,7 +183,63 @@ const pointLabel = ({ day, resolution, sessions }) =>
     .filter(Boolean)
     .join(" · ");
 
-export function DetailChart({ series, marker, pending, retry }) {
+const FULL_AXIS = { floor: 0, marks: [0, 0.25, 0.5, 0.75, 1] };
+
+// The rate axis: 0-100% by default. A fitted axis starts at the tens below
+// the lowest reading (less 5 points), so a 92% → 61% fall fills the chart
+// (50-100%); readings near zero keep the full axis.
+export function rateAxis(values, fit = false) {
+  if (!fit) return FULL_AXIS;
+  const finite = values.filter(Number.isFinite);
+  if (!finite.length) return FULL_AXIS;
+  // Rounded before the floor: (0.85 - 0.05) * 10 is 7.999999999999999, and
+  // the server's rates (4 places) often land on such exact values.
+  const tens = Number(((Math.min(...finite) - 0.05) * 10).toFixed(6));
+  const floor = Math.floor(tens) / 10;
+  if (floor < 0.4) return FULL_AXIS;
+  // In whole points, so the marks land on 100% exactly.
+  const step = 1 - floor > 0.3 ? 10 : 5;
+  const marks = [];
+  for (let point = Math.round(floor * 100); point <= 100; point += step)
+    marks.push(point / 100);
+  return { floor, marks };
+}
+
+// The line through the daily rates. A gap day starts a new stretch. Smooth
+// segments are cubics with flat handles at both ends, so a curve never
+// leaves the range between its two readings.
+function linePath(series, x, y, smooth) {
+  return series
+    .flatMap((p, i) => {
+      if (p.resolution == null) return [];
+      const prev = series[i - 1];
+      if (prev?.resolution == null) return [`M${x(i)},${y(p.resolution)}`];
+      if (!smooth) return [`L${x(i)},${y(p.resolution)}`];
+      const mid = (x(i - 1) + x(i)) / 2;
+      return [
+        `C${mid},${y(prev.resolution)} ${mid},${y(p.resolution)} ${x(i)},${y(p.resolution)}`,
+      ];
+    })
+    .join(" ");
+}
+
+/**
+ * The daily resolution chart. By default it reads as it always has. On the
+ * live topic page, `period` puts the period's own figures in the header
+ * ({from, to, worse, tip}: the compared period's rate, this period's and
+ * whether the change is a clear worsening, true, or improvement, false),
+ * `fit` fits the rate axis to the readings and `smooth` draws a smooth line
+ * with a dot only where it is read.
+ */
+export function DetailChart({
+  series,
+  marker,
+  pending,
+  retry,
+  period,
+  fit = false,
+  smooth = false,
+}) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
   const [hover, setHover] = useState(null);
@@ -193,6 +249,22 @@ export function DetailChart({ series, marker, pending, retry }) {
   const last = valid.at(-1)?.resolution;
   const max = Math.max(1, ...series.map((p) => p.sessions));
   const rate = valid.length > 0;
+  const periodShown =
+    Number.isFinite(period?.from) && Number.isFinite(period?.to);
+  const axis = rateAxis(
+    [
+      ...valid.map((p) => p.resolution),
+      ...(periodShown ? [period.from, period.to] : []),
+    ],
+    fit && rate,
+  );
+  const share = (r) => (r - axis.floor) / (1 - axis.floor);
+  const tone =
+    period?.worse === true
+      ? "error.main"
+      : period?.worse === false
+        ? "success.main"
+        : "text.primary";
   const x = (i) => 100 * ((i + 0.5) / series.length);
   const cohorts = marker?.cohorts ?? [];
   const releases = cohorts.map((group) => ({
@@ -215,14 +287,14 @@ export function DetailChart({ series, marker, pending, retry }) {
     (group, i) => i > 0 && group.date <= releases[i - 1].last,
   );
   const markers = releases.slice(1).filter((group) => group.index >= 0);
-  const y = (r) => 100 * (1 - r);
-  const lines = series.flatMap((p, i) =>
-    p.resolution == null
-      ? []
-      : [
-          `${series[i - 1]?.resolution == null ? "M" : "L"}${x(i)},${y(p.resolution)}`,
-        ],
-  );
+  const y = (r) => 100 * (1 - share(r));
+  const path = linePath(series, x, y, smooth);
+  // A smooth line shows a dot only where it is read, and on a day with no
+  // reading either side (no line would show it).
+  const dotted = (i) =>
+    !smooth ||
+    i === hover ||
+    (series[i - 1]?.resolution == null && series[i + 1]?.resolution == null);
   const selection = series[hover];
   const cursor = selection ? hover : series.length - 1;
   const inspect = (event) => {
@@ -233,7 +305,7 @@ export function DetailChart({ series, marker, pending, retry }) {
     if (Number.isFinite(point))
       setHover(Math.max(0, Math.min(series.length - 1, point)));
   };
-  const marks = [0, 0.25, 0.5, 0.75, 1];
+  const marks = axis.marks;
   const lineLabel = rate ? "Resolution rate over time" : "Sessions over time";
   return (
     <Box sx={{ ...area, p: 2 }} component="section" aria-label={lineLabel}>
@@ -251,6 +323,24 @@ export function DetailChart({ series, marker, pending, retry }) {
         {selection ? (
           <Typography variant="s1" sx={numbers}>
             {pointLabel(selection)}
+          </Typography>
+        ) : periodShown && rate ? (
+          <Typography
+            variant="s1"
+            sx={numbers}
+            title={period.tip || undefined}
+            data-testid="detail-chart-period"
+          >
+            {formatPercent(period.from)} →{" "}
+            <Box
+              component="span"
+              sx={{
+                color: tone,
+                fontWeight: period.worse == null ? 400 : 600,
+              }}
+            >
+              {formatPercent(period.to)}
+            </Box>
           </Typography>
         ) : (
           !comparable &&
@@ -328,7 +418,7 @@ export function DetailChart({ series, marker, pending, retry }) {
             sx={{
               position: "absolute",
               insetInline: 0,
-              bottom: `${mark * 100}%`,
+              bottom: `${share(mark) * 100}%`,
               borderTop: "1px dashed",
               borderColor: "divider",
             }}
@@ -347,7 +437,7 @@ export function DetailChart({ series, marker, pending, retry }) {
                 {formatPercent(mark)}
               </Typography>
             )}
-            {Number.isInteger(max * mark) && (
+            {Number.isInteger(max * share(mark)) && (
               <Typography
                 variant="s1"
                 color="text.secondary"
@@ -358,7 +448,7 @@ export function DetailChart({ series, marker, pending, retry }) {
                   transform: "translateY(-50%)",
                 }}
               >
-                {formatCount(max * mark)}
+                {formatCount(max * share(mark))}
               </Typography>
             )}
           </Box>
@@ -407,7 +497,7 @@ export function DetailChart({ series, marker, pending, retry }) {
             />
           )}
           <path
-            d={lines.join(" ")}
+            d={path}
             fill="none"
             stroke={stroke}
             strokeWidth={2}
@@ -417,7 +507,7 @@ export function DetailChart({ series, marker, pending, retry }) {
         </Box>
         {series.map((point, i) => (
           <React.Fragment key={point.day}>
-            {point.resolution != null && (
+            {point.resolution != null && dotted(i) && (
               <Box
                 sx={{
                   position: "absolute",
@@ -606,6 +696,14 @@ DetailChart.propTypes = {
   marker: PropTypes.object,
   pending: PropTypes.bool,
   retry: PropTypes.func,
+  period: PropTypes.shape({
+    from: PropTypes.number,
+    to: PropTypes.number,
+    worse: PropTypes.bool,
+    tip: PropTypes.string,
+  }),
+  fit: PropTypes.bool,
+  smooth: PropTypes.bool,
 };
 
 export default function TopicDetailSummary({ topic, run }) {

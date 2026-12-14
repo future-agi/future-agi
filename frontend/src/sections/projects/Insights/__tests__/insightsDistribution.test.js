@@ -4,6 +4,7 @@ import {
   CATEGORY_PALETTE,
   OTHER_COLOR,
   OTHER_ID,
+  REST_ID,
   buildCategoryTree,
   buildColorOrder,
   buildSegments,
@@ -15,6 +16,7 @@ import {
   railSegments,
   reportColorOrder,
   resultTops,
+  runTops,
   sortCategoryTree,
 } from "../insightsDistribution";
 import runFixture from "./fixtures/run_sessions_failures.json";
@@ -346,6 +348,164 @@ describe("buildSegments", () => {
     const segments = buildSegments(items, { order, max: 3 });
     expect(segments.map((s) => s.name)).toEqual(["A", "B", "Other"]);
     expect(segments[2]).toMatchObject({ id: OTHER_ID, count: 30 });
+  });
+
+  it("draws a run with nothing to fold the same when folded by size", () => {
+    expect(buildSegments(items, { order, foldBySize: true })).toEqual(
+      buildSegments(items, { order }),
+    );
+  });
+
+  it("keeps the unmatched bucket apart from the folded tail when capped by size", () => {
+    // Three segments in all: Other takes one, "N more" another.
+    const segments = buildSegments(items, { order, max: 3, foldBySize: true });
+    expect(segments.map((s) => s.name)).toEqual(["A", "3 more", "Other"]);
+    expect(segments[1]).toMatchObject({ id: REST_ID, count: 55, muted: true });
+    expect(segments[1].members.map((member) => member.id)).toEqual([
+      "b",
+      "c",
+      "d",
+    ]);
+    expect(segments[2]).toMatchObject({ id: "u", count: 5, muted: true });
+  });
+});
+
+describe("buildSegments folded by size, as the Insights hub draws a run", () => {
+  // A report's saved categories in slot order, and a run of 1,000 in which
+  // Login and password (8%), Talk to a human and Shipping costs (5% each)
+  // sit past the eighth slot while smaller ones hold slots before it.
+  const saved = [
+    ["track", "Track an order", 260],
+    ["refund", "Refund status", 70],
+    ["return", "Return an item", 110],
+    ["cancel", "Cancel subscription", 40],
+    ["product", "Product questions", 120],
+    ["payment", "Update payment method", 60],
+    ["promo", "Promo code not working", 50],
+    ["address", "Change delivery address", 20],
+    ["login", "Login and password", 80],
+    ["human", "Talk to a human", 50],
+    ["shipping", "Shipping costs", 50],
+    ["gift", "Gift cards", 35],
+    ["warranty", "Warranty", 25],
+  ];
+  const order = saved.map(([id]) => id);
+  // 30 of the 1,000 matched no category.
+  const latest = run("r1", "2026-12-13", [...saved, ["other", "Other", 30]]);
+  const items = runTops(latest);
+  const ids = (segments) => segments.map((segment) => segment.id);
+
+  it("still folds by slot without the option, as outside the hub", () => {
+    // The default: larger categories past the eighth slot fold into Other,
+    // which reads 27% rather than the 3% that matched nothing.
+    const segments = buildSegments(items, { order });
+    expect(ids(segments)).not.toContain("login");
+    expect(ids(segments)).toContain("address");
+    expect(segments.at(-1)).toMatchObject({
+      id: OTHER_ID,
+      name: "Other",
+      count: 270,
+    });
+  });
+
+  it("names the largest categories, whatever their slot", () => {
+    const segments = buildSegments(items, { order, foldBySize: true });
+    expect(ids(segments)).toEqual([
+      "track",
+      "product",
+      "return",
+      "login",
+      "refund",
+      "payment",
+      "promo",
+      "human",
+      REST_ID,
+      "other",
+    ]);
+    const byId = (id) => segments.find((segment) => segment.id === id);
+    const login = byId("login");
+    // Past the four hues: the neutral mark, but still a category to open.
+    expect(login).toMatchObject({
+      name: "Login and password",
+      count: 80,
+      color: OTHER_COLOR.light,
+    });
+    expect(login.muted).toBeUndefined();
+    expect(login.share).toBeCloseTo(0.08);
+    expect(byId("track").color).toBe(CATEGORY_PALETTE.light[0]);
+    expect(byId("refund").color).toBe(CATEGORY_PALETTE.light[1]);
+  });
+
+  it("folds the smaller ones into N more and keeps Other for what matched nothing", () => {
+    const segments = buildSegments(items, { order, foldBySize: true });
+    const rest = segments.find((segment) => segment.id === REST_ID);
+    expect(rest).toMatchObject({
+      name: "5 more",
+      count: 170,
+      muted: true,
+      color: OTHER_COLOR.light,
+    });
+    expect(rest.members.map((member) => member.id)).toEqual([
+      "shipping",
+      "cancel",
+      "gift",
+      "warranty",
+      "address",
+    ]);
+    expect(rest.share).toBeCloseTo(0.17);
+    expect(segments.at(-1)).toMatchObject({
+      id: "other",
+      name: "Other",
+      count: 30,
+      muted: true,
+    });
+    expect(segments.at(-1).share).toBeCloseTo(0.03);
+    const others = segments.filter((segment) => segment.name === "Other");
+    expect(others).toHaveLength(1);
+    const sum = (key) => segments.reduce((total, s) => total + s[key], 0);
+    expect(sum("count")).toBe(1000);
+    expect(sum("share")).toBeCloseTo(1);
+  });
+
+  it("keeps a capped card to max segments, Other included", () => {
+    const segments = buildSegments(items, { order, max: 6, foldBySize: true });
+    expect(segments.map((segment) => segment.name)).toEqual([
+      "Track an order",
+      "Product questions",
+      "Return an item",
+      "Login and password",
+      "9 more",
+      "Other",
+    ]);
+    expect(segments[4]).toMatchObject({ id: REST_ID, count: 400 });
+    expect(segments[5]).toMatchObject({ id: "other", count: 30 });
+  });
+
+  it("passes the fold on for a rail card", () => {
+    const config = {
+      taxonomy: { tops: saved.map(([id, name]) => ({ id, name })) },
+      latest_run: latest,
+    };
+    expect(railSegments(config, { max: 6, foldBySize: true })).toEqual(
+      buildSegments(items, { order, max: 6, foldBySize: true }),
+    );
+    expect(railSegments(config, { max: 6 })).toEqual(
+      buildSegments(items, { order, max: 6 }),
+    );
+  });
+
+  it("names a lone smaller category rather than calling it 1 more", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({
+      id: `c${i}`,
+      name: `C${i}`,
+      count: 90 - i * 10,
+    }));
+    const segments = buildSegments(nine, {
+      order: nine.map((item) => item.id),
+      foldBySize: true,
+    });
+    expect(ids(segments)).toEqual(nine.map((item) => item.id));
+    expect(ids(segments)).not.toContain(REST_ID);
   });
 });
 

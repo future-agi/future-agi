@@ -1,0 +1,481 @@
+import React from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const h = vi.hoisted(() => ({
+  save: vi.fn(),
+  sessions: vi.fn(),
+  post: vi.fn(),
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: { post: h.post },
+  endpoints: { project: { addNewDataset: "/dataset" } },
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => true,
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ user: { email: "me@example.com" } }),
+}));
+vi.mock("../../useRunUnits", () => ({
+  useRunUnits: () => ({ data: [], isLoading: false }),
+}));
+vi.mock("../../api/topicSessionsApi", () => ({
+  useTopicSessions: (...args) => h.sessions(...args),
+}));
+vi.mock("../../api/alertsApi", () => ({
+  useSaveTopicAlert: () => ({ mutateAsync: h.save }),
+}));
+vi.mock("../closeLoopApi", () => ({
+  useEvalStep: () => ({}),
+  evalQuestion: (name) => `Did this session involve “${name}”?`,
+}));
+// A step reads as "<title> · <meta>", and says whether it is done.
+vi.mock("../CloseLoop", async () => {
+  const { forwardRef } = await import("react");
+  return {
+    CLOSE_LOOP_ID: "close-the-loop",
+    CreateEvalStep: ({ title }) => <span>{title} · report step</span>,
+    StepTile: forwardRef(function StepTile(
+      { title, meta, done = false, onClick, unavailable = false },
+      ref,
+    ) {
+      return (
+        <button
+          ref={ref}
+          type="button"
+          data-done={done ? "true" : "false"}
+          aria-disabled={unavailable || undefined}
+          onClick={unavailable ? undefined : onClick}
+        >
+          {`${title} · ${meta}`}
+        </button>
+      );
+    }),
+  };
+});
+
+import TopicFixPlan, { watchKind } from "../TopicFixPlan";
+
+const theme = createTheme({ palette: palette("light") });
+const topic = {
+  id: "t1",
+  name: "Refund status",
+  sessions: 100,
+  outcomes: { resolved: 61 },
+};
+const range = {
+  start: "2026-12-07T00:00:00.000Z",
+  end: "2026-12-14T00:00:00.000Z",
+};
+
+function ui(props = {}) {
+  return (
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={["/topic"]}>
+        <TopicFixPlan
+          projectId="p1"
+          topic={topic}
+          lens="want"
+          window={range}
+          goal={0.9}
+          onEval={vi.fn()}
+          {...props}
+        />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
+function mount(props = {}) {
+  return render(ui(props));
+}
+
+const card = () => screen.getByRole("region", { name: "Close the loop" });
+const step = (name) => screen.getByRole("button", { name: new RegExp(name) });
+// After a dialog closes, the page stays aria-hidden until its exit
+// transition ends, so these read the text, not the role.
+const tile = (text) => screen.getByText(text).closest("button");
+
+async function openWatch() {
+  fireEvent.click(step("Watch after release"));
+  return screen.findByRole("dialog", { name: "Watch after release" });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.sessions.mockReturnValue({ data: undefined, isLoading: false });
+  h.save.mockResolvedValue({ alert: { id: "a1" } });
+});
+
+describe("watchKind", () => {
+  it("watches for a return above a threshold the topic is under", () => {
+    expect(watchKind({ basic: false, now: 0.61, threshold: 90 })).toBe(
+      "measure_above",
+    );
+  });
+  it("watches for a drop below a threshold the topic is at or over", () => {
+    expect(watchKind({ basic: false, now: 0.95, threshold: 90 })).toBe(
+      "measure_below",
+    );
+    expect(watchKind({ basic: false, now: null, threshold: 90 })).toBe(
+      "measure_below",
+    );
+  });
+  it("always watches errors for a climb", () => {
+    expect(watchKind({ basic: true, now: 0.61, threshold: 5 })).toBe(
+      "measure_above",
+    );
+  });
+});
+
+describe("Close the loop on the live topic page", () => {
+  it("sits in the page's spacing, with no margin of its own", () => {
+    mount();
+    expect(card()).toHaveStyle({ margin: "0px" });
+  });
+
+  it("heads the card with the target, the steps saved and a now/goal bar", () => {
+    mount();
+    expect(
+      within(card()).getByText("Get Refund status back above 90%"),
+    ).toBeVisible();
+    // Only the two steps that save something here are counted; Check in
+    // Ask and Simulate fix hand off to another page, so "x/4 done" could
+    // never pass 2/4.
+    expect(within(card()).getByText("0/2 saved")).toBeVisible();
+    const bar = screen.getByTestId("close-loop-goal-bar");
+    expect(bar).toHaveTextContent("Resolution now 61%");
+    expect(bar).toHaveTextContent("Goal 90%");
+  });
+
+  it("shows the bar without a goal, and no target", () => {
+    mount({ goal: null });
+    expect(screen.getByTestId("close-loop-goal-bar")).toHaveTextContent(
+      "Resolution now 61%",
+    );
+    expect(screen.queryByText(/back above/)).toBeNull();
+    expect(screen.queryByText(/^Goal/)).toBeNull();
+  });
+
+  it("names the Ask step for what it does, and says where each step lands", () => {
+    mount();
+    expect(step("Check in Ask")).toHaveTextContent(
+      "Check in Ask · Opens in Ask",
+    );
+    expect(screen.queryByText(/Create eval/)).toBeNull();
+    expect(step("Build dataset")).toHaveTextContent("Lands in Datasets");
+    expect(step("Simulate fix")).toHaveTextContent("Lands in Simulate");
+    expect(step("Watch after release")).toHaveTextContent("Lands in Alerts");
+  });
+
+  it("saves a back-above alert at the goal on a topic under it", async () => {
+    mount();
+    const dialog = await openWatch();
+    const threshold = within(dialog).getByLabelText(
+      "Resolution back above (%)",
+    );
+    expect(threshold).toHaveValue(90);
+    expect(
+      within(dialog).getByText(
+        "61% resolved now. The alert sends once it is back above this.",
+      ),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        project_id: "p1",
+        topic_id: "t1",
+        lens: "want",
+        kind: "measure_above",
+        measure: "resolution_rate",
+        threshold: 0.9,
+        emails: ["me@example.com"],
+      }),
+    });
+    expect(h.save.mock.calls[0][0].body).not.toHaveProperty(
+      "slack_webhook_url",
+    );
+    // The step reads back as done.
+    expect(tile("Watch after release · Done · alert on")).toHaveAttribute(
+      "data-done",
+      "true",
+    );
+    expect(screen.getByText("1/2 saved")).toBeInTheDocument();
+  });
+
+  it("changes the alert it just saved on a second save", async () => {
+    mount();
+    let dialog = await openWatch();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    // Before the topic reads back with the alert, a flipped condition
+    // still changes that alert rather than add a second one.
+    fireEvent.click(tile("Watch after release · Done · alert on"));
+    dialog = await screen.findByRole("dialog", {
+      name: "Watch after release",
+    });
+    fireEvent.change(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+      { target: { value: "50" } },
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save).toHaveBeenCalledTimes(2);
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("alertId");
+    expect(h.save.mock.calls[1][0]).toMatchObject({
+      alertId: "a1",
+      body: { kind: "measure_below", threshold: 0.5, is_mute: false },
+    });
+  });
+
+  it("saves a drops-below alert for a threshold the topic is already over", async () => {
+    mount();
+    const dialog = await openWatch();
+    fireEvent.change(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+      { target: { value: "50" } },
+    );
+    expect(
+      within(dialog).getByLabelText("Resolution drops below (%)"),
+    ).toHaveValue(50);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      kind: "measure_below",
+      threshold: 0.5,
+    });
+  });
+
+  it("sends to Slack as well as, or instead of, email", async () => {
+    mount();
+    const dialog = await openWatch();
+    const save = within(dialog).getByRole("button", { name: "Save alert" });
+    fireEvent.change(within(dialog).getByLabelText("Email recipient"), {
+      target: { value: "" },
+    });
+    expect(save).toBeDisabled();
+    const slack = within(dialog).getByLabelText("Slack webhook URL");
+    fireEvent.change(slack, { target: { value: "hooks.slack.com/x" } });
+    expect(save).toBeDisabled();
+    expect(
+      within(dialog).getByText("Use the webhook's https:// address."),
+    ).toBeInTheDocument();
+    fireEvent.change(slack, {
+      target: { value: "https://hooks.slack.com/services/T/B/x" },
+    });
+    expect(save).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      emails: [],
+      slack_webhook_url: "https://hooks.slack.com/services/T/B/x",
+    });
+  });
+
+  it("reads an existing alert as the step done", () => {
+    mount({
+      alert: {
+        id: "a1",
+        measure: "resolution_rate",
+        threshold: 0.85,
+        kind: "measure_above",
+      },
+    });
+    expect(step("Watch after release")).toHaveTextContent("Done · alert on");
+    expect(within(card()).getByText("1/2 saved")).toBeVisible();
+  });
+
+  it("changes an existing alert in place, even when its condition flips", async () => {
+    // Saved before the condition followed the reading: a drop below 85%,
+    // on a topic now at 61%.
+    mount({
+      alert: {
+        id: "a1",
+        measure: "resolution_rate",
+        threshold: 0.85,
+        kind: "measure_below",
+      },
+    });
+    const dialog = await openWatch();
+    expect(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(85);
+    expect(
+      within(dialog).getByText(
+        "Watch future readings. Saving changes the alert already on this topic.",
+      ),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.save).toHaveBeenCalledWith({
+      alertId: "a1",
+      body: expect.objectContaining({
+        kind: "measure_above",
+        measure: "resolution_rate",
+        threshold: 0.85,
+        is_mute: false,
+        emails: ["me@example.com"],
+      }),
+    });
+  });
+
+  it("keeps an existing alert's recipients when the email is left blank", async () => {
+    mount({
+      alert: {
+        id: "a1",
+        measure: "resolution_rate",
+        threshold: 0.85,
+        kind: "measure_above",
+      },
+    });
+    const dialog = await openWatch();
+    fireEvent.change(within(dialog).getByLabelText("Email recipient"), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Slack webhook URL"), {
+      target: { value: "https://hooks.slack.com/services/T/B/x" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    const { alertId, body } = h.save.mock.calls[0][0];
+    expect(alertId).toBe("a1");
+    expect(body).toMatchObject({
+      slack_webhook_url: "https://hooks.slack.com/services/T/B/x",
+    });
+    expect(body).not.toHaveProperty("emails");
+  });
+
+  it("adds a resolution alert beside a growth alert, not over it", async () => {
+    mount({
+      alert: {
+        id: "g1",
+        measure: "resolution_rate",
+        threshold: 50,
+        kind: "volume_jump",
+      },
+    });
+    // A growth alert does not watch the measure, so the step is not done.
+    expect(step("Watch after release")).toHaveTextContent("Lands in Alerts");
+    const dialog = await openWatch();
+    // A growth threshold is a percent, not a rate, so the goal fills in.
+    expect(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(90);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("alertId");
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      kind: "measure_above",
+      threshold: 0.9,
+    });
+  });
+
+  it("drops the old window's goal from the threshold when the goal goes", async () => {
+    const { rerender } = mount({ goal: 0.72 });
+    // The window moves and the list's goal is dropped: 72% does not stay.
+    rerender(ui({ goal: null }));
+    const dialog = await openWatch();
+    expect(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(90);
+  });
+
+  it("follows a new goal into the threshold", async () => {
+    const { rerender } = mount({ goal: 0.72 });
+    rerender(ui({ goal: 0.8 }));
+    const dialog = await openWatch();
+    expect(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(80);
+  });
+
+  it("keeps an existing alert's threshold when the goal changes", async () => {
+    const existing = {
+      id: "a1",
+      measure: "resolution_rate",
+      threshold: 0.85,
+      kind: "measure_above",
+    };
+    const { rerender } = mount({ goal: 0.72, alert: existing });
+    rerender(ui({ goal: null, alert: existing }));
+    const dialog = await openWatch();
+    expect(
+      within(dialog).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(85);
+  });
+
+  it("counts only the dataset with filters on, as alerts watch the whole topic", () => {
+    mount({ window: { ...range, filters: [{ field: "tenant" }] } });
+    expect(within(card()).getByText("0/1 saved")).toBeVisible();
+  });
+
+  it("keeps error alerts watching for a climb", async () => {
+    mount({ basic: true });
+    expect(screen.queryByTestId("close-loop-goal-bar")).toBeNull();
+    const dialog = await openWatch();
+    expect(within(dialog).getByLabelText("Error rate above (%)")).toHaveValue(
+      5,
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      kind: "measure_above",
+      measure: "error_share",
+      threshold: 0.05,
+    });
+  });
+});
+
+describe("Close the loop on a report's topic page", () => {
+  const reportTopic = {
+    id: "t1",
+    name: "Refund status",
+    stats: { count: 100, outcomes: { resolved: 61 } },
+  };
+
+  it("keeps its indent, its summary line and its step names", () => {
+    mount({ topic: reportTopic, run: { id: "r1" }, sample: {}, window: null });
+    expect(card()).toHaveStyle({ margin: "16px" });
+    expect(within(card()).getByText("61% resolved · goal 90%")).toBeVisible();
+    expect(step("Create eval")).toHaveTextContent(
+      "Create eval · Review in Ask",
+    );
+    expect(step("Build dataset")).toHaveTextContent("Review failed cases");
+    expect(screen.queryByText(/\d\/\d (done|saved)/)).toBeNull();
+    expect(screen.queryByTestId("close-loop-goal-bar")).toBeNull();
+  });
+});

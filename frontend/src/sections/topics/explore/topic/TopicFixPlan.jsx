@@ -11,6 +11,7 @@ import {
   DialogTitle,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
@@ -44,6 +45,93 @@ const FAILED = new Set([
   "partial",
 ]);
 const LIMIT = 50;
+const HTTPS = /^https:\/\/\S+$/i;
+// The topic alerts the Watch step saves, and so the ones it can change in
+// place. A growth alert on the topic is a different condition.
+const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
+
+// The alert a live resolution step saves: "back above" while the topic is
+// under the threshold, so it is not met before anything changes; "drops
+// below" once it is at or over it. Error alerts always watch for a climb.
+export function watchKind({ basic, now, threshold }) {
+  if (basic) return "measure_above";
+  return Number.isFinite(now) && now * 100 < threshold
+    ? "measure_above"
+    : "measure_below";
+}
+
+/** "Resolution now 61%" on a 0-100% bar, with the goal marked on it. */
+function GoalBar({ now, goal }) {
+  const hasGoal = Number.isFinite(goal);
+  const below = hasGoal && now < goal;
+  const at = (value) => `${Math.max(0, Math.min(1, value)) * 100}%`;
+  return (
+    <Box data-testid="close-loop-goal-bar">
+      <Stack
+        direction="row"
+        alignItems="baseline"
+        justifyContent="space-between"
+        gap={1}
+        sx={{ mb: 0.75, fontVariantNumeric: "tabular-nums" }}
+      >
+        <Typography variant="s1">
+          Resolution now{" "}
+          <Box
+            component="span"
+            sx={{ fontWeight: 600, color: below ? "error.main" : "inherit" }}
+          >
+            {formatPercent(now)}
+          </Box>
+        </Typography>
+        {hasGoal && (
+          <Typography variant="s1" color="text.secondary">
+            Goal {formatPercent(goal)}
+          </Typography>
+        )}
+      </Stack>
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "relative",
+          height: 8,
+          borderRadius: "4px",
+          bgcolor: "action.hover",
+        }}
+      >
+        <Box
+          sx={{
+            width: at(now),
+            height: "100%",
+            borderRadius: "4px",
+            // Red under the goal, green at or over it; with no goal there is
+            // nothing to be under, so it takes the data colour.
+            bgcolor: !hasGoal
+              ? "primary.main"
+              : below
+                ? "error.main"
+                : "success.main",
+          }}
+        />
+        {hasGoal && (
+          <Box
+            sx={{
+              position: "absolute",
+              top: -4,
+              bottom: -4,
+              left: at(goal),
+              borderLeft: "2px dashed",
+              borderColor: "text.primary",
+            }}
+          />
+        )}
+      </Box>
+    </Box>
+  );
+}
+GoalBar.propTypes = {
+  now: PropTypes.number.isRequired,
+  goal: PropTypes.number,
+};
 
 export function caseIds(rows, topicId, live) {
   const ids = new Set();
@@ -82,6 +170,14 @@ export default function TopicFixPlan({
   const filtered = live && Boolean(window?.filters?.length);
   const targetMeasure = basic ? "error_share" : "resolution_rate";
   const alarm = alert?.measure === targetMeasure ? alert : null;
+  // The alert a save changes rather than adds to. Its condition may flip
+  // (an older one watched for a drop below), so it is matched by id, not
+  // by kind, or the old one would stay and keep firing.
+  const editing = alarm && WATCH_KINDS.has(alarm.kind) ? alarm : null;
+  const startThreshold = () =>
+    String(
+      Math.round(100 * (editing?.threshold ?? (basic ? 0.05 : goal ?? 0.9))),
+    );
   const [active, setActive] = useState(
     params.get("action") === "simulate" ? "simulate" : null,
   );
@@ -89,12 +185,20 @@ export default function TopicFixPlan({
   const [name, setName] = useState(() =>
     `${topic.name} · Review cases`.slice(0, 170),
   );
-  const [threshold, setThreshold] = useState(() =>
-    String(
-      Math.round(100 * (alarm?.threshold ?? (basic ? 0.05 : goal ?? 0.9))),
-    ),
-  );
+  const [threshold, setThreshold] = useState(startThreshold);
+  // The alert this card saved, until the topic reads back with it: a second
+  // save changes it too, rather than add another.
+  const [savedAlertId, setSavedAlertId] = useState(null);
+  const alertId = editing?.id ?? savedAlertId;
+  // The goal belongs to the window it came with, so when the window moves
+  // and the goal changes or goes, an unsaved threshold follows it.
+  const [goalSeen, setGoalSeen] = useState(goal);
+  if (!Object.is(goalSeen, goal)) {
+    setGoalSeen(goal);
+    if (!alertId) setThreshold(startThreshold());
+  }
   const [recipient, setRecipient] = useState(user?.email ?? "");
+  const [slack, setSlack] = useState("");
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState(null);
@@ -120,6 +224,15 @@ export default function TopicFixPlan({
     ? topic.outcomes?.resolved
     : topic.stats?.outcomes?.resolved;
   const total = live ? topic.sessions : topic.stats?.count;
+  const now =
+    Number.isFinite(sampleRate) && total > 0 ? sampleRate / total : null;
+  const hasGoal = Number.isFinite(goal);
+  const watching = live && !filtered && Boolean(alertId);
+  // Only the steps that save something here can be read back, so only they
+  // are counted: Build dataset, and Watch after release on the whole topic.
+  // Check in Ask and Simulate fix hand off to another page.
+  const savingSteps = filtered ? 1 : 2;
+  const done = [created, watching].filter(Boolean).length;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -149,6 +262,19 @@ export default function TopicFixPlan({
     watch: "Watch after release",
   }[active];
   const value = Number(threshold);
+  const kind = watchKind({ basic, now, threshold: value });
+  const watchNote =
+    kind === "measure_above"
+      ? "The alert sends once it is back above this."
+      : "The alert sends if it drops below this.";
+  const watchHelp =
+    !basic && now != null
+      ? `${formatPercent(now)} resolved now. ${watchNote}`
+      : undefined;
+  // An email, a Slack webhook (https) or both.
+  const email = recipient.trim();
+  const webhook = slack.trim();
+  const webhookBad = Boolean(webhook) && !HTTPS.test(webhook);
   const disabled =
     pending ||
     (picking && (read.isLoading || read.isError || !ids.length)) ||
@@ -157,7 +283,8 @@ export default function TopicFixPlan({
       (!Number.isFinite(value) ||
         value <= 0 ||
         value > 100 ||
-        !recipient.trim()));
+        (!email && !webhook) ||
+        webhookBad));
   const submit = async () => {
     if (disabled) return;
     if (active === "simulate") {
@@ -184,19 +311,32 @@ export default function TopicFixPlan({
           variant: "success",
         });
       } else if (active === "watch" && !filtered) {
-        const result = await saveAlert.mutateAsync({
-          body: {
-            project_id: projectId,
-            topic_id: topic.id,
-            lens,
-            kind: basic ? "measure_above" : "measure_below",
-            measure: targetMeasure,
-            threshold: value / 100,
-            emails: [recipient.trim()],
-          },
-        });
+        const body = {
+          project_id: projectId,
+          topic_id: topic.id,
+          lens,
+          kind,
+          measure: targetMeasure,
+          threshold: value / 100,
+          ...(webhook ? { slack_webhook_url: webhook } : {}),
+        };
+        // An alert already on the topic is changed in place, as a save over
+        // the same condition is: turned back on, and a blank email keeps its
+        // recipients.
+        const variables = alertId
+          ? {
+              alertId,
+              body: {
+                ...body,
+                is_mute: false,
+                ...(email ? { emails: [email] } : {}),
+              },
+            }
+          : { body: { ...body, emails: email ? [email] : [] } };
+        const result = await saveAlert.mutateAsync(variables);
         if (!result?.alert?.id) throw new Error("No alert");
         if (!mounted.current) return;
+        setSavedAlertId(result.alert.id);
         enqueueSnackbar("Topic alert saved", { variant: "success" });
       }
       setActive(null);
@@ -216,7 +356,9 @@ export default function TopicFixPlan({
       tabIndex={-1}
       spacing={1.5}
       sx={{
-        m: 2,
+        // On the live page the card sits in the page's own spacing, edge
+        // to edge with the cards around it; the report page indents it.
+        m: live ? 0 : 2,
         p: 2,
         border: "1px solid",
         borderColor: "divider",
@@ -228,13 +370,37 @@ export default function TopicFixPlan({
         <Typography variant="m3" component="h3" fontWeight={600}>
           Close the loop
         </Typography>
-        {!basic && Number.isFinite(sampleRate) && total > 0 && (
-          <Typography variant="s1" color="text.secondary">
-            {formatPercent(sampleRate / total)} resolved
-            {Number.isFinite(goal) ? ` · goal ${formatPercent(goal)}` : ""}
-          </Typography>
+        {live ? (
+          <>
+            {!basic && now != null && hasGoal && (
+              <Typography variant="s1" color="text.secondary">
+                {now < goal
+                  ? `Get ${topic.name} back above ${formatPercent(goal)}`
+                  : `Keep ${topic.name} above ${formatPercent(goal)}`}
+              </Typography>
+            )}
+            <Box sx={{ flex: 1 }} />
+            <Tooltip
+              arrow
+              describeChild
+              title="Counts the steps that save something here. Check in Ask and Simulate fix open another page."
+            >
+              <Typography variant="s3" color="text.secondary">
+                {`${done}/${savingSteps} saved`}
+              </Typography>
+            </Tooltip>
+          </>
+        ) : (
+          !basic &&
+          now != null && (
+            <Typography variant="s1" color="text.secondary">
+              {formatPercent(now)} resolved
+              {hasGoal ? ` · goal ${formatPercent(goal)}` : ""}
+            </Typography>
+          )
         )}
       </Stack>
+      {live && !basic && now != null && <GoalBar now={now} goal={goal} />}
       <Box
         sx={{
           display: "grid",
@@ -244,19 +410,40 @@ export default function TopicFixPlan({
           gap: 1,
         }}
       >
-        {!askDenied && onEval && (
-          <StepTile
-            n={1}
-            title="Create eval"
-            meta="Review in Ask"
-            tip="Review a question over this topic’s sessions in Ask."
-            onClick={onEval}
-          />
-        )}
+        {/* The live step opens a question in Ask and saves no eval, so it
+            is not named as if it created one. */}
+        {!askDenied &&
+          onEval &&
+          (live ? (
+            <StepTile
+              n={1}
+              title="Check in Ask"
+              meta="Opens in Ask"
+              tip="Opens a yes/no question over this topic’s sessions in Ask. No eval is saved until you run it there."
+              onClick={onEval}
+            />
+          ) : (
+            <StepTile
+              n={1}
+              title="Create eval"
+              meta="Review in Ask"
+              tip="Review a question over this topic’s sessions in Ask."
+              onClick={onEval}
+            />
+          ))}
         <StepTile
           n={2}
           title={created ? "Open dataset" : "Build dataset"}
-          meta={created ? "Check processing" : "Review failed cases"}
+          meta={
+            created
+              ? live
+                ? "Done · in Datasets"
+                : "Check processing"
+              : live
+                ? "Lands in Datasets"
+                : "Review failed cases"
+          }
+          done={live && Boolean(created)}
           tip={
             created
               ? "Open the dataset to check row processing."
@@ -272,7 +459,7 @@ export default function TopicFixPlan({
           ref={simulator}
           n={3}
           title="Simulate fix"
-          meta="Use an environment"
+          meta={live ? "Lands in Simulate" : "Use an environment"}
           tip="Review failed cases before choosing an environment."
           onClick={() => setActive("simulate")}
         />
@@ -281,19 +468,20 @@ export default function TopicFixPlan({
             n={4}
             title="Watch after release"
             unavailable={filtered}
+            done={watching}
             tip={
               filtered
                 ? "Alerts watch the whole topic. Clear filters to create one."
-                : "Review the threshold and recipient before saving an alert."
+                : watching
+                  ? "An alert watches this topic. Click to change it."
+                  : "Review the threshold and where it is sent before saving an alert."
             }
             meta={
               filtered
                 ? "Whole topic only"
-                : alarm
-                  ? "Manage alert"
-                  : basic
-                    ? "Set an error alert"
-                    : "Set a resolution alert"
+                : watching
+                  ? "Done · alert on"
+                  : "Lands in Alerts"
             }
             onClick={() => setActive("watch")}
           />
@@ -378,13 +566,18 @@ export default function TopicFixPlan({
               <>
                 <TextField
                   label={
-                    basic ? "Error rate above (%)" : "Resolution below (%)"
+                    basic
+                      ? "Error rate above (%)"
+                      : kind === "measure_above"
+                        ? "Resolution back above (%)"
+                        : "Resolution drops below (%)"
                   }
                   type="number"
                   size="small"
                   value={threshold}
                   inputProps={{ min: 1, max: 100 }}
                   onChange={(e) => setThreshold(e.target.value)}
+                  helperText={watchHelp}
                 />
                 <TextField
                   label="Email recipient"
@@ -393,9 +586,24 @@ export default function TopicFixPlan({
                   value={recipient}
                   onChange={(e) => setRecipient(e.target.value)}
                 />
+                <TextField
+                  label="Slack webhook URL"
+                  type="url"
+                  size="small"
+                  placeholder="https://hooks.slack.com/services/…"
+                  value={slack}
+                  onChange={(e) => setSlack(e.target.value)}
+                  error={webhookBad}
+                  helperText={
+                    webhookBad
+                      ? "Use the webhook's https:// address."
+                      : "Optional. Send it to a Slack channel as well as, or instead of, email."
+                  }
+                />
                 <Typography variant="s1" color="text.secondary">
-                  Watch future readings. Saving updates any existing alert for
-                  this condition.
+                  {alertId
+                    ? "Watch future readings. Saving changes the alert already on this topic."
+                    : "Watch future readings."}
                 </Typography>
               </>
             )}

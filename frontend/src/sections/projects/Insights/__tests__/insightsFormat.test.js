@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", () => ({
 import { insightsErrorMessage } from "../insightsApi";
 import {
   estimateMinutes,
+  formatCost,
   formatCount,
   formatLatency,
   formatPercent,
@@ -55,6 +56,18 @@ describe("formatting", () => {
     expect(formatPercent(0)).toBe("0%");
     expect(formatLatency(1873)).toBe("1.9 s");
     expect(formatLatency(640)).toBe("640 ms");
+  });
+
+  it("formats spend with thousands separators, as counts are", () => {
+    expect(formatCost(1274.96)).toBe("$1,274.96");
+    expect(formatCost(1070.63)).toBe("$1,070.63");
+    expect(formatCost(12345678.9)).toBe("$12,345,678.90");
+    expect(formatCost(0.4213)).toBe("$0.42");
+    expect(formatCost(100.5)).toBe("$100.50");
+    // A fraction of a cent keeps four decimals; nothing reads $0.
+    expect(formatCost(0.0062)).toBe("$0.0062");
+    expect(formatCost(0)).toBe("$0");
+    expect(formatCost(undefined)).toBe("–");
   });
 
   it("formats elapsed time and estimates", () => {

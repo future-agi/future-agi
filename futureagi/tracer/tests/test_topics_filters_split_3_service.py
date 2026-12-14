@@ -430,7 +430,7 @@ def test_a_value_clearly_worse_than_the_rest_of_its_topic_is_flagged(
 
     result = bridge_split(observe_project, run, "prompt_version", kind="system")
 
-    assert result["property"]["label"] == "Prompt Version"
+    assert result["property"]["label"] == "Prompt version"
     row = row_of(result, REFUND)
     worse = cell_of(row, "v2.4")
     assert worse["value"] == pytest.approx(0.55)
@@ -714,7 +714,17 @@ def test_suggestions_rank_by_how_much_they_explain(observe_project, monkeypatch)
     assert items[0]["type"] == "attribute"
     assert items[0]["topic_id"] == REFUND
     assert items[0]["gap_label"] == "↓40"
-    assert items[0]["why"] == "plan_tier = business is 40 points lower on Refund status"
+    # A raw key with no product name reads in sentence case, in the menu and
+    # in the reason next to it alike.
+    assert items[0]["why"] == "Plan tier = business is 40 points lower on Refund status"
+    assert [item["label"] for item in items] == ["Plan tier", "Region"]
+
+
+def test_property_labels_are_sentence_case():
+    assert split_service.property_label("prompt_version") == "Prompt version"
+    assert split_service.property_label("service_version") == "Service version"
+    assert split_service.property_label("language") == "Language"
+    assert split_service.property_label("metadata.plan_tier") == "Plan tier"
 
 
 def test_system_fields_use_their_name_in_the_reason(observe_project, monkeypatch):
@@ -726,8 +736,9 @@ def test_system_fields_use_their_name_in_the_reason(observe_project, monkeypatch
     (item,) = bridge_suggest(observe_project, run)
 
     assert item["type"] == "system"
-    assert item["label"] == "Prompt Version"
-    assert item["why"] == "Prompt Version = v2.4 is 36 points lower on Refund status"
+    # Sentence case, as every other attribute name.
+    assert item["label"] == "Prompt version"
+    assert item["why"] == "Prompt version = v2.4 is 36 points lower on Refund status"
 
 
 def test_a_lower_is_better_measure_reads_higher(observe_project, monkeypatch):
@@ -739,7 +750,7 @@ def test_a_lower_is_better_measure_reads_higher(observe_project, monkeypatch):
     (item,) = bridge_suggest(observe_project, run, measure="cost_per_session")
 
     assert item["gap_label"] == "↑30%"
-    assert item["why"] == "route = slow is 30% higher on Refund status"
+    assert item["why"] == "Route = slow is 30% higher on Refund status"
 
 
 def test_many_valued_and_annotation_keys_are_never_suggested(
@@ -834,6 +845,75 @@ def test_a_split_row_matches_measures_value(observe_project, measure_id):
     row = row_of(result, str(refunds.id))
     assert expected is not None
     assert row["value"] == pytest.approx(round(float(expected), 4), abs=1e-9)
+
+
+# ── Many properties over one read ───────────────────────────────────────────
+def prop_of(key, kind="attribute", value_type="string"):
+    return {"key": key, "type": kind, "value_type": value_type, "label": ""}
+
+
+BATCH_PROPS = [
+    prop_of("prompt_version", "system"),
+    prop_of("plan_tier"),
+    prop_of("retries", value_type="number"),
+    prop_of("missing_key"),
+]
+
+
+def test_a_batch_split_equals_the_split_of_each_property(observe_project):
+    refunds = topic(observe_project, "Refund status")
+    login = topic(observe_project, "Login")
+    for i in range(90):
+        live_fact(
+            observe_project,
+            refunds if i % 2 else login,
+            attrs={
+                "prompt_version": "v2.4" if i % 3 else "v2.3",
+                "plan_tier": ["free", "business", "team"][i % 3],
+                "retries": i % 5,
+            },
+            outcome="resolved" if i % 4 else "unresolved",
+        )
+
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=BATCH_PROPS,
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+
+    assert len(batch.units) == 90
+    for prop in BATCH_PROPS:
+        alone = live_split(observe_project, prop["key"], kind=prop["type"])
+        together = split_service.split_batch(batch, prop=prop, filters=[])
+        if alone["blocked"] is None:
+            assert together == alone
+        else:
+            # A batch split suggests no other property.
+            assert together["blocked"]["reason"] == alone["blocked"]["reason"]
+            assert together["blocked"]["message"] == alone["blocked"]["message"]
+            assert together["blocked"]["suggestions"] == []
+
+
+def test_a_batch_refuses_a_property_it_did_not_read(observe_project):
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=[prop_of("plan_tier")],
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+    with pytest.raises(LookupError):
+        split_service.split_batch(batch, prop=prop_of("region"), filters=[])
+    blocked = split_service.split_batch(
+        batch, prop={"key": "trace_id", "type": "system"}, filters=[]
+    )
+    assert blocked["blocked"]["reason"] == "ineligible"
 
 
 # ── unit_values() ───────────────────────────────────────────────────────────

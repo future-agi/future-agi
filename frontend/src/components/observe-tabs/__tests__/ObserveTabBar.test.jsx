@@ -348,8 +348,8 @@ describe("ObserveTabBar — Insights tab", () => {
   });
 });
 
-// With the insightsHub flag on, "Insights ↗" opens the project in the hub. The
-// Insights tab stays until the hub becomes the only home for it.
+// With the insightsHub flag on, "Insights hub ↗" opens the project in the hub.
+// The Insights tab stays until the hub becomes the only home for it.
 describe("ObserveTabBar — Insights hub link-out", () => {
   const hubLink = () =>
     screen.queryByRole("link", { name: "Open in Insights hub" });
@@ -375,16 +375,20 @@ describe("ObserveTabBar — Insights hub link-out", () => {
     setInsightsHubOverride(true);
     renderWithCtx();
     expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
-    expect(within(hubLink()).getByText("Insights")).toBeInTheDocument();
+    expect(within(hubLink()).getByText("Insights hub")).toBeInTheDocument();
   });
 
+  // The link reads "Insights hub", not a second "Insights" beside the tab.
   it("keeps the Insights tab, told apart from the link by role and name", () => {
     setInsightsHubOverride(true);
     const onTabChange = vi.fn();
     renderWithCtx({ onTabChange });
     const tab = screen.getByRole("button", { name: "Insights" });
     expect(tab).not.toBe(hubLink());
-    expect(screen.getAllByText("Insights")).toHaveLength(2);
+    expect(screen.getAllByText("Insights")).toHaveLength(1);
+    expect(within(tab).getByText("Insights")).toBeInTheDocument();
+    expect(within(hubLink()).queryByText("Insights")).toBeNull();
+    expect(within(hubLink()).getByText("Insights hub")).toBeInTheDocument();
     fireEvent.click(tab);
     expect(onTabChange).toHaveBeenCalledWith("insights");
     expect(

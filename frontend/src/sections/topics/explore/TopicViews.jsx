@@ -24,6 +24,8 @@ import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
   shownChips,
+  splitOrder,
+  splitTone,
   strongChange,
   worsened,
 } from "./live/liveModel";
@@ -32,40 +34,81 @@ const row = { direction: "row", alignItems: "center", gap: 1 };
 const small = { typography: "s1", fontSize: 11, color: "text.secondary" };
 const right = { textAlign: "right", whiteSpace: "nowrap" };
 const pageSize = 50;
+const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+// A split group's fill, by how it compares with the same topic overall.
+const TONE_FILL = { better: "success", worse: "danger" };
+// A group no better or worse than All, in its cell and in the key alike.
+const sameFill = (theme) => theme.palette.divider;
 
-function Cells({ topic, days, measurement, mode, max, split }) {
+/**
+ * A topic's cells: one a day, or one per split group. `compared` (a live
+ * split) leads with All, the topic over every group, and colours each group
+ * better, same or worse than All; `order` is the groups' reading order.
+ */
+function Cells({
+  topic,
+  days,
+  measurement,
+  mode,
+  max,
+  split,
+  order,
+  compared = false,
+}) {
   const theme = useTheme();
   const trend = new Map(topic.sparkline.map((p) => [p.date, p.value]));
   const readings = new Map(topic.daily.map((p) => [p.date, p.value]));
+  const all = topic.measure?.value;
   const items = split.length
-    ? topic.cells
+    ? [
+        ...(compared ? [{ n: topic.sessions, value: all, all: true }] : []),
+        ...order.map((i) => topic.cells[i]),
+      ]
     : days.map((date) => ({
         n: trend.get(date) ?? 0,
         value: measurement ? readings.get(date) : trend.get(date),
       }));
+  const labels = [...(compared ? ["All"] : []), ...order.map((i) => split[i])];
+  // What the project counts: "sessions", or its own unit ("runs").
+  const many = topic.units?.many || "sessions";
   return items.map((cell, i) => {
     const unit = split.length || measurement ? mode.unit : "count";
     const value = cell?.value;
     const known = Number.isFinite(value);
     const level = known ? Math.min(1, Math.max(0, value / (max || 1))) : 0;
-    const label = split.length ? split[i] : shortDay(days[i]);
+    const label = split.length ? labels[i] : shortDay(days[i]);
     const body = metric(value, unit);
+    const verdict = compared && !cell?.all ? splitTone(value, all, mode) : null;
+    const versus =
+      verdict && verdict.tone !== "same"
+        ? ` · ${verdict.tone} than All (${metric(all, unit)})`
+        : "";
     const tip = cell?.tooFew
       ? `${label} · Too few observations`
-      : `${label} · ${body}${cell?.n != null && unit !== "count" ? ` · ${cell.n} sessions` : ""}`;
+      : `${label} · ${body}${cell?.n != null && unit !== "count" ? ` · ${cell.n} ${many}` : ""}${versus}`;
+    const tone = TONE_FILL[verdict?.tone];
+    let fill = alpha(seriesColor(theme, 0), 0.04 + 0.35 * level);
+    if (!known) fill = "action.hover";
+    else if (cell?.all) fill = "background.neutral";
+    else if (tone)
+      fill = alpha(
+        theme.palette.status[tone].solid,
+        0.08 + 0.37 * verdict.level,
+      );
+    else if (verdict) fill = sameFill(theme);
     return (
       <Box
         key={i}
         title={tip}
         aria-label={tip}
+        data-tone={verdict?.tone}
         sx={{
           py: 0.5,
           textAlign: "center",
           borderRadius: "3px",
           fontSize: 11,
-          bgcolor: known
-            ? alpha(seriesColor(theme, 0), 0.04 + 0.35 * level)
-            : "action.hover",
+          fontWeight: cell?.all ? 600 : undefined,
+          bgcolor: fill,
           color: known ? "text.primary" : "text.disabled",
         }}
       >
@@ -81,7 +124,31 @@ Cells.propTypes = {
   mode: PropTypes.object.isRequired,
   max: PropTypes.number,
   split: PropTypes.array.isRequired,
+  order: PropTypes.array.isRequired,
+  compared: PropTypes.bool,
 };
+
+// The key to a live split's colours.
+function SplitLegend() {
+  const theme = useTheme();
+  const { status } = theme.palette;
+  return (
+    <Stack {...row} sx={{ ...small, whiteSpace: "nowrap" }}>
+      {[
+        ["Better", alpha(status.success.solid, 0.45)],
+        ["Same", sameFill(theme)],
+        ["Worse", alpha(status.danger.solid, 0.45)],
+      ].map(([name, color]) => (
+        <Stack key={name} direction="row" alignItems="center" gap={0.75}>
+          <Box
+            sx={{ height: 8, width: 8, borderRadius: "2px", bgcolor: color }}
+          />
+          <span>{name}</span>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
 
 function TopicGrid({
   model,
@@ -103,6 +170,11 @@ function TopicGrid({
   // A saved report's table stays as it was.
   const live = model.source === "live";
   const trend = bars && !live;
+  // A live split leads with All and reads its versions oldest to newest.
+  const compared = live && split;
+  const order = compared ? splitOrder(splits) : splits.map((_, i) => i);
+  // The topic whose ⋯ menu is open.
+  const [menuFor, setMenuFor] = useState(null);
   // A fixed slot for the change chip, so every value ends at the same x.
   const slot = measure.unit === "pct" ? 44 : 64;
   const days = useMemo(
@@ -129,7 +201,12 @@ function TopicGrid({
             ),
           0,
         );
-  const labels = split ? splits : days.map(shortDay);
+  const labels = split
+    ? [...(compared ? ["All"] : []), ...order.map((i) => splits[i])]
+    : days.map(shortDay);
+  // On live Topics the table's last column fits the measure's name on one
+  // line beside the change chip's slot.
+  const measureWidth = live ? 150 : 115;
   const grid = {
     display: "grid",
     alignItems: "center",
@@ -140,8 +217,8 @@ function TopicGrid({
       ? `minmax(155px,1.7fr) repeat(${Math.max(1, labels.length)},minmax(58px,1fr))`
       : table
         ? model.basic
-          ? "minmax(180px,2fr) 78px 68px 85px 105px 115px"
-          : "minmax(180px,2fr) 78px 68px 85px 85px 100px 88px 115px"
+          ? `minmax(180px,2fr) 78px 68px 85px 105px ${measureWidth}px`
+          : `minmax(180px,2fr) 78px 68px 85px 85px 100px 88px ${measureWidth}px`
         : trend
           ? "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(105px,.8fr) 60px"
           : "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(120px,.8fr)",
@@ -159,7 +236,13 @@ function TopicGrid({
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Box
-        sx={{ minWidth: matrix ? 210 + labels.length * 68 : table ? 940 : 0 }}
+        sx={{
+          minWidth: matrix
+            ? 210 + labels.length * 68
+            : table
+              ? 825 + measureWidth
+              : 0,
+        }}
       >
         <Box
           sx={{
@@ -188,7 +271,9 @@ function TopicGrid({
             ))
           ) : (
             <>
-              <Box sx={right}>{model.unit_label?.many || "Sessions"}</Box>
+              <Box sx={right}>
+                {capital(model.unit_label?.many || "Sessions")}
+              </Box>
               {table ? (
                 <>
                   {[
@@ -207,10 +292,17 @@ function TopicGrid({
                 <span className="topic-bar" />
               )}
               <Box
+                title={table && live ? measure.label : undefined}
                 sx={{
                   textAlign: "right",
                   overflowWrap: "anywhere",
                   ...(live && { pr: `${slot + 6}px` }),
+                  ...(table &&
+                    live && {
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }),
                 }}
               >
                 {measure.label}
@@ -250,6 +342,8 @@ function TopicGrid({
                   "&:hover": { bgcolor: "action.hover" },
                   [`&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`]:
                     { opacity: 1 },
+                  // The row whose ⋯ menu is open stays marked while it is.
+                  ...(menuFor === topic.id && { bgcolor: "action.selected" }),
                 }}
               >
                 <Box
@@ -280,7 +374,7 @@ function TopicGrid({
                       {topic.name}
                     </Typography>
                     {chips.map((id) => (
-                      <TopicChip key={id} id={id} dense />
+                      <TopicChip key={id} id={id} dense live={live} />
                     ))}
                   </Stack>
                   {matrix ? (
@@ -288,6 +382,8 @@ function TopicGrid({
                       topic={topic}
                       days={days}
                       split={splits}
+                      order={order}
+                      compared={compared}
                       measurement={measured}
                       mode={measure}
                       max={cellMax}
@@ -409,6 +505,7 @@ function TopicGrid({
                       onOpen={onOpen}
                       onExplain={handoffs.explain}
                       onCheck={handoffs.check}
+                      onToggle={(open) => setMenuFor(open ? topic.id : null)}
                     />
                   )}
                 </Box>
@@ -444,6 +541,16 @@ export function Results({ lens, ...props }) {
       : byMetric
         ? model.measure.label
         : "Sessions per day";
+  // A live split compares each group with the same topic overall, and
+  // colours it red or green only on a measure with a better direction.
+  const compared = model.source === "live" && model.splits.length > 0;
+  const toned = compared && model.measure.higher_is_better != null;
+  const heading = (
+    <Typography component="h2" sx={titleStyle}>
+      {title} · {formatCount(topics.length)}{" "}
+      {topics.length === 1 ? "topic" : "topics"}
+    </Typography>
+  );
   return (
     <Box sx={panel}>
       <Stack
@@ -457,10 +564,18 @@ export function Results({ lens, ...props }) {
           borderColor: "divider",
         }}
       >
-        <Typography component="h2" sx={titleStyle}>
-          {title} · {formatCount(topics.length)}{" "}
-          {topics.length === 1 ? "topic" : "topics"}
-        </Typography>
+        {toned ? (
+          <Box sx={{ minWidth: 0 }}>
+            {heading}
+            <Box sx={small}>
+              Each cell is one group. Red is worse than the same topic overall
+              (All), green better.
+            </Box>
+          </Box>
+        ) : (
+          heading
+        )}
+        {toned && <SplitLegend />}
         {bars && (
           <Box sx={{ maxWidth: "100%", overflowX: "auto" }}>
             {model.basic ? (
@@ -491,7 +606,11 @@ export function Results({ lens, ...props }) {
                 )}
               </Stack>
             ) : (
-              <OutcomeLegend topics={topics} soft={model.source === "live"} />
+              <OutcomeLegend
+                topics={topics}
+                soft={model.source === "live"}
+                live={model.source === "live"}
+              />
             )}
           </Box>
         )}

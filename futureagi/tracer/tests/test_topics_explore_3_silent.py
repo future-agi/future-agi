@@ -93,12 +93,19 @@ def test_silent_rows_first_expected_hand_off_last_and_the_answer():
     assert out["scope_tag"] == "What users want · Re-asked"
     assert out["extra"]["avg_signal_rate"] == pytest.approx(0.11)
     assert out["extra"]["avg_error_rate"] == pytest.approx(0.04)
+    # The Measure menu's names (measures.py), so the Signal menu, the scope
+    # tag and the Measure menu never name one signal two ways.
     assert [s["label"] for s in out["extra"]["signals"]] == [
         "Re-asked",
         "Corrected the agent",
-        "Left early",
-        "Asked for a person",
+        "Left mid-conversation",
+        "Asked for a human",
     ]
+    # Every topic stays listed; the quiet ones lead (Promo code, then Track
+    # order at 20%) and the rest come under a divider.
+    assert out["extra"]["silent_count"] == 2
+    assert out["extra"]["others_label"] == "Other topics"
+    assert [i["silent"] for i in out["items"]] == [True, True, False, False]
 
     asked = _shape(stats, topics, signal="asked_human")
     assert asked["items"][-1]["name"] == "Talk to a human"
@@ -177,6 +184,53 @@ def test_see_topic_points_at_another_signal():
     assert see["name"] == "Said tests pass"
     assert see["signal"] == "corrected"
     assert see["rate"] == pytest.approx(0.4)
+
+
+def test_signals_take_the_project_words_and_no_divider_without_quiet_rows():
+    stats = {"want": {"a": _row(100, left_mid=5)}, "short": {}}
+    out = shape_silent(
+        stats=stats,
+        previous={"want": {}, "short": {}},
+        averages=AVG,
+        topics={"want": {"a": {"name": "Booking"}}, "short": {}},
+        requested_lens="want",
+        signal="left_mid",
+        lens_names=NAMES,
+        signal_labels={
+            "left_mid": "Left mid-call",
+            "asked_human": "Asked for a person",
+        },
+    )
+    labels = {s["id"]: s["label"] for s in out["extra"]["signals"]}
+    assert labels["left_mid"] == "Left mid-call"
+    assert labels["asked_human"] == "Asked for a person"
+    assert labels["reasked"] == "Re-asked"
+    assert out["scope_tag"] == "What users want · Left mid-call"
+    assert out["extra"]["silent_count"] == 0
+    assert out["extra"]["others_label"] is None
+    assert [i["name"] for i in out["items"]] == ["Booking"]
+
+
+def test_the_answer_names_the_signal_as_the_menu_does():
+    # 40% left mid-way against a 3% average, no errors: quiet. The answer
+    # says the signal in the words of the scope tag and the Signal menu.
+    stats = {"want": {"a": _row(100, left_mid=40)}, "short": {}}
+    topics = {"want": {"a": {"name": "Booking"}}, "short": {}}
+    out = _shape(stats, topics, signal="left_mid")
+    assert out["answer"]["text"] == "Booking · 40% left mid-conversation · 0 errors"
+    assert out["scope_tag"] == "What users want · Left mid-conversation"
+    calls = shape_silent(
+        stats=stats,
+        previous={"want": {}, "short": {}},
+        averages=AVG,
+        topics=topics,
+        requested_lens="want",
+        signal="left_mid",
+        lens_names=NAMES,
+        signal_labels={"left_mid": "Left mid-call"},
+    )
+    assert calls["answer"]["text"] == "Booking · 40% left mid-call · 0 errors"
+    assert calls["scope_tag"] == "What users want · Left mid-call"
 
 
 def test_basic_reading_notes_behaviour_is_not_read():

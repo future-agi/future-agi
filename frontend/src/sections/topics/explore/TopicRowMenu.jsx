@@ -27,16 +27,36 @@ export default function TopicRowMenu({
   onCheck,
   live = false,
   whyOn = true,
+  onToggle,
 }) {
   const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
-  const close = () => setAnchor(null);
+  // Tells the row when the menu opens and closes, so it can stay marked.
+  const show = (element) => {
+    setAnchor(element);
+    onToggle?.(Boolean(element));
+  };
+  const close = () => show(null);
   const choose = (action) => () => {
     close();
     action(topic);
   };
   // Nothing to hand over from a topic with no sessions.
   const empty = !topic.sessions;
+  // A row that stays marked while its menu is open (it passes onToggle) gets
+  // the menu to the left of the ⋯, centred on that row, rather than dropping
+  // over the rows below. Any other row keeps the menu below the ⋯, clear of
+  // the row's own values.
+  const marked = Boolean(onToggle);
+  const placement = marked
+    ? {
+        anchorOrigin: { vertical: "center", horizontal: "left" },
+        transformOrigin: { vertical: "center", horizontal: "right" },
+      }
+    : {
+        anchorOrigin: { vertical: "bottom", horizontal: "right" },
+        transformOrigin: { vertical: "top", horizontal: "right" },
+      };
   // The surrounding row already opens the topic for read-only members.
   if (!canWrite) return null;
   return (
@@ -48,7 +68,7 @@ export default function TopicRowMenu({
           aria-label={`${topic.name} actions`}
           aria-haspopup="menu"
           aria-expanded={Boolean(anchor)}
-          onClick={(event) => setAnchor(event.currentTarget)}
+          onClick={(event) => show(event.currentTarget)}
           sx={{
             opacity: 0,
             "&:focus-visible, &[aria-expanded='true']": { opacity: 1 },
@@ -62,8 +82,7 @@ export default function TopicRowMenu({
         anchorEl={anchor}
         open={Boolean(anchor)}
         onClose={close}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        {...placement}
       >
         <MenuItem onClick={choose(onOpen)}>
           <ListItemIcon>
@@ -109,4 +128,6 @@ TopicRowMenu.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func.isRequired,
   onCheck: PropTypes.func.isRequired,
+  // Called with true when the menu opens and false when it closes.
+  onToggle: PropTypes.func,
 };

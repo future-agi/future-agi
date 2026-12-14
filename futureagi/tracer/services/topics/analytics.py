@@ -34,6 +34,9 @@ COMPARE_LABELS = {
     "prev7": "Previous 7 days",
     "prev30": "Previous 30 days",
 }
+COMPARE_DAYS = {"prev7": 7, "prev30": 30}
+# How a shorter window's compare says when it was ("Same day last week").
+COMPARE_EARLIER = {"prev7": " last week", "prev30": ", 30 days before"}
 RELEASE_PREFIX = "release:"
 RELEASE_LOOKBACK = timedelta(days=30)
 DAILY_DAYS = 14
@@ -127,11 +130,52 @@ def _ratio(part, whole) -> float | None:
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
+def _days_words(length: timedelta) -> str:
+    """A window's length: "7 days", "1 day", "36 hours"."""
+    hours = length.total_seconds() / 3600
+    days = hours / 24
+    if days >= 1 and abs(days - round(days)) < 1e-6:
+        whole = round(days)
+        return "1 day" if whole == 1 else f"{whole} days"
+    rounded = max(1, round(hours))
+    return "1 hour" if rounded == 1 else f"{rounded} hours"
+
+
+def _span_words(length: timedelta) -> str:
+    """A window's length as a span: "day", "week", "3 days", "12 hours"."""
+    words = _days_words(length)
+    return {"1 day": "day", "7 days": "week", "1 hour": "hour"}.get(words, words)
+
+
+def _previous(window, compare: str) -> dict:
+    """``prev7`` / ``prev30``: a window as long as this one, so counts set
+    against it compare like for like. A window shorter than 7 (30) days is
+    set against the same span 7 (30) days earlier; a longer one against the
+    span just before it, so the two never overlap."""
+    start, end = window
+    length = end - start
+    shift = max(timedelta(days=COMPARE_DAYS[compare]), length)
+    if length >= timedelta(days=COMPARE_DAYS[compare]):
+        label = f"Previous {_days_words(length)}"
+    else:
+        label = f"Same {_span_words(length)}{COMPARE_EARLIER[compare]}"
+    return {
+        "mode": compare,
+        "label": label,
+        "start": start - shift,
+        "end": end - shift,
+        "marker": None,
+    }
+
+
 def compare_window(project, window, compare: str) -> dict:
     """{"mode", "label", "start", "end", "marker"} for a compare:
 
     - ``none``: no window;
-    - ``prev7`` / ``prev30``: the 7 or 30 days before the window starts;
+    - ``prev7`` / ``prev30``: a window as long as this one: the 7 (30) days
+      before a 7-day (30-day) window, the same span 7 (30) days earlier for a
+      shorter window ("Same day last week"), and the span just before a
+      longer one ("Previous 30 days" for a 30-day window on prev7);
     - ``release:<uuid>``: the span before the release, as long as the window
       (at most 30 days); ``marker`` is ``{id, name, at}``.
 
@@ -147,15 +191,8 @@ def compare_window(project, window, compare: str) -> dict:
             "end": None,
             "marker": None,
         }
-    if compare in ("prev7", "prev30"):
-        days = 7 if compare == "prev7" else 30
-        return {
-            "mode": compare,
-            "label": COMPARE_LABELS[compare],
-            "start": start - timedelta(days=days),
-            "end": start,
-            "marker": None,
-        }
+    if compare in COMPARE_DAYS:
+        return _previous(window, compare)
     if not compare.startswith(RELEASE_PREFIX):
         raise CompareError("unknown_compare")
     try:
@@ -891,6 +928,9 @@ def overview(
         "sample": None,
         "unit": unit,
         "unit_label": measures.unit_words(project, unit),
+        # The outcome buckets in the project's words (Completed / Returned /
+        # Failed on runs, Transferred on calls).
+        "outcome_labels": measures.outcome_words(project, unit),
         "measure": measures.describe(project, measure_id, lens),
         "compare": {
             "mode": compared["mode"],
@@ -1107,6 +1147,7 @@ def bridge_overview(
         "sample": sample,
         "unit": "sessions",
         "unit_label": {"one": "session", "many": "sessions"},
+        "outcome_labels": measures.outcome_words(project, "sessions"),
         "measure": {
             "id": measure_id,
             "label": measures.describe(project, measure_id, lens)["label"],

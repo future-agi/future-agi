@@ -1466,6 +1466,16 @@ describe("The breadcrumb", () => {
     );
   });
 
+  it("returns a topic's weekly card to the project's changes, then names the topic", () => {
+    state.query = loaded(topicExplanation());
+    renderPage({ pathname: URL, state: { from: "weekly-changes" } });
+    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(
+      screen.getByRole("link", { name: "What changed this week" }),
+    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
+  });
+
   it("starts at the screen that opened it (ask)", () => {
     renderPage({ pathname: URL, state: { from: "ask" } });
     expect(crumbs()).toEqual(["Ask", "What changed this week"]);
@@ -2083,6 +2093,11 @@ describe("States", () => {
     expect(screen.queryByRole("list", { name: "Sources checked" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
     expect(trackEvent).not.toHaveBeenCalled();
+    // Nothing names a question or a subject it does not know yet.
+    expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.queryByText("Why did this number change?")).toBeNull();
+    expect(crumbs()).toEqual(["Insights"]);
   });
 
   it("shows the loader, reads nothing and stays off the 404, while the flag is pending", () => {

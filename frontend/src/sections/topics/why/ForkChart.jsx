@@ -108,9 +108,24 @@ export function evalBreaks(result, metric, from, to) {
 
 // A level is one average over the compared days, never a value at a time.
 const WINDOW_AVERAGE = "Compared days' average";
-// Room right of the plot for the end labels, and their least gap, in px.
-export const END_LABEL_ROOM = 128;
+// Room right of the plot for the end labels, and their least gap, in px. The
+// chart's box reaches 8px past the content on each side, so a label stays
+// END_LABEL_GUTTER px short of the box's right edge.
+export const END_LABEL_ROOM = 136;
+const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
+// A release line this close to the onset (px) puts its label right of the
+// line, clear of the onset's dashed line, and "After" gives way to it.
+const RELEASE_ROOM = 80;
+// The plot's width assumed until the chart reports it, in px.
+const PLOT_WIDTH_GUESS = 720;
+// The x-axis writes days as the rest of the page does: "Dec 7".
+const AXIS_DATES = {
+  year: "MMM d",
+  month: "MMM d",
+  day: "MMM d",
+  hour: "HH:mm",
+};
 
 // The change's hourly share, oldest first.
 function rampOf(ramp) {
@@ -120,7 +135,8 @@ function rampOf(ramp) {
     .sort((a, b) => a.t - b.t);
 }
 
-const WEEK_MS = 7 * 24 * HOUR_MS;
+const DAY_MS = 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
 
 /**
  * What the chart draws, from the snapshot, or null with no points:
@@ -141,15 +157,23 @@ const WEEK_MS = 7 * 24 * HOUR_MS;
  * series. `ramp` is read only for an hourly `bucket`. With the normal range
  * drawn, `bandLabel` names its window and `lastPoint` ({ x, y }) is the last
  * observation, shown as a labelled dot; otherwise they are "" and null.
+ * A daily point holds its whole UTC day, so it is drawn at the day's middle
+ * (`offset`, half a day; 0 for any other bucket): a fall the day after a
+ * release then crosses that release's line instead of ending on it. `from`,
+ * `to` and every point's `x` are where they are drawn.
  */
 export function forkChartModel(
   result,
   { bucket = null, metric = null, marked = false } = {},
 ) {
+  const offset = bucket === "day" ? DAY_MS / 2 : 0;
   const points = (
     Array.isArray(result?.series?.points) ? result.series.points : []
   )
-    .map((p) => ({ x: timeOf(p?.t), y: p?.value }))
+    .map((p) => {
+      const t = timeOf(p?.t);
+      return { x: t === null ? null : t + offset, y: p?.value };
+    })
     .filter((p) => p.x !== null && isNumber(p.y))
     .sort((a, b) => a.x - b.x);
   if (!points.length) return null;
@@ -276,6 +300,7 @@ export function forkChartModel(
     markedAt,
     bandLabel,
     lastPoint,
+    offset,
   };
 }
 
@@ -346,7 +371,9 @@ function shareAt(ramp, t) {
 
 /**
  * The hover readout for the point nearest `t`, or null with none:
- * `{ t, when, side, rows }`. `side` is "Before" or "After" the onset (null
+ * `{ t, when, side, rows }`. A daily point is drawn at its day's middle, so
+ * the point nearest `t` is the day that holds it, and `when` is the day's
+ * own start. `side` is "Before" or "After" the onset (null
  * with no onset), and each row is `{ key, label, text }`: the overall value
  * at that point, the normal range where it holds at that point, and the
  * change's share measured in that hour. The levels are averages over the
@@ -382,7 +409,8 @@ export function readoutAt(model, t, unit) {
       : point.x < model.onset
         ? "Before"
         : "After";
-  return { t: point.x, when: tooltipWhen(point.x), side, rows };
+  const when = tooltipWhen(point.x - (model.offset ?? 0));
+  return { t: point.x, when, side, rows };
 }
 
 // One colour per role: the change that leads is the only coloured line.
@@ -629,7 +657,7 @@ function EndLabels({ lines, plot, unit, worse }) {
           left: plot.left + plot.width + 8,
           top: line.y,
           transform: "translateY(-50%)",
-          maxWidth: END_LABEL_ROOM - 12,
+          maxWidth: END_LABEL_ROOM - 8 - END_LABEL_GUTTER,
         }}
       >
         <Tooltip title={levelTip(line, unit)} describeChild arrow>
@@ -667,9 +695,21 @@ EndLabels.propTypes = {
 // gaps from the plot's edge and the onset line included, in px.
 const SIDE_ROOM = { before: 48, after: 40 };
 
+/**
+ * Whether a release line at `t` sits within RELEASE_ROOM px of the onset on
+ * a plot `width` px wide (a guess until the chart reports it).
+ */
+function nearOnset(model, t, width = null) {
+  const span = model?.to - model?.from;
+  if (!isNumber(model?.onset) || !isNumber(t) || !(span > 0)) return false;
+  const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
+  return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
+}
+
 // "Before" and "After", above the plot either side of the onset. A label is
-// left out when its side is too narrow for it, so the two never overlap.
-function SideLabels({ model, plot, scale }) {
+// left out when its side is too narrow for it, so the two never overlap, and
+// "After" gives way to a release labelled beside the onset.
+function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
   const frac = (model.onset - model.from) / (model.to - model.from);
   const x = plot.left + frac * plot.width;
   const sx = {
@@ -680,7 +720,9 @@ function SideLabels({ model, plot, scale }) {
   };
   const fits = {
     before: x - plot.left >= SIDE_ROOM.before,
-    after: plot.left + plot.width - x >= SIDE_ROOM.after,
+    after:
+      plot.left + plot.width - x >= SIDE_ROOM.after &&
+      !releases.some((release) => nearOnset(model, release.t, plot.width)),
   };
   return (
     <>
@@ -710,6 +752,8 @@ SideLabels.propTypes = {
   model: PropTypes.object.isRequired,
   plot: PropTypes.object.isRequired,
   scale: PropTypes.object.isRequired,
+  /** The release lines drawn, `{ t }` each. */
+  releases: PropTypes.array,
 };
 
 // The readout card's width and its gap from the line, in px.
@@ -1035,6 +1079,7 @@ export default function ForkChart({
       type: "datetime",
       labels: {
         datetimeUTC: true,
+        datetimeFormatter: AXIS_DATES,
         style: { fontSize: "11px", colors: theme.palette.text.tertiary },
       },
       axisBorder: { show: false },
@@ -1060,7 +1105,8 @@ export default function ForkChart({
         ["overall", "movement", "recovery"].includes(s.role) ? [index] : [],
       ),
       intersect: false,
-      x: { formatter: tooltipWhen },
+      // A daily point is drawn at its day's middle; the tooltip names the day.
+      x: { formatter: (value) => tooltipWhen(value - model.offset) },
       y: { formatter: (value) => formatValue(value, unit) },
     },
     annotations: {
@@ -1082,10 +1128,15 @@ export default function ForkChart({
                 fillColor: theme.palette.text.disabled,
                 opacity: 0.08,
                 borderColor: "transparent",
+                // Right of the band's start and lifted off the axis, so
+                // neither the onset's line nor a day's tick runs through it.
                 label: {
                   text: rolloutText(model.rollout.share),
                   position: "bottom",
                   orientation: "horizontal",
+                  textAnchor: "start",
+                  offsetX: 6,
+                  offsetY: -4,
                   borderWidth: 0,
                   style: {
                     color: theme.palette.text.tertiary,
@@ -1096,7 +1147,15 @@ export default function ForkChart({
               },
             ]
           : []),
-        ...releaseAnnotations(shownReleases, theme).map((line) => {
+        ...releaseAnnotations(shownReleases, theme).map((drawn) => {
+          // A release beside the onset is labelled right of its line, where
+          // "After" would sit, clear of the onset's dashed line.
+          const line = nearOnset(model, drawn.x, plot?.width)
+            ? {
+                ...drawn,
+                label: { ...drawn.label, textAnchor: "start", offsetX: 6 },
+              }
+            : drawn;
           if (!canInspect) return line;
           const active = (line.x >= recoveryAt ? 1 : 0) === transition;
           const color = active
@@ -1172,7 +1231,8 @@ export default function ForkChart({
   let described = chartLabel(model);
   if (model.lastPoint) {
     const { x: endAt, y: endValue } = model.lastPoint;
-    const endText = `${tooltipWhen(endAt)}: ${formatValue(endValue, unit)}`;
+    const endDay = tooltipWhen(endAt - model.offset);
+    const endText = `${endDay}: ${formatValue(endValue, unit)}`;
     described = `${model.bandLabel}. ${endText}`;
   }
   return (
@@ -1199,7 +1259,12 @@ export default function ForkChart({
           />
         </Box>
         {sides && !canInspect && (
-          <SideLabels model={model} plot={plot} scale={down} />
+          <SideLabels
+            model={model}
+            plot={plot}
+            scale={down}
+            releases={shownReleases}
+          />
         )}
         {down && (
           <DayReadout

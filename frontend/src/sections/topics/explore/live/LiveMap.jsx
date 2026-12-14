@@ -6,6 +6,19 @@ import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
 import { findTopics } from "../topicsSort";
 
+// Why there is no map to draw. A layout is asked for only when the sessions
+// carry embeddings, so with none asked for there is nothing to lay out yet
+// (`reason: "no_vectors"` says so outright). Refresh can't change that.
+function mapGap(meta) {
+  if (meta?.state === "sorting" || meta?.layout_queued)
+    return "Preparing the conversation map…";
+  if (meta?.reason === "no_vectors")
+    return "No embeddings for these sessions, so the map can't be drawn.";
+  if (meta?.state === "no_layout")
+    return "No map for these sessions yet. The map is drawn from conversation embeddings, and none have been laid out for this period.";
+  return "No mapped examples in this period.";
+}
+
 export default function LiveMap({
   scope,
   basic,
@@ -14,6 +27,7 @@ export default function LiveMap({
   onOpen,
   onReview,
   onExample,
+  onBack,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
   // when the table is on a longer window. Label the narrower range.
@@ -62,29 +76,37 @@ export default function LiveMap({
       ),
     [model, query],
   );
-  const retry = (
-    <Button size="small" color="inherit" onClick={() => read.refetch()}>
-      Refresh
+  const back = onBack && (
+    <Button size="small" color="inherit" onClick={onBack}>
+      Back to topics
     </Button>
+  );
+  const mapActions = (refresh) => (
+    <Stack direction="row" alignItems="center" gap={0.5}>
+      {refresh && (
+        <Button size="small" color="inherit" onClick={() => read.refetch()}>
+          Refresh
+        </Button>
+      )}
+      {back}
+    </Stack>
   );
   if (read.isLoading)
     return <Skeleton aria-label="Loading map" height={410} variant="rounded" />;
   if (read.isError)
     return (
-      <Alert severity="warning" action={retry}>
+      <Alert severity="warning" action={mapActions(true)}>
         The map could not load.
       </Alert>
     );
-  if (meta?.state !== "ok" || !model.total)
+  if (meta?.state !== "ok" || !model.total) {
+    const preparing = meta?.state === "sorting" || meta?.layout_queued;
     return (
-      <Alert severity="info" action={retry}>
-        {meta?.state === "sorting" || meta?.layout_queued
-          ? "Preparing the conversation map…"
-          : meta?.state === "no_layout"
-            ? "No layout is available yet."
-            : "No mapped examples in this period."}
+      <Alert severity="info" action={mapActions(preparing)}>
+        {mapGap(meta)}
       </Alert>
     );
+  }
   return (
     <Stack gap={1.5}>
       <Stack direction="row" alignItems="center" flexWrap="wrap" gap={2}>
@@ -97,6 +119,7 @@ export default function LiveMap({
             {meta.filter_note}
           </Box>
         )}
+        {back && <Box sx={{ ml: "auto" }}>{back}</Box>}
       </Stack>
       <MapView
         key={JSON.stringify([
@@ -121,4 +144,6 @@ LiveMap.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onReview: PropTypes.func.isRequired,
   onExample: PropTypes.func.isRequired,
+  // Leaves the map for the topic list, as every other Explore view can.
+  onBack: PropTypes.func,
 };

@@ -1,9 +1,10 @@
 """Explore view ``fixfirst`` (E19, F151, F156-F158): what to fix first.
 
-Topics ranked by the sessions they did not serve: ended unresolved, plus
-escalations on topics the agent has no tool for (explore.js:318-322). Each
-row carries the running share of everything unresolved, the kind of fix as
-at most two chips, and one action.
+Topics ranked by the sessions they lost: ended unresolved, plus escalations
+on topics the agent has no tool for (explore.js:318-322). Each row carries
+the running share of everything lost, the kind of fix as at most two chips,
+and one action. The total is called "lost", never "unresolved", because it
+holds those escalations too; ``extra.lost_note`` says so.
 
 Topics where handing over to a person is expected (``Topic.expected_handoff``)
 are never ranked and never count toward the total; they come back after the
@@ -41,7 +42,9 @@ logger = structlog.get_logger(__name__)
 
 TITLE = "What to fix first"
 NO_RUN_NOTE = "No finished report to rank"
-NOTHING = "Nothing unresolved this week"
+NOTHING = "Nothing lost in this window"
+LOST_NOTE = "Lost: ended unresolved, plus escalated where the agent has no tool"
+NOT_RANKED_REASON = "hand-off expected"
 # The top topic alone is named in the answer from this share up.
 ALONE_PCT = 45
 
@@ -134,10 +137,20 @@ def item_for(row: dict, kind: str, *, unit_many: str) -> dict:
     }
 
 
+def not_ranked_note(greyed: list[dict]) -> str | None:
+    """The line under the ranking, as "Not ranked: Talk to a human (hand-off
+    expected)", or None when every topic is ranked."""
+    names = [str(i.get("name") or "Topic") for i in greyed]
+    if not names:
+        return None
+    return f"Not ranked: {', '.join(names)} ({NOT_RANKED_REASON})"
+
+
 def rank(items: list[dict], hidden_lost: int = 0) -> tuple[list[dict], dict]:
     """Ranked items first (by lost, then sessions, then name), each with its
-    running share of everything unresolved; then the expected hand-offs,
-    not ranked. Returns (items, extra numbers)."""
+    running share of everything lost; then the expected hand-offs, not
+    ranked. Returns (items, extra numbers): the total lost and its two parts
+    (unresolved, hidden topics' included, and escalated with no tool)."""
     ranked = sorted(
         [i for i in items if not i.get("expected_handoff") and i["lost"] > 0],
         key=lambda i: (-i["lost"], -i["sessions"], i["name"]),
@@ -158,10 +171,16 @@ def rank(items: list[dict], hidden_lost: int = 0) -> tuple[list[dict], dict]:
     for item in greyed:
         out.append({**item, "ranked": False, "running_share": None})
     top3 = sum(i["lost"] for i in ranked[:3])
+    unresolved = sum(int(i.get("unresolved") or 0) for i in ranked)
+    escalated = sum(int(i.get("no_tool_escalated") or 0) for i in ranked)
     extra = {
         "total_lost": total,
+        "total_unresolved": unresolved + (hidden_lost or 0),
+        "total_no_tool_escalated": escalated,
         "top3_share": round(top3 / total, 4) if total else 0.0,
         "not_ranked": [{"topic_id": i["topic_id"], "name": i["name"]} for i in greyed],
+        "not_ranked_note": not_ranked_note(greyed),
+        "lost_note": LOST_NOTE,
     }
     return out, extra
 
@@ -178,7 +197,7 @@ def compact(n) -> str:
 
 def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
     """The answer (explore.js:832-837): the top topic when it is 45% or more
-    of everything unresolved, else the top 3 (top 2 on falls-short)."""
+    of everything lost, else the top 3 (top 2 on falls-short)."""
     ranked = [i for i in ranked if i.get("ranked", True)]
     if not ranked or not total:
         return {"text": NOTHING, "value": total or 0, "tone": "neutral"}
@@ -189,11 +208,11 @@ def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
 
     p1 = share(1)
     if p1 >= ALONE_PCT:
-        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} unresolved"
+        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} lost"
     elif row_lens == SHORT and len(ranked) >= 2:
-        text = f"Top 2 · {share(2)}% of {compact(total)} unresolved"
+        text = f"Top 2 · {share(2)}% of {compact(total)} lost"
     else:
-        text = f"Top 3 · {share(3)}% of {compact(total)} unresolved"
+        text = f"Top 3 · {share(3)}% of {compact(total)} lost"
     return {"text": text, "value": total, "tone": "neutral"}
 
 
@@ -398,7 +417,7 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
         item.pop("expected_handoff", None)
     return envelope(
         title=TITLE,
-        scope_tag=f"{lens_name(config, row_lens)} · {total:,} unresolved",
+        scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} lost",
         answer=answer_for(items, total, row_lens),
         state=state,
         note=None,

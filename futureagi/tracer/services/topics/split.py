@@ -23,6 +23,7 @@ import math
 import re
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -72,7 +73,7 @@ SYSTEM_DIMS = frozenset(
 SYSTEM_LABELS = {
     "model": "Model",
     "provider": "Provider",
-    "prompt_version": "Prompt Version",
+    "prompt_version": "Prompt version",
     "service_version": "Service version",
     "environment": "Environment",
     "user_id": "User",
@@ -499,6 +500,18 @@ def _read_value(read: _Read, entries: list):
         if value is not None:
             return value
     return None
+
+
+def property_label(key: str) -> str:
+    """A property's name in a menu: the product's name for a system field,
+    else the last dotted part of the key in sentence case, so ``language``
+    reads Language and ``metadata.plan_tier`` Plan tier (as Explore names
+    them)."""
+    if key in SYSTEM_LABELS:
+        return SYSTEM_LABELS[key]
+    last = str(key).split(".")[-1].replace("_", " ")
+    text = re.sub(r"\s+", " ", last).strip()
+    return text[:1].upper() + text[1:] if text else str(key)
 
 
 def _text(value) -> str | None:
@@ -1062,21 +1075,11 @@ def _live_topics(project, ids) -> dict[str, str]:
     return out
 
 
-def _load_live(
-    project,
-    *,
-    lens: str,
-    unit: str,
-    window,
-    unit_ids,
-    topic_ids,
-    read: _Read,
-    measure: _Measure,
-    limit: int,
-    with_attrs: bool = False,
-) -> _Loaded:
-    from django.db.models.fields.json import KeyTransform
-
+def _fact_topics(
+    project, *, lens: str, window, unit_ids, topic_ids, limit: int
+) -> tuple[dict, bool]:
+    """{fact id: the live topic it counts under} for the newest ``limit``
+    assignments of the scope, and whether older ones were left out."""
     from tracer.services.topics import store
 
     assignments = store.assignments(
@@ -1106,17 +1109,49 @@ def _load_live(
             target = sub_target if sub_target in wanted else None
         if target is not None:
             fact_topic[fact_id] = target
+    return fact_topic, truncated
 
-    fields = [
-        "id",
-        "unit_id",
-        "outcome",
-        "sentiment",
-        "feeling",
-        "failure_present",
-        "signals",
-        "metrics",
-    ]
+
+# The fact fields every live split reads (the measure's per-unit reading).
+FACT_FIELDS = (
+    "id",
+    "unit_id",
+    "outcome",
+    "sentiment",
+    "feeling",
+    "failure_present",
+    "signals",
+    "metrics",
+)
+
+
+def _load_live(
+    project,
+    *,
+    lens: str,
+    unit: str,
+    window,
+    unit_ids,
+    topic_ids,
+    read: _Read,
+    measure: _Measure,
+    limit: int,
+    with_attrs: bool = False,
+) -> _Loaded:
+    from django.db.models.fields.json import KeyTransform
+
+    from tracer.services.topics import store
+
+    fact_topic, truncated = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=limit,
+    )
+
+    fields = list(FACT_FIELDS)
     if with_attrs:
         fields.append("attrs")
     expressions = {
@@ -1343,13 +1378,14 @@ def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list
     for index, entry in enumerate(scored[:SUGGEST_LIMIT]):
         gap, topic_id, value = entry["best"]
         key = entry["key"]
-        name = SYSTEM_LABELS.get(key, key) if key in SYSTEM_DIMS else key
+        # The reason names the key as the label does ("Plan tier").
+        name = property_label(key)
         points = _round_half_up(abs(gap) * 100)
         topic_name = names.get(str(topic_id)) or str(topic_id)
         items.append(
             {
                 "key": key,
-                "label": SYSTEM_LABELS.get(key, key),
+                "label": name,
                 "type": entry["kind"],
                 "value_type": entry["value_type"],
                 "gap": _r4(gap),
@@ -1484,18 +1520,7 @@ def split(
     """Each topic's units grouped by one property's values, every value set
     against the rest of its topic (E14 result)."""
     prop = dict(prop or {})
-    key = str(prop.get("key") or "")
-    kind = str(prop.get("type") or "attribute")
-    label = str(prop.get("label") or "").strip() or SYSTEM_LABELS.get(key) or key
-    read = _read_spec(prop)
-    prop_out = {
-        "key": key,
-        "label": label,
-        "type": kind,
-        "value_type": str(prop.get("value_type") or "string"),
-        "kind": "enum",
-        "distinct": 0,
-    }
+    key, label, read, prop_out = _prop_parts(prop)
 
     ok, reason = eligible(prop)
     if not ok:
@@ -1557,6 +1582,53 @@ def split(
             limit=SPLIT_MAX_UNITS,
         )
         value_of = _value_fn(measure, _live_fallback(project, unit, window, measure.id))
+    return _finish(
+        prop_out,
+        read,
+        key=key,
+        label=label,
+        loaded=loaded,
+        measure=measure,
+        value_of=value_of,
+        filters=filters,
+        unit_many=unit_many,
+        suggestions=suggestions,
+    )
+
+
+def _prop_parts(prop: dict) -> tuple[str, str, _Read, dict]:
+    """(key, label, how it is read, the result's property) of a property."""
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute")
+    label = str(prop.get("label") or "").strip() or SYSTEM_LABELS.get(key) or key
+    read = _read_spec(prop)
+    prop_out = {
+        "key": key,
+        "label": label,
+        "type": kind,
+        "value_type": str(prop.get("value_type") or "string"),
+        "kind": "enum",
+        "distinct": 0,
+    }
+    return key, label, read, prop_out
+
+
+def _finish(
+    prop_out: dict,
+    read: _Read,
+    *,
+    key: str,
+    label: str,
+    loaded: _Loaded,
+    measure: _Measure,
+    value_of: Callable[[list], float | None],
+    filters: list,
+    unit_many: str,
+    suggestions: Callable[[set], list[dict]],
+) -> dict:
+    """The E14 result from the units read for one property: value groups,
+    a filter on the key, one row per topic and the notes; or the blocked
+    result when there is nothing to split."""
     units = loaded.units
 
     if all(u["raw"] is None for u in units):
@@ -1611,6 +1683,137 @@ def split(
         rows=[_row_out(r) for r in rows],
         quiet_count=sum(1 for r in rows if r["quiet"]),
         sessions_total=sum(r["sessions"] for r in rows),
+    )
+
+
+# ── Many properties over one read (Explore's "Who is hit hardest") ─────────
+@dataclass
+class Batch:
+    """A live scope's units, read once with the values of many properties,
+    so each property splits without reading the units again."""
+
+    project: Any
+    unit: str
+    window: Any
+    measure: _Measure
+    units: list = field(default_factory=list)
+    truncated: bool = False
+    # A property's read (source, keys) -> its value on each unit, in order.
+    raws: dict = field(default_factory=dict)
+
+
+def _read_id(read: _Read) -> tuple:
+    return (read.source, read.keys)
+
+
+def _no_suggestions(exclude: set) -> list[dict]:
+    return []
+
+
+def read_batch(
+    project,
+    *,
+    lens: str,
+    props: list,
+    measure_id: str,
+    window,
+    unit_ids,
+    topic_ids,
+) -> Batch:
+    """The units ``split`` reads for a live scope, read once with the values
+    of every property in ``props`` that can split: one pass over the
+    assignments and facts instead of one per property."""
+    from django.db.models.fields.json import KeyTransform
+
+    from tracer.services.topics import store
+
+    measure = _measure(measure_id, LIVE)
+    unit = _config_unit(project)
+    reads: list[_Read] = []
+    seen: set[tuple] = set()
+    for prop in props or []:
+        if not eligible(prop)[0]:
+            continue
+        read = _read_spec(prop)
+        if read.keys and _read_id(read) not in seen:
+            seen.add(_read_id(read))
+            reads.append(read)
+    fact_topic, truncated = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=SPLIT_MAX_UNITS,
+    )
+    expressions = {
+        f"raw{j}_{i}": KeyTransform(key, read.source)
+        for j, read in enumerate(reads)
+        for i, key in enumerate(read.keys)
+    }
+    if measure.needs:
+        expressions["mraw"] = KeyTransform(measure.needs[1], measure.needs[0])
+
+    units: list[dict] = []
+    raws: dict[tuple, list] = {_read_id(read): [] for read in reads}
+    for chunk in _chunks(list(fact_topic), FACT_CHUNK):
+        facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
+        for row in facts.values(*FACT_FIELDS, **expressions):
+            for j, read in enumerate(reads):
+                entries = [row.get(f"raw{j}_{i}") for i in range(len(read.keys))]
+                raws[_read_id(read)].append(_read_value(read, entries))
+            units.append(
+                {
+                    "fact_id": row["id"],
+                    "unit_id": _canon(row["unit_id"]),
+                    "topic_id": fact_topic[row["id"]],
+                    "raw": None,
+                    "m": measure.per_unit(row),
+                    "attrs": None,
+                }
+            )
+    return Batch(
+        project=project,
+        unit=unit,
+        window=window,
+        measure=measure,
+        units=units,
+        truncated=truncated,
+        raws=raws,
+    )
+
+
+def split_batch(batch: Batch, *, prop: dict, filters: list) -> dict:
+    """``split`` of one property over a batch's units (``read_batch``): the
+    result ``split`` gives on the batch's scope, except that a blocked split
+    suggests no other property. LookupError for a property the batch did not
+    read. Calls on one batch run one at a time: each sets the units' values
+    of its own property."""
+    prop = dict(prop or {})
+    key, label, read, prop_out = _prop_parts(prop)
+    ok, reason = eligible(prop)
+    if not ok:
+        # eligible() gives a reason whenever it refuses.
+        assert reason is not None
+        return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
+    values = batch.raws.get(_read_id(read))
+    if values is None:
+        raise LookupError(f"{key} was not read with this batch.")
+    for unit_row, raw in zip(batch.units, values, strict=True):
+        unit_row["raw"] = raw
+    measure = batch.measure
+    fallback = _live_fallback(batch.project, batch.unit, batch.window, measure.id)
+    return _finish(
+        prop_out,
+        read,
+        key=key,
+        label=label,
+        loaded=_Loaded(batch.units, batch.truncated),
+        measure=measure,
+        value_of=_value_fn(measure, fallback),
+        filters=filters,
+        unit_many=_unit_many(batch.project, batch.unit, LIVE),
+        suggestions=_no_suggestions,
     )
 
 
