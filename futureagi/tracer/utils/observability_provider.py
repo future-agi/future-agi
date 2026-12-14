@@ -1834,9 +1834,17 @@ def process_and_store_logs(
         if not api_key.strip():
             raise ValueError("Vapi API key is not configured")
 
+    raw_org_id = getattr(project, "organization_id", None)
+    if not raw_org_id:
+        raw_org_id = getattr(provider, "organization_id", None)
+    mirror_organization_id = str(raw_org_id) if raw_org_id else None
+
     normalization_functions = {
         ProviderChoices.VAPI: lambda log: normalize_vapi_data(
-            log, api_key=api_key, project_id=str(project.id)
+            log,
+            api_key=api_key,
+            project_id=str(project.id),
+            organization_id=mirror_organization_id,
         ),
         ProviderChoices.RETELL: lambda log: normalize_retell_data(
             log, project_id=str(project.id)

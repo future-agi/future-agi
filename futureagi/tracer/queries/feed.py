@@ -826,6 +826,23 @@ class InvalidFeedAssignee(ValueError):
     """The requested assignee is not eligible for this issue."""
 
 
+class InvalidFeedStatusTransition(ValueError):
+    """The requested status transition is not permitted from the current status."""
+
+
+def _validate_status_transition(current_status: str, target_status: str) -> None:
+    """Validate manual status transitions matching the Error Feed UI."""
+    if target_status == current_status:
+        return
+    if (
+        target_status == FeedIssueStatus.REOPENED
+        and current_status != FeedIssueStatus.RESOLVED
+    ):
+        raise InvalidFeedStatusTransition(
+            f"Cannot transition issue status from {current_status!r} to {target_status!r}"
+        )
+
+
 def update_cluster(
     cluster_id: str,
     project_ids: list[str] | None,
@@ -845,14 +862,20 @@ def update_cluster(
 
     with transaction.atomic():
         alert_before = issue_snapshot(cluster)
+        changed = False
         if is_grouping_issue(cluster.pk):
+
+            def _mutate_grouping(current: TraceErrorGroup) -> list[str]:
+                nonlocal changed
+                fields = _set_cluster_update_fields(current, payload, changed_only=True)
+                changed = bool(fields)
+                return fields
+
             try:
                 edit_grouping_issue(
                     cluster.pk,
-                    lambda current: _set_cluster_update_fields(
-                        current, payload, changed_only=True
-                    ),
-                    protect_on_intent=payload.status is not None,
+                    _mutate_grouping,
+                    protect_on_intent=False,
                 )
             except GroupingHumanEditUnavailable:
                 return None
@@ -864,12 +887,14 @@ def update_cluster(
             alert_before = issue_snapshot(cluster)
             update_fields = _set_cluster_update_fields(cluster, payload)
             if update_fields:
+                changed = True
                 cluster.save(update_fields=[*update_fields, "updated_at"])
-        record_issue_event(
-            cluster=cluster,
-            before=alert_before,
-            source_key=f"feed-patch:{uuid.uuid4()}",
-        )
+        if changed:
+            record_issue_event(
+                cluster=cluster,
+                before=alert_before,
+                source_key=f"feed-patch:{uuid.uuid4()}",
+            )
 
     return get_cluster_detail(cluster_id, project_ids)
 
@@ -885,23 +910,25 @@ def _set_cluster_update_fields(
     update_fields: list[str] = []
 
     if payload.status is not None:
-        if not changed_only or cluster.status != payload.status:
-            cluster.status = payload.status
-            update_fields.append("status")
-        cluster.status_origin = "manual"
-        cluster.status_changed_at = timezone.now()
-        cluster.status_changed_by_id = payload.actor_id
-        cluster.status_revision += 1
-        cluster.escalation_next_evaluation_at = None
-        update_fields.extend(
-            [
-                "status_origin",
-                "status_changed_at",
-                "status_changed_by",
-                "status_revision",
-                "escalation_next_evaluation_at",
-            ]
-        )
+        _validate_status_transition(cluster.status, payload.status)
+        if cluster.status != payload.status or cluster.status_origin != "manual":
+            if not changed_only or cluster.status != payload.status:
+                cluster.status = payload.status
+                update_fields.append("status")
+            cluster.status_origin = "manual"
+            cluster.status_changed_at = timezone.now()
+            cluster.status_changed_by_id = payload.actor_id
+            cluster.status_revision += 1
+            cluster.escalation_next_evaluation_at = None
+            update_fields.extend(
+                [
+                    "status_origin",
+                    "status_changed_at",
+                    "status_changed_by",
+                    "status_revision",
+                    "escalation_next_evaluation_at",
+                ]
+            )
 
     if payload.severity is not None:
         for field, value in (

@@ -204,6 +204,7 @@ if (-not (Test-Path '.env')) {
 # already the minimal opt-out one.
 if ($NoTelemetry) {
   Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
+  $env:FUTURE_AGI_TELEMETRY_DISABLED = 'true'
   Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
 }
 # .env files made from an older .env.example turned this on.

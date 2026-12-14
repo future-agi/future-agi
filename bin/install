@@ -362,6 +362,7 @@ fi
 # already the minimal opt-out one.
 if (( NO_TELEMETRY == 1 )); then
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true
+  export FUTURE_AGI_TELEMETRY_DISABLED=true
   ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
 fi
 # .env files made from an older .env.example turned this on.

@@ -29,10 +29,17 @@ def _get_setting(name: str, default: str = "") -> str:
 
 
 def _deployment_mode() -> str:
-    if _get_setting("AGENTCC_INTERNAL_API_KEY"):
-        return "cloud"
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        if DeploymentMode.is_cloud():
+            return "cloud"
+    except Exception:  # noqa: BLE001 - Django settings may be unconfigured in standalone probes
+        pass
     if _get_setting("EE_LICENSE_KEY"):
         return "ee"
+    if _get_setting("AGENTCC_INTERNAL_API_KEY"):
+        return "cloud"
     return "oss"
 
 
