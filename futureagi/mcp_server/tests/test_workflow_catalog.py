@@ -16,6 +16,7 @@ from mcp_server.tool_generation import ToolGenerationError, generate_tool_manife
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "api_contracts/openapi/swagger.json"
 CATALOG = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
+MANIFEST = Path(__file__).resolve().parents[1] / "catalog/tools.generated.json"
 
 OPERATIONS = [
     (
@@ -517,6 +518,25 @@ def test_agent_versions_are_made_through_the_version_engine():
         "create_environment",
     ):
         assert retired not in entries
+
+
+def test_a_registered_agent_is_described_as_buildable_once_connected():
+    generated = {
+        tool["name"]: tool["description"]
+        for tool in generate_tool_manifest(CONTRACT, CATALOG)["tools"]
+    }
+    served = {
+        tool["name"]: tool["description"]
+        for tool in json.loads(MANIFEST.read_text())["tools"]
+    }
+    register, build = generated["create_agent"], generated["create_environment_build"]
+
+    for name in ("create_agent", "create_environment_build"):
+        assert served[name] == generated[name], name
+    assert "cannot be built into a test environment" not in register
+    assert "agent version body once get_build_preflight is ok" in register
+    assert "version_not_buildable" in register
+    assert "or with create_agent" in build
 
 
 SHARED_OPERATIONS = {

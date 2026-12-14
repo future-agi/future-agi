@@ -273,8 +273,9 @@ def _span_gate(
 
 
 class TraceSpansUnavailable(RuntimeError):
-    """The evidence read of a span's trace failed, ran out of time, or found
-    no row of the trace, so no verdict was reached."""
+    """The evidence read of a span's trace, or the resource mark probe that
+    starts it, failed or ran out of time, or the read found no row of the
+    trace, so no verdict was reached."""
 
 
 # The wall of the evidence read of one span's trace where its caller gives no
@@ -317,21 +318,26 @@ def read_trace_spans(
     versions included, with the evidence read
     (``simulation_recordings.read_trace_evidence``), under ``deadline``
     (else ``TRACE_SPAN_EVIDENCE_WALL_MS``) with ``execute`` (else
-    ``evidence_execute``); ``reader`` is not read. The read runs only where
-    ``span`` (the span served) names a call or a simulation mark, or else
-    where ``organization`` has any simulation call, or is unknown
-    (``spans_may_link_a_call``, its one query kept in ``memo``); elsewhere
-    no row of the trace can link a call of the organization, and nothing is
-    returned. A provider call id alone, the span's lifted
-    ``provider_call_id`` included, runs the read only in the latter case.
+    ``evidence_execute``); ``reader`` is not read. It runs where ``span``
+    (the span served) names a call or a simulation mark, its resource
+    attributes included, or else where ``organization`` has any simulation
+    call, or is unknown (``spans_may_link_a_call``, its one query kept in
+    ``memo``), or else where a physical row of the trace has a resource mark
+    path (``read_resource_marked_traces``, one bounded probe of the trace's
+    key, asked only where nothing else starts the read, under the same
+    deadline), as the lists start it; elsewhere no row of the trace can link
+    a call of the organization, and nothing is returned. A provider call id
+    alone, the span's lifted ``provider_call_id`` included, runs the read
+    only where the organization has a call or is unknown.
 
-    Raises ``TraceSpansUnavailable`` only where the evidence read fails,
-    runs out of time, or finds no row of the trace.
+    Raises ``TraceSpansUnavailable`` only where the probe or the evidence
+    read fails or runs out of time, or the read finds no row of the trace.
     """
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.simulation_recordings import (
         TraceEvidenceUnavailable,
         evidence_execute,
+        read_resource_marked_traces,
         read_trace_evidence,
         recording_resource_marks,
         spans_may_link_a_call,
@@ -339,22 +345,27 @@ def read_trace_spans(
     )
 
     span = span or {}
-    triples = [
-        (
-            _span_field(span, "span_attributes"),
-            _span_field(span, "metadata"),
-            recording_resource_marks(_span_field(span, "resource_attributes")),
-        )
-    ]
-    if not spans_may_link_a_call(organization, triples, memo):
-        return TraceSpanEvidence()
     key = trace_evidence_key(project_id, trace_id)
+    starts = spans_may_link_a_call(
+        organization,
+        [
+            (
+                _span_field(span, "span_attributes"),
+                _span_field(span, "metadata"),
+                recording_resource_marks(_span_field(span, "resource_attributes")),
+            )
+        ],
+        memo,
+    )
+    # Started after the Postgres lookup above; the probe and the read share it.
+    wall = deadline or ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
+    run = execute or evidence_execute
     try:
-        evidence = read_trace_evidence(
-            [key],
-            execute=execute or evidence_execute,
-            deadline=deadline or ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
-        )
+        if not starts and key not in read_resource_marked_traces(
+            [key], execute=run, deadline=wall
+        ):
+            return TraceSpanEvidence()
+        evidence = read_trace_evidence([key], execute=run, deadline=wall)
     except TraceEvidenceUnavailable as exc:
         raise TraceSpansUnavailable("span_limit_exceeded") from exc
     if key in evidence.strict:
@@ -366,17 +377,30 @@ def read_trace_spans(
 
 
 def trace_spans_for_run(
-    trace_id, project_id, organization, *, span=None, memo=None
+    trace_id,
+    project_id,
+    organization,
+    *,
+    span=None,
+    memo=None,
+    deadline: ReadDeadline | None = None,
 ) -> TraceSpanEvidence:
     """What decides the recordings of a span of a trace, for ``span_for_run``
-    (``read_trace_spans``: it raises ``TraceSpansUnavailable`` only where the
-    evidence read fails, runs out of time, or finds no row of the trace).
-    Nothing where the trace or its project is not known.
+    (``read_trace_spans``, with ``deadline``: it raises
+    ``TraceSpansUnavailable`` only where the probe or the evidence read fails
+    or runs out of time, or the read finds no row of the trace). Nothing
+    where the trace or its project is not known.
     """
     if not trace_id or not project_id:
         return TraceSpanEvidence()
     return read_trace_spans(
-        None, trace_id, project_id, organization, span=span, memo=memo
+        None,
+        trace_id,
+        project_id,
+        organization,
+        span=span,
+        memo=memo,
+        deadline=deadline,
     )
 
 

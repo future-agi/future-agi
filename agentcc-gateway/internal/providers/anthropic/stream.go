@@ -78,7 +78,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 
 	var event streamEvent
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return nil, false, nil // Skip unparseable events.
+		return nil, false, err
 	}
 
 	switch event.Type {
