@@ -440,16 +440,11 @@ def regrade_run_evals(
                 f"Updated enable_tool_evaluation to {enable_tool_evaluation} for run test {run_test.id}"
             )
 
-        # Update each test execution's column order.
-        #
-        # Memory-bounded rewrite: stream test executions with
-        # ``.iterator(chunk_size=100)`` so the queryset is not fully
-        # materialized, and flush ``bulk_update`` in batches of 100 so the
-        # buffer itself stays bounded for large runs.
+        # Update each test execution's column order in memory-bounded, locked
+        # batches so concurrent writers cannot drop sibling metadata keys.
         BATCH_SIZE = 100
         test_execution_count = 0
         updated_test_executions = []
-        test_executions_to_update = []
         no_snapshot = object()
         previous_grading_snapshots = {}
         fallback_snapshot = None
@@ -468,90 +463,92 @@ def regrade_run_evals(
             for eval_config in eval_configs
         ]
 
-        def _flush_bulk_update(buffer):
-            if buffer:
-                TestExecution.objects.bulk_update(
-                    buffer,
+        ordered_execution_ids = sorted(dict.fromkeys(execution_ids), key=str)
+        for offset in range(0, len(ordered_execution_ids), BATCH_SIZE):
+            batch_ids = ordered_execution_ids[offset : offset + BATCH_SIZE]
+            batch = list(
+                TestExecution.all_objects.select_for_update()
+                .filter(id__in=batch_ids)
+                .only("id", "execution_metadata", "picked_up_by_executor")
+                .order_by("id")
+            )
+            for test_execution in batch:
+                test_execution_count += 1
+
+                # Re-read the locked row's metadata and merge only our keys so
+                # sibling stamps (such as result_sink) stay intact.
+                stored = test_execution.execution_metadata
+                metadata: dict[str, Any] = (
+                    dict(stored) if isinstance(stored, dict) else {}
+                )
+                metadata.pop("eval_dispatch_failed", None)
+
+                raw_order = metadata.get("column_order")
+                column_order = (
+                    [dict(col) if isinstance(col, dict) else col for col in raw_order]
+                    if isinstance(raw_order, list)
+                    else []
+                )
+
+                # Normalize legacy camelCase keys in stored column_order entries.
+                for _col in column_order:
+                    if (
+                        isinstance(_col, dict)
+                        and "columnName" in _col
+                        and "column_name" not in _col
+                    ):
+                        _col["column_name"] = _col.pop("columnName")
+
+                # Get existing eval config IDs in column order
+                existing_eval_ids = {
+                    col.get("id")
+                    for col in column_order
+                    if isinstance(col, dict) and col.get("type") == "evaluation"
+                }
+
+                # Add new eval configs to column order if they don't exist
+                for entry in eval_column_entries:
+                    if entry["id"] not in existing_eval_ids:
+                        column_order.append(dict(entry))
+                        logger.info(
+                            f"Added eval config {entry['column_name']} to column order "
+                            f"for test execution {test_execution.id}"
+                        )
+
+                metadata["column_order"] = column_order
+                # Keep the run's graded snapshot aligned with what this re-grade
+                # actually queues so the "Test repaired" banner clears once queued
+                # (and restores on dispatch failure below).
+                existing_snapshot = metadata.get(GRADING_SNAPSHOT_KEY, no_snapshot)
+                previous_grading_snapshots[str(test_execution.id)] = existing_snapshot
+                if (
+                    existing_snapshot is not no_snapshot
+                    or eval_configs
+                    or run_test.enable_tool_evaluation
+                ):
+                    if existing_snapshot is no_snapshot:
+                        if fallback_snapshot is None:
+                            fallback_snapshot = build_grading_snapshot(run_test)
+                        base_snapshot = fallback_snapshot
+                    else:
+                        base_snapshot = existing_snapshot
+                    metadata[GRADING_SNAPSHOT_KEY] = merge_grading_snapshot(
+                        base_snapshot,
+                        eval_configs,
+                        enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
+                    )
+                test_execution.execution_metadata = metadata
+                test_execution.picked_up_by_executor = False
+                updated_test_executions.append(str(test_execution.id))
+
+            if batch:
+                TestExecution.all_objects.bulk_update(
+                    batch,
                     [
                         "execution_metadata",
                         "picked_up_by_executor",
                     ],
                 )
-                buffer.clear()
-
-        for test_execution in TestExecution.objects.filter(
-            id__in=execution_ids
-        ).iterator(chunk_size=BATCH_SIZE):
-            test_execution_count += 1
-
-            # Update column_order to include new eval configs
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-            test_execution.execution_metadata.pop("eval_dispatch_failed", None)
-
-            column_order = test_execution.execution_metadata.get("column_order", [])
-            if not column_order:
-                column_order = []
-
-            # Normalize legacy camelCase keys in stored column_order entries.
-            for _col in column_order:
-                if (
-                    isinstance(_col, dict)
-                    and "columnName" in _col
-                    and "column_name" not in _col
-                ):
-                    _col["column_name"] = _col.pop("columnName")
-
-            # Get existing eval config IDs in column order
-            existing_eval_ids = set()
-            for col in column_order:
-                if col.get("type") == "evaluation":
-                    existing_eval_ids.add(col.get("id"))
-
-            # Add new eval configs to column order if they don't exist
-            for entry in eval_column_entries:
-                if entry["id"] not in existing_eval_ids:
-                    column_order.append(dict(entry))
-                    logger.info(
-                        f"Added eval config {entry['column_name']} to column order "
-                        f"for test execution {test_execution.id}"
-                    )
-
-            test_execution.execution_metadata["column_order"] = column_order
-            # Keep the run's graded snapshot aligned with what this re-grade
-            # actually queues so the "Test repaired" banner clears once queued
-            # (and restores on dispatch failure below).
-            existing_snapshot = test_execution.execution_metadata.get(
-                GRADING_SNAPSHOT_KEY, no_snapshot
-            )
-            previous_grading_snapshots[str(test_execution.id)] = existing_snapshot
-            if (
-                existing_snapshot is not no_snapshot
-                or eval_configs
-                or run_test.enable_tool_evaluation
-            ):
-                if existing_snapshot is no_snapshot:
-                    if fallback_snapshot is None:
-                        fallback_snapshot = build_grading_snapshot(run_test)
-                    base_snapshot = fallback_snapshot
-                else:
-                    base_snapshot = existing_snapshot
-                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = (
-                    merge_grading_snapshot(
-                        base_snapshot,
-                        eval_configs,
-                        enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
-                    )
-                )
-            test_execution.picked_up_by_executor = False
-            test_executions_to_update.append(test_execution)
-            updated_test_executions.append(str(test_execution.id))
-
-            if len(test_executions_to_update) >= BATCH_SIZE:
-                _flush_bulk_update(test_executions_to_update)
-
-        # Flush remainder
-        _flush_bulk_update(test_executions_to_update)
 
         # Convert eval_config_ids to strings
         eval_config_ids_str = [str(ec_id) for ec_id in eval_config_ids]
@@ -611,30 +608,43 @@ def regrade_run_evals(
             CallExecution.objects.bulk_update(
                 pended.calls, ["call_metadata", "eval_outputs"]
             )
-        failed_test_executions = list(
-            TestExecution.objects.filter(id__in=updated_test_executions)
-        )
-        for test_execution in failed_test_executions:
-            test_execution.status = previous_test_execution_statuses.get(
-                str(test_execution.id), test_execution.status
-            )
-            test_execution.picked_up_by_executor = False
-            test_execution.execution_metadata = test_execution.execution_metadata or {}
-            prev_snapshot = previous_grading_snapshots.get(
-                str(test_execution.id), no_snapshot
-            )
-            if prev_snapshot is no_snapshot:
-                test_execution.execution_metadata.pop(GRADING_SNAPSHOT_KEY, None)
-            else:
-                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = prev_snapshot
-            test_execution.execution_metadata["eval_dispatch_failed"] = str(
-                dispatch_error
-            )
-        if failed_test_executions:
-            TestExecution.objects.bulk_update(
-                failed_test_executions,
-                ["status", "picked_up_by_executor", "execution_metadata"],
-            )
+        ordered_failed_ids = sorted(updated_test_executions)
+        if ordered_failed_ids:
+            with transaction.atomic():
+                for offset in range(0, len(ordered_failed_ids), BATCH_SIZE):
+                    batch_ids = ordered_failed_ids[offset : offset + BATCH_SIZE]
+                    failed_test_executions = list(
+                        TestExecution.all_objects.select_for_update()
+                        .filter(id__in=batch_ids)
+                        .only(
+                            "id",
+                            "status",
+                            "picked_up_by_executor",
+                            "execution_metadata",
+                        )
+                        .order_by("id")
+                    )
+                    for test_execution in failed_test_executions:
+                        test_execution.status = previous_test_execution_statuses.get(
+                            str(test_execution.id), test_execution.status
+                        )
+                        test_execution.picked_up_by_executor = False
+                        stored = test_execution.execution_metadata
+                        metadata = dict(stored) if isinstance(stored, dict) else {}
+                        prev_snapshot = previous_grading_snapshots.get(
+                            str(test_execution.id), no_snapshot
+                        )
+                        if prev_snapshot is no_snapshot:
+                            metadata.pop(GRADING_SNAPSHOT_KEY, None)
+                        else:
+                            metadata[GRADING_SNAPSHOT_KEY] = prev_snapshot
+                        metadata["eval_dispatch_failed"] = str(dispatch_error)
+                        test_execution.execution_metadata = metadata
+                    if failed_test_executions:
+                        TestExecution.all_objects.bulk_update(
+                            failed_test_executions,
+                            ["status", "picked_up_by_executor", "execution_metadata"],
+                        )
         if (
             not eval_config_ids
             and enable_tool_evaluation is not None
