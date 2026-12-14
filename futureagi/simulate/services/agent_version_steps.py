@@ -236,11 +236,15 @@ def _reuse_parent_reading(
     runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
 ) -> bool:
     """A version on the same code as its parent takes the parent's document and
-    contract; no reading runs."""
+    contract; no reading runs. A code version reuses its parent's reading only
+    when the parent also has a stored contract."""
     document = stored_agent(
         parent.agent_version_id, with_raw_setup=True, include_stale=True
     )
     if document is None:
+        return False
+    contract = stored_read_contract(parent.agent_version_id)
+    if runtime.source_kind in CODE_KINDS and contract is None:
         return False
     setup = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=parent.agent_version_id
@@ -260,20 +264,24 @@ def _reuse_parent_reading(
             code=exc.code,
         )
         return False
-    contract = stored_read_contract(parent.agent_version_id)
     if contract:
-        store_version_contract(
+        stored = store_version_contract(
             organization_id=runtime.organization_id,
             agent_version_id=runtime.agent_version_id,
             contract=contract,
         )
+        if runtime.source_kind in CODE_KINDS and not stored:
+            return False
     return True
 
 
-def _has_stored_document(version_id: Any) -> bool:
-    return AgentVersionSetup.no_workspace_objects.filter(
+def _has_stored_document(version_id: Any, *, require_contract: bool = False) -> bool:
+    qs = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=version_id, status=AgentVersionSetup.Status.STORED
-    ).exists()
+    )
+    if require_contract:
+        qs = qs.exclude(contract_object_key="")
+    return qs.exists()
 
 
 def reuse_parent_reading(version_id: Any) -> str | None:
@@ -281,7 +289,11 @@ def reuse_parent_reading(version_id: Any) -> str | None:
     the same code; the parent's version id when that happened, else None and the
     version is to be read."""
     runtime = _side_row(version_id)
-    if runtime is None or not runtime.parent_id or _has_stored_document(version_id):
+    if runtime is None or not runtime.parent_id:
+        return None
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         return None
     parent = (
         HarnessAgentVersionRuntime.no_workspace_objects.defer("credential_blob")
@@ -305,7 +317,9 @@ def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
     runtime = _side_row(version_id)
     if runtime is None or runtime.preflight_status != Status.PENDING:
         return StepOutcome("skipped", code="not_pending")
-    if _has_stored_document(version_id):
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         _note(version_id, reading={"status": "stored"})
         return StepOutcome("skipped", code="already_read")
     _note(version_id, step=STEP_READING)

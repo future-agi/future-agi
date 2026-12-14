@@ -533,8 +533,9 @@ def create_selected_harness_run(
     both, per piece. A ``fix_run`` marks the Run as one of its check runs, and
     ``verify`` as a verify of the environment's held-back cases. A Run a coding agent
     asks for (``coding_agent_key_id``) is stamped with its key, and a held-back case
-    in it is refused as an unknown one. ``seed`` and ``parallelism`` replace the
-    environment's; each defaults to what it has. A ``split`` runs that split of the
+    in it is refused as an unknown one. ``seed`` replaces the environment's and defaults
+    to a fresh random seed when omitted; ``parallelism`` defaults to what the environment
+    has. A ``split`` runs that split of the
     locked version of the pinned versions, the given scenarios or else all of it, and
     the Run records that locked version. ``extra_metadata`` is written into the Run's
     metadata as it is made (an RL path-B run's trainer endpoint).
@@ -970,8 +971,9 @@ def create_selected_harness_run(
         _validate_provider_runtime(
             environment_seconds, runtime["max_duration_seconds"], slots
         )
-        if seed is not None:
-            child_payload["seed"] = seed
+        child_payload["seed"] = (
+            seed if seed is not None else secrets.randbits(SEED_BITS)
+        )
         child_metadata = child_payload.setdefault("metadata", {})
         # The run's payload never names which cases are held back; its sandbox still holds
         # every case of the suite.
