@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR $PROJECT_ROOT
 RUN pip install uv && \
     mkdir -p media && \
-    chown -R appuser:appuser /app
+    chown appuser:appuser media
 
 # Copy requirements first for better layer caching
 COPY ./futureagi/requirements.txt ./

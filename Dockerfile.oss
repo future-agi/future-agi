@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean
 
 WORKDIR $PROJECT_ROOT
-RUN pip install uv && mkdir -p media logs static && chown -R appuser:appuser /app
+RUN pip install uv && mkdir -p media logs static && chown appuser:appuser media logs static
 
 COPY futureagi/requirements.txt ./
 RUN uv pip install --system -r requirements.txt --compile-bytecode --no-cache --only-binary av
