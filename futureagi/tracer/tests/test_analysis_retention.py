@@ -243,14 +243,14 @@ def test_retired_legacy_run_is_not_retired_again(
     with django_capture_on_commit_callbacks(execute=True):
         assert retention.expire_analysis_data(
             organization_id=observe_project.organization_id, cutoff=cutoff
-        ) == {"instant_eval_runs": 0, "insight_runs": 1}
+        ) == {"instant_eval_runs": 0, "insight_runs": 1, "why_explanations": 0}
     expired(run)
     deleted_at = run.deleted_at
     # The kept units of a deleted run no longer select it for the backfill.
     with django_capture_on_commit_callbacks(execute=True):
         assert retention.expire_analysis_data(
             organization_id=observe_project.organization_id, cutoff=cutoff
-        ) == {"instant_eval_runs": 0, "insight_runs": 0}
+        ) == {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     run.refresh_from_db()
     assert run.deleted_at == deleted_at
     assert InsightUnit.objects.filter(run=run).count() == 1

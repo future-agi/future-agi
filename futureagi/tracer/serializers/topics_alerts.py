@@ -10,6 +10,7 @@ fraction points), volume_jump a percent from 1 to 1000 (50 = +50% in a day),
 new_topic 0.
 """
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from tracer.services.topics.alerts import (
@@ -17,6 +18,7 @@ from tracer.services.topics.alerts import (
     TOPIC_ONLY_KINDS,
     threshold_problem,
 )
+from tracer.validators import validate_slack_webhook_url
 
 MAX_EMAILS = 5
 
@@ -26,6 +28,12 @@ def _https(value):
         return value
     if not str(value).lower().startswith("https://"):
         raise serializers.ValidationError("Use the https:// address Slack gave you.")
+    # The monitor model checks the same rule on save; checking it here makes
+    # a wrong address a 400 instead of a failed save.
+    try:
+        validate_slack_webhook_url(value)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages) from None
     return value
 
 

@@ -94,7 +94,7 @@ def monitor_for(project, topic_obj, kind, threshold, *, logs=None, lens="want"):
         threshold_operator=alerts.KIND_TO_OPERATOR[kind],
         critical_threshold_value=threshold,
         alert_frequency=60,
-        slack_webhook_url="https://example.com/hook",
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/topics-fixture",
         notification_emails=[],
         logs=logs or [],
     )

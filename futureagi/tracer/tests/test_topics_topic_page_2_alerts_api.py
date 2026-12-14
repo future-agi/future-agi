@@ -30,7 +30,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
 pytestmark = pytest.mark.django_db
 
 ALERTS = "/tracer/topics/alerts/"
-SLACK = "https://example.com/slack-hook"
+SLACK = "https://hooks.slack.com/services/T000/B000/topics-fixture"
 
 
 @pytest.fixture(autouse=True)
@@ -320,6 +320,8 @@ def test_an_unknown_alert_is_not_found(auth_client, observe_project):
         {"kind": "volume_jump", "threshold": 0.5},
         {"kind": "new_topic"},
         {"slack_webhook_url": "http://example.com/hook"},
+        # https, but not a Slack incoming webhook: refused, not a failed save.
+        {"slack_webhook_url": "https://example.com/hook"},
         {"emails": [f"p{n}@example.com" for n in range(6)]},
     ],
 )
