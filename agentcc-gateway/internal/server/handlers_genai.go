@@ -990,6 +990,9 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if errors.Is(startErr, context.DeadlineExceeded) {
 			startErr = models.ErrGatewayTimeout("upstream stream timed out before model output")
 		}
+		if errors.Is(startErr, context.Canceled) {
+			startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
+		}
 		stampProvider(startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
 			// Usage reported before the failure still belongs to this call.

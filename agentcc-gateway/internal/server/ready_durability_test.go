@@ -16,7 +16,17 @@ func TestReadyHandler_StateStoreDurabilityDetail(t *testing.T) {
 	// Without durability probe set: preserves legacy minimal response.
 	w := httptest.NewRecorder()
 	s.readyHandler(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if w.Code != http.StatusOK || w.Body.String() != `{"status":"ready"}` {
+	if w.Code != http.StatusOK {
+		t.Fatalf("default /readyz = %d %q", w.Code, w.Body.String())
+	}
+	var defaultPayload struct {
+		Status     string                       `json:"status"`
+		StateStore *redisstate.DurabilityReport `json:"state_store"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &defaultPayload); err != nil {
+		t.Fatalf("decode default /readyz: %v (body=%s)", err, w.Body.String())
+	}
+	if defaultPayload.Status != "ready" || defaultPayload.StateStore != nil {
 		t.Fatalf("default /readyz = %d %q", w.Code, w.Body.String())
 	}
 

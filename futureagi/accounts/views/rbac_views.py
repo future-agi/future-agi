@@ -24,6 +24,8 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
 )
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
@@ -1008,7 +1010,13 @@ class MemberListAPIView(APIView):
     """
 
     authentication_classes = [MemberWorkspaceAuthentication]
-    permission_classes = [IsAuthenticated, MemberWorkspaceScope, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        MemberWorkspaceScope,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,

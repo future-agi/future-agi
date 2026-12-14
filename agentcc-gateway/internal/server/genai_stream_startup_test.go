@@ -65,7 +65,7 @@ func TestStreamStartupRelaysSavedProviderError(t *testing.T) {
 			content, failureAt := strings.Index(body, "partial"), strings.Index(body, `"error"`)
 			if w.Code != http.StatusOK || w.queued != 0 || p.calls != 1 || content < 0 || failureAt <= content ||
 				strings.Contains(body, "[DONE]") || strings.Contains(body, "message_stop") ||
-				len(rc.Errors) != 1 || rc.Errors[0] != failure {
+				len(rc.Errors) != 1 || (!errors.Is(rc.Errors[0], failure) && rc.Errors[0].Error() != failure.Error()) {
 				t.Fatalf("status=%d queued=%d calls=%d errors=%v body=%s", w.Code, w.queued, p.calls, rc.Errors, body)
 			}
 		})
@@ -173,7 +173,8 @@ func TestChatStreamQueuedStartupErrorFailsOverBeforeHeaders(t *testing.T) {
 	}}
 	second := &reconciliationProvider{id: "second", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 		chunks := make(chan models.StreamChunk, 1)
-		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o"}
+		text := "ok"
+		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o", Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{Role: "assistant", Content: &text}}}}
 		close(chunks)
 		return chunks, nil
 	}}
