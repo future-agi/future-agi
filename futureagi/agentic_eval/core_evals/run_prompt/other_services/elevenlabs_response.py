@@ -94,7 +94,11 @@ def _provider_voice_id(value):
     ElevenLabs voice IDs are 20 characters long; no voice name in
     VOICE_ID_MAP is that long.
     """
-    if not isinstance(value, str) or len(value) < 20:
+    if (
+        not isinstance(value, str)
+        or len(value) < 20
+        or not (value.isascii() and value.isalnum())
+    ):
         return None
     if any(name.lower() == value.lower() for name in VOICE_ID_MAP):
         return None
