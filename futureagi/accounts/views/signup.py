@@ -1207,6 +1207,9 @@ def accept_invitation_mail(request, uidb64, token):
                 transaction.set_rollback(True)
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
+            # accept() stored the invited workspace in config with its own
+            # UPDATE; re-read so the save below does not put the old config back.
+            user.refresh_from_db()
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token

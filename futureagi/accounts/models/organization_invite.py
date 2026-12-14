@@ -9,6 +9,14 @@ from django.utils import timezone
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.utils.base_model import BaseModel
 
+# Inviting an existing account writes its waiting OrganizationMembership just
+# after the invite, in the same request, so that row's ``updated_at`` can be a
+# moment past the invite's ``created_at``. Invites sent before the refresh that
+# follows that write (and invites to an account that was inactive then) keep
+# that ordering. A membership change this close to the invite is the invite's
+# own write, not a removal.
+INVITE_OWN_WRITE_GRACE = timedelta(minutes=1)
+
 
 class InviteStatus:
     PENDING = "Pending"
@@ -165,13 +173,16 @@ class OrganizationInvite(BaseModel):
             return deleted_at is None or deleted_at >= self.created_at
         if not user.is_active and not user.ever_activated:
             return False
-        if org_membership.updated_at and org_membership.updated_at > self.created_at:
+        written_with_invite = (
+            org_membership.updated_at is not None
+            and org_membership.updated_at <= self.created_at + INVITE_OWN_WRITE_GRACE
+        )
+        if org_membership.updated_at and not written_with_invite:
             return True
         if (
             self.accepted_by_id == user.pk
             and org_membership.invited_by_id == self.invited_by_id
-            and org_membership.updated_at is not None
-            and self.created_at >= org_membership.updated_at
+            and written_with_invite
         ):
             return False
         if user.organization_id == self.organization_id:

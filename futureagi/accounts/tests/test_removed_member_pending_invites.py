@@ -360,3 +360,135 @@ class TestPendingInvitesClosedOnRemovalAndDeactivation:
         org_mem.refresh_from_db()
         assert org_mem.is_active is True
         assert org_mem.deleted is False
+
+
+def _active_elsewhere_with_waiting_invite(org, ws, owner, email, written_after):
+    """An account active in its own organization, invited to ``org``.
+
+    The waiting membership in ``org`` is stamped ``written_after`` past the
+    invite's ``created_at``, as the invite's own write leaves it.
+    """
+    home_org, home_ws, _ = _make_org_with_owner(f"Home {email}", f"home-{email}")
+    member, _ = _make_member(
+        home_org, home_ws, email, OrganizationRoles.MEMBER, Level.MEMBER
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=org,
+        target_email=member.email,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=owner,
+        accepted_by=member,
+        status=InviteStatus.PENDING,
+    )
+    waiting = OrganizationMembership.objects.create(
+        user=member,
+        organization=org,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        invited_by=owner,
+        is_active=False,
+    )
+    OrganizationMembership.all_objects.filter(pk=waiting.pk).update(
+        updated_at=invite.created_at + written_after
+    )
+    return member, invite, waiting
+
+
+@pytest.mark.django_db
+class TestInvitesWrittenBeforeTheirMembership:
+    """Pending invites whose waiting membership was written just after them."""
+
+    def test_sign_in_accepts_invite_written_just_before_its_membership(self):
+        org, ws, owner = _make_org_with_owner("Grace Org", "owner-grace@other.example")
+        member, invite, waiting = _active_elsewhere_with_waiting_invite(
+            org, ws, owner, "member-grace@other.example", timedelta(milliseconds=200)
+        )
+
+        accept_pending_invites(member)
+
+        waiting.refresh_from_db()
+        assert waiting.is_active is True
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+
+    def test_resend_keeps_invite_written_just_before_its_membership(self):
+        org, ws, owner = _make_org_with_owner(
+            "Grace Resend Org", "owner-grace-res@other.example"
+        )
+        member, invite, waiting = _active_elsewhere_with_waiting_invite(
+            org, ws, owner, "member-grace-res@other.example", timedelta(seconds=2)
+        )
+
+        client = _auth_client(owner, org, ws)
+        with patch("accounts.utils.email_helper"):
+            resp = client.post(
+                "/accounts/organization/invite/resend/",
+                {"invite_id": str(invite.id)},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        waiting.refresh_from_db()
+        assert waiting.is_active is False
+
+    def test_membership_turned_off_well_after_the_invite_is_not_restored(self):
+        org, ws, owner = _make_org_with_owner(
+            "Late Removal Org", "owner-late@other.example"
+        )
+        member, invite, waiting = _active_elsewhere_with_waiting_invite(
+            org, ws, owner, "member-late@other.example", timedelta(hours=2)
+        )
+
+        with pytest.raises(ValueError, match="removed or deactivated"):
+            invite.accept(member)
+
+        waiting.refresh_from_db()
+        assert waiting.is_active is False
+
+
+@pytest.mark.django_db
+def test_accept_link_keeps_the_invited_workspace_in_config():
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
+    from accounts.utils import build_invite_accept_link
+
+    org, ws, owner = _make_org_with_owner("Link Org", "owner-link@other.example")
+    invitee = User.objects.create_user(
+        email="invitee-link@other.example",
+        password="test-password-123!",
+        name="invitee-link",
+        organization=org,
+        invited_by=owner,
+        is_active=False,
+    )
+    OrganizationMembership.objects.create(
+        user=invitee,
+        organization=org,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        invited_by=owner,
+        is_active=False,
+    )
+    invite = _create_pending_invite(org, ws, invitee.email, owner)
+    token = build_invite_accept_link(invitee).rsplit("/", 1)[-1]
+    uid = urlsafe_base64_encode(force_bytes(invitee.pk))
+
+    resp = APIClient().post(
+        f"/accounts/accept-invitation/{uid}/{token}/",
+        {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    stored = User.objects.get(pk=invitee.pk)
+    assert stored.is_active is True
+    assert stored.config["orgWorkspaceMap"][str(org.id)] == str(ws.id)
+    assert stored.config["currentOrganizationId"] == str(org.id)
