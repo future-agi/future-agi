@@ -2,7 +2,8 @@
 
 accounts/middleware/refresh_cookie.py, wired in by tfc/settings/refresh_cookie.py.
 The sign-in, refresh and logout tests run the real views through the
-middleware stack; the others call the middleware with stub views.
+middleware stack, wired into the test settings as the deployed settings wire
+it; the others call the middleware with stub views.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ from tfc.settings.refresh_cookie import (
 from tfc.settings.refresh_cookie import (
     TOKEN_TRANSPORT_HEADER as CORS_TRANSPORT_HEADER,
 )
+from tfc.settings.settings import CORS_ALLOW_HEADERS as DEPLOYED_CORS_ALLOW_HEADERS
+from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 PASSWORD = "testpassword123"
 APP_ORIGIN = "http://localhost:3000"  # in the default CSRF_TRUSTED_ORIGINS
@@ -72,10 +75,18 @@ def _refresh_row(user):
     )
 
 
+@pytest.fixture
+def refresh_cookie_wired(settings):
+    """The test settings' own middleware list, wired as tfc/settings/settings.py
+    wires the deployed one: the refresh-cookie middleware just outside CORS."""
+    settings.MIDDLEWARE = with_refresh_cookie_middleware(settings.MIDDLEWARE)
+
+
 # --- the real views ---------------------------------------------------------
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("refresh_cookie_wired")
 class TestSignInRefreshLogout:
     def test_sign_in_puts_the_refresh_token_in_an_http_only_cookie(self, user):
         client = APIClient()
@@ -210,6 +221,7 @@ class TestSignInRefreshLogout:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("refresh_cookie_wired")
 class TestPreflight:
     def _preflight(self, origin):
         return APIClient().options(
@@ -434,10 +446,13 @@ def test_the_header_is_allowed_once():
     assert with_token_transport_header(headers) == headers
 
 
-def test_the_running_settings_carry_the_wiring():
+def test_the_deployed_settings_carry_the_wiring():
+    assert CORS_TRANSPORT_HEADER in DEPLOYED_CORS_ALLOW_HEADERS
+    # The test settings take the deployed CORS headers as they are.
     assert CORS_TRANSPORT_HEADER in django_settings.CORS_ALLOW_HEADERS
     assert CORS_TRANSPORT_HEADER == TOKEN_TRANSPORT_HEADER.lower()
-    middleware = list(django_settings.MIDDLEWARE)
+    middleware = list(DEPLOYED_MIDDLEWARE)
+    assert middleware.count(REFRESH_COOKIE_MIDDLEWARE) == 1
     assert middleware.index(REFRESH_COOKIE_MIDDLEWARE) + 1 == middleware.index(
         CORS_MIDDLEWARE
     )
