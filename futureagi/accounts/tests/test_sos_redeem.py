@@ -7,7 +7,7 @@ hour after it began.
 import hashlib
 import uuid
 from datetime import timedelta
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from django.core.cache import cache
@@ -131,6 +131,32 @@ class TestTheIssuingOperatorRedeems:
             response = _redeem(client, code, HTTP_AUTHORIZATION=f"Bearer {own}")
 
         assert response.status_code == 200, response.content
+        assert _support_rows(user).count() == 1
+
+    @pytest.mark.parametrize("proof", ["admin_session", "operator_token"])
+    def test_with_the_pages_form_encoded_post(self, operator, user, proof):
+        """The /sos page posts URLSearchParams: a form-encoded simple request,
+        so the browser sends no preflight. The view reads that body whatever
+        the API's default parsers are."""
+        code = _issue(user, operator)
+        fields = {"code": code}
+        if proof == "operator_token":
+            client = Client()
+            fields["operator_token"] = issue_tokens(operator, accept_invites=False)[
+                "access"
+            ]
+        else:
+            client = _signed_in(operator)
+
+        response = client.post(
+            reverse("sos-redeem"),
+            urlencode(fields),
+            content_type="application/x-www-form-urlencoded;charset=UTF-8",
+            HTTP_ORIGIN=APP,
+        )
+
+        assert response.status_code == 200, response.content
+        assert set(response.json()) == {"access"}
         assert _support_rows(user).count() == 1
 
     def test_a_cross_origin_post_needs_no_csrf_token(self, operator, user):

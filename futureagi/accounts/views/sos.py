@@ -29,6 +29,7 @@ from django.http import HttpResponse, JsonResponse
 from django.utils.cache import patch_vary_headers
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -126,6 +127,9 @@ class SosRedeemView(APIView):
     # is not the operator's before the code could say whose it is.
     authentication_classes = []
     permission_classes = [AllowAny]
+    # The /sos page posts a form-encoded body, a simple request that needs no
+    # preflight; read it whatever the API's default parsers are.
+    parser_classes = [FormParser, MultiPartParser, JSONParser]
 
     def initial(self, request, *args, **kwargs):
         # Read the admin session's user before DRF authenticates: with no
