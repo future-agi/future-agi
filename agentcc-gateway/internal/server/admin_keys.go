@@ -2,13 +2,18 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -24,19 +29,31 @@ type keyRevocationErrorPublisher interface {
 	PublishWithError(ctx context.Context, keyID string) error
 }
 
+// keyRevocationCredentialPublisher persists the captured credential identity,
+// not the potentially reusable administrative/configuration slot ID.
+type keyRevocationCredentialPublisher interface {
+	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
-	checkBearer         adminBearerCheck
+	adminToken          string
+	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
 }
 
 // NewKeyHandlers creates key admin handlers.
-func NewKeyHandlers(keyStore *auth.KeyStore, checkBearer adminBearerCheck) *KeyHandlers {
+func NewKeyHandlers(keyStore *auth.KeyStore, adminToken string) *KeyHandlers {
 	return &KeyHandlers{
-		keyStore:    keyStore,
-		checkBearer: checkBearer,
+		keyStore:   keyStore,
+		adminToken: adminToken,
 	}
+}
+
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
 }
 
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
@@ -45,13 +62,29 @@ func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
-	if !configured {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
+			return false
+		}
+		return true
+	}
+	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	if !authorized {
+	token := r.Header.Get("Authorization")
+	expected := "Bearer " + h.adminToken
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
@@ -67,6 +100,9 @@ func (h *KeyHandlers) ListKeys(w http.ResponseWriter, r *http.Request) {
 	}
 
 	keys := h.keyStore.List()
+	for i, key := range keys {
+		keys[i] = h.keyStore.Snapshot(key)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -83,10 +119,12 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req gatewayadmin.CreateKeyRequest
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminKeyBodyBytes, &req, true); err != nil {
+		if tooLarge {
+			models.WriteError(w, errRequestTooLarge(maxAdminKeyBodyBytes))
+			return
+		}
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 
@@ -95,25 +133,80 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A key's authority is set once, when it is created, by the platform:
+	// org_id, and allow_policy_override on its playground key. The other
+	// reserved names never come through this API (PUT refuses a change to
+	// any of them), so a create that sends one is refused whole.
+	if names := auth.NotPlatformSetMetadata(req.Metadata); len(names) > 0 {
+		models.WriteError(w, models.ErrBadRequest("reserved_metadata", fmt.Sprintf(
+			"metadata %s cannot be set when a key is created here: org_id and allow_policy_override are the only reserved names this API takes",
+			strings.Join(names, ", "))))
+		return
+	}
+
 	owner := ""
 	if req.Owner != nil {
 		owner = *req.Owner
 	}
-	key, rawKey := h.keyStore.Create(req.Name, owner, req.Models, req.Providers, req.Metadata)
+	mode := "off"
+	if req.MetadataEnforcement != nil {
+		mode = *req.MetadataEnforcement
+	}
+	if mode == "" || !config.ValidMetadataEnforcement(mode) {
+		models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
+		return
+	}
+	expiresAt, apiErr := parseKeyExpiry(req.ExpiresAt)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
+	if key == nil {
+		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":         key.ID,
-		"key":        rawKey, // Full key shown only on creation.
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"models":     key.AllowedModels,
-		"providers":  key.AllowedProviders,
-		"created_at": key.CreatedAt,
-	})
+	key = h.keyStore.Snapshot(key)
+	resp := map[string]interface{}{
+		"id":                   key.ID,
+		"key":                  rawKey, // Full key shown only on creation.
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"models":               key.AllowedModels,
+		"providers":            key.AllowedProviders,
+		"created_at":           key.CreatedAt,
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
+	}
+	json.NewEncoder(w).Encode(resp)
+}
+
+// parseKeyExpiry reads a create request's expires_at: nil when it is absent,
+// else an RFC 3339 time that must be in the future. A key past its expiry
+// authenticates nothing, so a create with one already past is refused rather
+// than minting a key that never works.
+func parseKeyExpiry(raw *string) (*time.Time, *models.APIError) {
+	if raw == nil {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(*raw))
+	if err != nil {
+		return nil, models.ErrBadRequest("invalid_expires_at",
+			"expires_at must be an RFC 3339 timestamp, such as 2030-01-02T15:04:05Z")
+	}
+	if !t.After(time.Now()) {
+		return nil, models.ErrBadRequest("invalid_expires_at", "expires_at must be in the future")
+	}
+	// Stored and shown in UTC, whatever offset the caller wrote.
+	t = t.UTC()
+	return &t, nil
 }
 
 // ImportKeys handles POST /-/keys/sync: the control plane pushes keys it holds
@@ -129,7 +222,7 @@ func (h *KeyHandlers) ImportKeys(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 10<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 	keys := make([]auth.SyncedKey, len(req.Keys))
@@ -162,7 +255,7 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := h.keyStore.Get(keyID)
+	key := h.keyStore.Snapshot(h.keyStore.Get(keyID))
 	if key == nil {
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return
@@ -171,20 +264,24 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
-		"id":         key.ID,
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"key_type":   key.KeyType,
-		"created_at": key.CreatedAt,
-		"updated_at": key.UpdatedAt,
+		"id":                   key.ID,
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"key_type":             key.KeyType,
+		"created_at":           key.CreatedAt,
+		"updated_at":           key.UpdatedAt,
 	}
 	if lastUsed := key.GetLastUsedAt(); lastUsed != nil {
 		resp["last_used_at"] = lastUsed
 	}
 	if key.IsManaged() {
 		resp["credit_balance"] = key.BalanceUSD()
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
 	}
 	if len(key.AllowedModels) > 0 {
 		resp["allowed_models"] = key.AllowedModels
@@ -210,23 +307,27 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	revoked := h.keyStore.Revoke(keyID)
+	if h.keyStore.ConfigKeyNotRevocable(keyID) {
+		models.WriteError(w, &models.APIError{Status: http.StatusConflict, Type: models.ErrTypeInvalidRequest,
+			Code: "config_key_not_revocable", Message: "Remove deployment keys from operator configuration"})
+		return
+	}
+	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
 
-	// Broadcast the revocation to all other replicas via Redis pub/sub, even
-	// when this replica does not hold the key: the replica that created it may
-	// be the only one that does until the next sync. Unknown IDs are a no-op
-	// there. A broadcast that fails is answered 503 revocation_not_broadcast,
-	// so the caller does not treat the delete as confirmed and can retry it.
-	// A key this replica does not hold is never answered 200: a sent pub/sub
-	// message is not proof that any replica revoked it.
+	// Broadcast revocation to all other replicas via Redis pub/sub, even when
+	// this replica does not hold the key: the replica that created it may be
+	// the only one that does until the next sync. Unknown IDs are a no-op there.
 	var publishErr error
-	if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
+	if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
+		publishErr = pub.PublishCredentialWithError(r.Context(), keyID, keyHash)
+	} else if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
 		publishErr = pub.PublishWithError(r.Context(), keyID)
 	} else if h.revocationPublisher != nil {
 		h.revocationPublisher.Publish(r.Context(), keyID)
 	}
 	if publishErr != nil {
-		// Never expose transport details.
+		// Local revocation already took effect. Unknown identity or publication
+		// failure cannot claim durable success; never expose transport details.
 		models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
 			Code: "revocation_not_broadcast", Message: "revocation not broadcast"})
 		return
@@ -255,33 +356,58 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req gatewayadmin.UpdateKeyRequest
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminKeyBodyBytes, &req, true); err != nil {
+		if tooLarge {
+			models.WriteError(w, errRequestTooLarge(maxAdminKeyBodyBytes))
+			return
+		}
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 
-	key, ok := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata)
-	if !ok {
+	var mode string
+	if req.MetadataEnforcement != nil {
+		if *req.MetadataEnforcement == "" || !config.ValidMetadataEnforcement(*req.MetadataEnforcement) {
+			models.WriteError(w, models.ErrBadRequest("invalid_metadata_enforcement", "metadata_enforcement must be off, log_only or reject"))
+			return
+		}
+		mode = *req.MetadataEnforcement
+	}
+	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	var reserved *auth.ReservedMetadataError
+	switch {
+	case errors.As(err, &reserved):
+		models.WriteError(w, &models.APIError{
+			Status:  http.StatusConflict,
+			Type:    models.ErrTypeInvalidRequest,
+			Code:    "reserved_metadata",
+			Message: reserved.Error(),
+		})
+		return
+	case err != nil:
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return
 	}
+	key = h.keyStore.Snapshot(key)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
-		"id":         key.ID,
-		"key_prefix": key.KeyPrefix,
-		"name":       key.Name,
-		"owner":      key.Owner,
-		"status":     key.Status,
-		"key_type":   key.KeyType,
-		"created_at": key.CreatedAt,
-		"updated_at": key.UpdatedAt,
+		"id":                   key.ID,
+		"key_prefix":           key.KeyPrefix,
+		"metadata_enforcement": key.MetadataEnforcement,
+		"name":                 key.Name,
+		"owner":                key.Owner,
+		"status":               key.Status,
+		"key_type":             key.KeyType,
+		"created_at":           key.CreatedAt,
+		"updated_at":           key.UpdatedAt,
 	}
 	if lastUsed := key.GetLastUsedAt(); lastUsed != nil {
 		resp["last_used_at"] = lastUsed
+	}
+	if key.ExpiresAt != nil {
+		resp["expires_at"] = key.ExpiresAt
 	}
 	if len(key.AllowedModels) > 0 {
 		resp["allowed_models"] = key.AllowedModels
@@ -310,8 +436,12 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Amount float64 `json:"amount"` // USD
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminSmallBodyBytes, &req, false); err != nil {
+		if tooLarge {
+			models.WriteError(w, errRequestTooLarge(maxAdminSmallBodyBytes))
+			return
+		}
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 	if req.Amount <= 0 {

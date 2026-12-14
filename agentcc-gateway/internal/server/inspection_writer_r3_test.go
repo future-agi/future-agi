@@ -244,7 +244,7 @@ func TestInspectionR3RegistrationInventory(t *testing.T) {
 		for _, routes := range srv.router.paramIndex {
 			n += len(routes)
 		}
-		return n + len(srv.router.remainders)
+		return n + len(srv.router.wildcardRoutes) + len(srv.router.escapedRoutes)
 	}() {
 		t.Fatal("inventory does not cover actual registrations")
 	}

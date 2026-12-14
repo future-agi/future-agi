@@ -5,19 +5,24 @@ These run alongside the old endpoints during transition.
 Old endpoints remain untouched until Phase 4 cutover.
 """
 
+from collections.abc import Mapping
+
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
+    MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
     RefusesSupportSession,
     RefusesWorkspaceBoundKey,
@@ -72,6 +77,7 @@ from tfc.permissions.rbac import (
     CanManageTargetUser,
     IsOrganizationAdmin,
     IsOrganizationAdminOrWorkspaceAdmin,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import (
@@ -1093,14 +1099,28 @@ class MemberListAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        # Org-level member list always returns full workspace memberships;
+        # Org-level member list returns full workspace memberships;
         # workspace_id is NOT used here (it's only for workspace-scoped endpoints).
+        # A workspace-bound key sees only its own workspace's members and their
+        # memberships in that workspace.
+        own_workspace_id = (
+            str(request.org_api_key.workspace_id)
+            if _is_workspace_bound_key(request)
+            else None
+        )
 
         viewer_membership = get_org_membership(request.user)
         viewer_org_level = viewer_membership.level_or_legacy if viewer_membership else 0
 
         # Build pending/expired invites
         invites = self._get_invites(organization, viewer_org_level)
+        if own_workspace_id:
+            invites = [
+                inv
+                for inv in invites
+                if inv["org_level"] >= Level.ADMIN
+                or any(w["workspace_id"] == own_workspace_id for w in inv["workspaces"])
+            ]
 
         # Collect emails with pending invites so we can deduplicate
         invited_emails = {inv["email"] for inv in invites}
@@ -1112,6 +1132,7 @@ class MemberListAPIView(APIView):
             organization,
             workspace_id=None,
             exclude_emails=invited_emails,
+            limit_workspace_id=own_workspace_id,
         )
 
         # Combine into a single list
@@ -1193,16 +1214,32 @@ class MemberListAPIView(APIView):
             }
         )
 
-    def _get_members(self, organization, workspace_id=None, exclude_emails=None):
+    def _get_members(
+        self,
+        organization,
+        workspace_id=None,
+        exclude_emails=None,
+        limit_workspace_id=None,
+    ):
         """Return org members (active and deactivated) as dicts.
 
         Args:
             exclude_emails: set of emails to skip (e.g. those with pending invites
                             created by dual-write, to avoid duplicate rows).
+            limit_workspace_id: when set, only members of that workspace (and the
+                            organization Admins with access to it) are returned,
+                            with their memberships in that workspace only.
         """
         memberships = OrganizationMembership.objects.filter(
             organization=organization,
         ).select_related("user")
+        if limit_workspace_id:
+            in_workspace = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id=limit_workspace_id, is_active=True
+            ).values("user_id")
+            memberships = memberships.filter(
+                Q(user_id__in=in_workspace) | (org_admin_q() & Q(is_active=True))
+            )
 
         if exclude_emails:
             memberships = memberships.exclude(user__email__in=exclude_emails)
@@ -1216,6 +1253,8 @@ class MemberListAPIView(APIView):
         ).select_related("workspace")
         if workspace_id:
             ws_qs = ws_qs.filter(workspace_id=workspace_id)
+        if limit_workspace_id:
+            ws_qs = ws_qs.filter(workspace_id=limit_workspace_id)
         # Build lookup: user_id -> list of workspace memberships
         ws_by_user = {}
         for ws_mem in ws_qs:
@@ -1282,6 +1321,10 @@ class MemberListAPIView(APIView):
                     all_org_workspaces = Workspace.objects.filter(
                         organization=organization, is_active=True
                     )
+                    if limit_workspace_id:
+                        all_org_workspaces = all_org_workspaces.filter(
+                            pk=limit_workspace_id
+                        )
                     for ws in all_org_workspaces:
                         if str(ws.id) not in explicit_ws_ids:
                             workspaces_list.append(
@@ -1389,6 +1432,78 @@ class MemberListAPIView(APIView):
         return results
 
 
+_BUILTIN_ORG_LEVELS = frozenset(level for level, _ in Level.CHOICES)
+_BUILTIN_WS_LEVELS = frozenset(level for level, _ in Level.WORKSPACE_CHOICES)
+_BUILTIN_ROLE_NAMES = frozenset(
+    {
+        "owner",
+        "admin",
+        "member",
+        "viewer",
+        "workspace_admin",
+        "workspace_member",
+        "workspace_viewer",
+        "workspace admin",
+        "workspace member",
+        "workspace viewer",
+    }
+)
+
+
+def _is_custom_role_assignment(validated_data, raw_data=None) -> bool:
+    """Return True only when a role update assigns a custom (non-built-in) role.
+
+    Built-in organization roles (Owner=15, Admin=8, Member=3, Viewer=1) and
+    built-in workspace roles (Workspace Admin=8, Workspace Member=3, Workspace
+    Viewer=1) are available on every plan without the Security Pack.
+    """
+    payload = dict(validated_data) if isinstance(validated_data, Mapping) else {}
+    if isinstance(raw_data, Mapping):
+        for key in (
+            "custom_role_id",
+            "custom_role",
+            "role_id",
+            "org_level_role",
+            "org_role",
+            "ws_role",
+            "role",
+        ):
+            if key in raw_data and key not in payload:
+                payload[key] = raw_data[key]
+
+    if (
+        payload.get("custom_role_id")
+        or payload.get("custom_role")
+        or payload.get("role_id")
+    ):
+        return True
+    org_level = payload.get("org_level")
+    if org_level is not None and org_level not in _BUILTIN_ORG_LEVELS:
+        return True
+    ws_level = payload.get("ws_level")
+    if ws_level is not None and ws_level not in _BUILTIN_WS_LEVELS:
+        return True
+    workspace_access = payload.get("workspace_access")
+    if isinstance(workspace_access, (list, tuple)):
+        for entry in workspace_access:
+            if not isinstance(entry, Mapping):
+                continue
+            if entry.get("custom_role_id") or entry.get("custom_role"):
+                return True
+            entry_level = entry.get("level", entry.get("ws_level"))
+            if entry_level is not None and entry_level not in _BUILTIN_WS_LEVELS:
+                return True
+    for key in ("org_level_role", "org_role", "ws_role", "role"):
+        role_name = payload.get(key)
+        if (
+            isinstance(role_name, str)
+            and role_name.strip()
+            and role_name.strip().lower() not in _BUILTIN_ROLE_NAMES
+        ):
+            return True
+    return False
+
+
 class MemberRoleUpdateAPIView(APIView):
     """
     POST /accounts/organization/members/role/
@@ -1414,7 +1529,9 @@ class MemberRoleUpdateAPIView(APIView):
         data = request.validated_data
         organization = resolve_org(request)
 
-        if organization:
+        if organization and _is_custom_role_assignment(
+            data, getattr(request, "data", None)
+        ):
             from tfc.ee_gating import EEFeature, check_ee_feature
 
             check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
@@ -1943,7 +2060,8 @@ class WorkspaceMemberListAPIView(APIView):
     Org Admin+ users who auto-access are included with derived WS Admin role.
     """
 
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope]
 
     @validated_request(
         query_serializer=WorkspaceMemberListRequestSerializer,
@@ -1995,7 +2113,8 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -2011,9 +2130,11 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         if not organization:
             return gm.bad_request(get_error_message("USER_NOT_IN_ORG"))
 
-        from tfc.ee_gating import EEFeature, check_ee_feature
+        data = request.validated_data
+        if _is_custom_role_assignment(data, getattr(request, "data", None)):
+            from tfc.ee_gating import EEFeature, check_ee_feature
 
-        check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
+            check_ee_feature(EEFeature.CUSTOM_ROLES, org_id=str(organization.id))
 
         # Verify workspace
         try:
@@ -2035,41 +2156,62 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
         user_id = data["user_id"]
         new_ws_level = data["ws_level"]
 
-        # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # B2 fix: Verify actor's workspace level is strictly above target's
-        target_ws_level = ws_membership.level_or_legacy
-        if org_level < Level.ADMIN:
-            actor_ws_level = get_effective_workspace_level(request.user, workspace_id)
-            if actor_ws_level is None or actor_ws_level <= target_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+        with transaction.atomic():
+            # The target's account row, then its membership rows, in the order
+            # the other member-changing paths take them. Every decision below
+            # reads the target after these locks, so a concurrent promotion or
+            # removal is seen before the role is written.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
                 )
-            # Issue 9 fix: prevent non-Org-Admin from setting level >= their own
-            if new_ws_level >= actor_ws_level:
-                return gm.forbidden_response(
-                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
-                )
+                .order_by("pk")
+            )
 
-        old_level = ws_membership.level_or_legacy
-        ws_membership.level = new_ws_level
-        ws_membership.role = Level.to_ws_role(new_ws_level)
-        ws_membership.save(update_fields=["level", "role"])
+            # Cannot modify Org Admin+ workspace roles (they auto-have WS Admin)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(get_error_message("WS_ROLE_MODIFY_ORG_ADMIN"))
+
+            try:
+                ws_membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=user_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # The actor's workspace level must be strictly above the target's.
+            target_ws_level = ws_membership.level_or_legacy
+            if org_level < Level.ADMIN:
+                actor_ws_level = get_effective_workspace_level(
+                    request.user, workspace_id
+                )
+                if actor_ws_level is None or actor_ws_level <= target_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                    )
+                # Below org Admin, no role at or above the actor's own.
+                if new_ws_level >= actor_ws_level:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                    )
+
+            old_level = ws_membership.level_or_legacy
+            ws_membership.level = new_ws_level
+            ws_membership.role = Level.to_ws_role(new_ws_level)
+            ws_membership.save(update_fields=["level", "role"])
 
         log_audit(
             organization=organization,
@@ -2099,7 +2241,8 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,
@@ -2137,42 +2280,58 @@ class WorkspaceMemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF_FROM_WS"))
 
-        # Cannot remove Org Admin+ (they auto-access all workspaces)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # Below org Admin, another Workspace Admin of this workspace stays.
-        if (
-            org_level < Level.ADMIN
-            and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-        ):
-            return gm.forbidden_response(get_error_message("WS_ROLE_MODIFY_FORBIDDEN"))
+        with transaction.atomic():
+            # The target's account row, then all of its workspace membership
+            # rows in this organization, so two removals of the same member in
+            # different workspaces wait on each other and the second counts
+            # what the first left.
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
+            active_rows = list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    is_active=True,
+                )
+                .order_by("pk")
+            )
 
-        # Block removal if this is the user's last workspace in the org.
-        # Every org member must have at least one workspace.
-        # Use no_workspace_objects to count across ALL workspaces (not just current).
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=user_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+            # Cannot remove Org Admin+ (they auto-access all workspaces)
+            if (
+                target_org_membership is not None
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(
+                    get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+                )
 
-        ws_membership.delete()
+            ws_membership = next(
+                (row for row in active_rows if row.workspace_id == workspace.pk), None
+            )
+            if ws_membership is None:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # Below org Admin, another Workspace Admin of this workspace stays.
+            if (
+                org_level < Level.ADMIN
+                and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+            ):
+                return gm.forbidden_response(
+                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                )
+
+            # Every org member keeps at least one workspace, counted across all
+            # of them under the locks above.
+            if len(active_rows) <= 1:
+                return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+
+            ws_membership.delete()
 
         log_audit(
             organization=organization,

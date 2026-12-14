@@ -97,16 +97,6 @@ _VIEW_PREREQUISITES = {
 _ADDITIONS = frozenset(
     key for columns in upgrade.MIGRATIONS.values() for key in columns
 )
-# PostgreSQL-owned fields a packaged migration adds to an existing mirror. Their
-# ADDs must reproduce the PeerDB mapping of the inspected PostgreSQL column.
-_SOURCE_ADDITIONS = {
-    key: shape
-    for name in (
-        "cdc_003_agent_definition_fields.sql",
-        "cdc_004_call_execution_fields.sql",
-    )
-    for key, shape in upgrade.MIGRATIONS[name].items()
-}
 # Older CREATEs declared these fields even though PG never supplied them. Only
 # validate them when already present; never add, drop or change them on upgrade.
 _RETAINED_SESSION_COLUMNS = {
@@ -516,12 +506,18 @@ def _source_definitions(
         }
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
-        # Unlike derived fields, these ADDs must reproduce the inspected PG type.
-        for (target, column), (expected_type, _, _) in _SOURCE_ADDITIONS.items():
-            if target == name and columns[column] != expected_type:
-                raise BootstrapError(
-                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
-                )
+        # Unlike derived fields, source-owned ADDs must reproduce the inspected PG type.
+        for migration_name, cols in upgrade.MIGRATIONS.items():
+            if migration_name in (
+                upgrade.MIGRATION_NAME,
+                "cdc_002_usage_eval_fields.sql",
+            ):
+                continue
+            for (target, column), (expected_type, _, _) in cols.items():
+                if target == name and columns[column] != expected_type:
+                    raise BootstrapError(
+                        f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                    )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
@@ -908,7 +904,7 @@ def bootstrap_cdc(
     """One serialized apply, no retries/cleanup. Any failure stops subsequent DDL.
 
     With inspect_source, PeerDB-created tables are prerequisites, never CREATE or
-    ALTER targets except for the packaged source-field additions and optional derived eval fields.
+    ALTER targets except for the packaged agent fields and optional derived eval fields.
     No cdc001 is applied or recorded. Without inspect_source the separately
     qualified canonical path is retained.
 

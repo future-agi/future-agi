@@ -17,7 +17,7 @@ import {
 } from "src/auth/context/jwt/refresh-credential";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import {
   checkRequestContract,
   checkResponseContract,
@@ -480,6 +480,7 @@ export const endpoints = {
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
+    changePassword: apiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {
         uidb64,
@@ -641,6 +642,8 @@ export const endpoints = {
   knowledge: {
     knowledgeBase: apiPath("/model-hub/knowledge-base/"),
     list: apiPath("/model-hub/knowledge-base/get/"),
+    // Pickers: every knowledge base of the organization as {id, name}.
+    pickerList: apiPath("/model-hub/knowledge-base/list/"),
     dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
     readiness: apiPath("/model-hub/knowledge-base/readiness/"),
@@ -1776,6 +1779,8 @@ export const endpoints = {
     scan: apiPath("/simulate/agents/scan/"),
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
+    scanStop: (id) =>
+      apiPath("/simulate/agents/scan/{scan_id}/stop/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
     connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
@@ -2085,6 +2090,13 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
         test_execution_id: id,
       }),
+    // The evaluations an ask about this run can use, each input with the kind
+    // the server proposes.
+    askEvaluations: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/",
+        { test_execution_id: id },
+      ),
     askDetail: (id, askId) =>
       apiPath(
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
@@ -2349,6 +2361,10 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/remove-provider/", { id: id }),
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
+    testPlaygroundStream: (id) =>
+      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", { id }),
+    managedModels: uncontractedApiPath("/agentcc/managed-models/"),
+    managedModelsCatalog: uncontractedApiPath("/agentcc/managed-models/catalog/"),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2361,6 +2377,8 @@ export const endpoints = {
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
+    mcpServedTools: (id) =>
+      uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>
@@ -2373,6 +2391,84 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
+    mcpApproval: (approvalId) =>
+      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+        approval_id: approvalId,
+      }),
+    mcpApprovalDetail: (approvalId) =>
+      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+        approval_id: approvalId,
+      }),
+    mcpApprovalDecision: (approvalId) =>
+      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
+        approval_id: approvalId,
+      }),
+    mcpToolCalls: uncontractedApiPath("/agentcc/mcp/tool-calls/"),
+    mcpToolCallsExport: uncontractedApiPath("/agentcc/mcp/tool-calls/export/"),
+    siemDestinations: uncontractedApiPath("/agentcc/siem/destinations/"),
+    siemTestConnection: uncontractedApiPath(
+      "/agentcc/siem/destinations/test-connection/",
+    ),
+    siemDestination: (id) =>
+      uncontractedApiPath("/agentcc/siem/destinations/{id}/", { id }),
+    siemDeliveries: uncontractedApiPath("/agentcc/siem/deliveries/"),
+    siemRetryDelivery: (id) =>
+      uncontractedApiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
+    siemDiscardDelivery: (id) =>
+      uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
+    mcpToolCall: (pk) =>
+      uncontractedApiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
+    mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
+    mcpConnectionTools: (serverId) =>
+      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
+        server_id: serverId,
+      }),
+    mcpCredentials: uncontractedApiPath("/agentcc/mcp/credentials/"),
+    mcpCredential: (credentialId) =>
+      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/", {
+        credential_id: credentialId,
+      }),
+    mcpRotateCredential: (credentialId) =>
+      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
+        credential_id: credentialId,
+      }),
+    mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
+    mcpRegistryEntry: (entryId) =>
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
+        entry_id: entryId,
+      }),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
+    connectorOAuthClients: uncontractedApiPath(
+      "/agentcc/connectors/oauth-clients/",
+    ),
+    connectorOAuthClient: (credentialId) =>
+      uncontractedApiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
+        credential_id: credentialId,
+      }),
+    connectorAdd: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+        app_id: appId,
+      }),
+    connectorAddApp: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+        app_id: appId,
+      }),
+    connectorConnection: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+        app_id: appId,
+      }),
+    connectorAppConnection: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+        app_id: appId,
+      }),
+    mcpAnalytics: (gatewayId) =>
+      uncontractedApiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
+        gateway_id: gatewayId,
+      }),
+    mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
@@ -2396,12 +2492,15 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
+    requestLogVolume: uncontractedApiPath("/agentcc/request-logs/volume/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
+    providerCredentialRotate: (id) =>
+      apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {
       list: apiPath("/agentcc/org-configs/"),
       active: apiPath("/agentcc/org-configs/active/"),
@@ -2502,6 +2601,7 @@ export const endpoints = {
     github: {
       install: apiPath("/integrations/github/install/"),
       installComplete: apiPath("/integrations/github/install/complete/"),
+      installRequest: apiPath("/integrations/github/install/request/"),
     },
     connections: {
       list: apiPath("/integrations/connections/"),

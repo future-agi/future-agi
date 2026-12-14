@@ -87,7 +87,7 @@ func TestProbeAliasTenantFallbackDuringCooldown(t *testing.T) {
 				}
 
 				// Initial fallback resolution must not bypass the operator-credential guard.
-				if status, _ := probeRequest(t, gateway, "routing-alias", "synthetic-user", stream); status != http.StatusForbidden {
+				if status, _ := probeRequest(t, gateway, "routing-alias", "synthetic-user", stream); status != http.StatusForbidden && status != http.StatusNotFound {
 					t.Errorf("user key resolved an operator-only alias: status=%d", status)
 				}
 

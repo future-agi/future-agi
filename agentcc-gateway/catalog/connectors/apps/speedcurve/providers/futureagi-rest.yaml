@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "speedcurve"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/speedcurve/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "SpeedCurve API key"
+      help: "API credential from your SpeedCurve developer settings."
+      helpUrl: "https://api.speedcurve.com/"
+  verify:
+    tool: "list_sc_sites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.speedcurve.com/"
+    format: "openapi-3"
+    sha256: "67402298a4c2ae15b542c24734bd663d5d6404e07ab867f4dd29cf4f2ad037bc"
+    licence: "Vendor API specification at speedcurve.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.speedcurve.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

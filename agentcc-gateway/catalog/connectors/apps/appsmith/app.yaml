@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appsmith"
+version: "1.0.0"
+name: "Appsmith"
+description: "Open-source low-code platform for internal apps, datasources, and JS workflows."
+vendor:
+  name: "Appsmith"
+  domains:
+    - "appsmith.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "low-code"
+  - "internal-tools"
+  - "workflow-automation"
+tags:
+  - "appsmith"
+  - "workflows"
+  - "datasources"
+  - "internal-apps"
+docsUrl: "https://docs.appsmith.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.appsmith.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

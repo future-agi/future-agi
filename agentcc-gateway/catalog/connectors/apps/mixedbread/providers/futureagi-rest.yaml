@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mixedbread"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mixedbread/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mixedbread API key"
+      help: "API credential from your Mixedbread developer settings."
+      helpUrl: "https://www.mixedbread.ai/docs"
+  verify:
+    tool: "list_mxbai_stores"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.mixedbread.ai/docs"
+    format: "openapi-3"
+    sha256: "ac9ed1ae19823c7b166d75ed9ec27049729e78b09c250c9622c26d891d6092da"
+    licence: "Vendor API specification at mixedbread.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.mixedbread.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

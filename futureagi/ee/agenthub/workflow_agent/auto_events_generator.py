@@ -4,6 +4,9 @@ from uuid import UUID
 import pandas as pd
 from tqdm import tqdm
 
+from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
+from agentic_eval.core.utils.functions import camel_or_snake_to_normal
 from ee.agenthub.workflow_agent.constants import EVENTS_COLUMNS
 from ee.agenthub.workflow_agent.modules.cluster_data import (
     DataClusterer,
@@ -12,9 +15,6 @@ from ee.agenthub.workflow_agent.modules.cluster_data import (
 from ee.agenthub.workflow_agent.modules.event_generator_agent import (
     EventGeneratorAgent,
 )
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
-from agentic_eval.core.utils.functions import camel_or_snake_to_normal
 from model_hub.utils.clickhouse import (
     update_eval_record,
 )
