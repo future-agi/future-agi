@@ -1382,14 +1382,18 @@ def compare_runs(
         b_rate = by_run[0]["pass_rate"]
         t_scored = by_run[-1]["scored"]
         t_rate = by_run[-1]["pass_rate"]
-        if b_scored < 3 or t_scored < 3 or b_rate is None or t_rate is None:
+        if (
+            b_scored < _MIN_SCORED_TO_CALL
+            or t_scored < _MIN_SCORED_TO_CALL
+            or b_rate is None
+            or t_rate is None
+        ):
             counts["too_few"] += 1
-        elif t_rate - b_rate >= 0.10:
-            counts["better"] += 1
-        elif b_rate - t_rate >= 0.10:
-            counts["worse"] += 1
         else:
-            counts["same"] += 1
+            call = _verdict(round(t_rate - b_rate, 4), b_scored, t_scored)
+            counts[
+                {"improved": "better", "worse": "worse"}.get(call, "same")
+            ] += 1
         scenarios_out.append(
             {
                 "scenario": scenario,

@@ -52,7 +52,10 @@ class RlUiLockListItemSerializer(RlUiLockRefSerializer):
     )
     changed_at = serializers.DateTimeField(
         allow_null=True,
-        help_text="When the environment's current versions became its default, if after the lock; else null.",
+        help_text=(
+            "When the environment's current versions became its default (or last changed "
+            "their default agent), if after the lock; else null."
+        ),
     )
 
 

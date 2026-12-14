@@ -2,7 +2,7 @@
 
 import pytest
 from django.conf import settings
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.urls import resolve
 
 from accounts.tests.test_rbac_regressions import _make_workspace_user
@@ -376,33 +376,60 @@ def test_rl_api_base_url_uses_base_url_scheme_behind_proxy():
 
 
 @pytest.mark.parametrize(
-    "base_url, host, expected",
+    "base_url, host, forwarded, expected",
     [
+        # The deployed shape: the load balancer terminates TLS and says so.
         (
             "https://api.example.com",
             "dev-api.example.com",
+            "https",
             "https://dev-api.example.com/simulate/api/rl/v1",
         ),
         (
             "https://api.example.com",
             "dev-api.example.com:8443",
+            "https, http",
             "https://dev-api.example.com:8443/simulate/api/rl/v1",
+        ),
+        # No proxy header, BASE_URL's own host: BASE_URL's scheme.
+        (
+            "https://api.example.com",
+            "api.example.com",
+            None,
+            "https://api.example.com/simulate/api/rl/v1",
+        ),
+        # No proxy header, another host (a LAN address): the request's own scheme.
+        (
+            "https://api.example.com",
+            "10.0.0.5:8000",
+            None,
+            "http://10.0.0.5:8000/simulate/api/rl/v1",
         ),
         (
             "http://localhost:8000",
             "localhost:8000",
+            None,
             "http://localhost:8000/simulate/api/rl/v1",
+        ),
+        # A header that is not a scheme is ignored.
+        (
+            "https://api.example.com",
+            "10.0.0.5:8000",
+            "ftp",
+            "http://10.0.0.5:8000/simulate/api/rl/v1",
         ),
     ],
 )
-def test_rl_api_base_url_without_rl_host_uses_base_url_scheme(base_url, host, expected):
-    """With no RL host configured the address stays on the request's host, but its scheme
-    comes from BASE_URL: a TLS-terminating proxy forwards the request as plain http."""
-    from django.test import RequestFactory
-
+def test_rl_api_base_url_without_rl_host_uses_the_callers_scheme(
+    base_url, host, forwarded, expected
+):
+    """With no RL host configured the address stays on the request's host, with the
+    scheme the caller used: the proxy's forwarded scheme, else BASE_URL's for its own
+    host, else the request's own."""
+    extra = {"HTTP_X_FORWARDED_PROTO": forwarded} if forwarded else {}
     with override_settings(
         BASE_URL=base_url, RL_API_HOSTS=[], ALLOWED_HOSTS=[host.split(":")[0]]
     ):
-        req = RequestFactory().get("/", HTTP_HOST=host, secure=False)
+        req = RequestFactory().get("/", HTTP_HOST=host, secure=False, **extra)
         assert req.scheme == "http"
         assert rl_api_base_url(req) == expected

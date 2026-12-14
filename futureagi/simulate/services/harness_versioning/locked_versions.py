@@ -1195,15 +1195,20 @@ def lock_drift(
 
     ``changed_at`` is when the current pair became the default, as the environment's pair
     log records it, else the environment's last content change (an environment started
-    from a prebuilt one keeps no pair log); null when neither is after the lock."""
+    from a prebuilt one keeps no pair log); null when neither is after the lock. The pair
+    log re-stamps a pair when its default agent changes, so ``changed_at`` then reads the
+    agent change rather than the version move; ``stale`` is unaffected."""
     if current is None or (
         current.environment.id == lock.environment_version_id
         and current.suite.id == lock.suite_version_id
     ):
         return LockDrift(stale=False, changed_at=None)
     metadata = (environment.payload or {}).get("metadata") or {}
-    entry = (metadata.get("default_pairs") or {}).get(
-        _pair_name(current.environment, current.suite)
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(current.environment, current.suite))
+        if isinstance(pairs, dict)
+        else None
     )
     changed: datetime | None = None
     if isinstance(entry, dict) and entry.get("at"):

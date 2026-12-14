@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
 import structlog
@@ -3608,8 +3608,8 @@ def rl_api_base_url(request: HttpRequest) -> str:
     When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
     using the scheme from ``BASE_URL`` (preserving any non-default port from
     ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1`` on the
-    request's host, again with the ``BASE_URL`` scheme: behind a TLS-terminating proxy
-    the request itself arrives as plain http.
+    request's host, with the scheme the caller used (``_rl_fallback_scheme``): behind a
+    TLS-terminating proxy the request itself arrives as plain http.
     """
     rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
     for raw_host in rl_hosts:
@@ -3621,7 +3621,22 @@ def rl_api_base_url(request: HttpRequest) -> str:
         netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
         return f"{_rl_base_scheme(request)}://{netloc}"
     absolute = urlsplit(request.build_absolute_uri("/simulate/api/rl/v1"))
-    return urlunsplit(absolute._replace(scheme=_rl_base_scheme(request)))
+    return urlunsplit(absolute._replace(scheme=_rl_fallback_scheme(request, absolute)))
+
+
+def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
+    """The scheme the caller reached us on: the proxy's ``X-Forwarded-Proto`` when it
+    sends one, else ``BASE_URL``'s scheme when the request is for ``BASE_URL``'s own
+    host, else the request's own scheme (a LAN address or localhost serving plain http).
+    The header only shapes the address handed back to the same caller."""
+    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    if forwarded.lower() in ("http", "https"):
+        return forwarded.lower()
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    base_host = (urlsplit(base_url).hostname or "").rstrip(".")
+    if base_host and (absolute.hostname or "").rstrip(".") == base_host:
+        return _rl_base_scheme(request)
+    return absolute.scheme
 
 
 def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:

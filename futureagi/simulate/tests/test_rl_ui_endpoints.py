@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from operator import itemgetter
 
@@ -15,16 +15,21 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.usage.models.usage import UsageEventLog
 from simulate.models import (
     CallExecution,
+    HostedHarnessJob,
     RlEvaluation,
     RlEvaluationTrial,
     RlSession,
     RlTrainingRun,
 )
 from simulate.services import rl_credits, rl_sessions
+from simulate.services.harness_versioning.locked_versions import lock_drift
+from simulate.services.harness_versioning.versions import default_pair, move_default
 from simulate.services.hosted_harness import (
     create_selected_harness_run,
     register_attempt,
 )
+from simulate.services.rl_ui_runs import _verdict
+from simulate.tests.test_harness_locked_versions import _scenarios, _suite
 from simulate.tests.test_rl_front_door import _key
 from simulate.tests.test_rl_path_b import KEY, _receipt, _start, chat_agent, started
 from tfc.constants.levels import Level
@@ -2604,7 +2609,6 @@ def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
 def test_one_verdict_check_for_held_out_and_training(
     delta, baseline_scored, target_scored, expected
 ):
-    from simulate.services.rl_ui_runs import _verdict
 
     assert _verdict(delta, baseline_scored, target_scored) == expected
 
@@ -2697,11 +2701,6 @@ def _rl_access_lock(client, environment):
 def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
     signed_in_client, user, workspace, storage
 ):
-    from simulate.models import HostedHarnessJob
-    from simulate.services.harness_versioning.locked_versions import lock_drift
-    from simulate.services.harness_versioning.versions import default_pair
-    from simulate.tests.test_harness_locked_versions import _scenarios, _suite
-
     lock = _locked_environment(user, workspace, storage, "drift")
     environment = lock.environment
     locks_url = _ui_url(environment.id, "locks/")
@@ -2721,25 +2720,24 @@ def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
     )
     assert listed() == fresh
 
-    # A new scenario version becomes the default after the lock.
-    moved_at = timezone.now() + timedelta(minutes=5)
-    _suite(environment, _scenarios(20, prefix="n"))
+    # A new scenario version becomes the default after the lock, moved through the
+    # real default move (which writes the pair log): stale, dated by that move.
+    locked_suite_id = environment.suite_version_id
+    newer = _suite(environment, _scenarios(20, prefix="n"))
     environment.refresh_from_db()
-    metadata = (environment.payload or {}).get("metadata") or {}
-    metadata["default_pairs"] = {
-        f"{environment.environment_version_id}:{environment.suite_version_id}": {
-            "at": moved_at.isoformat()
-        }
-    }
-    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
-        payload={**(environment.payload or {}), "metadata": metadata}
-    )
+    move_default(environment, "suite", locked_suite_id, expected_default_id=newer.id)
+    environment.refresh_from_db()
+    assert listed() == fresh
+    before_move = timezone.now()
+    move_default(environment, "suite", newer.id, expected_default_id=locked_suite_id)
+    after_move = timezone.now()
     environment.refresh_from_db()
 
-    stale = {"stale": True, "changed_at": moved_at.isoformat()}
-    assert listed() == stale
+    moved = listed()
+    assert moved["stale"] is True
+    assert before_move <= datetime.fromisoformat(moved["changed_at"]) <= after_move
     access = _rl_access_lock(signed_in_client, environment)
-    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == stale
+    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == moved
 
     # No pair log entry: the environment's last content change dates it, if after the lock.
     content_at = timezone.now() + timedelta(minutes=10)
