@@ -732,6 +732,40 @@ class CustomPromptEvaluator(LLM):
 
             if isinstance(e, ModalityNotSupportedError):
                 raise
+            managed_error_cls: type[BaseException] | None = None
+            try:
+                from ee.licensing.activation_client import (
+                    ManagedServiceError as _ManagedServiceError,
+                )
+
+                if isinstance(_ManagedServiceError, type) and issubclass(
+                    _ManagedServiceError, BaseException
+                ):
+                    managed_error_cls = _ManagedServiceError
+            except ImportError:
+                managed_error_cls = None
+            if managed_error_cls is not None and isinstance(e, managed_error_cls):
+                code = getattr(e, "code", "") or ""
+                model_label = (
+                    getattr(self, "_model", None)
+                    or getattr(self, "model_name", None)
+                    or "This Turing model"
+                )
+                if code in ("NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"):
+                    raise ValueError(
+                        f"{model_label} is not enabled on this install ({code}); "
+                        "use a decision model or your own provider key."
+                    ) from e
+                if code == "ACTIVATION_FAILED":
+                    raise ValueError(
+                        f"{model_label} could not be activated on this install ({code}); "
+                        "check license activation or use a decision model or your own provider key."
+                    ) from e
+                detail = str(e).strip()
+                raise ValueError(
+                    detail
+                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug
                 raise ValueError(error_msg) from e

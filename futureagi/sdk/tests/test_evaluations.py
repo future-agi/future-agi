@@ -744,6 +744,7 @@ class TestStandaloneEvalV1API:
 
         with (
             capture_logs() as logs,
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
             patch("sdk.views.evaluations._run_protect", side_effect=error),
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
         ):
@@ -1777,7 +1778,10 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
     ):
         from analytics.utils import MixpanelEvents
 
-        with patch("sdk.views.evaluations._run_protect", return_value=STUB_EVAL_RESULT):
+        with (
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
+            patch("sdk.views.evaluations._run_protect", return_value=STUB_EVAL_RESULT),
+        ):
             response = sdk_client.post(
                 "/sdk/api/v1/eval/",
                 {"inputs": [{"input": "hello"}], "config": {"7": {}}},
