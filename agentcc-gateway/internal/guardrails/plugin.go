@@ -135,6 +135,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		input := checkInput(rc, false)
 
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
+		if result.RemediatorRan {
+			rc.Flags.InputRemediationRequired = true
+		}
 		pluginResult := p.processResult(rc, result)
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
@@ -300,6 +303,14 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	if len(checks) == 0 {
 		return pipeline.ResultContinue()
 	}
+	if stage == StagePre {
+		for _, c := range checks {
+			if mutatesInput(c.g) {
+				rc.Flags.InputRemediationRequired = true
+				break
+			}
+		}
+	}
 
 	timeout := p.defaultTimeout
 	if gcfg.TimeoutMs > 0 {
@@ -352,6 +363,10 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			"content_blocked",
 			p.buildBlockMessage(result),
 		))
+	}
+
+	if len(result.RedactedValues) > 0 {
+		rc.GuardrailRedactedValues = append(rc.GuardrailRedactedValues, result.RedactedValues...)
 	}
 
 	// Apply metadata for non-blocking triggers.
@@ -501,10 +516,14 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
+	workingRewritten := cr.InputRewritten && action != ActionBlock && !rc.GuardrailInspectionOnly
+	if workingRewritten && len(cr.RedactedValues) > 0 {
+		result.RedactedValues = append(result.RedactedValues, cr.RedactedValues...)
+	}
 	result.Triggered = append(result.Triggered, TriggeredGuardrail{
 		Name: c.name, Score: cr.Score, Threshold: threshold, Action: action,
 		Message: message, PolicyName: "Organization guardrails", PolicyScope: "org",
-		Mode: "enforce", Outcome: outcome,
+		Mode: "enforce", Outcome: outcome, WorkingInputRewritten: workingRewritten,
 	})
 
 	switch action {
@@ -643,7 +662,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	if res.err != nil {
 		slog.Error("dynamic guardrail error",
 			"guardrail", g.Name(),
-			"error", loggedGuardrailError(res.err),
+			"error", loggedGuardrailError(ctx, res.err),
 			"fail_open", failOpen,
 		)
 		return &CheckResult{
@@ -751,6 +770,9 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
+	if len(result.RedactedValues) > 0 {
+		rc.GuardrailRedactedValues = append(rc.GuardrailRedactedValues, result.RedactedValues...)
+	}
 	p.applyMetadata(rc, result)
 	return pipeline.ResultContinue()
 }
@@ -787,7 +809,7 @@ func storeGuardrailResults(rc *models.RequestContext, result *PipelineResult) {
 			Action:    actionString(tg.Action),
 			Message:   tg.Message, PolicyID: tg.PolicyID, PolicyName: tg.PolicyName,
 			PolicyScope: tg.PolicyScope, Mode: tg.Mode, Outcome: tg.Outcome,
-			WouldAction: tg.WouldAction,
+			WouldAction: tg.WouldAction, WorkingInputRewritten: tg.WorkingInputRewritten,
 		})
 	}
 }

@@ -172,6 +172,12 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 // key was checked for; it is the model checked when the rule names no target
 // model.
 func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck) {
+	m.ExecuteAsyncCheckedWithSecrets(req, sourceProvider, sourceModel, prod, allow)
+}
+
+// ExecuteAsyncCheckedWithSecrets is ExecuteAsyncChecked with request-scoped
+// secrets that are redacted from mirror failure logs and shadow error records.
+func (m *Mirror) ExecuteAsyncCheckedWithSecrets(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck, secrets ...string) {
 	if m == nil || req == nil {
 		return
 	}
@@ -227,6 +233,7 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 	store := m.Store
 	experimentID := rule.ExperimentID
 	promptHash := hashPrompt(req)
+	logSecrets := append([]string(nil), secrets...)
 
 	// Bound concurrent mirror goroutines. At the in-flight budget, drop this
 	// shadow request rather than spawning an unbounded number of goroutines
@@ -266,7 +273,7 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		if err != nil {
 			// The error is logged and posted with the shadow results, so it
 			// carries no credential the upstream quoted back.
-			errText := models.RedactSecrets(err.Error())
+			errText := models.RedactSecrets(err.Error(), logSecrets...)
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,

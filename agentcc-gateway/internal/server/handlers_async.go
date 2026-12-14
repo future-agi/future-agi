@@ -55,6 +55,22 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		orgID = rc.Metadata["org_id"]
 	}
 
+	queuedReq := rc.Request
+	jobMeta := copyMetadata(rc.Metadata)
+	if rc.Model != "" && rc.Request.Model != rc.Model {
+		// Preserve the requested model so async policy checks key on the same
+		// requested model as the synchronous path and re-resolve overrides and
+		// fallbacks cleanly at execution time.
+		reqCopy := *rc.Request
+		reqCopy.Model = rc.Model
+		queuedReq = &reqCopy
+	}
+	if rc.FallbackModel != "" {
+		delete(jobMeta, "original_model")
+		delete(jobMeta, "fallback_model")
+		delete(jobMeta, "org_provider_model_match")
+	}
+
 	now := time.Now()
 	job := &async.Job{
 		ID:           async.GenerateJobID(),
@@ -62,8 +78,8 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		OrgID:        orgID,
 		Principal:    caller.principal,
 		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     copyMetadata(rc.Metadata),
+		Request:      queuedReq,
+		Metadata:     jobMeta,
 		CreatedAt:    now,
 		TTL:          ttl,
 		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC

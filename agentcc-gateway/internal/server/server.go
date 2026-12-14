@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -340,6 +341,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			rc.Metadata[k] = v
 		}
 
+		handlers.peekKeyOrgID(rc)
+		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		if orgID != "" {
+			rc.Metadata["org_id"] = orgID
+		}
+		handlers.applyOrgRoutingOverrides(orgCfg, rc)
+		handlers.applyOrgModelMapOverrides(orgCfg, rc)
+
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {
 			// The queuing key is limited to its org's own providers, so the job
@@ -348,22 +357,41 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
+				models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 				rc.Release()
 				return nil, nil, err
+			}
+			// Keep rc.Model as the requested model so policy plugins key on
+			// the same model on async and sync; send only the wire name upstream.
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Request = &queued
+			}
+			provider = p
+		} else if rc.Metadata["provider_locked"] == "true" {
+			lockTarget := rc.Metadata["provider_lock_target"]
+			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			rc.Provider = lockTarget
+			provider = p
+		} else {
+			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if shouldApplyOrgProviderOverride(rc) {
+				p = handlers.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, p)
 			}
 			if upstreamModel != req.Model {
 				queued := *req
 				queued.Model = upstreamModel
-				rc.Model, rc.Request = upstreamModel, &queued
+				rc.Request = &queued
 			}
-			provider = p
-		} else {
-			p, err := registry.Resolve(req.Model)
-			if err != nil {
-				rc.Release()
-				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
-			}
-			rc.Provider = p.ID()
 			provider = p
 		}
 
@@ -379,7 +407,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return nil
 		}
 
-		err := engine.Process(ctx, rc, providerCall)
+		err := handlers.engine.Process(ctx, rc, providerCall)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
@@ -639,6 +668,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		err = engine.Process(ctx, rc, providerCall)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
@@ -822,7 +852,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			ctx, cancel := context.WithTimeout(startup, 30*time.Second)
 			if err := client.Connect(ctx); err != nil {
-				slog.Error("failed to connect to MCP server", "server", id, "error", models.RedactSecrets(err.Error()))
+				logMCPConnectError(id, err, client.LogSecrets()...)
 				cancel()
 				continue
 			}
@@ -1033,6 +1063,26 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			cfg.Routing.Scheduled.WorkerCount,
 			cfg.OrgProviders.AllowPrivateURLs,
 		)
+		s.scheduler.SetSecretProvider(func(job *scheduled.ScheduledJob) []string {
+			if job == nil {
+				return nil
+			}
+			var secrets []string
+			if handlers.tenantStore != nil && job.Submitter.OrgID != "" {
+				if orgCfg := handlers.tenantStore.Get(job.Submitter.OrgID); orgCfg != nil {
+					secrets = append(secrets, orgCfg.ProviderSecrets()...)
+				}
+			}
+			for name, val := range job.Headers {
+				if val == "" {
+					continue
+				}
+				if strings.EqualFold(name, "Authorization") || strings.EqualFold(name, "X-Api-Key") {
+					secrets = append(secrets, val)
+				}
+			}
+			return secrets
+		})
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
 
@@ -1973,4 +2023,11 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (allowed []string, denied []
 		return nil, nil, false
 	}
 	return key.AllowedTools, key.DeniedTools, true
+}
+
+func logMCPConnectError(serverID string, err error, secrets ...string) {
+	slog.Error("failed to connect to MCP server",
+		"server", serverID,
+		"error", models.RedactSecrets(err.Error(), secrets...),
+	)
 }

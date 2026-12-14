@@ -18,9 +18,10 @@ type GuardrailResult struct {
 	PolicyID    string  `json:"policy_id,omitempty"`
 	PolicyName  string  `json:"policy_name,omitempty"`
 	PolicyScope string  `json:"policy_scope,omitempty"`
-	Mode        string  `json:"mode,omitempty"`
-	Outcome     string  `json:"outcome,omitempty"`
-	WouldAction string  `json:"would_action,omitempty"`
+	Mode                  string  `json:"mode,omitempty"`
+	Outcome               string  `json:"outcome,omitempty"`
+	WouldAction           string  `json:"would_action,omitempty"`
+	WorkingInputRewritten bool    `json:"-"`
 }
 
 // TraceSnapshot is an immutable copy of RequestContext fields needed by
@@ -141,6 +142,12 @@ type RequestContext struct {
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
 
+	// GuardrailRedactedValues holds original values replaced by an active
+	// input remediator during this request so native wire commits can verify
+	// none survive in the serialized bytes. Never logged or echoed; cleared
+	// before returning to the pool.
+	GuardrailRedactedValues []string `json:"-"`
+
 	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
 	// and key policies, under one revision per org) this request uses. The
 	// guardrails plugin sets it on first use so every stage of the request
@@ -241,6 +248,10 @@ type RequestFlags struct {
 	CacheHit           bool
 	GuardrailTriggered bool
 	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// Native input commits require a complete view when a synchronous
+	// remediator applies. Selected-policy edits stay on a private copy.
+	InputRemediationRequired    bool `json:"-"`
+	InputRemediationUnavailable bool `json:"-"`
 	// GuardrailRefused marks a request a guardrail refused: a block, an
 	// unsupported route or stream, or a policy header it could not apply.
 	// Warn and log actions never set it. Tracing drops caller attributes from
@@ -359,6 +370,8 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
+	clear(rc.GuardrailRedactedValues)
+	rc.GuardrailRedactedValues = rc.GuardrailRedactedValues[:0]
 	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil
@@ -480,6 +493,15 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
+// LogSecrets returns a copy of the request-scoped provider credentials recorded
+// with AddLogSecrets. Safe to call on a nil receiver.
+func (rc *RequestContext) LogSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
@@ -489,6 +511,46 @@ func (rc *RequestContext) secretsForLog() []string {
 	return append([]string(nil), rc.logSecrets...)
 }
 
+type logSecretBag struct {
+	mu      sync.Mutex
+	secrets []string
+}
+
+func (b *logSecretBag) add(secrets ...string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, secret := range secrets {
+		if len(secret) < minSecretLen {
+			continue
+		}
+		known := false
+		for _, s := range b.secrets {
+			if s == secret {
+				known = true
+				break
+			}
+		}
+		if !known {
+			b.secrets = append(b.secrets, secret)
+		}
+	}
+}
+
+func (b *logSecretBag) snapshot() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.secrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), b.secrets...)
+}
+
 // Context key types for storing request-scoped values.
 type contextKey int
 
@@ -496,7 +558,79 @@ const (
 	ContextKeyRequestID contextKey = iota
 	ContextKeyTraceID
 	ContextKeyRequestContext
+	ContextKeyLogSecrets
 )
+
+// WithLogSecretBag returns a child context carrying a mutable secret bag so
+// callees can record request-scoped secrets that remain available to the caller
+// after a RequestContext is released.
+func WithLogSecretBag(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bag := &logSecretBag{}
+	if existing, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && existing != nil {
+		bag.add(existing.snapshot()...)
+	}
+	return context.WithValue(ctx, ContextKeyLogSecrets, bag)
+}
+
+// WithLogSecrets returns a child context carrying extra secrets for
+// RedactForContext without mutating any parent bag.
+func WithLogSecrets(ctx context.Context, secrets ...string) context.Context {
+	ctx = WithLogSecretBag(ctx)
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+	return ctx
+}
+
+// AddContextLogSecrets records request-scoped secrets on any RequestContext or
+// log secret bag attached to ctx.
+func AddContextLogSecrets(ctx context.Context, secrets ...string) {
+	if ctx == nil || len(secrets) == 0 {
+		return
+	}
+	if rc := GetRequestContext(ctx); rc != nil {
+		rc.AddLogSecrets(secrets...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+}
+
+// LogSecretsFromContext returns the request-scoped secrets attached to ctx via
+// either RequestContext or WithLogSecrets/WithLogSecretBag.
+func LogSecretsFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	var out []string
+	if rc := GetRequestContext(ctx); rc != nil {
+		out = append(out, rc.LogSecrets()...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		out = append(out, bag.snapshot()...)
+	}
+	return out
+}
+
+// RedactForContext redacts message using global config secrets, any
+// request-scoped secrets attached to ctx, and any extra secrets supplied by the
+// caller.
+func RedactForContext(ctx context.Context, message string, extra ...string) string {
+	ctxSecrets := LogSecretsFromContext(ctx)
+	if len(ctxSecrets) == 0 {
+		return RedactSecrets(message, extra...)
+	}
+	if len(extra) == 0 {
+		return RedactSecrets(message, ctxSecrets...)
+	}
+	all := make([]string, 0, len(ctxSecrets)+len(extra))
+	all = append(all, ctxSecrets...)
+	all = append(all, extra...)
+	return RedactSecrets(message, all...)
+}
 
 // WithRequestID stores the request ID in context.
 func WithRequestID(ctx context.Context, id string) context.Context {

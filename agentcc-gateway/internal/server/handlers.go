@@ -1446,7 +1446,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				StatusCode: 200,
 			}
 		}
-		m.ExecuteAsyncChecked(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc))
+		m.ExecuteAsyncCheckedWithSecrets(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc), rc.LogSecrets()...)
 	}
 }
 
@@ -1761,7 +1761,11 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			// pre-plugins have not run yet, so Engine.Process applies their
 			// model checks to rc.FallbackModel as each of them runs, and
 			// fails a refused one with the requested model's own error.
-			if h.keyModelAllowed(rc, fbModel) != nil {
+			if err := h.keyModelAllowed(rc, fbModel); err != nil {
+				slog.Warn("fallback candidate refused",
+					"error", rc.RedactForLog(err.Error()),
+					"request_id", rc.RequestID,
+				)
 				continue
 			}
 			excluded := make(map[string]bool)
@@ -1775,8 +1779,23 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 					return nil, "", refusal
 				}
 				if refusal != nil || !h.keyProviderAllowed(rc, id) {
+					slog.Warn("fallback candidate provider refused",
+						"provider", id,
+						"request_id", rc.RequestID,
+					)
 					excluded[id] = true
 					continue
+				}
+				if upstream != fbModel && !isProviderPrefixedModel(fbModel, id, upstream) {
+					if err := h.keyModelAllowed(rc, upstream); err != nil {
+						slog.Warn("fallback candidate target model refused",
+							"provider", id,
+							"error", rc.RedactForLog(err.Error()),
+							"request_id", rc.RequestID,
+						)
+						excluded[id] = true
+						continue
+					}
 				}
 				rc.Provider = id
 				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
@@ -2083,6 +2102,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
+		originalOverride := rc.Flags.UpstreamOverride
 		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
@@ -2102,9 +2122,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				rc.Provider = id
 				if modelOverride != "" {
 					rc.Request.Model = modelOverride
+					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
 					rc.Flags.FallbackAccessGroupModel = ""
 				} else {
 					rc.Request.Model = originalModel
+					rc.Flags.UpstreamOverride = originalOverride
 					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 				return openStream(callCtx, p, true)

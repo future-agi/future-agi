@@ -49,6 +49,19 @@ type AuthConfig struct {
 	Key    string // header value for api_key auth
 }
 
+// Secrets returns the non-empty credential values configured for upstream MCP
+// authentication so error logs can redact them even without a recognised key shape.
+func (a AuthConfig) Secrets() []string {
+	var out []string
+	if a.Token != "" {
+		out = append(out, a.Token)
+	}
+	if a.Key != "" {
+		out = append(out, a.Key)
+	}
+	return out
+}
+
 // NewHTTPTransport creates a transport for an HTTP-based MCP server.
 func NewHTTPTransport(baseURL string, auth AuthConfig) *HTTPTransport {
 	t := &HTTPTransport{
