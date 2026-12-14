@@ -17,7 +17,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import (
+    RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+)
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -1001,7 +1005,12 @@ class MemberListAPIView(APIView):
     Status is derived at query time (Active / Pending / Expired).
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -1456,6 +1465,18 @@ class MemberRemoveAPIView(APIView):
                 else OrganizationInvite.objects.none()
             )
 
+            if target_user and was_active:
+                from accounts.views.workspace_management import clear_user_redis_cache
+
+                # Only an active membership ends the user's sessions: removing
+                # an invite that was never accepted, or a membership already
+                # off, leaves the user's sign-ins in other organizations alone.
+                # A cache refill must see the committed membership changes.
+                # Registered before the membership save below, whose signal
+                # notifies the user's sockets on commit: commit hooks run in
+                # order, so the tokens are retired before any socket rechecks.
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+
             if not was_active and pending_invites.exists():
                 # This person has not joined yet, so removing them cancels
                 # the invite, as InviteCancelAPIView does: the invite is
@@ -1487,12 +1508,6 @@ class MemberRemoveAPIView(APIView):
                 # Removal ends any invite still open for this person here, so
                 # a later invite starts fresh and brings a removed member back.
                 pending_invites.update(status=InviteStatus.CANCELLED)
-
-            if target_user:
-                from accounts.views.workspace_management import clear_user_redis_cache
-
-                # A cache refill must see the committed membership changes.
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(

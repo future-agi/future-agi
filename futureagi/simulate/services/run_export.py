@@ -470,6 +470,19 @@ def _iter_export_calls(
         yield call, measurement_status
 
 
+# The only places a call's steps come from: the stored RLDS object
+# (``_read_call_rlds_steps``) and the browser timeline
+# (``_synthesize_steps_from_timeline``).
+_STEP_TRAJECTORY_KEYS = ["rlds_trajectory", "timeline"]
+
+
+def has_step_trajectories(queryset: QuerySet[CallExecution]) -> bool:
+    """Whether any call carries steps that an RLDS or SFT export can represent."""
+    return queryset.filter(
+        call_metadata__alk_visual_artifacts__has_any_keys=_STEP_TRAJECTORY_KEYS
+    ).exists()
+
+
 def rlds_jsonl_from_queryset(
     execution: TestExecution,
     queryset: QuerySet[CallExecution],
