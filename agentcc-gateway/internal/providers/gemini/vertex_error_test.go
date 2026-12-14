@@ -22,18 +22,18 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 )
 
-type lockedLogBuffer struct {
+type vertexLockedLogBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *lockedLogBuffer) Write(p []byte) (int, error) {
+func (b *vertexLockedLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
-func (b *lockedLogBuffer) String() string {
+func (b *vertexLockedLogBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
@@ -41,7 +41,7 @@ func (b *lockedLogBuffer) String() string {
 
 func captureGeminiLogs(t *testing.T) func() string {
 	t.Helper()
-	buf := &lockedLogBuffer{}
+	buf := &vertexLockedLogBuffer{}
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
