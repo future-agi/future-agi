@@ -16,6 +16,8 @@ import {
   Autocomplete,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import OneTimeSecretField from "src/components/one-time-secret-field";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { resolveGatewayKeyBaseUrl } from "../utils/gatewayKeyBaseUrl";
@@ -70,14 +72,16 @@ const CreateKeyDialog = ({ open, onClose, gatewayId, baseUrl: baseUrlProp, hoste
     );
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(createdKey);
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(createdKey);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleCopyBaseUrl = () => {
-    navigator.clipboard.writeText(resolvedBaseUrl.url);
+  const handleCopyBaseUrl = async () => {
+    const ok = await copyToClipboard(resolvedBaseUrl.url);
+    if (!ok) return;
     setCopiedBaseUrl(true);
     setTimeout(() => setCopiedBaseUrl(false), 2000);
   };
@@ -97,7 +101,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId, baseUrl: baseUrlProp, hoste
             <Alert severity="warning">
               Copy this key now. It will not be shown again.
             </Alert>
-            <TextField
+            <OneTimeSecretField
               fullWidth
               size="small"
               value={createdKey}
@@ -106,7 +110,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId, baseUrl: baseUrlProp, hoste
                 sx: { fontFamily: "monospace", fontSize: "0.875rem" },
                 endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton onClick={handleCopy} size="small">
+                    <IconButton onClick={handleCopy} size="small" aria-label="Copy API key">
                       {copied ? (
                         <Iconify
                           icon="solar:check-linear"

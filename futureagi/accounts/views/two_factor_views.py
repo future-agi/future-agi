@@ -59,6 +59,7 @@ from accounts.services.totp_service import (
 )
 from accounts.services.two_factor_challenge import (
     consume_challenge,
+    hashed_user_id,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
@@ -161,7 +162,7 @@ class TOTPSetupView(APIView):
                 return self._gm.bad_request(setup_error)
             logger.warning(
                 "totp_setup_failed",
-                user_id=str(request.user.id),
+                user_id_hash=hashed_user_id(request.user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Could not complete the two-factor step.")
@@ -427,7 +428,7 @@ class TwoFactorVerifyPasskeyView(APIView):
         except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
             logger.warning(
                 "passkey_2fa_verification_failed",
-                user_id=str(user.id),
+                user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Passkey verification failed.")

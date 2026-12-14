@@ -196,6 +196,34 @@ def _format_form_errors(errors):
     return "Invalid request."
 
 
+def _available_2fa_methods(user) -> list[str]:
+    device = getattr(user, "totp_device", None)
+    methods = ["totp"] if device is not None and device.confirmed else []
+    if user.webauthn_credentials.exists():
+        methods.append("passkey")
+    methods.append("recovery")
+    return methods
+
+
+def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
+    """Issue only a short-lived 2FA challenge (never an AuthToken) when an
+    SSO or social sign-in account has a second factor enrolled."""
+    from accounts.services.two_factor_challenge import create_challenge
+
+    methods = _available_2fa_methods(user)
+    challenge_token = create_challenge(user, methods)
+    params = {
+        "requires_two_factor": "true",
+        "challenge_token": challenge_token,
+        "methods": ",".join(methods),
+    }
+    if next_path:
+        params["next"] = next_path
+    if auth:
+        params["auth"] = auth
+    return HttpResponseRedirect(f"{default_next_url}?{urlencode(params)}")
+
+
 def _saml_denial_redirect(reason):
     security_logger.warning("saml_completion_denied", reason=reason)
     encoded = urlsafe_base64_encode(
@@ -502,19 +530,31 @@ class CompleteView(APIView):
                 parsed.get_identity() or {}, getattr(subject, "text", None)
             )
             require_active_membership(user, idp.organization)
-            token = issue_token(
-                attempt_id=attempt.id,
-                user=user,
-                not_on_or_after=facts.not_on_or_after,
-            )
-            security_logger.info(
-                "saml_login_succeeded",
-                org_id=str(idp.organization_id),
-                user_id=str(user.id),
-            )
-            response = HttpResponseRedirect(
-                f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
-            )
+            if user.has_2fa_enabled:
+                security_logger.info(
+                    "saml_login_2fa_challenge_issued",
+                    org_id=str(idp.organization_id),
+                    user_id=str(user.id),
+                )
+                response = _sso_two_factor_redirect(
+                    user,
+                    next_path=attempt.next_path,
+                    auth="saml",
+                )
+            else:
+                token = issue_token(
+                    attempt_id=attempt.id,
+                    user=user,
+                    not_on_or_after=facts.not_on_or_after,
+                )
+                security_logger.info(
+                    "saml_login_succeeded",
+                    org_id=str(idp.organization_id),
+                    user_id=str(user.id),
+                )
+                response = HttpResponseRedirect(
+                    f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
+                )
         except SamlDenied as exc:
             if claimed_attempt_id:
                 record_failure(claimed_attempt_id, exc.reason)
@@ -962,6 +1002,7 @@ class Auth0LoginView(APIView):
             return self._gm.bad_request("Provider is required")
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
+        select_account = bool(request.validated_query_data.get("select_account"))
 
         # Marketplace sign-up runs through resolve_sso_user, which the
         # Microsoft callback does not use, so it would build a second free
@@ -979,6 +1020,8 @@ class Auth0LoginView(APIView):
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
             }
+            if select_account:
+                params["prompt"] = "select_account"
         elif provider == "github":
             authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {
@@ -1177,6 +1220,14 @@ class Auth0CallbackView(APIView):
                     MixpanelModes.GOOGLE.value,
                 )
 
+                if user_model.has_2fa_enabled:
+                    login_next_url = request.session.pop("login_next_url", None)
+                    return _sso_two_factor_redirect(
+                        user_model,
+                        next_path=login_next_url,
+                        auth="google",
+                    )
+
                 access_token = AuthToken.objects.create(
                     user=user_model,
                     auth_type=AuthTokenType.ACCESS.value,
@@ -1339,6 +1390,14 @@ class GithubCallbackView(APIView):
                 login.onboarding_token,
                 MixpanelModes.GITHUB.value,
             )
+
+            if user_model.has_2fa_enabled:
+                login_next_url = request.session.pop("login_next_url", None)
+                return _sso_two_factor_redirect(
+                    user_model,
+                    next_path=login_next_url,
+                    auth="github",
+                )
 
             access_token = AuthToken.objects.create(
                 user=user_model,
@@ -1725,6 +1784,14 @@ class MicrosoftCallbackView(APIView):
                         reason="signup",
                     )
                     next_url = get_started_url
+
+            if user_model.has_2fa_enabled:
+                login_next_url = request.session.pop("login_next_url", None)
+                return _sso_two_factor_redirect(
+                    user_model,
+                    next_path=login_next_url,
+                    auth="microsoft",
+                )
 
             access_token = AuthToken.objects.create(
                 user=user_model,

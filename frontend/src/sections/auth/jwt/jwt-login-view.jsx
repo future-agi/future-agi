@@ -58,15 +58,18 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  GITHUB_WORK_EMAIL_HINT,
   MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
   marketplaceSignInLink,
   marketplaceSignupStarted,
   rememberSocialProvider,
+  stripDenialParams,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
 
@@ -114,8 +117,9 @@ export default function JwtLoginView() {
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
+  const { isOSS, isCloud, isSuccess: modeConfirmed } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
+  const requireWorkEmail = modeConfirmed && isCloud;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -216,6 +220,18 @@ export default function JwtLoginView() {
     if (oauthDenial || isDenied === "true") {
       // Back from a denied Google, GitHub or SSO sign-in.
       clearPendingAuthMethod();
+      const provider = lastSocialProvider();
+      trackEvent(Events.authDeniedShown, {
+        reason_code: oauthDenial?.kind || "generic",
+        ...(provider ? { provider } : {}),
+      });
+      const cleanedSearch = stripDenialParams(window.location.search);
+      if (cleanedSearch !== window.location.search) {
+        navigate(
+          `${window.location.pathname}${cleanedSearch}${window.location.hash}`,
+          { replace: true },
+        );
+      }
     }
     if (oauthDenial) {
       setDenial(oauthDenial);
@@ -491,7 +507,7 @@ export default function JwtLoginView() {
     navigate(paths.auth.jwt.sso);
   };
 
-  const handleServiceProvider = async (provider) => {
+  const handleServiceProvider = async (provider, options) => {
     if (socialLoading) return;
     setSocialLoading(provider);
     persistReturnTo();
@@ -503,7 +519,7 @@ export default function JwtLoginView() {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
       const response = await axiosInstance.get(
-        endpoints.auth.service(provider),
+        endpoints.auth.service(provider, undefined, options),
         { withCredentials: true },
       );
       // The URL's query carries the sign-in's state, so log the host only.
@@ -556,6 +572,12 @@ export default function JwtLoginView() {
     setDenial(null);
     setErrorMsg("");
     handleServiceProvider(retryProvider);
+  };
+
+  const handleUseDifferentGoogleAccount = () => {
+    setDenial(null);
+    setErrorMsg("");
+    handleServiceProvider("google", { selectAccount: true });
   };
 
   // The banner offers a next step only while it shows the refusal itself.
@@ -642,6 +664,9 @@ export default function JwtLoginView() {
           />
         )}
       </div>
+      {showSocialSignIn && requireWorkEmail && (
+        <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
+      )}
       <Or />
     </>
   );
@@ -678,25 +703,40 @@ export default function JwtLoginView() {
             </span>
           )}
           {nextStep === OAUTH_DENIAL.workEmailRequired && (
-            <span className="sg-alert-line">
-              <LinkBtn to={paths.auth.jwt.register}>
-                Sign up with your work email
-              </LinkBtn>{" "}
-              or{" "}
-              <a
-                className="sg-link"
-                href={CONTACT_US_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                contact us
-              </a>
-              .
-            </span>
+            <>
+              {retryProvider === "github" && (
+                <span className="sg-alert-line">{GITHUB_WORK_EMAIL_HINT}</span>
+              )}
+              <span className="sg-alert-line">
+                <LinkBtn
+                  disabled={!!socialLoading || passkeyLoading}
+                  onClick={handleUseDifferentGoogleAccount}
+                >
+                  Use a different Google account
+                </LinkBtn>
+                ,{" "}
+                <LinkBtn to={paths.auth.jwt.register}>
+                  Sign up with your work email
+                </LinkBtn>{" "}
+                or{" "}
+                <a
+                  className="sg-link"
+                  href={CONTACT_US_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  contact us
+                </a>
+                .
+              </span>
+            </>
           )}
-          {nextStep === OAUTH_DENIAL.accountInactive && (
+          {(nextStep === OAUTH_DENIAL.accountInactive ||
+            nextStep === OAUTH_DENIAL.accountAmbiguous) && (
             <span className="sg-alert-line">
-              If you are the administrator,{" "}
+              {nextStep === OAUTH_DENIAL.accountInactive
+                ? "If you are the administrator, "
+                : "For help resolving this, "}
               <a
                 className="sg-link"
                 href={CONTACT_US_URL}

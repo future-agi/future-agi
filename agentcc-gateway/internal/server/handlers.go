@@ -1320,26 +1320,22 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Provider locking — bypasses all routing if set.
-	var providerLocked bool
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		models.WriteError(w, lockErr)
+		return
+	}
+	providerLocked := lockTarget != ""
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
-				return
-			}
-			p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
-			if err != nil {
-				models.WriteErrorFromError(w, err)
-				return
-			}
-			providerLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.SetMetadata("provider_lock_target", lockTarget)
+	if providerLocked {
+		lockedProvider, err = h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+		if err != nil {
+			models.WriteErrorFromError(w, err)
+			return
 		}
+		rc.Provider = lockTarget
+		rc.SetMetadata("provider_locked", "true")
+		rc.SetMetadata("provider_lock_target", lockTarget)
 	}
 
 	// Keep the caller's model provenance before gateway retargeting (routing,
@@ -1443,6 +1439,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			}
 			prod = &routing.ProductionInfo{
 				RequestID:  rc.RequestID,
+				AuthKeyID:  rc.Metadata["auth_key_id"],
+				OrgID:      rc.Metadata["org_id"],
+				KeyOrgID:   rc.Metadata["key_org_id"],
 				Model:      rc.Model,
 				Response:   prodResponse,
 				LatencyMs:  time.Since(rc.StartTime).Milliseconds(),
@@ -1545,6 +1544,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 // to its org's providers is barred, including one whose type is unknown.
 func (h *Handlers) configuredProvidersBarred(ctx context.Context, rc *models.RequestContext) bool {
 	return h.orgProvidersOnly(ctx, rc) && rc.Metadata["key_type"] != "managed"
+}
+
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
 }
 
 // resolveLockedProvider returns the provider an accepted provider lock names.
@@ -2748,6 +2780,9 @@ func isBlockedMetadataKey(key string) bool {
 		// for the calling key. Budgets charge rbac_team when the key names no
 		// team, so it must come from the plugin and never from the caller.
 		"rbac_",
+		// License auth, inspection dispatch, and edge-cache headers/opt-in are
+		// reserved for server-managed request metadata.
+		"license_", "inspection_", "edge_cache",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
@@ -2767,6 +2802,12 @@ func isBlockedMetadataKey(key string) bool {
 		return true
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
+		return true
+	case "gateway_log_storage_mode", "gateway_logs_storage_mode", "gateway_log_storage_enabled":
+		// Owned by the organization retention/ZDR policy (OME-1480). Callers
+		// must never inject log-storage control flags through x-agentcc-metadata
+		// or request body metadata to bypass request logging, alerts, webhooks,
+		// or storage metering.
 		return true
 	case "model_alias":
 		// The access-group alias a request named. The server writes it after

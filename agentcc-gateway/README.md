@@ -962,6 +962,36 @@ Every request goes through a pluggable router stack. Mix and match — per virtu
 | **Retry** | `retry` | Configurable backoff (linear, exponential, jittered); idempotency-aware |
 | **Health monitor** | `healthmonitor` | Active + passive provider health; drives every other strategy above |
 
+### Provider locks and request metadata
+
+Provider locking is off by default. Enable `routing.provider_lock.enabled`
+in the gateway configuration. Organization routing settings cannot enable
+provider locking when it is disabled globally. For chat completions
+and decisions routed through the registry or an organization's providers,
+select a provider ID with the `x-agentcc-provider-lock` header or the
+`provider_lock` metadata field. The dedicated header takes precedence.
+When locking is disabled, a lock request returns HTTP 400 with code
+`provider_lock_disabled` before contacting a provider. Without a requested
+lock, normal routing applies.
+
+A nonempty organization `allowed_providers` list narrows the global
+provider-lock allow list for that organization (targets must satisfy both the
+global allow list, when configured, and any nonempty organization allow list).
+Organization `allowed_providers` and `deny_providers` apply only when the
+organization's `provider_lock.enabled` is true.
+Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
+An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
+
+Send custom request dimensions in the `x-agentcc-metadata` JSON header or
+the chat request's `metadata` object. The header wins for duplicate keys.
+The gateway reserves names beginning with `license_`, `inspection_` and
+`edge_cache`, case-insensitively. It ignores caller dimensions with those
+prefixes, including `license_tier` and `edge_cache_opt_in`.
+
+With `require_opt_in` enabled, public edge caching and conditional edge
+cache responses (HTTP 304) are disabled. The gateway currently supplies
+no server-side opt-in.
+
 ### 🔄 Format translation — cross-provider round-trip
 
 Call the gateway in one format, route to a different upstream. Translator packages live under [`internal/translation/`](./internal/translation/):

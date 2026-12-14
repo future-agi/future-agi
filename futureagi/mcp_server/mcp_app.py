@@ -186,8 +186,8 @@ def _authenticate_and_set_context(
         return None
 
     # Only a workspace-bound key is fixed to its stored workspace. The system
-    # key names its workspace like a person, and the acting user's access is
-    # checked for the one selected below.
+    # key uses its stored workspace when no header is sent and that workspace
+    # is usable, and otherwise chooses a workspace like an unbound key.
     bound_id = (
         org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
     )
@@ -201,8 +201,6 @@ def _authenticate_and_set_context(
             memberships__is_active=True,
             memberships__deleted=False,
         )
-    elif not target_id:
-        workspaces = workspaces.filter(is_default=True)
 
     if target_id:
         try:
@@ -210,9 +208,20 @@ def _authenticate_and_set_context(
         except (ValueError, ValidationError):
             workspace = None
     else:
-        # Prefer the default when it is accessible; otherwise use the
-        # member's first active workspace, without creating a membership.
-        workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+        workspace = (
+            workspaces.filter(pk=org_api_key.workspace_id).first()
+            if org_api_key.type == "system" and org_api_key.workspace_id is not None
+            else None
+        )
+        if workspace is None:
+            fallback = (
+                workspaces.filter(is_default=True)
+                if membership.level_or_legacy >= Level.ADMIN
+                else workspaces
+            )
+            # Prefer the default when it is accessible; otherwise use the
+            # member's first active workspace, without creating a membership.
+            workspace = fallback.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
         raise WorkspaceDenied
@@ -234,6 +243,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
+        grant_is_revoked,
     )
     from mcp_server.oauth_revocation import (
         connection_is_usable,
@@ -244,8 +254,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
     # Cache-backed SDK tokens also require their active allowlist entry, so

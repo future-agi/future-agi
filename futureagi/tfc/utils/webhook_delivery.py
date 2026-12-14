@@ -3,6 +3,7 @@
 import json as json_module
 from urllib.parse import urlsplit
 
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
 
 
@@ -38,7 +39,14 @@ def _destination(url):
     return parsed, port, address
 
 
-def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None:
+def post_webhook(
+    url: str,
+    *,
+    json: dict,
+    headers: dict,
+    timeout: float,
+    expected_status: int | None = None,
+) -> None:
     """POST once, refusing every redirect so the payload cannot change audience.
 
     Reuse the same public-address classification, DNS pinning, TLS hostname
@@ -58,16 +66,21 @@ def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None
     pool = _open_pinned_pool(parsed.scheme, address, host, port, timeout)
     response = None
     try:
-        response = pool.request(
-            "POST",
-            path,
-            body=body,
-            headers={**headers, "Host": host_header},
-            redirect=False,
-            retries=False,
-            preload_content=False,
-        )
-        if not 200 <= response.status < 300:
+        with http_client_span_url_scope(
+            redact_path=True, host_override=str(host_header)
+        ):
+            response = pool.request(
+                "POST",
+                path,
+                body=body,
+                headers={**headers, "Host": host_header},
+                redirect=False,
+                retries=False,
+                preload_content=False,
+            )
+        if not 200 <= response.status < 300 or (
+            expected_status is not None and response.status != expected_status
+        ):
             raise ValueError("Webhook destination did not accept the notification.")
     finally:
         if response is not None:

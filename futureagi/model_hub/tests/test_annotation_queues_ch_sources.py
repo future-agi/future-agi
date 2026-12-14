@@ -189,6 +189,28 @@ class _ReaderCM:
             str(self._span.id): SimpleNamespace(project_id=str(self._span.project_id))
         }
 
+    def newest_span_projects(self, span_ids, project_ids):
+        if self._span is None:
+            return {}
+        allowed = {str(p) for p in project_ids}
+        if str(self._span.project_id) not in allowed:
+            return {}
+        ids = {str(s) for s in span_ids}
+        if str(self._span.id) not in ids:
+            return {}
+        return {str(self._span.id): str(self._span.project_id)}
+
+    def newest_trace_projects(self, trace_ids, project_ids):
+        if self._span is None:
+            return {}
+        allowed = {str(p) for p in project_ids}
+        if str(self._span.project_id) not in allowed:
+            return {}
+        ids = {str(t) for t in trace_ids}
+        if str(self._span.trace_id) not in ids:
+            return {}
+        return {str(self._span.trace_id): str(self._span.project_id)}
+
 
 class _MultiSpanReaderCM(_ReaderCM):
     def __init__(self, spans):

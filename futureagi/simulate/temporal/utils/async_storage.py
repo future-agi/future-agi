@@ -7,6 +7,7 @@ in high-concurrency scenarios.
 Uses httpx for async HTTP operations (already available in the project).
 """
 
+import re
 from typing import Optional
 
 import httpx
@@ -41,6 +42,15 @@ _AUDIO_FORMAT_TO_EXTENSION = {
 # The extension is deliberately part of the object key: browser audio players
 # use it as a fallback when the storage backend does not preserve content-type.
 _REHOST_AUDIO_EXTENSIONS = tuple(dict.fromkeys(_AUDIO_FORMAT_TO_EXTENSION.values()))
+_PROVIDER_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _validate_provider_call_id(value: object) -> str:
+    if not isinstance(value, str) or not _PROVIDER_CALL_ID_RE.fullmatch(value):
+        raise ValueError(
+            "provider_call_id must contain only ASCII letters, digits, '_' and '-'"
+        )
+    return value
 
 
 def _rehost_object_key_base(
@@ -49,23 +59,29 @@ def _rehost_object_key_base(
     project_id: Optional[str],
     provider: Optional[str],
     provider_call_id: str | None = None,
+    organization_id: str | None = None,
 ) -> str:
     """Return the deterministic extension-less key for a recording artifact.
 
     ``provider_call_id`` is the provider call a simulated run initiated. When
     given, it prefixes the final segment, so a rerun that reuses the call
     execution gets its own object; callers that omit it keep their keys. The
-    key always has five segments, with the project second, which is the shape
-    the insights media scope check reads.
+    key always has five segments, with the project (or organization fallback)
+    second, which is the shape the insights media scope check reads.
     """
     # Callers in the observability path always provide these values. Keeping a
     # stable fallback makes this helper backwards-compatible for direct users,
     # while still preventing an omitted value from masquerading as Vapi data.
-    project_segment = str(project_id) if project_id else "unknown-project"
+    project_segment = (
+        str(project_id)
+        if project_id
+        else (str(organization_id) if organization_id else "unknown-project")
+    )
     provider_segment = str(provider).lower() if provider else "unknown-provider"
     base = f"call-recordings/{project_segment}/{provider_segment}/{call_id}"
-    if provider_call_id:
-        return f"{base}/{provider_call_id}-{url_type}"
+    if provider_call_id is not None:
+        safe_provider_call_id = _validate_provider_call_id(provider_call_id)
+        return f"{base}/{safe_provider_call_id}-{url_type}"
     return f"{base}/{url_type}"
 
 

@@ -1093,6 +1093,18 @@ def _row_agent(
     return None
 
 
+def resolve_environment_agent_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """Return the AgentDefinition UUID owned or tested by ``job``, if any."""
+    jobs = [job]
+    agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    metadata_agents = _agents_by_metadata_definition(jobs, build_agents)
+    entry = _row_agent(job, agents, build_agents, metadata_agents)
+    if not entry:
+        return None
+    return _parse_uuid(entry.get("id"))
+
+
 def version_ref(
     version: AgentVersion | HarnessEnvironmentVersion | None,
     *,

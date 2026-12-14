@@ -52,6 +52,8 @@ func TestIsContentKey(t *testing.T) {
 		{"user.id", false},
 		{"session.id", false},
 		{"user.metadata", false},
+		{"User.Metadata.Contact.Name", true},
+		{"user.metadata_extra", false},
 		{"fi.project_id", false},
 		{"", false},
 

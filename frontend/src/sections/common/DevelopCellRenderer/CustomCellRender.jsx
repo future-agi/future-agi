@@ -10,6 +10,10 @@ import ImagesCellRenderer from "./CellRenderers/ImagesCellRenderer";
 import AudioCellRenderer from "./CellRenderers/AudioCellRenderer";
 import RunningSkeletonRenderer from "./CellRenderers/RunningSkeletonRenderer";
 import ErrorCellRenderer from "./CellRenderers/ErrorCellRenderer";
+import {
+  hasErroredExperimentOutput,
+  isFailedExperimentStatus,
+} from "src/sections/experiment-detail/ExperimentData/Common";
 import EvaluateCellRendererWrapper from "./CellRenderers/EvaluateCellRendererWrapper";
 import AnnotationArrayCellRenderer from "./CellRenderers/AnnotationArrayCellRenderer";
 import CellMarkdown from "../CellMarkdown";
@@ -257,10 +261,33 @@ const CustomCellRender = (props) => {
 
   // run_prompt/node-type cells skip a per-cell "running" status, so fall back to
   // the column status — but only for cells with no data yet, so finished cells render.
+  const isEvaluationCell =
+    originType === OriginTypes.EVALUATION ||
+    originType === OriginTypes.OPTIMISATION_EVALUATION;
+  const experimentStatus =
+    props?.context?.experimentStatus ?? props?.experimentStatus;
+  const outputColumnIds = props?.context?.outputColumnIds;
+  const evalBlockedByFailure =
+    isEvaluationCell &&
+    (isFailedExperimentStatus(experimentStatus) ||
+      (props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT &&
+        hasErroredExperimentOutput(props?.data, outputColumnIds)));
+
   if (
     status === StatusTypes.RUNNING ||
     (!cellData && RefreshStatus.includes(column?.status))
   ) {
+    if (evalBlockedByFailure) {
+      const failureMessage = "Eval failed because output was not generated.";
+      return (
+        <ErrorCellRenderer
+          valueReason={failureMessage}
+          formattedValueReason={() => failureMessage}
+          props={props}
+          onRerun={props?.onRerun}
+        />
+      );
+    }
     return (
       <RunningSkeletonRenderer
         originType={props.colDef.col.originType}
@@ -480,6 +507,11 @@ CustomCellRender.propTypes = {
   editable: PropTypes.bool,
   originOfColumn: PropTypes.string,
   onRerun: PropTypes.func,
+  context: PropTypes.shape({
+    experimentStatus: PropTypes.string,
+    outputColumnIds: PropTypes.arrayOf(PropTypes.string),
+  }),
+  experimentStatus: PropTypes.string,
 };
 
 export default React.memo(CustomCellRender);

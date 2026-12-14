@@ -16,6 +16,8 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
     HostedHarnessLaunchRecoveryOutput,
+    HostedHarnessOfflineRecoveryInput,
+    HostedHarnessOfflineRecoveryOutput,
     HostedHarnessPollOutput,
 )
 
@@ -148,6 +150,10 @@ class HostedHarnessGatewayWorkflow:
                 # rather than creating a second sandbox or abandoning a live call.
                 attempt_id = recovery.attempt_id
             attempt_input = HostedHarnessAttemptInput(attempt_id=attempt_id)
+            use_deferred_recovery = workflow.patched(
+                "hosted-harness-offline-recovery-activity-v1"
+            )
+            offline_recovery_attempted = False
             while True:
                 # No outstanding activity or timer. A per-turn patch lets old
                 # histories replay past the threshold, then rotate on the first
@@ -172,26 +178,46 @@ class HostedHarnessGatewayWorkflow:
                     )
                 turns += 1
                 if self.cancel_requested:
-                    outcome = await workflow.execute_activity(
-                        "cancel_hosted_harness_attempt",
-                        attempt_input,
-                        task_queue=QUEUE_RUNNER,
-                        # Fits the guest's 120 s shutdown window and the delete; see
-                        # the budget above _CANCEL_SEAL_CAP_SECONDS.
-                        start_to_close_timeout=timedelta(minutes=6),
-                        retry_policy=RetryPolicy(maximum_attempts=3),
-                        result_type=HostedHarnessPollOutput,
-                    )
+                    try:
+                        outcome = await workflow.execute_activity(
+                            "cancel_hosted_harness_attempt",
+                            attempt_input,
+                            task_queue=QUEUE_RUNNER,
+                            # Fits the guest's 120 s shutdown window and the delete; see
+                            # the budget above _CANCEL_SEAL_CAP_SECONDS.
+                            start_to_close_timeout=timedelta(minutes=6),
+                            retry_policy=RetryPolicy(maximum_attempts=3),
+                            result_type=HostedHarnessPollOutput,
+                        )
+                    except ActivityError as exc:
+                        if isinstance(exc.cause, CancelledError):
+                            raise
+                        workflow.logger.warning(
+                            "Hosted harness cancel temporarily unavailable for attempt %s: %s",
+                            attempt_id,
+                            exc,
+                        )
+                        await workflow.sleep(timedelta(seconds=15))
+                        continue
                     if outcome.done:
                         return HostedHarnessGatewayOutput(
                             job_id=input.job_id, state=outcome.state
                         )
                     await workflow.sleep(timedelta(seconds=15))
                     continue
+                poll_input = (
+                    HostedHarnessAttemptInput(
+                        attempt_id=attempt_id,
+                        defer_offline_recovery=True,
+                        skip_offline_recovery=offline_recovery_attempted,
+                    )
+                    if use_deferred_recovery
+                    else attempt_input
+                )
                 try:
                     outcome = await workflow.execute_activity(
                         "poll_hosted_harness_attempt",
-                        attempt_input,
+                        poll_input,
                         task_queue=QUEUE_RUNNER,
                         # Reconciliation can include a managed sandbox deletion whose own timeout
                         # is two minutes. Keep the activity envelope comfortably outside that
@@ -223,6 +249,59 @@ class HostedHarnessGatewayWorkflow:
                     return HostedHarnessGatewayOutput(
                         job_id=input.job_id, state=outcome.state
                     )
+                if use_deferred_recovery and outcome.needs_offline_recovery:
+                    while not self.cancel_requested:
+                        if (
+                            turns > 0
+                            and (
+                                turns >= _MAX_POLL_TURNS
+                                or workflow.info().is_continue_as_new_suggested()
+                            )
+                            and workflow.patched(
+                                f"hosted-harness-poll-rollover-{turns}"
+                            )
+                        ):
+                            workflow.continue_as_new(
+                                replace(
+                                    input,
+                                    checkpoint=HostedHarnessGatewayCheckpoint(
+                                        attempt_id=attempt_id,
+                                        backoff_seconds=backoff,
+                                        cancel_requested=self.cancel_requested,
+                                    ),
+                                )
+                            )
+                        turns += 1
+                        try:
+                            recovered = await workflow.execute_activity(
+                                "recover_hosted_harness_offline_delivery",
+                                HostedHarnessOfflineRecoveryInput(
+                                    attempt_id=attempt_id
+                                ),
+                                task_queue=QUEUE_RUNNER,
+                                start_to_close_timeout=timedelta(minutes=30),
+                                heartbeat_timeout=timedelta(minutes=2),
+                                retry_policy=RetryPolicy(
+                                    maximum_attempts=5,
+                                    initial_interval=timedelta(seconds=2),
+                                    maximum_interval=timedelta(seconds=30),
+                                ),
+                                result_type=HostedHarnessOfflineRecoveryOutput,
+                            )
+                        except ActivityError as exc:
+                            if isinstance(exc.cause, CancelledError):
+                                raise
+                            workflow.logger.warning(
+                                "Hosted harness offline recovery failed for attempt %s: %s",
+                                attempt_id,
+                                exc,
+                            )
+                            offline_recovery_attempted = True
+                            break
+                        if recovered.completed or not recovered.has_more:
+                            offline_recovery_attempted = True
+                            break
+                    continue
                 if outcome.retryable:
                     # Guest hit a retryable infrastructure failure and the
                     # gateway parked the job in RETRY_WAIT. Back off, then

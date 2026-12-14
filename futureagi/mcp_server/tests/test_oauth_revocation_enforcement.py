@@ -1486,3 +1486,80 @@ async def test_hard_deleting_linked_api_key_clears_stored_legacy_access_token(
     refused = await _post_mcp_list_tools(stored_access)
     assert refused.status_code == 401
     assert refused.json()["error"] == "invalid_token"
+
+
+async def test_no_workspace_code_does_not_bind_to_other_org_no_workspace_connection(
+    user, workspace
+):
+    """An authorization code issued without a workspace for org A cannot bind to
+    a workspace-less MCPConnection row belonging to org B."""
+    import time
+
+    from mcp.shared.auth import OAuthClientInformationFull
+
+    from accounts.models.organization import Organization
+    from mcp_server.oauth_provider import FutureAGIAuthorizationCode
+
+    def seed_orgs_and_foreign_connection():
+        org_a = user.organization
+        # Deactivate org A's workspaces so no workspace resolves in org A.
+        Workspace.no_workspace_objects.filter(organization=org_a).update(
+            is_active=False
+        )
+        org_b = Organization.objects.create(
+            name=f"Org B {uuid4().hex[:8]}",
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=org_b,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            is_active=True,
+        )
+        foreign_conn = MCPConnection.no_workspace_objects.create(
+            user=user,
+            organization=org_b,
+            workspace=None,
+            is_active=True,
+        )
+        return org_a, org_b, foreign_conn
+
+    org_a, org_b, foreign_conn = await sync_to_async(seed_orgs_and_foreign_connection)()
+    provider = FutureAGIOAuthProvider()
+    client_id = f"client-{uuid4().hex[:8]}"
+    client = OAuthClientInformationFull(
+        client_id=client_id,
+        redirect_uris=[REDIRECT_URI],
+        grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"],
+        token_endpoint_auth_method="none",
+    )
+    code_str = f"code-{uuid4().hex}"
+    now = time.time()
+    auth_code = FutureAGIAuthorizationCode(
+        code=code_str,
+        scopes=["context"],
+        expires_at=now + 300,
+        client_id=client_id,
+        code_challenge=_pkce_challenge(),
+        redirect_uri=REDIRECT_URI,
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(org_a.id),
+        workspace_id=None,
+        issued_at=now,
+    )
+    await sync_to_async(cache.set)(
+        f"{CODE_PREFIX}{code_str}", {"ok": True}, timeout=300
+    )
+
+    with pytest.raises(TokenError) as exc_info:
+        await provider.exchange_authorization_code(client, auth_code)
+
+    assert exc_info.value.error == "invalid_grant"
+    assert await sync_to_async(cache.get)(f"{CODE_PREFIX}{code_str}") is None
+    assert await sync_to_async(
+        lambda: MCPConnection.no_workspace_objects.filter(
+            pk=foreign_conn.pk, organization=org_b, workspace__isnull=True
+        ).exists()
+    )()

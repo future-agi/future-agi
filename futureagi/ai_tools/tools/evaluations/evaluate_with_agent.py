@@ -101,13 +101,24 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         else:
             return False
 
-        return bool(
-            queryset.filter(
+        try:
+            if queryset.filter(
                 workspace_filter(context.workspace, field_name="project__workspace"),
                 id=source_id,
                 project__organization=organization,
                 project__deleted=False,
-            ).exists()
+            ).exists():
+                return True
+        except (ValidationError, ValueError):
+            pass
+
+        from ee.agenthub.eval_orchestrator.utils import ch_source_exists
+
+        return ch_source_exists(
+            scope,
+            source_id,
+            organization_id=str(organization.id),
+            workspace=context.workspace,
         )
     except (ValidationError, ValueError):
         return False
@@ -346,10 +357,17 @@ class EvaluateWithAgentTool(BaseTool):
                 organization_id=str(context.organization_id),
                 eval_template_id=params.eval_template_id,
                 kb_id=params.kb_id,
+                user=context.user,
+                workspace=context.workspace,
             )
 
             # Build a lightweight input summary for the Scout pre-pass
-            input_summary = build_input_summary(params.input_scope, params.source_id)
+            input_summary = build_input_summary(
+                params.input_scope,
+                params.source_id,
+                organization_id=str(context.organization_id),
+                workspace=context.workspace,
+            )
 
             # Scout: cheap pre-pass to determine evaluation strategy
             scout = EvalScout()
