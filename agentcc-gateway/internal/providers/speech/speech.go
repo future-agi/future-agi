@@ -3,7 +3,8 @@
 // A client keeps speaking the vendor's own WebSocket protocol and only changes where it connects:
 // the gateway serves each vendor's API under the vendor's name (/deepgram/v1/listen,
 // /cartesia/tts/websocket), so the vendor SDKs need nothing but a base URL and the gateway key.
-// The gateway connects upstream with the platform's credential and relays frames unchanged.
+// The gateway connects upstream with the org's BYOK vendor credential for customer keys,
+// or the platform's credential for internal and platform-marked keys, and relays frames unchanged.
 // Usage is metered from what the client sends, in the unit the vendor bills: seconds of audio
 // for transcription, characters of text for synthesis.
 package speech
@@ -12,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -32,8 +34,9 @@ const (
 )
 
 type vendor struct {
-	auth      func(header http.Header, key string)
-	endpoints map[string]Kind // vendor path -> what it does
+	defaultBaseURL string
+	auth           func(header http.Header, key string)
+	endpoints      map[string]Kind // vendor path -> what it does
 	// Client headers that are part of the vendor's protocol rather than a credential, and so
 	// travel upstream unchanged.
 	forward []string
@@ -41,15 +44,17 @@ type vendor struct {
 
 var vendors = map[string]vendor{
 	"deepgram": {
-		auth: func(h http.Header, key string) { h.Set("Authorization", "Token "+key) },
+		defaultBaseURL: "https://api.deepgram.com",
+		auth:           func(h http.Header, key string) { h.Set("Authorization", "Token "+key) },
 		endpoints: map[string]Kind{
 			"/v1/listen": Transcription,
 			"/v1/speak":  Synthesis,
 		},
 	},
 	"cartesia": {
-		auth:    func(h http.Header, key string) { h.Set("X-API-Key", key) },
-		forward: []string{"Cartesia-Version"},
+		defaultBaseURL: "https://api.cartesia.ai",
+		auth:           func(h http.Header, key string) { h.Set("X-API-Key", key) },
+		forward:        []string{"Cartesia-Version"},
 		endpoints: map[string]Kind{
 			"/tts/websocket":       Synthesis,
 			"/stt/websocket":       Transcription,
@@ -78,29 +83,76 @@ func Endpoints() []Endpoint {
 	return out
 }
 
-// Provider is a speech vendor reached over its own streaming API with the platform's key.
+// EndpointKind reports what a relayed vendor path does without instantiating a provider.
+func EndpointKind(vendorName, path string) (Kind, bool) {
+	v, ok := vendors[vendorName]
+	if !ok {
+		return "", false
+	}
+	kind, ok := v.endpoints[path]
+	return kind, ok
+}
+
+// RequestModel returns the gateway model name carried by a relay handshake's query, or "".
+func RequestModel(vendorName, path string, query url.Values) string {
+	kind, ok := EndpointKind(vendorName, path)
+	if !ok {
+		return ""
+	}
+	model, _ := parseRequestModel(vendorName, kind, query)
+	if model == "" {
+		return ""
+	}
+	return vendorName + "/" + model
+}
+
+func parseRequestModel(vendorName string, kind Kind, query url.Values) (string, string) {
+	switch {
+	case kind == Transcription:
+		return query.Get("model"), ""
+	case vendorName == "deepgram":
+		return splitAura(query.Get("model"))
+	default:
+		return "", ""
+	}
+}
+
+// Provider is a speech vendor reached over its own streaming API.
 type Provider struct {
-	id      string
-	vendor  string
-	baseURL string
-	apiKey  string
-	models  []string
+	id          string
+	vendor      string
+	baseURL     string
+	wsBaseURL   *url.URL
+	apiKey      string
+	models      []string
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // New creates a speech provider; cfg.APIFormat names the vendor ("deepgram" or "cartesia").
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
-	if _, ok := vendors[cfg.APIFormat]; !ok {
+	v, ok := vendors[cfg.APIFormat]
+	if !ok {
 		return nil, fmt.Errorf("speech provider %q: unknown vendor %q", id, cfg.APIFormat)
 	}
 	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("speech provider %q: api_key is required", id)
 	}
+	rawBaseURL := cfg.BaseURL
+	if rawBaseURL == "" {
+		rawBaseURL = v.defaultBaseURL
+	}
+	normalizedBaseURL, wsBaseURL, err := parseBaseURL(id, rawBaseURL)
+	if err != nil {
+		return nil, err
+	}
 	return &Provider{
-		id:      id,
-		vendor:  cfg.APIFormat,
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		apiKey:  cfg.APIKey,
-		models:  cfg.Models,
+		id:          id,
+		vendor:      cfg.APIFormat,
+		baseURL:     normalizedBaseURL,
+		wsBaseURL:   wsBaseURL,
+		apiKey:      cfg.APIKey,
+		models:      cfg.Models,
+		dialContext: cfg.DialContext,
 	}, nil
 }
 
@@ -108,6 +160,9 @@ func (p *Provider) ID() string { return p.id }
 
 // Vendor is the vendor whose API this provider serves, and the first segment of its routes.
 func (p *Provider) Vendor() string { return p.vendor }
+
+// BaseURL returns the normalized upstream base URL configured for this speech provider.
+func (p *Provider) BaseURL() string { return p.baseURL }
 
 func (p *Provider) notChat() *models.APIError {
 	return &models.APIError{
@@ -145,9 +200,10 @@ func (p *Provider) Close() error { return nil }
 // client sends through it. ClientMessage is called from one goroutine only, and the usage
 // accessors after the relay has finished.
 type Session struct {
-	URL    string      // upstream WebSocket URL, the client's query included
-	Header http.Header // upstream credential
-	Kind   Kind
+	URL         string      // upstream WebSocket URL, the client's query included
+	Header      http.Header // upstream credential
+	Kind        Kind
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// AdmitModel, when set, decides whether the client may use a model it names in a message
 	// (in the gateway's form, cartesia/sonic-3). A model in the URL is known before connecting
 	// and checked there instead.
@@ -174,18 +230,19 @@ func (p *Provider) Open(path string, query url.Values, header http.Header) (*Ses
 	// A client credential never travels upstream: Cartesia accepts its key as a query parameter.
 	q.Del("api_key")
 
-	s := &Session{Kind: kind, vendor: p.vendor}
-	switch {
-	case kind == Transcription:
+	s := &Session{
+		Kind:        kind,
+		DialContext: p.dialContext,
+		vendor:      p.vendor,
+	}
+	if kind == Transcription {
 		bps, err := audioBytesPerSecond(q)
 		if err != nil {
 			return nil, err
 		}
 		s.bytesPerSecond = bps
-		s.model = q.Get("model")
-	case p.vendor == "deepgram":
-		s.model, s.voice = splitAura(q.Get("model"))
 	}
+	s.model, s.voice = parseRequestModel(p.vendor, kind, q)
 
 	s.Header = http.Header{}
 	for _, name := range vendors[p.vendor].forward {
@@ -194,10 +251,10 @@ func (p *Provider) Open(path string, query url.Values, header http.Header) (*Ses
 		}
 	}
 	vendors[p.vendor].auth(s.Header, p.apiKey)
-	s.URL = websocketURL(p.baseURL) + path
-	if len(q) > 0 {
-		s.URL += "?" + q.Encode()
-	}
+	upstreamURL := *p.wsBaseURL
+	upstreamURL.Path = strings.TrimRight(upstreamURL.Path, "/") + "/" + strings.TrimLeft(path, "/")
+	upstreamURL.RawQuery = q.Encode()
+	s.URL = upstreamURL.String()
 	return s, nil
 }
 
@@ -304,12 +361,36 @@ func splitAura(name string) (string, string) {
 	return name, ""
 }
 
-func websocketURL(base string) string {
-	if rest, ok := strings.CutPrefix(base, "https://"); ok {
-		return "wss://" + rest
+func parseBaseURL(id, rawBaseURL string) (string, *url.URL, error) {
+	parsed, err := url.Parse(rawBaseURL)
+	if err != nil {
+		return "", nil, fmt.Errorf("speech provider %q: invalid base_url", id)
 	}
-	if rest, ok := strings.CutPrefix(base, "http://"); ok {
-		return "ws://" + rest
+	if parsed.User != nil {
+		return "", nil, fmt.Errorf("speech provider %q: base_url must not include userinfo", id)
 	}
-	return base
+	if parsed.Host == "" {
+		return "", nil, fmt.Errorf("speech provider %q: base_url must include a host", id)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	var wsScheme string
+	switch scheme {
+	case "https", "wss":
+		wsScheme = "wss"
+	case "http", "ws":
+		wsScheme = "ws"
+	default:
+		return "", nil, fmt.Errorf("speech provider %q: unsupported base_url scheme %q", id, parsed.Scheme)
+	}
+	parsed.Scheme = scheme
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+
+	wsURL := *parsed
+	wsURL.Scheme = wsScheme
+	return parsed.String(), &wsURL, nil
 }

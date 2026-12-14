@@ -102,7 +102,7 @@ config:
   extraCsrfOrigins: ""
   # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
   telemetry: true
-  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail).
+  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail).
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).
   otel: false
@@ -415,8 +415,8 @@ redis:
       digest: ""
     # -- Redis `maxmemory`; keep it below the memory limit.
     maxmemory: 384mb
-    # -- Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state.
-    maxmemoryPolicy: volatile-lru
+    # -- Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure.
+    maxmemoryPolicy: noeviction
     persistence:
       # -- Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only.
       enabled: true
@@ -862,6 +862,17 @@ fiCollector:
   extraVolumes: []
   # -- Extra volume mounts.
   extraVolumeMounts: []
+  persistence:
+    # -- Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod.
+    enabled: false
+    # -- `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume.
+    accessMode: ReadWriteOnce
+    # -- Size of the volume.
+    size: 1Gi
+    # -- StorageClass of the volume. Empty: `global.storageClass`, else the cluster default.
+    storageClass: ""
+    # -- An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it.
+    existingClaim: ""
   # -- Node selector. Empty: the top-level `nodeSelector`.
   nodeSelector: {}
   # -- Tolerations. Empty: the top-level `tolerations`.
@@ -922,14 +933,15 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      max_in_flight: 1024
     providers:
       openai:
         base_url: https://api.openai.com
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        max_concurrent: 100
-        conn_pool_size: 100
+        max_concurrent: 1024
+        conn_pool_size: 256
         models:
           - gpt-4o
           - gpt-4o-mini
@@ -1074,8 +1086,8 @@ codeExecutor:
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { cpu: "2", memory: 1Gi }
-  # -- With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS.
-  allowInternetEgress: true
+  # -- Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress.
+  allowInternetEgress: false
   # -- Extra environment variables, as `NAME: value`.
   extraEnv: {}
   # -- Pod annotations.

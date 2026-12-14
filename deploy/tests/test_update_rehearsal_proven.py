@@ -705,6 +705,16 @@ class ProvenProbeTest(ProvenTestCase):
         w["jobs"] = [j for j in w["jobs"] if j["name"] != UPGRADE_JOB + " (restore)"]
         self.assertNotProven(self.probe(w)[0], "has no '%s' job" % UPGRADE_JOB)
 
+        # A whole leg missing, its job and its marker both, leaves one leg:
+        # the forward leg alone does not prove a split run.
+        w = self.world(legs=True)
+        w["jobs"] = [j for j in w["jobs"] if j["name"] != UPGRADE_JOB + " (restore)"]
+        w["upgrades"].pop()
+        w["run_artifacts"] = [
+            a for a in w["run_artifacts"] if a["name"] != UPGRADE_ARTIFACT + "-restore"
+        ]
+        self.assertNotProven(self.probe(w)[0], "has no '%s' job" % UPGRADE_JOB)
+
     def test_only_a_same_repository_pull_request_into_main_without_the_label(self):
         for overrides, reason in (
             ({"EVENT_NAME": "push"}, "not a pull request"),
@@ -1557,6 +1567,19 @@ class ProvenProbeTest(ProvenTestCase):
         (forward,) = [j for j in w["jobs"] if j["name"] == UPGRADE_JOB + " (forward)"]
         forward["conclusion"] = "failure"
         self.assertNotProven(self.probe(w)[0], "run %d has no successful forward upgrade leg" % RUN)
+
+        # A failed leg that uploaded no marker still counts as a leg, so the
+        # other leg's marker alone falls short.
+        w = self.world(legs=True)
+        (restore,) = [j for j in w["jobs"] if j["name"] == UPGRADE_JOB + " (restore)"]
+        restore["conclusion"] = "failure"
+        w["upgrades"].pop()
+        w["run_artifacts"] = [
+            a for a in w["run_artifacts"] if a["name"] != UPGRADE_ARTIFACT + "-restore"
+        ]
+        self.assertNotProven(
+            self.probe(w)[0], "run %d has 2 upgrade legs but 1 upgrade markers" % RUN
+        )
 
     def test_upgrade_markers_must_match_the_run(self):
         w = self.world()

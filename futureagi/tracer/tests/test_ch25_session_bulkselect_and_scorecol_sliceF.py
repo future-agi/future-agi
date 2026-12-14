@@ -310,7 +310,7 @@ class TestSessionBulkSelectAndScoreColSliceF:
     # ===== SITE 1: session bulk-select =======================================
 
     @pytest.fixture()
-    def ch_sessions(self, django_db_blocker):
+    def ch_sessions(self, django_db_setup, django_db_blocker):
         """A SYNTHETIC ``tracer_project`` (under a REAL pg-test org — the
         resolver scope-checks project→org membership, and the pg-test island
         carries NO project rows) plus manufactured CH sessions under it:
@@ -568,7 +568,7 @@ class TestSessionBulkSelectAndScoreColSliceF:
     # ===== SITE 2: score column config (synthetic PG Score on a net-new) =====
 
     @pytest.fixture()
-    def pg_netnew_score(self, django_db_blocker):
+    def pg_netnew_score(self, django_db_setup, django_db_blocker):
         """Manufacture a self-contained Site-2 fixture in the REAL pg-test
         ``tfc`` (otherwise read-only): a synthetic label L (project P, real org),
         a HISTORICAL session HS (a real PG ``trace_session`` row under P) scored

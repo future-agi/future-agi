@@ -250,8 +250,8 @@ def create_prompt_template(
         "organization": organization,
         "workspace": workspace,
         "created_by": user,
-        "variable_names": variable_names,
-        "placeholders": resolved_variable_values,
+        "variable_names": resolved_variable_values,
+        "placeholders": {},
     }
 
     if folder_id:
@@ -277,7 +277,7 @@ def create_prompt_template(
         is_draft=is_draft,
         commit_message=commit_message or "",
         variable_names=resolved_variable_values,
-        placeholders=resolved_variable_values,
+        placeholders={},
     )
 
     return {
@@ -336,17 +336,17 @@ def create_prompt_version(
 
     variable_names = _extract_variables(prompt_config)
 
-    # Build variable_values: merge extracted names with provided values
-    # Fall back to parent template's placeholders for unspecified variables
-    resolved_variable_values = {}
-    template_placeholders = template.placeholders or {}
-    for v in variable_names:
-        if variable_values and v in variable_values:
-            resolved_variable_values[v] = variable_values[v]
-        elif v in template_placeholders:
-            resolved_variable_values[v] = template_placeholders[v]
-        else:
-            resolved_variable_values[v] = []
+    # New templates store variable inputs under variable_names. Legacy service
+    # rows used a name list and kept their variable defaults in placeholders.
+    parent_values = template.variable_names
+    if isinstance(parent_values, list):
+        parent_values = template.placeholders
+    if not isinstance(parent_values, dict):
+        parent_values = {}
+    resolved_variable_values = {
+        name: (variable_values or {}).get(name, parent_values.get(name, []))
+        for name in variable_names
+    }
 
     create_version_kwargs = {
         "original_template": template,
@@ -356,7 +356,7 @@ def create_prompt_version(
         "is_draft": not bool(commit_message),
         "commit_message": commit_message or "",
         "variable_names": resolved_variable_values,
-        "placeholders": resolved_variable_values,
+        "placeholders": {},
     }
     if metadata is not None:
         create_version_kwargs["metadata"] = metadata

@@ -109,7 +109,7 @@ func compatR4Server(t *testing.T, org *tenant.GuardrailConfig, staticName string
 func compatR4Policy(t *testing.T, org *tenant.GuardrailConfig, mode, action string) {
 	t.Helper()
 	body, err := json.Marshal(map[string]interface{}{"key_policies": []interface{}{map[string]interface{}{
-		"id": "compat-selected", "name": "compat-selected", "mode": mode, "priority": 1, "key_ids": []string{"key_1"},
+		"id": "compat-selected", "name": "compat-selected", "mode": mode, "priority": 1, "key_ids": []string{"cfg_1"},
 		"checks": map[string]*tenant.GuardrailCheck{"keyword-blocklist": {Enabled: true, Action: action, ConfidenceThreshold: .5, Config: map[string]interface{}{"words": []interface{}{"forbidden"}}}},
 	}}})
 	if err != nil {

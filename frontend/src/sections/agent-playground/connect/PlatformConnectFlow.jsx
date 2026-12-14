@@ -9,7 +9,10 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+} from "src/sections/agents/constants";
 import Field from "src/sections/simulate/environments/components/Field";
 import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/countryCodes";
 import {
@@ -21,12 +24,15 @@ import { livekitUrlErrorOf } from "src/sections/simulate/environments/components
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
+import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
+import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
 import ConnectTracingProjectLine, {
   HostedObservabilityRow,
 } from "./ConnectTracingProjectLine";
 import {
+  PROJECT_KEPT_ON_RECONNECT,
   parseProjectLinkConflict,
   tracingProjectRequestFields,
 } from "../connected/detail/autoTracerCatalog";
@@ -102,6 +108,15 @@ const refusalOf = (error) => {
  * Connect an agent that runs on Vapi, Retell AI, a LiveKit project or a phone
  * number: voice, or chat on Retell. Standalone connections open Agents;
  * embedded callers receive the mapped saved agent via `onConnected`.
+ *
+ * @param {Object} props
+ * @param {"vapi" | "retell" | "livekit" | "phone"} props.platform
+ * @param {"voice" | "text"} [props.agentType]
+ * @param {"voice" | "text"} [props.modality]
+ * @param {(agent: ReturnType<typeof import("src/api/agents/connectedAgents").mapConnectedAgent>) => void} [props.onConnected]
+ * @param {(busy: boolean) => void} [props.onBusyChange]
+ * @param {string | null} [props.prefillProjectId]
+ * @param {string | null} [props.prefillProjectName]
  */
 export default function PlatformConnectFlow({
   platform,
@@ -178,6 +193,11 @@ export default function PlatformConnectFlow({
   const livekitUrlError = spec.livekit
     ? livekitUrlErrorOf(form.livekitUrl)
     : null;
+  // A blank prompt is asked for below; past the limit the server refuses it.
+  const promptTooLong =
+    spec.needsPrompt && form.systemPrompt.trim()
+      ? connectPromptError(form.systemPrompt)
+      : null;
   const projectMissing =
     !isPhone &&
     tracingProject?.mode === "existing" &&
@@ -195,6 +215,7 @@ export default function PlatformConnectFlow({
     spec.livekit && !form.apiSecret.trim() && "Add the LiveKit API secret",
     !phoneOk && (phoneError || "Add a valid contact number"),
     spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
+    promptTooLong,
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
@@ -258,7 +279,9 @@ export default function PlatformConnectFlow({
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? data.message || "This agent is already connected"
+          ? !isPhone && tracingProject?.mode === "none"
+            ? PROJECT_KEPT_ON_RECONNECT
+            : data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
@@ -403,6 +426,7 @@ export default function PlatformConnectFlow({
             onChange={set("systemPrompt")}
             multiline
             helper={spec.promptHelper}
+            error={promptTooLong || undefined}
             inputProps={{ "aria-label": "System prompt" }}
           />
         )}
@@ -482,21 +506,31 @@ export default function PlatformConnectFlow({
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {hint}
         </Typography>
-        <Button
-          variant="contained"
-          color="primary"
+        <DisabledReason
           disabled={
-            !canConnect ||
-            missing.length > 0 ||
-            save.isPending ||
-            Boolean(projectConflict?.activePoller)
+            !save.isPending &&
+            (!canConnect ||
+              missing.length > 0 ||
+              Boolean(projectConflict?.activePoller))
           }
-          onClick={() => submit(false)}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-          sx={ACTION_SX}
+          reason={!canConnect || missing.length > 0 ? hint : DISABLED_FALLBACK}
         >
-          Connect agent
-        </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={
+              !canConnect ||
+              missing.length > 0 ||
+              save.isPending ||
+              Boolean(projectConflict?.activePoller)
+            }
+            onClick={() => submit(false)}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+            sx={ACTION_SX}
+          >
+            Connect agent
+          </Button>
+        </DisabledReason>
       </Stack>
     </Box>
   );

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 let lastWsInstance = null;
 
@@ -38,6 +39,8 @@ describe("useFalconSocket error routing", () => {
 
   beforeEach(async () => {
     lastWsInstance = null;
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "mock-user");
     const storeMod = await import("../store/useFalconStore");
     useFalconStore = storeMod.default;
     useFalconStore.getState().resetAll();
@@ -48,6 +51,7 @@ describe("useFalconSocket error routing", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
@@ -221,6 +225,55 @@ describe("useFalconSocket error routing", () => {
       "An error occurred",
     );
     expect(useFalconStore.getState().isStreaming).toBe(false);
+  });
+
+  it("hands Imagine widget events to the socket's own callback only", () => {
+    useFalconStore.setState({ currentConversationId: "conv-1" });
+    const onWidgetRender = vi.fn();
+    const view = renderHook(() => useFalconSocket({ onWidgetRender }));
+    const event = {
+      type: "widget_render",
+      data: {
+        conversation_id: "conv-1",
+        message_id: "m-1",
+        action: "add",
+        widget: { id: "summary", type: "markdown" },
+      },
+    };
+
+    lastWsInstance.onmessage({ data: JSON.stringify(event) });
+    expect(onWidgetRender).toHaveBeenCalledTimes(1);
+    expect(onWidgetRender).toHaveBeenCalledWith(event.data);
+
+    // A socket without the callback (the Falcon sidebar) leaves them alone.
+    renderHook(() => useFalconSocket());
+    expect(() =>
+      lastWsInstance.onmessage({ data: JSON.stringify(event) }),
+    ).not.toThrow();
+    expect(onWidgetRender).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+  });
+
+  it("drops Imagine widget events that arrive after its chat unmounted", () => {
+    useFalconStore.setState({ currentConversationId: "conv-1" });
+    const onWidgetRender = vi.fn();
+    const view = renderHook(() => useFalconSocket({ onWidgetRender }));
+    const socket = lastWsInstance;
+
+    view.unmount();
+    socket.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          conversation_id: "conv-1",
+          action: "add",
+          widget: { id: "summary", type: "markdown" },
+        },
+      }),
+    });
+
+    expect(onWidgetRender).not.toHaveBeenCalled();
   });
 
   it("surfaces stream errors when message_id is explicitly provided", () => {

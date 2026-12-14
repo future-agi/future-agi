@@ -37,7 +37,11 @@ class ListWorkspaceMembersTool(BaseTool):
         self, params: ListWorkspaceMembersInput, context: ToolContext
     ) -> ToolResult:
 
+        from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
+        from ai_tools.tools.users._membership import org_member_user_ids
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import get_effective_workspace_level
 
         org = context.organization
 
@@ -54,23 +58,55 @@ class ListWorkspaceMembersTool(BaseTool):
         else:
             workspace = context.workspace
 
+        # The roster is for an active Organization Admin or an effective
+        # Workspace Admin of the workspace being listed.
+        effective_level = get_effective_workspace_level(
+            context.user, workspace.id, organization=org
+        )
+        if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
+            return ToolResult.error(
+                "You do not have permission to list this workspace's members. "
+                "Only Organization Admins and Workspace Admins of the workspace "
+                "can list its members.",
+                error_code="PERMISSION_DENIED",
+            )
+
+        # A workspace row counts only for a member of the workspace's
+        # organization, as in User.get_membership_level.
+        org_member_ids = org_member_user_ids(workspace.organization_id)
+
         # Query memberships
         qs = (
             WorkspaceMembership.no_workspace_objects.filter(
                 workspace=workspace,
                 is_active=True,
+                user_id__in=org_member_ids,
             )
             .select_related("user", "invited_by")
             .order_by("-created_at")
         )
 
         total = qs.count()
-        memberships = qs[params.offset : params.offset + params.limit]
+        memberships = list(qs[params.offset : params.offset + params.limit])
+
+        # An inviter is shown only when they are a member of the organization
+        # too, as in get_user.
+        inviter_ids = {m.invited_by_id for m in memberships if m.invited_by_id}
+        member_inviter_ids = set(
+            User.objects.filter(id__in=org_member_ids)
+            .filter(id__in=inviter_ids)
+            .values_list("id", flat=True)
+        )
 
         rows = []
         data_list = []
         for m in memberships:
-            invited_by = m.invited_by.email if m.invited_by else "—"
+            inviter = m.invited_by
+            invited_by = (
+                inviter.email
+                if inviter is not None and m.invited_by_id in member_inviter_ids
+                else "—"
+            )
             rows.append(
                 [
                     format_uuid(m.user.id),

@@ -121,10 +121,8 @@ export default function AgentBuilder() {
   }));
 
   // Poll execution detail and sync node/edge visual states
-  const { executionData, executionStatusRef } = useExecutionSync(
-    graphId,
-    executionId,
-  );
+  const { executionData, executionStatusRef, isExecutionRefused } =
+    useExecutionSync(graphId, executionId);
 
   // Called after POST creates a new draft from an active version
   const handleCreateDraft = useCallback(
@@ -316,6 +314,7 @@ export default function AgentBuilder() {
                 onClose={handleCloseRunPanel}
                 executionId={executionId}
                 executionData={executionData}
+                runRefused={isExecutionRefused}
               />
             )}
           </Box>

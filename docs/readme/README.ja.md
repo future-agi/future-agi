@@ -99,11 +99,11 @@ cd future-agi
 <b>2. SDK をインストールし、キーを設定します。</b>
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # セルフホストの場合のみ：トレースを自分の環境のコレクターに送信
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 <b>3. 自動トレースを有効にしてアプリを実行します。</b> コードにトレース用のインポートは不要です。`fi-instrument` 経由で起動すると、対応する traceAI パッケージがインストールされているライブラリがトレースされます：

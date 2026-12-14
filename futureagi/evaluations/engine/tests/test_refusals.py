@@ -7,8 +7,21 @@ from evaluations.engine.refusals import (
     input_too_large_refusal,
 )
 
+# Stands in for the enterprise class, which open-code tests cannot import: only
+# a class of that module and name is the refusal.
+_Refusal = type(
+    "InputTooLargeNotSent",
+    (ValueError,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": INPUT_TOO_LARGE_NOT_SENT,
+    },
+)
 
-class _Refusal(ValueError):
+
+class _Coded(ValueError):
+    """Carries the code but is not the refusal: its text is not fixed."""
+
     code = INPUT_TOO_LARGE_NOT_SENT
 
 
@@ -50,6 +63,19 @@ def test_a_refusal_raised_from_is_recognised():
 )
 def test_anything_else_is_not_the_refusal(error):
     assert input_too_large_refusal(error) is None
+
+
+def test_an_error_that_only_carries_the_code_is_not_the_refusal():
+    coded = _Coded("provider text")
+    try:
+        try:
+            raise coded
+        except _Coded as inner:
+            raise RuntimeError("wrapped") from inner
+    except RuntimeError as outer:
+        assert input_too_large_refusal(coded) is None
+        assert input_too_large_refusal(_Wrapper(coded)) is None
+        assert input_too_large_refusal(outer) is None
 
 
 def test_a_cycle_of_causes_ends():

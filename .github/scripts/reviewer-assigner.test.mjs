@@ -272,3 +272,38 @@ test("an outside contributor's fork PR is never assigned or reassigned", () => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(calls, [{ method: "POST", path: "/graphql" }]);
 });
+
+test("a batch train rollup is never assigned or reassigned", () => {
+  const train = {
+    author: { __typename: "Bot", login: "futureagi-devflow-train" },
+  };
+  const prs = [
+    pr(1, train),
+    pr(2, {
+      ...train,
+      reviewRequests: requestedFrom("khushalsonawat"),
+      comments: { nodes: [marker("khushalsonawat", "2020-01-06T05:00:00Z")] },
+    }),
+  ];
+  const { run, calls } = sweep(prs);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(calls, [{ method: "POST", path: "/graphql" }]);
+});
+
+test("a writer's PR on a rollup branch with the rollup label is still assigned", () => {
+  // Any writer sets a label or a branch name; only the train App's
+  // authorship marks a rollup.
+  const prs = [
+    pr(1, {
+      headRefName: "chore/devflow-train-20261207-1-2-3",
+      labels: { nodes: [{ name: "devflow:rollup" }] },
+    }),
+  ];
+  const { run, calls } = sweep(prs);
+  assert.equal(run.status, 0, run.stderr);
+  const asked = calls.filter((c) => c.path.endsWith("/requested_reviewers"));
+  assert.deepEqual(
+    asked.map((c) => Number(c.path.match(/pulls\/(\d+)\//)[1])),
+    [1],
+  );
+});

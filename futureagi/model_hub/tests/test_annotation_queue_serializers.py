@@ -23,6 +23,7 @@ from model_hub.serializers.annotation_queues import (
     QueueExportToDatasetRequestSerializer,
     QueueHardDeleteRequestSerializer,
     QueueLabelRequestSerializer,
+    QueueRemoveMemberRequestSerializer,
     QueueStatusRequestSerializer,
 )
 
@@ -100,6 +101,28 @@ class TestQueueLabelRequestSerializer:
         s = QueueLabelRequestSerializer(data={"label_id": "not-a-uuid"})
         assert not s.is_valid()
         assert "label_id" in s.errors
+
+
+class TestQueueRemoveMemberRequestSerializer:
+    def test_valid(self):
+        s = QueueRemoveMemberRequestSerializer(data={"member_id": _uuid()})
+        assert s.is_valid(), s.errors
+
+    def test_missing_member_id(self):
+        s = QueueRemoveMemberRequestSerializer(data={})
+        assert not s.is_valid()
+        assert "member_id" in s.errors
+
+    def test_invalid_member_uuid(self):
+        s = QueueRemoveMemberRequestSerializer(data={"member_id": "not-a-uuid"})
+        assert not s.is_valid()
+        assert "member_id" in s.errors
+
+    def test_rejects_unknown_key(self):
+        s = QueueRemoveMemberRequestSerializer(
+            data={"member_id": _uuid(), "user_id": _uuid()}
+        )
+        assert not s.is_valid()
 
 
 class TestBulkRemoveItemsSerializer:

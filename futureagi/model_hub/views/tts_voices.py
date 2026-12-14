@@ -23,9 +23,15 @@ class TTSVoiceViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
             data = serializer.validated_data
 
+            # The organization authentication resolved for the request; the
+            # legacy User.organization FK can name one the user does not
+            # work in.
+            organization = getattr(request, "organization", None)
+            if organization is None:
+                return self._gm.forbidden_response("No organization for this request.")
+
             instance = create_custom_voice(
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 name=data.get("name"),
                 voice_id=data.get("voice_id"),
                 provider=data.get("provider"),

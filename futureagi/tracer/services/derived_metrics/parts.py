@@ -229,14 +229,16 @@ def _merge_parts_sql(
                 if name in {"invalid_count", "census_disqualifiers", "support_invalid"}
                 else ("''" if kind == "String" else "0")
             )
-            expr = f"if(mixed_scope AND notEmpty(scope_key), {rejected}, {expr})"
+            expr = f"if(rejected_scope, {rejected}, {expr})"
         masked.append(f"{expr} AS {name}_h")
     period_key = "period_key, " if per_period else ""
     scope_partition = "PARTITION BY period_key" if per_period else ""
     group_output = "group_key" if grouped else "'' AS group_key"
     group_key = ", group_key" if grouped else ""
     # Window functions run after GROUP BY. Evaluate the guard on the same merged
-    # extrema here, rather than adding another SELECT over every statistic.
+    # extrema here, rather than adding another SELECT over every statistic. Its
+    # per-row verdict is one column: every mask that repeated the whole test made
+    # the analyzer resolve it again.
     return f"""SELECT {period_key}group_key, scope_key, stratum_key, {", ".join(masked)},
         ifNull(weighted_n_h, 0) AS a_y_h, ifNull(weighted_d_h, 0) AS a_x_h,
         ifNull(p_min_h * toFloat64(population_min_h), 0) AS stratum_n_raw_h,
@@ -250,8 +252,9 @@ def _merge_parts_sql(
             0, (1 - assumeNotNull(p_min_h)) * stratum_n_h / (stratum_n_h - 1)) AS fpc_h
     FROM (
         SELECT {period_key}{group_output}, scope_key, stratum_key, {", ".join(fields)},
-            minIf(scope_min_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}) !=
-            maxIf(scope_max_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}) AS mixed_scope
+            (minIf(scope_min_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}) !=
+            maxIf(scope_max_merged, nonempty_scope_count_merged > 0) OVER ({scope_partition}))
+            AND notEmpty(scope_key) AS rejected_scope
         FROM ({parts_sql}) GROUP BY {period_key}scope_key, stratum_key{group_key}
     )"""
 
@@ -281,7 +284,7 @@ def combine_parts_select(
 
     ``packed_uncertainty`` returns the computed CI tuple as one ``ci`` column.
     Readers can unpack its fields without asking ClickHouse to plan nine tuple
-    projections of the same nested expression; no inference moves to the client.
+    projections of the same interval expression; no inference moves to the client.
     """
     rollup_group_sql(rollup)  # validates the rollup name
     if per_period and rollup != "overall":
@@ -330,6 +333,10 @@ def combine_parts_select(
             for i, name in enumerate(UNCERTAINTY_COLUMNS, 1)
         )
     )
+    # WITH bindings propagate into subqueries. Never shadow a source field's
+    # status (e.g. live_parts_select's open-unit filter): the packed projection
+    # reserves distinct names for its point expressions. The CI binds them
+    # lexically with its other inputs.
     value_column = "_metric_read_value" if packed_uncertainty else "computed_value"
     status_column = "_metric_read_status" if packed_uncertainty else "status"
     output_columns = f"""group_key,
@@ -342,14 +349,11 @@ def combine_parts_select(
             valid_count = 0, 'missing_inputs', {zero}, 'zero_denominator',
             NOT isFinite(weighted_n) OR NOT isFinite(weighted_d) OR NOT isFinite({value_column}), 'non_finite', 'ok') AS {status_column}"""
     interval_array = uncertainty_array_sql(
-        ratio_kind, rate_eligible=formula.rate_eligible
+        ratio_kind,
+        rate_eligible=formula.rate_eligible,
+        value=value_column,
+        status=status_column,
     )
-    if packed_uncertainty:
-        # WITH bindings propagate into subqueries. Never shadow a source field's
-        # status (e.g. live_parts_select's open-unit filter). Bind the CI inputs
-        # lexically, and reserve distinct names for the final point expressions.
-        interval_array = f"""arrayMap((computed_value, status) -> ({interval_array})[1],
-            [{value_column}], [{status_column}])"""
     interval = f"arrayJoin({interval_array}) AS ci"
     merged_parts = _merge_parts_sql(
         parts_sql, grouped=rollup != "overall", per_period=per_period

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Button } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useQueryClient } from "@tanstack/react-query";
@@ -10,11 +11,12 @@ import {
   myEnvironmentsQueryKey,
 } from "src/api/simulate-environments/environments";
 import { hasActiveFilters } from "src/api/simulate-environments/environmentListParams";
-import { EMPTY_MESSAGE, DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
+import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import useEnvironmentFilters from "./hooks/useEnvironmentFilters";
 import useDeleteRefusal from "./hooks/useDeleteRefusal";
 import MyEnvironmentsTable from "./MyEnvironmentsTable";
 import EnvironmentFilters from "./components/EnvironmentFilters";
+import InlineBuildCatalog from "./buildDrawer/InlineBuildCatalog";
 import EmptyState from "src/components/empty-state";
 
 const NO_MATCH_MESSAGE = "No environments match these filters";
@@ -24,7 +26,12 @@ const NO_MATCH_MESSAGE = "No environments match these filters";
  * height so DataTablePagination inside MyEnvironmentsTable pins to the bottom
  * of the screen rather than floating right under the last row.
  */
-export default function MyEnvironmentsTab({ onBuild }) {
+export default function MyEnvironmentsTab({
+  onBuild,
+  onPickWay,
+  onBrowseCatalogue,
+  drawerOpen = false,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
@@ -44,6 +51,7 @@ export default function MyEnvironmentsTab({ onBuild }) {
     isFetching,
     isError,
     isPlaceholderData,
+    refetch,
   } = useMyEnvironments({ page, pageSize, filters });
   useEffect(() => {
     if (page === 0 || isFetching || isPlaceholderData) return;
@@ -89,9 +97,12 @@ export default function MyEnvironmentsTab({ onBuild }) {
   const settled = !loading && !filterLoading;
   const filtering = hasActiveFilters(filters);
   // Nothing built yet: the first-run empty state, with no filter bar.
-  const firstRun = settled && !isError && total === 0 && !filtering;
-  // A failed list must read as an error, not as "no environments yet".
-  const showError = isError && !loading && total === 0;
+  // Keep showing the inline catalog if a background refetch fails after data already settled empty.
+  const hasSettledData = data !== undefined;
+  const firstRun =
+    settled && (hasSettledData || !isError) && total === 0 && !filtering;
+  // A failed initial load must read as an error, not as "no environments yet".
+  const showError = isError && !loading && !hasSettledData && total === 0;
 
   const deleteEnvironment = useDeleteEnvironment();
   const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
@@ -145,28 +156,28 @@ export default function MyEnvironmentsTab({ onBuild }) {
               Couldn&apos;t load your environments.
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              Something went wrong. Try again.
+              Something went wrong.
             </Typography>
+            <Box sx={{ pt: 1 }}>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                loading={isFetching}
+                onClick={() => refetch()}
+              >
+                Try again
+              </LoadingButton>
+            </Box>
           </Stack>
         </Box>
       ) : settled && total === 0 && filtering ? (
         // Clear is in the filter bar above.
         <EmptyState icon="solar:filter-linear" title={NO_MATCH_MESSAGE} />
       ) : firstRun ? (
-        <EmptyState
-          icon="solar:globe-linear"
-          title={EMPTY_MESSAGE}
-          description="Bring your agent in to create your first environment."
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              onClick={onBuild}
-            >
-              Build an environment
-            </Button>
-          }
+        <InlineBuildCatalog
+          onPickWay={(way) => (onPickWay ? onPickWay(way) : onBuild?.())}
+          onBrowseCatalogue={onBrowseCatalogue}
+          covered={drawerOpen}
         />
       ) : (
         <MyEnvironmentsTable
@@ -192,4 +203,9 @@ export default function MyEnvironmentsTab({ onBuild }) {
   );
 }
 
-MyEnvironmentsTab.propTypes = { onBuild: PropTypes.func };
+MyEnvironmentsTab.propTypes = {
+  onBuild: PropTypes.func,
+  onPickWay: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
+  drawerOpen: PropTypes.bool,
+};

@@ -20,6 +20,7 @@ from tracer.tests.test_span_physical_identity_latest import (
     PROJECT,
     PV,
     START,
+    add_span_metadata,
     row,
     time_filter,
 )
@@ -407,6 +408,8 @@ def test_engine_complete_hour_replay_precedes_mutable_boundaries(
 
 def test_engine_typed_not_in_union_and_residual_native_predicate(seed_engine):
     execute, insert = seed_engine
+    # The content read below selects the span metadata.
+    add_span_metadata(execute)
     item = leaf(
         "not_in", [1, True], kind="text", attribute_value_types=["number", "boolean"]
     )

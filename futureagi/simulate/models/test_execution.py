@@ -26,6 +26,8 @@ class TestExecution(BaseModel):
     Model to store test execution results
     """
 
+    __test__ = False
+
     class ExecutionStatus(models.TextChoices):
         PENDING = "pending", "Pending"
         RUNNING = "running", "Running"
@@ -198,6 +200,12 @@ class CallExecution(BaseModel):
         ANALYZING = "analyzing", "Analyzing"
         CANCELLED = "cancelled", "Cancelled"
 
+    class SurfaceMeasurementStatus(models.TextChoices):
+        MEASURED = "measured", "Measured"
+        BOT_CHALLENGE = "bot_challenge", "Bot challenge"
+        PROVIDER_ERROR = "provider_error", "Provider error"
+        AGENT_INDUCED_BLOCK = "agent_induced_block", "Agent-induced block"
+
     # Reuse agent type choices (voice/text) to avoid repeating the same values across models.
     SimulationCallType = AgentTypeChoices
 
@@ -243,6 +251,14 @@ class CallExecution(BaseModel):
         choices=CallStatus.choices,
         default=CallStatus.PENDING,
         help_text="Current status of the call",
+    )
+
+    surface_measurement_status = models.CharField(
+        max_length=32,
+        choices=SurfaceMeasurementStatus.choices,
+        null=True,
+        blank=True,
+        help_text="Live-web surface measurement status written at hosted artifact ingest.",
     )
 
     started_at = models.DateTimeField(
@@ -556,6 +572,7 @@ class CallExecution(BaseModel):
         "ai_interruption_rate",
         "avg_stop_time_after_interruption_ms",
         "conversation_metrics_data",
+        "surface_measurement_status",
     ]
 
     def reset_to_default(self, save: bool = True):
@@ -610,6 +627,7 @@ class CallExecution(BaseModel):
         self.ai_interruption_rate = None
         self.avg_stop_time_after_interruption_ms = None
         self.conversation_metrics_data = None
+        self.surface_measurement_status = None
 
         if not isinstance(self.call_metadata, dict):
             self.call_metadata = {}

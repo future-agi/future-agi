@@ -16,6 +16,9 @@ from tracer.services.clickhouse.application_read_policy import (
     application_read_settings,
 )
 from tracer.services.clickhouse.client import get_clickhouse_client
+from tracer.services.clickhouse.query_builders.base import (
+    exact_datetime_bounds_in_sql,
+)
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
@@ -33,6 +36,16 @@ MAX_PAGE_SIZE = 100
 _USAGE_TABLE = "usage_apicalllog"
 _MAX_PAGE_SELECTION_ROWS = 10_000
 _MIN_PAGE_WINDOW = timedelta(microseconds=1)
+# Request-window and page-seek datetime params. clickhouse-driver drops a
+# datetime's microseconds, so a sub-second value is bound at DateTime64(6).
+_DATETIME_BOUND_PARAMS = (
+    "start_date",
+    "end_date",
+    "page_window_start",
+    "page_window_end",
+    "page_window_midpoint",
+    "page_seek_created_at",
+)
 # ``config`` has existed in two encodings: a JSON object and a JSON string
 # containing that object.
 _CONFIG_JSON_EXPR = (
@@ -320,10 +333,10 @@ def read_eval_usage(
                 if project_id in readable
             )
             or ("00000000-0000-0000-0000-000000000000",),
+            # Half-open [start_date, end_date): a calendar-day pick ends at
+            # the next day's midnight, which is not part of the range.
             "start_date": _utc(start_date),
-            # The public contract treats end_date as inclusive. ClickHouse
-            # reads use a half-open range, so advance by one storage tick.
-            "end_date": _utc(end_date) + timedelta(microseconds=1),
+            "end_date": _utc(end_date),
             "bucket_minutes": bucket_minutes,
             "success_status": "success",
         }
@@ -503,10 +516,15 @@ def read_eval_usage(
     ) -> list[tuple]:
         client = get_clickhouse_client()
         remaining_ms(operation)
+        # A copy: rendering adds ``<name>_exact_us`` for each sub-second bound.
+        bound_params = dict(query_params)
+        query = exact_datetime_bounds_in_sql(
+            query, bound_params, _DATETIME_BOUND_PARAMS
+        )
         with application_read_context():
             rows, _columns, _elapsed = client.execute_read(
                 query,
-                query_params,
+                bound_params,
                 timeout_ms=None,
                 settings=application_read_settings(query_settings),
             )

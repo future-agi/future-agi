@@ -58,6 +58,11 @@ export const fieldsToProperties = (fields = []) =>
     ...(field.attributeTypesExact !== undefined
       ? { attributeTypesExact: field.attributeTypesExact }
       : {}),
+    // Suggestions that are not the full set of values: the Query tab still
+    // accepts a typed value that is not among them.
+    ...(field.allowCustomValue !== undefined
+      ? { allowCustomValue: field.allowCustomValue }
+      : {}),
   }));
 
 /**

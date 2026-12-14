@@ -45,7 +45,12 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 
 	// Fail-fast: every ResourceSpan must carry project_name.
 	var missing []int
-	nameSet := make(map[string]struct{})
+	// Keep every name with the project types its resources ask for. A
+	// resource that names project_type experiment while the name has no cached
+	// Experiment project asks for a lookup even if the name is cached. Project
+	// resolution marks on it the names whose experiment resources take the
+	// name's own project (projectRequest.noExperiment).
+	requests := make(map[string]projectRequest)
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
 		pn := getStrAttr(attrs, "project_name")
@@ -56,15 +61,27 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 		if err := validateProjectName(pn, "project_name"); err != nil {
 			return 0, err
 		}
-		nameSet[pn] = struct{}{}
+		req := requests[pn]
+		switch getStrAttr(attrs, resourceProjectTypeKey) {
+		case ProjectTypeExperiment:
+			req.experiment = true
+			if _, found := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, pn, ProjectTypeExperiment); !found {
+				req.lookup = true
+			}
+		case ProjectTypeObserve:
+			req.observe = true
+		default:
+			req.untyped = true
+		}
+		requests[pn] = req
 	}
 	if len(missing) > 0 {
 		return 0, fmt.Errorf("stamp: %d ResourceSpan(s) have no project_name (indices: %s)",
 			len(missing), formatIndices(missing))
 	}
 
-	names := make([]string, 0, len(nameSet))
-	for n := range nameSet {
+	names := make([]string, 0, len(requests))
+	for n := range requests {
 		names = append(names, n)
 	}
 	if a != nil {
@@ -73,17 +90,17 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 			// failures are skipped for a while, so each retry
 			// gets further either way.
 			sort.Strings(missing)
-			if err := a.ResolveProjectsForKey(ctx, cacheKey, result, missing[:MaxNewProjectsPerRequest]); err != nil {
+			if err := a.resolveProjectsForKey(ctx, cacheKey, result, missing[:MaxNewProjectsPerRequest], requests); err != nil {
 				return 0, fmt.Errorf("stamp: resolve projects: %w", err)
 			}
 			return 0, ErrTooManyNewProjects
 		}
 	}
 
-	if err := a.ResolveProjectsForKey(ctx, cacheKey, result, names); err != nil {
+	if err := a.resolveProjectsForKey(ctx, cacheKey, result, names, requests); err != nil {
 		return 0, fmt.Errorf("stamp: resolve projects: %w", err)
 	}
-	versions, err := a.resolveProjectVersions(ctx, cacheKey, result, rss)
+	versions, err := a.resolveProjectVersions(ctx, cacheKey, result, rss, requests)
 	if err != nil {
 		return 0, err
 	}
@@ -95,7 +112,7 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 		// Only the scoped resolver may set the internal stamp; clear every repeated copy.
 		attrs.RemoveIf(func(k string, _ pcommon.Value) bool { return k == "fi.project_version_id" })
 		projectName := getStrAttr(attrs, "project_name")
-		projectID, ok := result.GetProjectInWorkspace(result.WorkspaceID, projectName)
+		projectID, ok := resourceProjectID(result, attrs, requests)
 		if !ok || projectID == "" {
 			unresolvable[projectName] = struct{}{}
 			continue
@@ -129,6 +146,36 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 // sets to the project's type; the converter links user.id to an end user only
 // when it reads "observe" there.
 const resourceProjectTypeKey = "project_type"
+
+// resourceProjectID is the project a resource is stamped with; the stamp and
+// version resolution both use it, with the request's requests. A resource
+// without a supported project_type takes the name's default project, an
+// "observe" one the name's Observe project, and an "experiment" one the
+// project experimentProjectID gives.
+func resourceProjectID(result *ResolveResult, attrs pcommon.Map, requests map[string]projectRequest) (string, bool) {
+	name, projectType := getStrAttr(attrs, "project_name"), getStrAttr(attrs, resourceProjectTypeKey)
+	if projectType == ProjectTypeExperiment {
+		return experimentProjectID(result, name, requests)
+	}
+	return result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, projectType)
+}
+
+// experimentProjectID is the project an "experiment" resource of name takes:
+// the name's Experiment project, else, when resolveProjectsForKey marked the
+// name noExperiment for this request, the name's own project in the same
+// workspace. The resource keeps the project_type it was sent with. The retry
+// decision in resolveProjectsForKey uses it too, so a name it lets through is
+// stamped.
+func experimentProjectID(result *ResolveResult, name string, requests map[string]projectRequest) (string, bool) {
+	if id, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+		return id, true
+	}
+	if !requests[name].noExperiment {
+		return "", false
+	}
+	id, ok := result.GetProjectInWorkspace(result.WorkspaceID, name)
+	return id, ok && id != ""
+}
 
 // stampObserveProjectType writes project_type "observe" onto a resource that
 // sends none (absent or an empty string) when its stamped project is known to

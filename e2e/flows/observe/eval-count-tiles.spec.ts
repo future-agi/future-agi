@@ -17,6 +17,9 @@ const TRACE_LIST = '/tracer/trace/list_traces_of_session/';
 const SPAN_LIST = '/tracer/observation-span/list_spans_observe/';
 // README: one browser action's first-paint budget, not the entire UI stage.
 const UI_READY = 60_000;
+const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
+const EVAL_POLL = { timeout: POLL.EVAL_RESULT.timeout, intervals: [1000, 1500] };
+const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
 // stack/mock-llm/server.mjs: evidence that the real judge path reached the managed mock.
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
 
@@ -92,11 +95,21 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
 
   try {
     await mockModel.assertReady();
-    const seed = await sendTrace(req, {
-      collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
-      projectName, rootName, childName, startTimeUnixNano, endTimeUnixNano,
-      childAttributes: { answer: '"Pass"', marker: markers[0] },
-    });
+    // Eval template creation is project-independent; overlap it with OTLP trace ingest.
+    const [seed, templateResp] = await Promise.all([
+      sendTrace(req, {
+        collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
+        projectName, rootName, childName, startTimeUnixNano, endTimeUnixNano,
+        childAttributes: { answer: '"Pass"', marker: markers[0] },
+      }),
+      actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
+        name: evalName, eval_type: 'llm',
+        instructions: `Reply with exactly this JSON: {"result": {{answer}}, "explanation": "${prefix} saw {{marker}}"}`,
+        model: mockModel.model, output_type: 'pass_fail', pass_threshold: 0.5,
+        check_internet: false, error_localizer_enabled: false,
+      }),
+    ]);
+    const template = templateResp.result.id;
     await attach('seed', { seed, rootName, childName, at, markers,
       organizationId: actor.organizationId, workspaceId: actor.workspaceId });
 
@@ -106,18 +119,21 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
       toString(toUnixTimestamp64Micro(start_time)) AS start_us,
       toString(toUnixTimestamp64Micro(end_time)) AS end_us,attrs_string
       FROM spans FINAL WHERE trace_id={t:String} ORDER BY id`, { t: seed.traceId });
+    let firstSources: Source[] = [];
     await expect.poll(async () => {
-      const spans = await readSources();
-      const traces = await probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId });
+      const [spans, traces] = await Promise.all([
+        readSources(),
+        probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }),
+      ]);
+      firstSources = spans;
       return { ids: spans.map(row => row.id), traces: traces.map(row => row.id) };
-    }, POLL.SPAN_VISIBLE).toEqual({ ids: [...seed.spanIds].sort(), traces: [seed.traceId] });
+    }, SPAN_POLL).toEqual({ ids: [...seed.spanIds].sort(), traces: [seed.traceId] });
     const projects = await probe.pg<{ id: string; organization_id: string; workspace_id: string }>(
       'SELECT id,organization_id,workspace_id FROM tracer_project WHERE name=$1 AND deleted=false', [projectName]);
     expect(projects).toHaveLength(1);
     expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
     const projectId = projects[0].id;
     await attach('project', projects[0]);
-    const firstSources = await readSources();
     for (const row of firstSources) expect(row).toMatchObject({ org_id: actor.organizationId,
       project_id: projectId, trace_id: seed.traceId, start_us: String(startTimeUnixNano / 1000n),
       end_us: String(endTimeUnixNano / 1000n), parent_span_id: row.id === seed.spanIds[0] ? '' : seed.spanIds[0] });
@@ -125,13 +141,6 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
       .toMatchObject({ answer: '"Pass"', marker: markers[0] });
     expect(firstSources.find(row => row.id === seed.spanIds[0])!.attrs_string).not.toHaveProperty('answer');
 
-    await mockModel.assertReady();
-    const template = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
-      name: evalName, eval_type: 'llm',
-      instructions: `Reply with exactly this JSON: {"result": {{answer}}, "explanation": "${prefix} saw {{marker}}"}`,
-      model: mockModel.model, output_type: 'pass_fail', pass_threshold: 0.5,
-      check_internet: false, error_localizer_enabled: false,
-    })).result.id;
     const mapping = { answer: 'answer', marker: 'marker' };
     const config = (await actor.api.post<Created>(CONFIGS, {
       project: projectId, eval_template: template, name: evalName, model: mockModel.model,
@@ -153,7 +162,7 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
       taskIds.push(id);
       await attach(`task-${label}`, { id, request: body });
       await expect.poll(async () => (await actor.api.get<{ status: string }>(`${TASKS}${id}/`)).status,
-        POLL.EVAL_RESULT).toBe('completed');
+        EVAL_POLL).toBe('completed');
       expect(await probe.pg('SELECT id,project_id,status,row_type FROM tracer_eval_task WHERE id=$1', [id]))
         .toEqual([{ id, project_id: projectId, status: 'completed', row_type: 'spans' }]);
       return id;
@@ -187,7 +196,7 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
     })).toEqual(seed);
     const replaySources = firstSources.map(row => row.id === seed.spanIds[1]
       ? { ...row, attrs_string: { ...row.attrs_string, answer: '"Fail"', marker: markers[1] } } : row);
-    await expect.poll(readSources, POLL.SPAN_VISIBLE).toEqual(replaySources);
+    await expect.poll(readSources, SPAN_POLL).toEqual(replaySources);
     expect(await probe.ch('SELECT id,project_id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }))
       .toEqual([{ id: seed.traceId, project_id: projectId }]);
     await attach('replayed-sources', replaySources);
@@ -213,8 +222,12 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
         // Pending CDC versions need not have usage yet; the terminal equality below requires it.
         usage: row.usage === null ? null : JSON.parse(row.usage), created_at: new Date(row.created_at).toISOString(),
       }));
-    await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(rows);
-    await attach('both-clickhouse-attempts', await readCH());
+    let latestCH: EvalRow[] = [];
+    await expect.poll(async () => {
+      latestCH = await readCH() as EvalRow[];
+      return latestCH;
+    }, CDC_POLL).toEqual(rows);
+    await attach('both-clickhouse-attempts', latestCH);
 
     const counts = { pass: 0, fail: 1 };
     const checkList = (body: ListBody, spans: boolean) => {

@@ -46,6 +46,8 @@ const NO_CONFIGS = [];
 // The harness can't grade a composite eval on an environment run yet, so the
 // picker neither lists nor creates one here.
 const SINGLE_EVALS_ONLY = { template_type: ["single"] };
+// Every call here is hosted, so a new eval starts with the call's context ticked (the server defaults the same).
+const HOSTED_CALL_CONTEXT = ["call_context"];
 
 // Where error localization isn't available, or agentic evals are locked, the
 // picker's toggle is inert and always reports it off, so a save would switch
@@ -168,13 +170,14 @@ export default function AddEvaluationDrawer({
     [configs],
   );
 
-  // Grading is asynchronous; the counts are all there is to show right now.
+  // Grading is asynchronous: the add refreshes the run, which polls until it finishes.
   const grade = async (name) => {
     const counts = await gradeRun.mutateAsync({ id: envId, executionId, name });
-    enqueueSnackbar(
-      `${gradingCountsSentence(counts || {})} Reload this run to see the new verdicts.`,
-      { variant: "success" },
-    );
+    const updates =
+      counts?.queued > 0 ? " This run updates when grading finishes." : "";
+    enqueueSnackbar(`${gradingCountsSentence(counts || {})}${updates}`, {
+      variant: "success",
+    });
   };
 
   // The picker keeps its config step open when this rejects, so a refused add
@@ -310,6 +313,7 @@ export default function AddEvaluationDrawer({
         lockedFilters={SINGLE_EVALS_ONLY}
         hideCompositeCreate
         requireInputs
+        defaultContextOptions={editMode ? null : HOSTED_CALL_CONTEXT}
         addedEvalAction={
           runMode && !editMode
             ? {
