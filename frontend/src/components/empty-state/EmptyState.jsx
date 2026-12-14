@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
 // Design System empty state. One component for every "nothing here" screen.
 //
@@ -82,13 +83,18 @@ Steps.propTypes = { steps: PropTypes.array.isRequired };
 function Quickstart({ quickstart }) {
   const { title = "Or send from code", snippets = [], waiting } = quickstart;
   const [active, setActive] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState("idle");
+  const timerRef = useRef(null);
+  useEffect(() => () => clearTimeout(timerRef.current), []);
   const snippet = snippets[active];
   if (!snippet) return null;
-  const copy = () => {
-    navigator.clipboard?.writeText(snippet.code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  const copied = copyState === "copied";
+  const copyFailed = copyState === "failed";
+  const copy = async () => {
+    const ok = await copyToClipboard(snippet.code);
+    setCopyState(ok ? "copied" : "failed");
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopyState("idle"), 1500);
   };
   return (
     <Box
@@ -127,8 +133,20 @@ function Quickstart({ quickstart }) {
             ))}
           </ToggleButtonGroup>
         )}
-        <Tooltip title={copied ? "Copied" : "Copy"}>
-          <IconButton size="small" onClick={copy} aria-label="Copy code">
+        {copyFailed && (
+          <Typography variant="s3" role="status" color="error.main">
+            Couldn&apos;t copy
+          </Typography>
+        )}
+        <Tooltip
+          title={copied ? "Copied" : copyFailed ? "Couldn't copy" : "Copy"}
+        >
+          <IconButton
+            size="small"
+            color={copyFailed ? "error" : "default"}
+            onClick={copy}
+            aria-label="Copy code"
+          >
             <Iconify
               icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
               width={16}
