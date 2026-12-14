@@ -62,7 +62,12 @@ class RecordingCommands:
         return []
 
     def run(self, command: str, **kwargs: Any) -> SimpleNamespace:
-        if command.startswith(_EXEC_PREFIX) and _EXEC_SUFFIX in command:
+        if (
+            self.files
+            and not kwargs.get("background")
+            and command.startswith(_EXEC_PREFIX)
+            and _EXEC_SUFFIX in command
+        ):
             given = command.removeprefix(_EXEC_PREFIX).partition(_EXEC_SUFFIX)[0]
             if (read_answer := answer_read(self.files, given)) is not None:
                 start = command.index(_EXIT_MARKER)
