@@ -109,7 +109,7 @@ export default function ChangeRow({
   change,
   changes,
   canEdit,
-  disabled = false,
+  showSource = true,
   onDecide,
   onOpen,
 }) {
@@ -232,18 +232,27 @@ export default function ChangeRow({
             </Box>
           </OverflowTooltip>
         </Button>
-        {canEdit && (
-          <ChangeDecision
-            decision={change.decision}
-            disabled={disabled}
-            rejectReason={
-              heldFromReject ? COPY.rejectBlocked(heldFromReject.by) : null
-            }
-            restoreReason={
-              heldFromRestore ? COPY.restoreBlocked(heldFromRestore.by) : null
-            }
-            onDecide={onDecide}
-          />
+        {lines.length > 0 && (
+          <IconButton
+            size="small"
+            aria-label={expanded ? COPY.hideChange : COPY.showChange}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+            sx={{ flexShrink: 0, mr: -0.5 }}
+          >
+            <Iconify
+              icon="solar:alt-arrow-right-linear"
+              width={14}
+              sx={{
+                color: "text.tertiary",
+                transition: (theme) => theme.transitions.create("transform"),
+                transform: expanded ? "rotate(90deg)" : "none",
+                "@media (prefers-reduced-motion: reduce)": {
+                  transition: "none",
+                },
+              }}
+            />
+          </IconButton>
         )}
       </Stack>
       <Collapse
@@ -272,8 +281,9 @@ ChangeRow.propTypes = {
   // Every change in the review, to see which kept one needs this.
   changes: PropTypes.arrayOf(PropTypes.object).isRequired,
   canEdit: PropTypes.bool,
-  disabled: PropTypes.bool,
-  // (decision or null): decide this change, or clear its decision.
+  // False where the whole group shares one source, shown once on its heading.
+  showSource: PropTypes.bool,
+  // ("accepted" | "rejected"): include this change, or leave it out.
   onDecide: PropTypes.func,
   // (source link): go to where the change came from.
   onOpen: PropTypes.func,

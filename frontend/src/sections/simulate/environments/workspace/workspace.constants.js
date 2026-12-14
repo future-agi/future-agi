@@ -1047,6 +1047,21 @@ export const REVIEW_COPY = {
   acceptAll: "Accept all",
   acceptRemaining: "Accept all remaining",
   accepting: "Accepting…",
+  pending: "Pending",
+  includedLine: (included, total) => `${included} of ${total} included`,
+  // The control that shows where a change stands and opens its menu.
+  decisionLabel: (state, summary) =>
+    summary
+      ? `${state}: ${summary}. Change decision`
+      : `${state}. Change decision`,
+  includeChange: (summary) => `Include ${summary}`,
+  includeGroup: (label) => `Include all ${label}`,
+  moreActions: "More actions",
+  discardAllMenu: "Discard all changes…",
+  heldInGroup: (n, decision) =>
+    decision === "rejected"
+      ? `${n} stay${n === 1 ? "s" : ""} in: another change needs ${n === 1 ? "it" : "them"}.`
+      : `${n} stay${n === 1 ? "s" : ""} out: ${n === 1 ? "it needs" : "they need"} a change that is rejected.`,
   progress: ({ total, accepted, rejected, undecided }) =>
     [
       `${total - undecided} of ${total} decided`,
