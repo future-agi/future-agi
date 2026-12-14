@@ -487,6 +487,42 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	return translateResponse(&gr2, model), nil
 }
 
+const maxStreamData = 1 << 20
+
+// nextStreamData joins the data fields of one SSE event, ending at a blank
+// line or a clean EOF. Keep Gemini's 1 MiB bound across the whole payload
+// without buffering comments and other fields.
+func nextStreamData(scanner *bufio.Scanner) (string, error) {
+	var data strings.Builder
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			if data.Len() > 0 {
+				break
+			}
+			continue
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		if string(field) != "data" {
+			continue
+		}
+		value = bytes.TrimPrefix(value, []byte(" "))
+		// The previous field's newline counts only if another field follows.
+		if data.Len()+len(value) > maxStreamData {
+			return "", errors.New("SSE event data exceeds 1 MiB")
+		}
+		data.Write(value)
+		data.WriteByte('\n')
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	if data.Len() == 0 {
+		return "", io.EOF
+	}
+	return strings.TrimSuffix(data.String(), "\n"), nil
+}
+
 // StreamChatCompletion sends a streaming request to Gemini.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	// Capture routing fields before returning, not after the goroutine waits
@@ -577,18 +613,25 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
 
 		state := newStreamState(model, p.apiKey, sentSecret)
 
-		for scanner.Scan() {
-			line := scanner.Text()
-
-			if line == "" || !strings.HasPrefix(line, "data: ") {
+		for {
+			data, err := nextStreamData(scanner)
+			if err != nil {
+				if err != io.EOF && ctx.Err() == nil {
+					if errors.Is(err, bufio.ErrTooLong) || strings.Contains(err.Error(), "size") || strings.Contains(err.Error(), "large") || strings.Contains(err.Error(), "exceed") || strings.Contains(err.Error(), "limit") {
+						errs <- models.ErrUpstreamProvider(0, "gemini: stream read: "+err.Error())
+					} else {
+						errs <- common.ReadError(err, 0, "gemini: stream read")
+					}
+				}
+				return
+			}
+			if data == "" {
 				continue
 			}
-
-			data := strings.TrimPrefix(line, "data: ")
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
@@ -641,12 +684,6 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
-			}
-		}
-
-		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "gemini: stream read")
 			}
 		}
 	}()
