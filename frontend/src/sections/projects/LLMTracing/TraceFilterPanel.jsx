@@ -147,23 +147,14 @@ const filterValueAdapterMetricName = (source, propertyId, metricType) => {
   );
 };
 
-const VALID_FILTER_VALUE_SOURCES = new Set([
-  "traces",
-  "spans",
-  "sessions",
-  "users",
-  "voice_calls",
-  "dataset_column",
-]);
-
 // eslint-disable-next-line react-refresh/only-export-components
 export const filterValueTransportSource = (source, metricType, registryId) => {
-  if (typeof registryId === "string" && registryId.startsWith("system_attribute:")) {
-    const parts = registryId.split(":");
-    const definitionSource = parts[1];
-    if (parts.length >= 3 && VALID_FILTER_VALUE_SOURCES.has(definitionSource)) {
-      return definitionSource;
-    }
+  if (
+    (source === "sessions" || source === "users") &&
+    typeof registryId === "string" &&
+    registryId.startsWith("system_attribute:traces:")
+  ) {
+    return "traces";
   }
   if (
     (source === "sessions" || source === "users") &&

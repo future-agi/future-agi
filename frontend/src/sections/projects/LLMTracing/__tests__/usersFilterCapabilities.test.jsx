@@ -273,6 +273,13 @@ describe.each(["catalog", "legacy"])("Users graph %s metrics", (path) => {
     ).toBe("sessions");
     expect(
       filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:users:user_id_type",
+      ),
+    ).toBe("sessions");
+    expect(
+      filterValueTransportSource(
         "users",
         "custom_attribute",
         "custom_attribute:env",
