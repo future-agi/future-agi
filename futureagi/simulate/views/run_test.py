@@ -4985,15 +4985,22 @@ class TestExecutionBulkDeleteView(APIView):
             count = len(deleted_ids)
 
             with transaction.atomic():
+                now = timezone.now()
                 # The delete leaves an environment's run without its execution, like
                 # a run not begun yet; hide each finished one with it.
                 HostedHarnessJob.no_workspace_objects.filter(
                     test_execution_id__in=deleted_ids,
                     environment__isnull=False,
                     state__in=finished,
-                ).update(deleted=True, deleted_at=timezone.now())
-                # Hard delete (cascades to call executions)
-                test_executions.delete()
+                ).update(deleted=True, deleted_at=now)
+                # Soft delete: QuerySet.delete() would hard-delete and cascade.
+                CallExecution.objects.filter(
+                    test_execution_id__in=deleted_ids,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=now)
+                TestExecution.objects.filter(id__in=deleted_ids).update(
+                    deleted=True, deleted_at=now
+                )
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
