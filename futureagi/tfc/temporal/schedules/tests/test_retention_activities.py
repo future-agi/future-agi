@@ -37,11 +37,12 @@ def test_retention_activity_skips_when_dependency_is_unavailable(
     monkeypatch.setattr(retention, "logger", logger)
 
     assert activity._original_func() == {}
-    logger.info.assert_called_once_with(
-        event,
-        dependency=_RETENTION_MODULE,
-        reason="retention_dependency_unavailable",
-    )
+    logger.warning.assert_called_once()
+    call_args, call_kwargs = logger.warning.call_args
+    assert call_args == (event,)
+    assert call_kwargs["dependency"] == _RETENTION_MODULE
+    assert call_kwargs["reason"] == "retention_dependency_unavailable"
+    assert "deletion did not run" in call_kwargs["detail"]
 
 
 @pytest.mark.parametrize(
