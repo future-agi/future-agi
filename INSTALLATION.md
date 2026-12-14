@@ -1480,6 +1480,11 @@ Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
 
+Vertex AI credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN`
+together with `GCP_PROJECT_ID` and `GCP_LOCATION`) are also required if you use
+synthetic data generation. Without Vertex AI configured, synthetic dataset
+generation requests will fail with a missing provider credentials error.
+
 For an operator-configured Vertex provider on an official Google endpoint, you
 can omit `api_key`. With no explicit provider credentials, the gateway uses the
 service-account file named by `GOOGLE_APPLICATION_CREDENTIALS` if that variable

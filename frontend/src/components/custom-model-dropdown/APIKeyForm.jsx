@@ -5,6 +5,8 @@ import { ShowComponent } from "../show";
 import { editorOptions } from "./KeysHelper";
 import PropTypes from "prop-types";
 import FormTextFieldV2 from "../FormTextField/FormTextFieldV2";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import "react-json-view-lite/dist/index.css";
 import "./ApiKeyForm.css";
 
@@ -38,7 +40,7 @@ const APIKeyForm = ({
   );
 
   return (
-    <Box>
+    <Box {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}>
       <Box sx={formWrapperStyles}>
         <ShowComponent condition={showJsonField && !isJsonKey}>
           <FormTextFieldV2

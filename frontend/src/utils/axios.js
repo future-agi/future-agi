@@ -602,6 +602,7 @@ export const endpoints = {
     list: apiPath("/model-hub/knowledge-base/get/"),
     // Pickers: every knowledge base of the organization as {id, name}.
     pickerList: apiPath("/model-hub/knowledge-base/list/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),

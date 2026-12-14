@@ -573,6 +573,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			delete(rc.Metadata, "authorization")
 		}
+		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
 
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {

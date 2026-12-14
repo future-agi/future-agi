@@ -227,7 +227,9 @@ def init_telemetry(
     _tracer_provider = TracerProvider(resource=resource, sampler=sampler)
 
     try:
-        exporter = _create_exporter()
+        from .span_redaction import TokenPathRedactingSpanExporter
+
+        exporter = TokenPathRedactingSpanExporter(_create_exporter())
         if use_batch_processor:
             processor = BatchSpanProcessor(
                 exporter,

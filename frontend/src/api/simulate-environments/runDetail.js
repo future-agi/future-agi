@@ -1050,9 +1050,9 @@ export function useCallTraces(executionId, callExecutionId) {
       }
       return failureCount < 3;
     },
-    // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
-    // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
-    // one tab only.
+    // Handled inline by the Traces panel (which renders an error state with Retry)
+    // so failed reads do not also pop a duplicate global error toast.
+    meta: { errorHandled: true },
   });
   const { refetch } = query;
   const pollRefetch = useCallback(async () => {
@@ -1073,8 +1073,8 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
-    // A read in flight while this call has no successful result yet; a read after one keeps it and only fetches.
-    isLoading: query.isLoading,
+    // Pending until the first result settles (including offline/paused first reads where isFetching is false).
+    isLoading: !!executionId && !!callExecutionId && query.isPending,
     isFetching: query.isFetching,
     // Reads this call's traces again, under the same key.
     refetch,

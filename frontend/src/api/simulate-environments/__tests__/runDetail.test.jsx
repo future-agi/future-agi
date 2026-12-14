@@ -2372,9 +2372,9 @@ describe("useCallTraces", () => {
       expect(result.current.isLoading).toBe(false);
     });
 
-    it("keeps the rows it has when a read again fails, and leaves that failure to the app's error toast", async () => {
-      // Stands in for the app's QueryCache handler, which toasts a failed read unless the query's
-      // meta.errorHandled says its caller reports the failure itself.
+    it("keeps the rows it has when a read again fails, and marks the failure handled so no duplicate toast fires", async () => {
+      // Stands in for the app's QueryCache handler, which skips toasting a failed read when the query's
+      // meta.errorHandled says its caller reports the failure inline.
       const onError = vi.fn();
       const client = new QueryClient({
         queryCache: new QueryCache({ onError }),
@@ -2402,7 +2402,34 @@ describe("useCallTraces", () => {
       expect(onError).toHaveBeenCalledTimes(1);
       const [error, query] = onError.mock.calls[0];
       expect(error).toBe(unavailable);
-      expect(query.meta?.errorHandled).toBeFalsy();
+      expect(query.meta?.errorHandled).toBe(true);
+    });
+
+    it("reports isLoading=true when the first read is paused offline", () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, networkMode: "online" } },
+      });
+      const originalOnline = navigator.onLine;
+      Object.defineProperty(navigator, "onLine", {
+        configurable: true,
+        value: false,
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      try {
+        const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+          wrapper: Wrapper,
+        });
+        expect(result.current.isLoading).toBe(true);
+        expect(result.current.traces).toEqual([]);
+      } finally {
+        Object.defineProperty(navigator, "onLine", {
+          configurable: true,
+          value: originalOnline,
+        });
+      }
     });
   });
 

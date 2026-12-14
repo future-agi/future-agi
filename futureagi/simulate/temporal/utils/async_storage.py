@@ -7,6 +7,7 @@ in high-concurrency scenarios.
 Uses httpx for async HTTP operations (already available in the project).
 """
 
+import re
 from typing import Optional
 
 import httpx
@@ -41,6 +42,15 @@ _AUDIO_FORMAT_TO_EXTENSION = {
 # The extension is deliberately part of the object key: browser audio players
 # use it as a fallback when the storage backend does not preserve content-type.
 _REHOST_AUDIO_EXTENSIONS = tuple(dict.fromkeys(_AUDIO_FORMAT_TO_EXTENSION.values()))
+_PROVIDER_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _validate_provider_call_id(value: object) -> str:
+    if not isinstance(value, str) or not _PROVIDER_CALL_ID_RE.fullmatch(value):
+        raise ValueError(
+            "provider_call_id must contain only ASCII letters, digits, '_' and '-'"
+        )
+    return value
 
 
 def _rehost_object_key_base(
@@ -64,8 +74,9 @@ def _rehost_object_key_base(
     project_segment = str(project_id) if project_id else "unknown-project"
     provider_segment = str(provider).lower() if provider else "unknown-provider"
     base = f"call-recordings/{project_segment}/{provider_segment}/{call_id}"
-    if provider_call_id:
-        return f"{base}/{provider_call_id}-{url_type}"
+    if provider_call_id is not None:
+        safe_provider_call_id = _validate_provider_call_id(provider_call_id)
+        return f"{base}/{safe_provider_call_id}-{url_type}"
     return f"{base}/{url_type}"
 
 
