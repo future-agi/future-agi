@@ -12,6 +12,40 @@ export const wsRoleOptions = [
   { label: "Workspace Viewer", value: 1 },
 ];
 
+// What each built-in role can do, shown in the invite and edit-role dialogs.
+// Roles are fixed: there is no custom role and no run-only role, so anyone who
+// can run agents can also create, change, pause and delete them.
+export const ROLE_DESCRIPTIONS = [
+  {
+    role: "Owner",
+    summary:
+      "Full control. Can manage billing, members, and transfer ownership.",
+    agents: "Can view, run, create, change, pause and delete agents.",
+  },
+  {
+    role: "Admin",
+    summary: "Full control on manage settings, members, and permissions.",
+    agents: "Can view, run, create, change, pause and delete agents.",
+  },
+  {
+    role: "Member",
+    summary:
+      "Collaborate within the space, accessing tools and tasks shared with them.",
+    agents: "Can view, run, create, change, pause and delete agents.",
+  },
+  {
+    role: "Viewer",
+    summary: "Read-only access to shared resources.",
+    agents: "Can view agents, but cannot run, create, change or delete them.",
+  },
+];
+
+export const FIXED_ROLES_NOTICE =
+  "Roles are fixed. There are no custom roles and no run-only role: anyone who can run agents can also create, change, pause and delete them.";
+
+export const WORKSPACE_ROLES_NOTE =
+  "Workspace Admin, Workspace Member and Workspace Viewer have the same agent access as Admin, Member and Viewer, within that workspace.";
+
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)
 export const LEVELS = {
