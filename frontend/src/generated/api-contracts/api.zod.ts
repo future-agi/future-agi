@@ -161066,6 +161066,8 @@ export const UsageUpdateAutoReloadSettingsCreateResponse = zod.object({
   message: zod.string().min(1),
 });
 
+export const usageUpdateBillingDetailsCreateBodyAlertThresholdsItemMax = 100;
+
 export const UsageUpdateBillingDetailsCreateBody = zod.object({
   name: zod.string().optional(),
   email: zod.string().email().optional(),
@@ -161077,6 +161079,15 @@ export const UsageUpdateBillingDetailsCreateBody = zod.object({
   country: zod.string().optional(),
   postal_code: zod.string().optional(),
   tax_id: zod.string().optional(),
+  hard_cap_usd: zod.string().optional(),
+  alert_thresholds: zod
+    .array(
+      zod
+        .number()
+        .min(1)
+        .max(usageUpdateBillingDetailsCreateBodyAlertThresholdsItemMax),
+    )
+    .optional(),
 });
 
 export const UsageUpdateBillingDetailsCreateResponse = zod.object({
@@ -161101,8 +161112,49 @@ export const UsageUsageSummaryListResponse = zod.object({
 /**
  * Add or remove an add-on subscription.
  */
+export const usageV2AddAddonCreateBodyAddonMax = 64;
+
+export const usageV2AddAddonCreateBodyQuantityMax = 100;
+
+export const usageV2AddAddonCreateBodyTargetMin = 0;
+export const usageV2AddAddonCreateBodyTargetMax = 100;
+
+export const usageV2AddAddonCreateBodyTargetQuantityMin = 0;
+export const usageV2AddAddonCreateBodyTargetQuantityMax = 100;
+
+export const usageV2AddAddonCreateBodyExpectedCurrentMin = 0;
+export const usageV2AddAddonCreateBodyExpectedCurrentMax = 100;
+
+export const usageV2AddAddonCreateBodyIdempotencyKeyMax = 128;
+
 export const UsageV2AddAddonCreateBody = zod.object({
-  plan: zod.enum(["boost", "scale", "enterprise"]).optional(),
+  plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
+  addon: zod.string().min(1).max(usageV2AddAddonCreateBodyAddonMax).optional(),
+  quantity: zod
+    .number()
+    .min(1)
+    .max(usageV2AddAddonCreateBodyQuantityMax)
+    .optional(),
+  target: zod
+    .number()
+    .min(usageV2AddAddonCreateBodyTargetMin)
+    .max(usageV2AddAddonCreateBodyTargetMax)
+    .optional(),
+  target_quantity: zod
+    .number()
+    .min(usageV2AddAddonCreateBodyTargetQuantityMin)
+    .max(usageV2AddAddonCreateBodyTargetQuantityMax)
+    .optional(),
+  expected_current: zod
+    .number()
+    .min(usageV2AddAddonCreateBodyExpectedCurrentMin)
+    .max(usageV2AddAddonCreateBodyExpectedCurrentMax)
+    .optional(),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(usageV2AddAddonCreateBodyIdempotencyKeyMax)
+    .optional(),
 });
 
 export const UsageV2AddAddonCreateResponse = zod.object({
@@ -161139,8 +161191,49 @@ export const UsageV2AddAddonDeleteResponse = zod.object({
 /**
  * Add or remove an add-on subscription.
  */
+export const usageV2AddonCreateBodyAddonMax = 64;
+
+export const usageV2AddonCreateBodyQuantityMax = 100;
+
+export const usageV2AddonCreateBodyTargetMin = 0;
+export const usageV2AddonCreateBodyTargetMax = 100;
+
+export const usageV2AddonCreateBodyTargetQuantityMin = 0;
+export const usageV2AddonCreateBodyTargetQuantityMax = 100;
+
+export const usageV2AddonCreateBodyExpectedCurrentMin = 0;
+export const usageV2AddonCreateBodyExpectedCurrentMax = 100;
+
+export const usageV2AddonCreateBodyIdempotencyKeyMax = 128;
+
 export const UsageV2AddonCreateBody = zod.object({
-  plan: zod.enum(["boost", "scale", "enterprise"]).optional(),
+  plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
+  addon: zod.string().min(1).max(usageV2AddonCreateBodyAddonMax).optional(),
+  quantity: zod
+    .number()
+    .min(1)
+    .max(usageV2AddonCreateBodyQuantityMax)
+    .optional(),
+  target: zod
+    .number()
+    .min(usageV2AddonCreateBodyTargetMin)
+    .max(usageV2AddonCreateBodyTargetMax)
+    .optional(),
+  target_quantity: zod
+    .number()
+    .min(usageV2AddonCreateBodyTargetQuantityMin)
+    .max(usageV2AddonCreateBodyTargetQuantityMax)
+    .optional(),
+  expected_current: zod
+    .number()
+    .min(usageV2AddonCreateBodyExpectedCurrentMin)
+    .max(usageV2AddonCreateBodyExpectedCurrentMax)
+    .optional(),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(usageV2AddonCreateBodyIdempotencyKeyMax)
+    .optional(),
 });
 
 export const UsageV2AddonCreateResponse = zod.object({
@@ -161172,6 +161265,95 @@ export const UsageV2AddonDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
   }),
+});
+
+/**
+ * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
+& saved payment method), or disable automatic credit reloads.
+ */
+export const usageV2AutoReloadCreateBodyConsentVersionMax = 64;
+
+export const usageV2AutoReloadCreateBodyPaymentMethodIdMax = 128;
+
+export const usageV2AutoReloadCreateBodyDailyCountCapMax = 20;
+
+export const UsageV2AutoReloadCreateBody = zod.object({
+  enabled: zod.boolean(),
+  threshold_usd: zod.string().optional(),
+  amount_usd: zod.string().optional(),
+  low_balance_threshold_usd: zod.string().optional(),
+  consent_version: zod
+    .string()
+    .max(usageV2AutoReloadCreateBodyConsentVersionMax)
+    .optional(),
+  payment_method_id: zod
+    .string()
+    .max(usageV2AutoReloadCreateBodyPaymentMethodIdMax)
+    .optional(),
+  daily_count_cap: zod
+    .number()
+    .min(1)
+    .max(usageV2AutoReloadCreateBodyDailyCountCapMax)
+    .optional(),
+  daily_amount_cap_usd: zod.string().optional(),
+});
+
+/**
+ * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
+& saved payment method), or disable automatic credit reloads.
+ */
+export const usageV2AutoReloadUpdateBodyConsentVersionMax = 64;
+
+export const usageV2AutoReloadUpdateBodyPaymentMethodIdMax = 128;
+
+export const usageV2AutoReloadUpdateBodyDailyCountCapMax = 20;
+
+export const UsageV2AutoReloadUpdateBody = zod.object({
+  enabled: zod.boolean(),
+  threshold_usd: zod.string().optional(),
+  amount_usd: zod.string().optional(),
+  low_balance_threshold_usd: zod.string().optional(),
+  consent_version: zod
+    .string()
+    .max(usageV2AutoReloadUpdateBodyConsentVersionMax)
+    .optional(),
+  payment_method_id: zod
+    .string()
+    .max(usageV2AutoReloadUpdateBodyPaymentMethodIdMax)
+    .optional(),
+  daily_count_cap: zod
+    .number()
+    .min(1)
+    .max(usageV2AutoReloadUpdateBodyDailyCountCapMax)
+    .optional(),
+  daily_amount_cap_usd: zod.string().optional(),
+});
+
+export const usageV2AutoReloadUpdateResponseConsentVersionMax = 64;
+
+export const usageV2AutoReloadUpdateResponsePaymentMethodIdMax = 128;
+
+export const usageV2AutoReloadUpdateResponseDailyCountCapMax = 20;
+
+export const UsageV2AutoReloadUpdateResponse = zod.object({
+  enabled: zod.boolean(),
+  threshold_usd: zod.string().optional(),
+  amount_usd: zod.string().optional(),
+  low_balance_threshold_usd: zod.string().optional(),
+  consent_version: zod
+    .string()
+    .max(usageV2AutoReloadUpdateResponseConsentVersionMax)
+    .optional(),
+  payment_method_id: zod
+    .string()
+    .max(usageV2AutoReloadUpdateResponsePaymentMethodIdMax)
+    .optional(),
+  daily_count_cap: zod
+    .number()
+    .min(1)
+    .max(usageV2AutoReloadUpdateResponseDailyCountCapMax)
+    .optional(),
+  daily_amount_cap_usd: zod.string().optional(),
 });
 
 /**
@@ -161308,6 +161490,48 @@ export const UsageV2BudgetsDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/check-limit/: enforce ladder limits, Security Pack
+features, or Developer free-allowance + wallet admission using authoritative
+server-side DB/Redis counts and accumulated period usage
+(OME-1588 / OME-1593 / OME-1595).
+ */
+export const usageV2CheckLimitCreateBodyResourceMax = 64;
+
+export const usageV2CheckLimitCreateBodyFeatureMax = 64;
+
+export const usageV2CheckLimitCreateBodyDimensionMax = 64;
+
+export const usageV2CheckLimitCreateBodyAmountDefault = `1.0000`;
+export const usageV2CheckLimitCreateBodyPeriodMax = 7;
+
+export const UsageV2CheckLimitCreateBody = zod.object({
+  resource: zod
+    .string()
+    .min(1)
+    .max(usageV2CheckLimitCreateBodyResourceMax)
+    .optional(),
+  current: zod.string().optional(),
+  increment: zod.string().optional(),
+  feature: zod
+    .string()
+    .min(1)
+    .max(usageV2CheckLimitCreateBodyFeatureMax)
+    .optional(),
+  dimension: zod
+    .string()
+    .min(1)
+    .max(usageV2CheckLimitCreateBodyDimensionMax)
+    .optional(),
+  amount: zod.string().default(usageV2CheckLimitCreateBodyAmountDefault),
+  current_period_usage: zod.string().optional(),
+  period: zod
+    .string()
+    .min(1)
+    .max(usageV2CheckLimitCreateBodyPeriodMax)
+    .optional(),
+});
+
+/**
  * Cancels any active Stripe subscription and resets plan to free.
 If user has an add-on, it must be removed first.
  * @summary Downgrade from PAYG to Free.
@@ -161322,7 +161546,8 @@ export const UsageV2DowngradeToFreeCreateResponse = zod.object({
 });
 
 /**
- * Get invoice history for the billing page.
+ * Get invoice history for the billing page (local month-close rows merged
+with Stripe subscription/proration invoices).
  */
 
 export const UsageV2InvoicesListResponse = zod.object({
@@ -161350,7 +161575,7 @@ export const UsageV2InvoicesListResponse = zod.object({
 });
 
 /**
- * Get invoice detail with line items.
+ * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
  */
 export const UsageV2InvoicesReadParams = zod.object({
   invoice_id: zod.string(),
@@ -161387,6 +161612,21 @@ export const UsageV2InvoicesReadResponse = zod.object({
       }),
     ),
   }),
+});
+
+/**
+ * GET /usage/v2/invoices/<id>/breakdown/: the Stripe invoice grouped
+into plan, add-ons, usage, credits, tax and links.
+ */
+export const UsageV2InvoicesBreakdownListParams = zod.object({
+  invoice_id: zod.string(),
+});
+
+/**
+ * GET /usage/v2/invoices/<id>/receipt/: a PDF receipt for a paid invoice.
+ */
+export const UsageV2InvoicesReceiptListParams = zod.object({
+  invoice_id: zod.string(),
 });
 
 /**
@@ -161567,6 +161807,42 @@ export const UsageV2PaymentMethodsDefaultDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/plan/ {plan, billing_interval}.
+ */
+export const usageV2PlanCreateBodyBillingIntervalDefault = `monthly`;
+
+export const UsageV2PlanCreateBody = zod.object({
+  plan: zod.enum(["developer", "team", "business", "enterprise"]),
+  billing_interval: zod
+    .enum(["monthly", "annual"])
+    .default(usageV2PlanCreateBodyBillingIntervalDefault),
+});
+
+/**
+ * POST /usage/v2/plan/preview/ {plan, billing_interval}: preview today's
+prorated charge, recurring price, next renewal date, and any features/add-ons
+lost on change.
+ */
+export const usageV2PlanPreviewCreateBodyBillingIntervalDefault = `monthly`;
+
+export const UsageV2PlanPreviewCreateBody = zod.object({
+  plan: zod.enum([
+    "developer",
+    "team",
+    "business",
+    "enterprise",
+    "free",
+    "payg",
+    "boost",
+    "scale",
+    "custom",
+  ]),
+  billing_interval: zod
+    .enum(["monthly", "annual"])
+    .default(usageV2PlanPreviewCreateBodyBillingIntervalDefault),
+});
+
+/**
  * Returns 2 tiers + 3 add-ons with features, limits, pricing.
  * @summary Get plan comparison data for the pricing page.
  */
@@ -161628,8 +161904,53 @@ export const UsageV2PlansAndAddonsListResponse = zod.object({
 /**
  * Add or remove an add-on subscription.
  */
+export const usageV2ReinstateAddonCreateBodyAddonMax = 64;
+
+export const usageV2ReinstateAddonCreateBodyQuantityMax = 100;
+
+export const usageV2ReinstateAddonCreateBodyTargetMin = 0;
+export const usageV2ReinstateAddonCreateBodyTargetMax = 100;
+
+export const usageV2ReinstateAddonCreateBodyTargetQuantityMin = 0;
+export const usageV2ReinstateAddonCreateBodyTargetQuantityMax = 100;
+
+export const usageV2ReinstateAddonCreateBodyExpectedCurrentMin = 0;
+export const usageV2ReinstateAddonCreateBodyExpectedCurrentMax = 100;
+
+export const usageV2ReinstateAddonCreateBodyIdempotencyKeyMax = 128;
+
 export const UsageV2ReinstateAddonCreateBody = zod.object({
-  plan: zod.enum(["boost", "scale", "enterprise"]).optional(),
+  plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
+  addon: zod
+    .string()
+    .min(1)
+    .max(usageV2ReinstateAddonCreateBodyAddonMax)
+    .optional(),
+  quantity: zod
+    .number()
+    .min(1)
+    .max(usageV2ReinstateAddonCreateBodyQuantityMax)
+    .optional(),
+  target: zod
+    .number()
+    .min(usageV2ReinstateAddonCreateBodyTargetMin)
+    .max(usageV2ReinstateAddonCreateBodyTargetMax)
+    .optional(),
+  target_quantity: zod
+    .number()
+    .min(usageV2ReinstateAddonCreateBodyTargetQuantityMin)
+    .max(usageV2ReinstateAddonCreateBodyTargetQuantityMax)
+    .optional(),
+  expected_current: zod
+    .number()
+    .min(usageV2ReinstateAddonCreateBodyExpectedCurrentMin)
+    .max(usageV2ReinstateAddonCreateBodyExpectedCurrentMax)
+    .optional(),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(usageV2ReinstateAddonCreateBodyIdempotencyKeyMax)
+    .optional(),
 });
 
 export const UsageV2ReinstateAddonCreateResponse = zod.object({
@@ -161666,8 +161987,53 @@ export const UsageV2ReinstateAddonDeleteResponse = zod.object({
 /**
  * Add or remove an add-on subscription.
  */
+export const usageV2RemoveAddonCreateBodyAddonMax = 64;
+
+export const usageV2RemoveAddonCreateBodyQuantityMax = 100;
+
+export const usageV2RemoveAddonCreateBodyTargetMin = 0;
+export const usageV2RemoveAddonCreateBodyTargetMax = 100;
+
+export const usageV2RemoveAddonCreateBodyTargetQuantityMin = 0;
+export const usageV2RemoveAddonCreateBodyTargetQuantityMax = 100;
+
+export const usageV2RemoveAddonCreateBodyExpectedCurrentMin = 0;
+export const usageV2RemoveAddonCreateBodyExpectedCurrentMax = 100;
+
+export const usageV2RemoveAddonCreateBodyIdempotencyKeyMax = 128;
+
 export const UsageV2RemoveAddonCreateBody = zod.object({
-  plan: zod.enum(["boost", "scale", "enterprise"]).optional(),
+  plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
+  addon: zod
+    .string()
+    .min(1)
+    .max(usageV2RemoveAddonCreateBodyAddonMax)
+    .optional(),
+  quantity: zod
+    .number()
+    .min(1)
+    .max(usageV2RemoveAddonCreateBodyQuantityMax)
+    .optional(),
+  target: zod
+    .number()
+    .min(usageV2RemoveAddonCreateBodyTargetMin)
+    .max(usageV2RemoveAddonCreateBodyTargetMax)
+    .optional(),
+  target_quantity: zod
+    .number()
+    .min(usageV2RemoveAddonCreateBodyTargetQuantityMin)
+    .max(usageV2RemoveAddonCreateBodyTargetQuantityMax)
+    .optional(),
+  expected_current: zod
+    .number()
+    .min(usageV2RemoveAddonCreateBodyExpectedCurrentMin)
+    .max(usageV2RemoveAddonCreateBodyExpectedCurrentMax)
+    .optional(),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(usageV2RemoveAddonCreateBodyIdempotencyKeyMax)
+    .optional(),
 });
 
 export const UsageV2RemoveAddonCreateResponse = zod.object({
@@ -161702,6 +162068,100 @@ export const UsageV2RemoveAddonDeleteResponse = zod.object({
 });
 
 /**
+ * POST /usage/v2/retention/preview/: the monthly cost change of a
+window or a gateway log storage mode; warns when shortening deletes data
+after the grace window. Writes nothing.
+ */
+export const usageV2RetentionPreviewCreateBodyDaysMax = 3650;
+
+export const usageV2RetentionPreviewCreateBodyPeriodMax = 7;
+
+export const UsageV2RetentionPreviewCreateBody = zod.object({
+  data_type: zod
+    .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
+    .optional(),
+  days: zod
+    .number()
+    .min(1)
+    .max(usageV2RetentionPreviewCreateBodyDaysMax)
+    .optional(),
+  period: zod
+    .string()
+    .min(1)
+    .max(usageV2RetentionPreviewCreateBodyPeriodMax)
+    .optional(),
+  gateway_log_storage_mode: zod
+    .enum(["off", "raw_050", "observe_100"])
+    .optional(),
+});
+
+/**
+ * POST /usage/v2/retention/update/: set a window (longer now; shorter
+after the grace, with ``confirm_days``) and/or the gateway log storage
+mode. Owner/Admin only; one billing change per org at a time.
+ */
+export const usageV2RetentionUpdateCreateBodyDaysMax = 3650;
+
+export const usageV2RetentionUpdateCreateBodyPeriodMax = 7;
+
+export const usageV2RetentionUpdateCreateBodyConfirmDaysMax = 3650;
+
+export const UsageV2RetentionUpdateCreateBody = zod.object({
+  data_type: zod
+    .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
+    .optional(),
+  days: zod
+    .number()
+    .min(1)
+    .max(usageV2RetentionUpdateCreateBodyDaysMax)
+    .optional(),
+  period: zod
+    .string()
+    .min(1)
+    .max(usageV2RetentionUpdateCreateBodyPeriodMax)
+    .optional(),
+  gateway_log_storage_mode: zod
+    .enum(["off", "raw_050", "observe_100"])
+    .optional(),
+  confirm_days: zod
+    .number()
+    .min(1)
+    .max(usageV2RetentionUpdateCreateBodyConfirmDaysMax)
+    .optional(),
+});
+
+/**
+ * GET/PUT /usage/v2/spend-limit/: the monthly hard cap and alerts.
+ */
+export const usageV2SpendLimitUpdateBodyAlertThresholdsItemMax = 100;
+
+export const UsageV2SpendLimitUpdateBody = zod.object({
+  hard_cap_usd: zod.string().optional(),
+  alert_thresholds: zod
+    .array(
+      zod
+        .number()
+        .min(1)
+        .max(usageV2SpendLimitUpdateBodyAlertThresholdsItemMax),
+    )
+    .optional(),
+});
+
+export const usageV2SpendLimitUpdateResponseAlertThresholdsItemMax = 100;
+
+export const UsageV2SpendLimitUpdateResponse = zod.object({
+  hard_cap_usd: zod.string().optional(),
+  alert_thresholds: zod
+    .array(
+      zod
+        .number()
+        .min(1)
+        .max(usageV2SpendLimitUpdateResponseAlertThresholdsItemMax),
+    )
+    .optional(),
+});
+
+/**
  * No auth — Stripe authenticates via signature header.
 APIView.as_view() auto-applies csrf_exempt.
  * @summary Handle Stripe webhook events.
@@ -161726,9 +162186,18 @@ export const UsageV2StripeWebhookCreateResponse = zod.object({
 });
 
 /**
- * Create a Stripe Checkout session in setup mode for card collection.
+ * A body naming a Pricing V2 plan (``{"plan": "team"|"business",
+"billing_interval": ...}``) changes the plan directly when a card is on
+file, else returns a card-collection checkout that applies the plan on
+return. An empty body (or ``plan: "payg"``) keeps the legacy flow.
+ * @summary Create a Stripe Checkout session in setup mode for card collection.
  */
-export const UsageV2UpgradeToPaygCreateBody = zod.object({}).passthrough();
+export const UsageV2UpgradeToPaygCreateBody = zod.object({
+  plan: zod
+    .enum(["developer", "team", "business", "enterprise", "payg"])
+    .optional(),
+  billing_interval: zod.enum(["monthly", "annual"]).optional(),
+});
 
 export const UsageV2UpgradeToPaygCreateResponse = zod.object({
   status: zod.boolean(),
@@ -161750,6 +162219,30 @@ export const UsageV2UpgradeToPaygUpdateResponse = zod.object({
   result: zod.object({
     plan: zod.string().min(1),
   }),
+});
+
+/**
+ * Uses ``authentication_classes = []`` so ``Bearer fa_ledger_...`` service
+credentials are never rejected with 401 by default DRF authenticators
+(such as ``APIKeyAuthentication``) before reaching ``post()``.
+
+Non-service callers are restricted to authenticated Django staff operators
+who ALSO hold billing-admin (Owner/Admin) scope on their own organization,
+under strict per-request and cumulative daily caps, explicit event-type
+allow-list, current open billing period enforcement, workspace ownership
+validation, and strict same-org isolation (including for superusers).
+Member, Viewer, non-staff Admin/Owner sessions, and workspace API key
+pairs always receive HTTP 403.
+ * @summary POST /usage/v2/usage-events/ingest/: idempotent native V2 & Omega EE
+producer usage ingestion endpoint (OME-1925).
+ */
+export const usageV2UsageEventsIngestCreateBodyEventsMax = 1000;
+
+export const UsageV2UsageEventsIngestCreateBody = zod.object({
+  events: zod
+    .array(zod.record(zod.string(), zod.string()))
+    .min(1)
+    .max(usageV2UsageEventsIngestCreateBodyEventsMax),
 });
 
 /**
