@@ -284,3 +284,14 @@ describe("AI Providers rejected key banner", () => {
     expect(listed()).toHaveLength(PROVIDERS.length);
   });
 });
+
+describe("AI Providers says where calls on these keys go", () => {
+  it("tells the user gateway logs, budgets and guardrails do not cover them", async () => {
+    renderAt("/providers");
+    expect(
+      await screen.findByText(
+        /call the provider directly with these keys, so AI Gateway logs, budgets and guardrails do not apply/,
+      ),
+    ).toBeInTheDocument();
+  });
+});
