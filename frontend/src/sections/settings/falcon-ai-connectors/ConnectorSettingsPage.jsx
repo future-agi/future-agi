@@ -1,6 +1,10 @@
 import EmptyState from "src/components/empty-state";
 import { HOST_API } from "src/config-global";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { Suspense, lazy, useState, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import ContentSkeleton from "src/components/content-skeleton";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
@@ -75,6 +79,14 @@ function getStatusInfo(connector) {
 // ---------------------------------------------------------------------------
 // Main Page
 // ---------------------------------------------------------------------------
+// Loaded on first open, so the page's own reads stay as they were.
+const ConnectorsMarketplace = lazy(
+  () =>
+    import("src/sections/gateway/connectors/components/ConnectorsMarketplace"),
+);
+
+const TABS = { CONNECTORS: "connectors", MARKETPLACE: "marketplace" };
+
 export default function ConnectorSettingsPage() {
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -85,6 +97,17 @@ export default function ConnectorSettingsPage() {
   const [selectedId, setSelectedId] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isNew, setIsNew] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab =
+    searchParams.get("tab") === TABS.MARKETPLACE
+      ? TABS.MARKETPLACE
+      : TABS.CONNECTORS;
+  const handleTab = (_event, next) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === TABS.MARKETPLACE) params.set("tab", TABS.MARKETPLACE);
+    else params.delete("tab");
+    setSearchParams(params, { replace: true });
+  };
   const {
     data: selectedConnector,
     refetch: refetchSelectedConnector,
@@ -318,16 +341,36 @@ export default function ConnectorSettingsPage() {
         </Button>
       </Box>
 
-      {error && (
+      <Tabs
+        value={tab}
+        onChange={handleTab}
+        aria-label="Connectors views"
+        sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}
+      >
+        <Tab value={TABS.CONNECTORS} label="Your connectors" />
+        <Tab value={TABS.MARKETPLACE} label="Marketplace" />
+      </Tabs>
+
+      {tab === TABS.MARKETPLACE && (
+        <Suspense
+          fallback={
+            <ContentSkeleton variant="rows" label="Loading connectors" />
+          }
+        >
+          <ConnectorsMarketplace />
+        </Suspense>
+      )}
+
+      {tab === TABS.CONNECTORS && error && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {error}
         </Alert>
       )}
 
-      {/* 2-column layout */}
+      {/* 2-column layout; kept mounted under the Marketplace tab */}
       <Box
         sx={{
-          display: "flex",
+          display: tab === TABS.CONNECTORS ? "flex" : "none",
           border: "1px solid",
           borderColor: "border.default",
           borderRadius: "8px",

@@ -273,3 +273,114 @@ def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
         assert unr["servers"][0]["reachable"] is False
         assert unr["servers"][0]["discovered"] is False
         assert unr["servers"][0]["status"] == "unreachable"
+
+
+@pytest.mark.unit
+def test_org_catalog_servers_by_app_with_stubbed_live_status():
+    """OME-1894: healthy, unhealthy and missing servers in the gateway status.
+
+    A failed status call degrades to "unchecked" (reachable None, nothing
+    discovered), which the Marketplace shows as not confirmed.
+    """
+    from agentcc.views.connector_catalog import _org_catalog_servers_by_app
+
+    org = SimpleNamespace(id="org-stub")
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                sid: {
+                    "enabled": True,
+                    "catalog_ref": f"{sid}/official@1.0.0",
+                    "credential_mode": "none",
+                }
+                for sid in ("healthy-docs", "unhealthy-docs", "missing-docs")
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _StatusClient:
+        def mcp_status(self, org_id=None):
+            assert org_id == "org-stub"
+            return {
+                "servers": [
+                    {
+                        "server_id": "healthy-docs",
+                        "healthy": True,
+                        "tool_count": 4,
+                        "last_refreshed_at": "2026-12-14T08:00:00Z",
+                    },
+                    {
+                        "server_id": "unhealthy-docs",
+                        "healthy": False,
+                        "tool_count": 7,
+                        "last_error": "dial tcp: i/o timeout",
+                    },
+                ]
+            }
+
+    class _FailingClient:
+        def mcp_status(self, org_id=None):
+            raise RuntimeError("gateway down")
+
+    def cards(client):
+        with (
+            patch(
+                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                return_value=_FakeQS(),
+            ),
+            patch(
+                "agentcc.views.connector_catalog.get_gateway_client",
+                return_value=client,
+            ),
+        ):
+            by_app = _org_catalog_servers_by_app(org)
+        return {app: servers[0] for app, servers in by_app.items()}
+
+    live = cards(_StatusClient())
+    assert live["healthy-docs"] == {
+        "server_id": "healthy-docs",
+        "catalog_ref": "healthy-docs/official@1.0.0",
+        "provider": "official",
+        "credential_mode": "none",
+        "enabled": True,
+        "connected": True,
+        "reachable": True,
+        "healthy": True,
+        "discovered": True,
+        "tool_count": 4,
+        "status": "healthy",
+        "last_discovered_at": "2026-12-14T08:00:00Z",
+    }
+    unhealthy = live["unhealthy-docs"]
+    assert unhealthy["connected"] is False
+    assert unhealthy["reachable"] is False
+    assert unhealthy["healthy"] is False
+    assert unhealthy["discovered"] is False
+    assert unhealthy["status"] == "unreachable"
+    assert unhealthy["last_discovered_at"] is None
+    # Absent from the gateway's status: saved, but nothing proves it works.
+    missing = live["missing-docs"]
+    assert missing["reachable"] is None
+    assert missing["healthy"] is None
+    assert missing["discovered"] is False
+    assert missing["tool_count"] == 0
+    assert missing["status"] == "configured"
+
+    # The status call fails: every server is unchecked, none discovered.
+    failed = cards(_FailingClient())
+    for sid in ("healthy-docs", "unhealthy-docs", "missing-docs"):
+        card = failed[sid]
+        assert card["connected"] is True
+        assert card["reachable"] is None
+        assert card["healthy"] is None
+        assert card["discovered"] is False
+        assert card["tool_count"] == 0
+        assert card["status"] == "configured"
