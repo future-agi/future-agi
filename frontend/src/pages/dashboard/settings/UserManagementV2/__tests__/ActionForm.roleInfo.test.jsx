@@ -7,6 +7,7 @@ import ActionForm from "../ActionForm";
 import {
   FIXED_ROLES_NOTICE,
   ROLE_DESCRIPTIONS,
+  WORKSPACE_ROLES_NOTE,
   orgRoleOptions,
 } from "../constant";
 
@@ -19,14 +20,33 @@ describe("ActionForm role information (OME-2217)", () => {
     );
   });
 
-  it("keeps the agent access matrix: only Viewer cannot run or manage agents", () => {
+  it("says Owner/Admin act as Workspace Admin and the workspace role decides for others", () => {
     const agents = Object.fromEntries(
       ROLE_DESCRIPTIONS.map(({ role, agents: text }) => [role, text]),
     );
-    for (const role of ["Owner", "Admin", "Member"]) {
-      expect(agents[role]).toMatch(/run, create, change, pause and delete/);
+    for (const role of ["Owner", "Admin"]) {
+      expect(agents[role]).toMatch(/Workspace Admin in every workspace/);
+      expect(agents[role]).toMatch(/run, create, change and delete/);
     }
-    expect(agents.Viewer).toMatch(/cannot run, create, change or delete/);
+    for (const role of ["Member", "Viewer"]) {
+      expect(agents[role]).toMatch(/role in each workspace/);
+      expect(agents[role]).not.toMatch(/\brun\b/);
+    }
+    expect(WORKSPACE_ROLES_NOTE).toMatch(
+      /Workspace Viewer can view agents but cannot run/,
+    );
+  });
+
+  it("does not mention a pause action or deny custom roles outright", () => {
+    const texts = [
+      ...ROLE_DESCRIPTIONS.map(({ agents }) => agents),
+      FIXED_ROLES_NOTICE,
+      WORKSPACE_ROLES_NOTE,
+    ];
+    for (const text of texts) {
+      expect(text).not.toMatch(/pause/i);
+      expect(text).not.toMatch(/no custom roles/i);
+    }
   });
 
   it("shows each role's agent access and says roles are fixed", () => {

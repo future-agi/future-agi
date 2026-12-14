@@ -13,38 +13,44 @@ export const wsRoleOptions = [
 ];
 
 // What each built-in role can do, shown in the invite and edit-role dialogs.
-// Roles are fixed: there is no custom role and no run-only role, so anyone who
-// can run agents can also create, change, pause and delete them.
+// Roles are fixed to the built-in set. Owner and Admin act as Workspace Admin
+// in every workspace; for Member and Viewer, agent access is decided by the
+// role in each workspace (backend: User.get_workspace_role /
+// can_write_to_workspace, tfc/constants/roles.py WRITE_ACCESS_ROLES).
+const FULL_AGENT_ACCESS = "Can view, run, create, change and delete agents.";
+const WORKSPACE_DECIDES_AGENT_ACCESS =
+  "Agent access is set by their role in each workspace.";
+
 export const ROLE_DESCRIPTIONS = [
   {
     role: "Owner",
     summary:
       "Full control. Can manage billing, members, and transfer ownership.",
-    agents: "Can view, run, create, change, pause and delete agents.",
+    agents: `Acts as Workspace Admin in every workspace. ${FULL_AGENT_ACCESS}`,
   },
   {
     role: "Admin",
     summary: "Full control on manage settings, members, and permissions.",
-    agents: "Can view, run, create, change, pause and delete agents.",
+    agents: `Acts as Workspace Admin in every workspace. ${FULL_AGENT_ACCESS}`,
   },
   {
     role: "Member",
     summary:
       "Collaborate within the space, accessing tools and tasks shared with them.",
-    agents: "Can view, run, create, change, pause and delete agents.",
+    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
   },
   {
     role: "Viewer",
     summary: "Read-only access to shared resources.",
-    agents: "Can view agents, but cannot run, create, change or delete them.",
+    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
   },
 ];
 
 export const FIXED_ROLES_NOTICE =
-  "Roles are fixed. There are no custom roles and no run-only role: anyone who can run agents can also create, change, pause and delete them.";
+  "Roles are fixed to the built-in set. There is no run-only role: anyone who can run agents in a workspace can also create, change and delete them there.";
 
 export const WORKSPACE_ROLES_NOTE =
-  "Workspace Admin, Workspace Member and Workspace Viewer have the same agent access as Admin, Member and Viewer, within that workspace.";
+  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member and Viewer, the role in each workspace applies.";
 
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)

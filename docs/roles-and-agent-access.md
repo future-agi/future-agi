@@ -1,25 +1,31 @@
 # Roles and agent access
 
-Roles are fixed. You assign one of the built-in roles below when you invite a
-user or edit their role. There are no custom roles and no run-only role: anyone
-who can run agents can also create, change, pause and delete them.
+Roles are fixed to the built-in set below. You assign one of them when you
+invite a user or edit their role. There is no run-only role: anyone who can run
+agents in a workspace can also create, change and delete them there.
 
 ## Organization roles
 
-| Role   | View agents | Run agents | Create, change, pause and delete agents |
-| ------ | ----------- | ---------- | --------------------------------------- |
-| Owner  | Yes         | Yes        | Yes                                     |
-| Admin  | Yes         | Yes        | Yes                                     |
-| Member | Yes         | Yes        | Yes                                     |
-| Viewer | Yes         | No         | No                                      |
+Owner and Admin act as Workspace Admin in every workspace. Owner and Admin also
+manage members and settings; the Owner also manages billing and can transfer
+ownership.
 
-Owner and Admin also manage members and settings, and have access to every
-workspace. The Owner also manages billing and can transfer ownership.
+For Member and Viewer, the organization role does not decide agent access. What
+they can do with agents depends on their role in each workspace (see below). For
+example, an organization Viewer who is a Workspace Member can run agents in that
+workspace, and an organization Member who is a Workspace Viewer cannot.
 
 ## Workspace roles
 
-Workspace Admin, Workspace Member and Workspace Viewer have the same agent
-access as Admin, Member and Viewer, within that workspace.
+| Workspace role   | View agents | Run agents | Create, change and delete agents |
+| ---------------- | ----------- | ---------- | -------------------------------- |
+| Workspace Admin  | Yes         | Yes        | Yes                              |
+| Workspace Member | Yes         | Yes        | Yes                              |
+| Workspace Viewer | Yes         | No         | No                               |
+
+The backend applies this through `User.get_workspace_role` and
+`User.can_write_to_workspace` (`futureagi/accounts/models/user.py`) and
+`RolePermissions.WRITE_ACCESS_ROLES` (`futureagi/tfc/constants/roles.py`).
 
 ## Where this is shown
 
