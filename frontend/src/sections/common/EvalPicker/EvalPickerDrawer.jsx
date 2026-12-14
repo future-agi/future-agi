@@ -2,7 +2,6 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Typography,
   useTheme,
@@ -12,7 +11,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
@@ -294,7 +293,7 @@ const EvalPickerContent = ({
  * @param {boolean} requireInputs - Opt-in: refuse to add an eval that has no inputs to map
  * @param {boolean} hideCompositeCreate - Opt-in: "Create new" offers single evals only
  * @param {string} drawerType - MUI Drawer variant: "temporary" (default) or "persistent"
- * @param {number|string} width - Drawer width (default: 700px)
+ * @param {"sm"|"md"|"lg"} size - SideDrawer preset width (default: lg, 960px)
  */
 const EvalPickerDrawer = ({
   open,
@@ -309,7 +308,7 @@ const EvalPickerDrawer = ({
   onEvalAdded,
   existingEvals = [],
   drawerType = "temporary",
-  width = 960,
+  size = "lg",
   // When editing an existing eval, pass its template info here to skip the
   // list step and open directly at the config step.
   initialEval = null,
@@ -367,41 +366,13 @@ const EvalPickerDrawer = ({
   // Opt-in: the context options a new eval starts with, ticked and untickable.
   defaultContextOptions = null,
 }) => {
-  const [currentStep, setCurrentStep] = useState("list");
-  const covered = useDrawerCovered(open);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size={size}
       open={open}
       variant={drawerType}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        sx: (theme) => ({
-          width:
-            currentStep === "config" || currentStep === "create"
-              ? "90vw"
-              : typeof width === "number"
-                ? `${width}px`
-                : width,
-          maxWidth: "95vw",
-          height: "100vh",
-          position: "fixed",
-          zIndex: 10,
-          boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
-          ...paperSx,
-        }),
-      }}
-      ModalProps={{
-        BackdropProps: {
-          style: {
-            backgroundColor: "transparent",
-          },
-        },
-      }}
+      PaperProps={paperSx ? { sx: paperSx } : undefined}
     >
       <EvalPickerProvider
         key={initialEval?.userEvalId || initialEval?.id || "new"}
@@ -435,14 +406,13 @@ const EvalPickerDrawer = ({
         defaultContextOptions={defaultContextOptions}
       >
         <EvalPickerContent
-          onStepChange={setCurrentStep}
           headerAction={headerAction}
           progress={progress}
           primaryLabel={primaryLabel}
           showClose={showClose}
         />
       </EvalPickerProvider>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -459,7 +429,7 @@ EvalPickerDrawer.propTypes = {
   onEvalAdded: PropTypes.func,
   existingEvals: PropTypes.array,
   drawerType: PropTypes.string,
-  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  size: PropTypes.oneOf(["sm", "md", "lg"]),
   initialEval: PropTypes.object,
   skipConfig: PropTypes.bool,
   lockedFilters: PropTypes.object,

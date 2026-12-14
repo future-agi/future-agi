@@ -56,6 +56,9 @@ export const MAX_DS_OPTOUTS = 81;
 
 const STYLE_RULE = "no-restricted-syntax";
 const DIALOG_RULE = "ds-no-bare-dialog";
+// Raw right drawers are tracked in eslint-rules/right-drawer-baseline.cjs, not
+// opted out inline.
+const DRAWER_RULE = "ds-no-bare-right-drawer";
 const DISABLE = /^eslint-disable(-next-line|-line)?(?:\s+([\s\S]*))?$/;
 
 const walk = (dir) =>
@@ -112,6 +115,9 @@ for (const file of walk(srcRoot)) {
     const rules = ruleList.split(",").map((s) => s.trim()).filter(Boolean);
     if (!wrapper && (!rules.length || rules.includes(DIALOG_RULE))) {
       problems.push(`${where}  cannot disable ${DIALOG_RULE} outside a shared dialog wrapper`);
+    }
+    if (rules.includes(DRAWER_RULE)) {
+      problems.push(`${where}  cannot disable ${DRAWER_RULE}; use SideDrawer (src/components/side-drawer)`);
     }
     if (!rules.includes(STYLE_RULE)) continue;
     const reason = reasonOf(rest);

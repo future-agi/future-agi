@@ -1053,6 +1053,37 @@ class TestForSourceGaps:
         assert resp.status_code == status.HTTP_404_NOT_FOUND
         assert "Span notes source not found" in str(resp.data)
 
+    @pytest.mark.parametrize("source_type", ["dataset_row", "trace", "call_execution"])
+    def test_non_uuid_single_source_id_returns_400(self, auth_client, source_type):
+        # OME-2146 API-31: a malformed id reached Q(<fk>_id=...) and was a 500.
+        resp = auth_client.get(
+            _for_source_url(),
+            {"source_type": source_type, "source_id": "not-a-uuid"},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "source_id" in str(resp.data)
+
+    def test_non_uuid_source_id_in_sources_list_returns_400(self, auth_client):
+        sources = json.dumps([{"source_type": "trace", "source_id": "nope"}])
+        resp = auth_client.get(_for_source_url(), {"sources": sources})
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "source_id" in str(resp.data)
+
+    def test_observation_span_accepts_otel_span_id(self, auth_client):
+        # Span ids are OTel hex strings, not UUIDs: they must stay accepted.
+        resp = auth_client.get(
+            _for_source_url(),
+            {"source_type": "observation_span", "source_id": "a1b2c3d4e5f60718"},
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+    def test_observation_span_overlong_source_id_returns_400(self, auth_client):
+        resp = auth_client.get(
+            _for_source_url(),
+            {"source_type": "observation_span", "source_id": "x" * 256},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+
     def test_queue_created_by_user_is_included(
         self, auth_client, organization, workspace, user
     ):

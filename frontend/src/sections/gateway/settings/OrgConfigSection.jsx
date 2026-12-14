@@ -8,7 +8,10 @@ import {
   useOrgConfig,
   useCreateOrgConfig,
 } from "../providers/hooks/useOrgConfig";
-import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
 import OrgConfigEditor from "./OrgConfigEditor";
 import ConfigHistoryDrawer from "./ConfigHistoryDrawer";
@@ -17,6 +20,7 @@ const OrgConfigSection = () => {
   const { data: activeConfig, isLoading, error } = useOrgConfig();
   const { gatewayId } = useGatewayContext();
   const { data: providerHealth } = useProviderHealth(gatewayId);
+  const { data: gatewayConfig } = useGatewayConfig(gatewayId);
   const createMutation = useCreateOrgConfig();
   const [editorOpen, setEditorOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -213,6 +217,9 @@ const OrgConfigSection = () => {
         onSave={handleSave}
         initialConfig={hasConfig ? activeConfig : null}
         isSaving={createMutation.isPending}
+        gatewayCacheEnabled={
+          gatewayConfig ? Boolean(gatewayConfig.cache?.enabled) : undefined
+        }
       />
 
       <ConfigHistoryDrawer

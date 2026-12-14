@@ -1804,16 +1804,12 @@ class TestRetrieveRunPromptColumnConfigView:
         assert response.status_code == status.HTTP_200_OK
 
     def test_retrieve_run_prompt_column_config_missing_column_id(self, auth_client):
-        """Test that missing column_id returns error."""
+        """A missing column_id is a 400, not a 500 (OME-2146 API-31)."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/",
         )
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_run_prompt_column_config_nonexistent_column(self, auth_client):
         """Test that non-existent column returns 404."""
@@ -2993,16 +2989,12 @@ class TestRetrieveRunPromptColumnConfigExtended:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_config_invalid_uuid_rejected(self, auth_client):
-        """Test that invalid UUID format is handled."""
+        """A malformed column_id is a 400, not a 500 (OME-2146 API-31)."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/?column_id=invalid-uuid",
         )
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
@@ -4172,35 +4164,49 @@ class TestColumnValuesAPIViewOrgIsolation:
             created_by=other_user,
         )
 
-        other_client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        other_client = WorkspaceAwareAPIClient()
         other_client.force_authenticate(user=other_user)
-        set_workspace_context(workspace=other_workspace, organization=other_org)
+        other_client.set_workspace(other_workspace)
 
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = other_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = other_client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            other_client.stop_workspace_injection()
         # Should be 404 (not found) instead of returning data
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_same_org_access_allowed(
-        self, auth_client, dataset, input_column, row, cell
+        self, user, workspace, dataset, input_column, row, cell
     ):
         """Users from the same org should access their datasets."""
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = auth_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
         assert response.status_code == status.HTTP_200_OK
 
 

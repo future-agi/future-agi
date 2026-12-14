@@ -251,4 +251,30 @@ describe("BillingPageV2", () => {
       expect(screen.getByText(/Free plan/i)).toBeInTheDocument();
     });
   });
+
+  it("formats raw meter keys into readable invoice line descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({
+        description:
+          "observability (observe_ingest_gb): 26.00 GB (2026-12-01 to 2026-12-31)",
+      }),
+    ).toBe("Observe Trace Ingest: 26.00 GB (2026-12-01 to 2026-12-31)");
+    expect(formatInvoiceLineDescription({ description: "Business Plan" })).toBe(
+      "Business Plan",
+    );
+    expect(formatInvoiceLineDescription({ description: "" })).toBe(
+      "Usage charge",
+    );
+    // Never expose internal pricing multipliers in the invoice label.
+    expect(
+      formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
+    ).toBe("RL Environments");
+  });
 });

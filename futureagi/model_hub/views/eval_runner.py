@@ -130,6 +130,26 @@ def _failed_row_reason(error):
     return failed_evaluation_reason(error)
 
 
+_RERUN_REASON = "No reasoning available. Please rerun the evaluation."
+
+
+def _failed_reason_cell_text(error):
+    """The text a failed row's reason cell shows.
+
+    A refusal and a mapping that lacks a required input say why; rerunning the
+    same input cannot help, so the cell shows that text instead of asking for a
+    rerun. Anything else asks for a rerun.
+    """
+    from model_hub.views.utils.evals import MISSING_INPUT_MESSAGE
+
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return _RERUN_REASON
+
+
 def _log_provider_override(template_provider, credential_provider):
     """Note when the saved credentials' provider replaces the template's."""
     if template_provider and template_provider != credential_provider:
@@ -1798,12 +1818,9 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
-                    # A refusal says why; rerunning the same input cannot help.
-                    reason_text = (
-                        str(refusal)
-                        if refusal is not None
-                        else "No reasoning available. Please rerun the evaluation."
-                    )
+                    # A refusal or a missing mapping says why; rerunning the
+                    # same input cannot help.
+                    reason_text = _failed_reason_cell_text(e)
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
@@ -3510,12 +3527,7 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
-                                refusal = input_too_large_refusal(e)
-                                reason_text = (
-                                    str(refusal)
-                                    if refusal is not None
-                                    else "No reasoning available. Please rerun the evaluation."
-                                )
+                                reason_text = _failed_reason_cell_text(e)
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
@@ -3563,6 +3575,11 @@ class EvaluationRunner:
                 and declined == len(future_to_row)
                 and self._all_eval_cells_declined(dataset)
             )
+            # A run in which every eval cell of the metric failed, for any
+            # reason, ends FAILED too.
+            all_rows_declined = all_rows_declined or (
+                bool(future_to_row) and self._all_eval_cells_failed(dataset)
+            )
         else:
             # For batch processing, check if all cells are complete after processing this batch
             # True when the usage limiter declined every row of this batch.
@@ -3581,8 +3598,34 @@ class EvaluationRunner:
         has one runner per batch, so the cells are the record of the rest of
         the run. Reason columns share the source_id suffix and are left out.
         """
+        cells = self._metric_eval_cells(dataset)
+        # A result or a running row settles it without reading every cell.
+        if cells.exclude(status=CellStatus.ERROR.value).exists():
+            return False
+        return all(
+            _holds_usage_limit_error(value_infos)
+            for value_infos in cells.values_list("value_infos", flat=True)
+        )
+
+    def _all_eval_cells_failed(self, dataset):
+        """True when this metric has eval result cells in ``dataset`` and
+        every one of them failed.
+
+        Such a run has no usable score, so it ends FAILED, not COMPLETED; each
+        cell holds the reason.
+        """
+        cells = self._metric_eval_cells(dataset)
+        return (
+            cells.exists()
+            and not cells.exclude(status=CellStatus.ERROR.value).exists()
+        )
+
+    def _metric_eval_cells(self, dataset):
+        """This metric's eval result cells in ``dataset``, across its dataset,
+        experiment and optimisation eval columns. Reason columns share the
+        source_id suffix and are left out."""
         metric_id = str(self.user_eval_metric_id)
-        cells = Cell.objects.filter(
+        return Cell.objects.filter(
             models.Q(
                 column__source=SourceChoices.EVALUATION.value,
                 column__source_id=metric_id,
@@ -3597,13 +3640,6 @@ class EvaluationRunner:
             dataset=dataset,
             column__deleted=False,
             deleted=False,
-        )
-        # A result or a running row settles it without reading every cell.
-        if cells.exclude(status=CellStatus.ERROR.value).exists():
-            return False
-        return all(
-            _holds_usage_limit_error(value_infos)
-            for value_infos in cells.values_list("value_infos", flat=True)
         )
 
     def _process_and_create_cell(self, row, mappings, dataset, column):
@@ -3673,9 +3709,10 @@ class EvaluationRunner:
                 the batch just processed.
 
         Returns:
-            True when the run ends with every row declined: ``batch_declined``
-            and every eval cell of the metric holds the usage limit error. The
-            metric is then FAILED instead of COMPLETED.
+            True when the run ends with every row declined (``batch_declined``
+            and every eval cell of the metric holds the usage limit error) or
+            with every eval cell of the metric failed. The metric is then
+            FAILED instead of COMPLETED.
         """
         from django.db.models import Count, Q
 
@@ -3711,6 +3748,12 @@ class EvaluationRunner:
                     and counts["error"] == total_cells
                     and self._all_eval_cells_declined(dataset)
                 )
+                # A run in which every eval cell of the metric failed, for
+                # any reason, ends FAILED too.
+                all_rows_declined = all_rows_declined or (
+                    counts["error"] == total_cells
+                    and self._all_eval_cells_failed(dataset)
+                )
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
@@ -3732,8 +3775,9 @@ class EvaluationRunner:
                         )
 
                 if not self.cancel_event:
-                    # A run whose every row the usage limiter declined ends
-                    # FAILED; each cell holds the reason.
+                    # A run whose every row the usage limiter declined, or
+                    # whose every eval cell failed, ends FAILED; each cell
+                    # holds the reason.
                     final_status = (
                         StatusType.FAILED.value
                         if all_rows_declined
@@ -3837,8 +3881,9 @@ class EvaluationRunner:
                 f"run_prompt [update_cell done] self.cancel_event: {self.cancel_event} ----------"
             )
             if not self.cancel_event:
-                # A run whose every row the usage limiter declined ends FAILED;
-                # each cell holds the plan message and usage code.
+                # A run whose every row the usage limiter declined, or whose
+                # every eval cell failed, ends FAILED; each cell holds the
+                # reason (for a declined row, the plan message and usage code).
                 final_status = (
                     StatusType.FAILED.value
                     if all_rows_declined
@@ -3846,7 +3891,7 @@ class EvaluationRunner:
                 )
                 if all_rows_declined:
                     logger.warning(
-                        "evaluation_run_usage_declined",
+                        "evaluation_run_all_rows_failed",
                         eval_id=str(self.user_eval_metric_id),
                     )
                 self.user_eval_metric.status = final_status
