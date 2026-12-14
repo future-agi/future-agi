@@ -68,8 +68,6 @@ SIMULATION_CREDIT_USD = Decimal("1.00")
 SIMULATION_CREDITS_PER_USD = Decimal("1")
 
 
-
-
 def json_credit_value(value: Any) -> int | float | None:
     """Convert Decimal/numeric credit cap into JSON-safe int or float."""
     if value is None:

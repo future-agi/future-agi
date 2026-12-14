@@ -84,8 +84,8 @@ class TestPlanChoices:
 
 
 class TestBillingMethodChoices:
-    def test_has_six_values(self):
-        assert len(BillingMethodChoices) == 6
+    def test_has_seven_values(self):
+        assert len(BillingMethodChoices) == 7
 
     def test_default_is_card(self):
         assert BillingMethodChoices.CARD.value == "card"
@@ -97,6 +97,7 @@ class TestBillingMethodChoices:
             "invoice_30",
             "invoice_60",
             "wire",
+            "mercury_bank_transfer",
             "aws_marketplace",
             "gcp_marketplace",
         }
@@ -124,8 +125,14 @@ class TestTracingBillingModeChoices:
 
 
 class TestBillingIntervalChoices:
-    def test_has_two_values(self):
-        assert len(BillingIntervalChoices) == 2
+    def test_has_contract_intervals(self):
+        assert {c.value for c in BillingIntervalChoices} == {
+            "monthly",
+            "quarterly",
+            "semi_annual",
+            "annual",
+            "custom",
+        }
 
     def test_monthly_value(self):
         assert BillingIntervalChoices.MONTHLY.value == "monthly"
