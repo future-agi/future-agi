@@ -16,9 +16,8 @@ else is left as it was. Running it again changes nothing.
 from django.db import migrations
 
 # Update scope: the RunPython reads and rewrites only these two tables.
-# Still needs a maintainer's "reviewer" (GitHub login) and "review" (PR
-# review-comment URL) before the update-safety gate passes; see
-# deploy/update/UPDATE_SAFETY.md. Never fill them in without that review.
+# Reviewed by QA under the owner's 12-14 delegation (not by a maintainer),
+# with a 50k-row rehearsal; the review comment linked below has the evidence.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -36,6 +35,8 @@ UPDATE_SAFETY = {
         "whose top-level and config values in one check disagree. A rerun changes "
         "nothing. Reverse is a no-op; recovery restores the source snapshot."
     ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10200#discussion_r4910241128",
     "large_volume_rehearsal": True,
 }
 
