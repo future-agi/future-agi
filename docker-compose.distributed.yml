@@ -358,6 +358,7 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
