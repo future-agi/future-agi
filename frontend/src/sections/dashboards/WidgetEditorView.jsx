@@ -353,7 +353,7 @@ const METRIC_CATEGORIES = [
   },
   {
     key: "simulation",
-    label: "Simulate",
+    label: "Environments",
     icon: "solar:bot-linear",
     source: "simulation",
   },
@@ -515,7 +515,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
     both: "Traces, Datasets",
     traces: "Traces",
     datasets: "Datasets",
-    simulation: "Simulate",
+    simulation: "Environments",
     users: "Users",
     sessions: "Sessions",
     prompts: "Prompts",
