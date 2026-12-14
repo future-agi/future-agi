@@ -30,8 +30,11 @@ def _caller_workspace_filter(request, field_name="workspace"):
             from tfc.utils.workspace_scope import empty_workspace_filter
         except ImportError:
             from model_hub._compat.workspace_scope import empty_workspace_filter
+        from tfc.utils.base_viewset import no_workspace_q
 
-        return empty_workspace_filter()
+        # An authenticated empty scope matches nothing; otherwise every
+        # workspace for an organization Admin or Owner, else none.
+        return empty_workspace_filter() or no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         organization = getattr(workspace, "organization", None)
         query = models.Q(**{field_name: workspace})
