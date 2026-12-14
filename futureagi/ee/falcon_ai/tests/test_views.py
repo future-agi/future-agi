@@ -1121,6 +1121,137 @@ class TestFileUploadView:
         assert FalconFile.objects.count() == 0
         assert FakeStorageSDK.instances == []
 
+    @staticmethod
+    def _with_binary_part(
+        raw: bytes,
+        *,
+        part: str,
+        payload: bytes,
+        extension: str,
+        content_type: str,
+        rels_name: str,
+        rel_type: str,
+        target: str,
+    ) -> bytes:
+        """Add a binary part, its Default content type and a relationship to it."""
+        rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+        relationship = (
+            f'<Relationship Id="rIdBin1" Type="{rel_type}" Target="{target}"/>'
+        )
+        out = io.BytesIO()
+        with (
+            ZipFile(io.BytesIO(raw)) as src,
+            ZipFile(out, "w", compression=ZIP_DEFLATED) as dst,
+        ):
+            names = src.namelist()
+            assert part not in names
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    text = data.decode()
+                    text = text.replace(
+                        "<Default ",
+                        f'<Default Extension="{extension}" '
+                        f'ContentType="{content_type}"/><Default ',
+                        1,
+                    )
+                    data = text.encode()
+                elif item.filename == rels_name:
+                    text = data.decode()
+                    text = text.replace(
+                        "</Relationships>", relationship + "</Relationships>"
+                    )
+                    data = text.encode()
+                dst.writestr(item.filename, data)
+            if rels_name not in names:
+                dst.writestr(
+                    rels_name,
+                    f'<Relationships xmlns="{rel_ns}">{relationship}</Relationships>',
+                )
+            dst.writestr(part, payload)
+        return out.getvalue()
+
+    def test_office_uploads_keep_relationship_targeted_binary_parts(
+        self, auth_client, monkeypatch, storage
+    ):
+        # Excel writes printer settings and Word writes embedded fonts as
+        # binary parts named in a relationship; both must upload unchanged.
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        rel_base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        printer_settings = "Microsoft Print to PDF".encode("utf-16-le") + bytes(200)
+        xlsx_raw = self._with_binary_part(
+            self._small_xlsx_bytes(),
+            part="xl/printerSettings/printerSettings1.bin",
+            payload=printer_settings,
+            extension="bin",
+            content_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.printerSettings"
+            ),
+            rels_name="xl/worksheets/_rels/sheet1.xml.rels",
+            rel_type=f"{rel_base}/printerSettings",
+            target="../printerSettings/printerSettings1.bin",
+        )
+        font = bytes((i * 37 + 11) % 256 for i in range(2048))
+        docx_raw = self._with_binary_part(
+            self._small_docx_bytes(),
+            part="word/fonts/font1.odttf",
+            payload=font,
+            extension="odttf",
+            content_type="application/vnd.openxmlformats-officedocument.obfuscatedFont",
+            rels_name="word/_rels/fontTable.xml.rels",
+            rel_type=f"{rel_base}/font",
+            target="fonts/font1.odttf",
+        )
+
+        before_puts = sum(len(c.put_calls) for c in FakeStorageSDK.instances)
+        xlsx_resp = auth_client.post(
+            self.URL,
+            {
+                "file": SimpleUploadedFile(
+                    "printed.xlsx",
+                    xlsx_raw,
+                    content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+                )
+            },
+            format="multipart",
+        )
+        assert xlsx_resp.status_code == 201, xlsx_resp.data
+        xlsx_record = FalconFile.objects.get(id=xlsx_resp.data["result"]["id"])
+        assert "## Sheet: First\ncol1,col2\n" in xlsx_record.text_content
+
+        docx_resp = auth_client.post(
+            self.URL,
+            {
+                "file": SimpleUploadedFile(
+                    "fonts.docx",
+                    docx_raw,
+                    content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+                )
+            },
+            format="multipart",
+        )
+        assert docx_resp.status_code == 201, docx_resp.data
+        docx_record = FalconFile.objects.get(id=docx_resp.data["result"]["id"])
+        assert docx_record.text_content.startswith("First paragraph ")
+        assert sum(len(c.put_calls) for c in FakeStorageSDK.instances) == (
+            before_puts + 2
+        )
+
+    def test_prepare_office_archive_parses_whitespace_padded_markup(self):
+        # Markup pushed past the sniff window by leading whitespace is still
+        # parsed, so a DTD hidden under a binary-looking name is refused.
+        padded = b" " * 8192 + b'<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'
+        raw = self._minimal_zip_bytes({"xl/worksheets/sheet1.bin": padded})
+        with pytest.raises(falcon_views._OfficeArchiveError, match="XML content"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=16384,
+                max_parts=2,
+                max_xml_elements=16,
+                max_xml_depth=8,
+            )
+
     def test_prepare_office_archive_case_insensitive_manifest_and_extensionless_part(
         self,
     ):

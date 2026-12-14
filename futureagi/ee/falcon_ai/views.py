@@ -376,13 +376,6 @@ _SHARED_STRINGS_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedstrings+xml"
 )
 _VML_TYPE = "application/vnd.openxmlformats-officedocument.vmldrawing"
-_BINARY_HEADERS = (
-    b"\x89PNG\r\n\x1a\n",
-    b"\xff\xd8\xff",
-    b"GIF87a",
-    b"GIF89a",
-    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE compound file
-)
 
 
 def _validate_office_parts(
@@ -409,15 +402,6 @@ def _validate_office_parts(
 
 _VML_REL_SUFFIX = "/vmldrawing"
 _SHARED_STRINGS_REL_SUFFIX = "/sharedstrings"
-_MEDIA_REL_SUFFIXES = (
-    "/image",
-    "/audio",
-    "/video",
-    "/thumbnail",
-    "/oleobject",
-    "/package",
-    _VML_REL_SUFFIX,
-)
 
 
 def _normalize_office_part_name(name: str) -> str:
@@ -471,10 +455,14 @@ def _office_part_is_xml(
     *,
     rel_types: set[str] | None = None,
 ) -> bool:
-    # Part declarations and relationship targets take precedence over suffixes.
-    # VML is Excel's legacy drawing format for comments and controls; keep
-    # genuine .vml drawing parts unparsed unless they carry a DTD declaration
-    # or are referenced by a non-VML relationship.
+    # A part is XML when its declaration or name says so, or when its first
+    # non-whitespace byte is "<" (after BOM/UTF-16 normalisation). Anything
+    # else cannot be read as XML by openpyxl or python-docx either, so binary
+    # parts (printer settings, embedded fonts, ActiveX, media) stay unparsed;
+    # their bytes still count toward the archive budgets. VML is Excel's legacy
+    # drawing format for comments and controls; keep genuine .vml drawing parts
+    # unparsed unless they carry a DTD declaration or are referenced by a
+    # non-VML relationship.
     lower_name = filename.lower()
     if content_type.endswith(("+xml", "/xml")):
         return True
@@ -493,18 +481,8 @@ def _office_part_is_xml(
         return b"<!doctype" in lowered_head or b"<!entity" in lowered_head
     if stripped_head.startswith(b"<"):
         return True
-    if (
-        rels
-        and not all(t.endswith(_MEDIA_REL_SUFFIXES) for t in rels)
-        and not raw_head.startswith(_BINARY_HEADERS)
-    ):
-        return True
-    if content_type.startswith(("image/", "audio/", "video/")):
-        return False
-    if content_type and lower_name.endswith(".bin"):
-        return False
-    # For unclassified parts only recognize familiar binary signatures.
-    return not raw_head.startswith(_BINARY_HEADERS)
+    # A peek window of only whitespace may hide markup further in; parse it.
+    return not stripped_head and any(ws in raw_head for ws in b" \t\r\n")
 
 
 def _validate_office_xml_part(
