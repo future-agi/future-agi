@@ -32,3 +32,24 @@ def test_mixed_estimates_price_each_request_once(first_reported):
     llm._update_cost(None if first_reported else reported)
     assert llm.cost["total_cost"] == pytest.approx(0.25045)
     assert llm.cost["pricing_source"] == "mixed_estimate"
+
+
+def test_judge_copy_shares_priced_usage_with_parent():
+    """A judge copy shares token_usage and cost; each request is priced once."""
+    llm = make_llm()
+    llm.is_judge = False
+    llm.token_usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    judge = llm.as_judge()
+
+    judge.token_usage["prompt_tokens"] += 1000
+    judge.token_usage["completion_tokens"] += 500
+    judge._update_cost(None)
+    llm.token_usage["prompt_tokens"] += 1000
+    llm.token_usage["completion_tokens"] += 500
+    llm._update_cost(None)
+
+    single = make_llm()
+    single._update_cost(None)
+    assert llm.cost is judge.cost
+    assert llm.cost["total_cost"] == pytest.approx(2 * single.cost["total_cost"])
+    assert llm.cost["total_cost"] > 0

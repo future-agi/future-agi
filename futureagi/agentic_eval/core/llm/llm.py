@@ -260,6 +260,8 @@ class LLM:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+        # Usage already priced, shared with judge copies like the counters.
+        self._cost_state = {"priced_usage": {}}
         # Initialize the appropriate client
         self._init_client(api_key)
 
@@ -701,8 +703,12 @@ class LLM:
         Update cost statistics.
         """
         catalog = calculate_total_cost(self.model_name, self.token_usage)
-        previous_usage = getattr(self, "_last_cost_usage", {})
-        self._last_cost_usage = self.token_usage.copy()
+        # The snapshot lives in state shared with judge copies (see as_judge),
+        # which share token_usage and cost: a per-instance snapshot would let a
+        # copy re-price usage that another instance already priced.
+        state = self._shared_cost_state()
+        previous_usage = state["priced_usage"]
+        state["priced_usage"] = self.token_usage.copy()
 
         if catalog.get("pricing_source") != "default":
             self.cost.update(catalog)
@@ -743,10 +749,17 @@ class LLM:
         for key in ("total_cost", "prompt_cost", "completion_cost"):
             self.cost[key] = round(self.cost.get(key, 0) + increment[key], 6)
 
+    def _shared_cost_state(self) -> Dict[str, Any]:
+        state = getattr(self, "_cost_state", None)
+        if state is None:
+            state = self._cost_state = {"priced_usage": {}}
+        return state
+
     def as_judge(self) -> "LLM":
         """Share clients and usage counters without changing the caller's policy."""
         if self.is_judge:
             return self
+        self._shared_cost_state()  # created before copying so the judge shares it
         judge = copy(self)
         judge.is_judge = True
         return judge
