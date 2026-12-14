@@ -961,6 +961,10 @@ def remove_kb_files(files, org, kb_id):
                     result = remove_from_kb(
                         deleted_files.values_list("id", flat=True), str(kb_file.id), org
                     )
+                    # The whole KB is going away: also drop chunks that no
+                    # Files row points at (KBs built from dataset rows store
+                    # chunks under row ids and have no files at all).
+                    KBIndexer().remove_all_chunks_from_kb(str(kb_file.id), str(org))
                 except Exception as e:
                     logger.error(f"Error removing files from KB {kb_file.id}: {str(e)}")
                     kb_file.status = StatusType.FAILED.value

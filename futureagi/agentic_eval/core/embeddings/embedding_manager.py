@@ -1493,6 +1493,37 @@ class EmbeddingManager:
             traceback.print_exc()
             logger.error(f"Error deleting chunks: {e}")
 
+    def delete_kb_chunks(
+        self, kb_id: str, table_name: str, organization_id: str
+    ) -> None:
+        """Delete every chunk of a knowledge base, whatever its source.
+
+        Used when a whole knowledge base is deleted. Chunks ingested from
+        dataset rows carry a row id as ``file_id`` and have no ``Files``
+        record, so the per-file delete never reaches them. Errors propagate
+        so the caller can mark the knowledge base as failed.
+        """
+        table_exists = self.db_client.client.execute(f"EXISTS TABLE {table_name}")[0][0]
+        if not table_exists:
+            logger.warning(
+                f"Table {table_name} does not exist. Skipping delete operation."
+            )
+            return
+
+        self.db_client.client.execute(
+            f"ALTER TABLE {table_name} DELETE WHERE eval_id = %(kb_id)s "
+            "AND has(metadata.key, 'organization_id') "
+            "AND metadata.value[indexOf(metadata.key, 'organization_id')] "
+            "= %(organization_id)s",
+            {"kb_id": str(kb_id), "organization_id": str(organization_id)},
+        )
+        logger.info(
+            "kb_chunks_deleted",
+            table_name=table_name,
+            kb_id=str(kb_id),
+            organization_id=str(organization_id),
+        )
+
     def retrieve_rag_cells(
         self,
         query,

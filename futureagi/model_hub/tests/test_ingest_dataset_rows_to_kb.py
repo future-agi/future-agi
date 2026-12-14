@@ -206,3 +206,37 @@ class TestIngestDatasetRowsToKb:
         kb.refresh_from_db()
         assert kb.status == StatusType.PARTIAL_COMPLETED.value
         assert kb.last_error == "1 row(s) failed to index. boom"
+
+
+@pytest.mark.integration
+class TestDeleteDatasetSourcedKb:
+    """Deleting a whole KB built from dataset rows must drop its chunks.
+
+    Its chunks are stored under row ids and the KB has no ``Files``, so the
+    per-file delete loop never runs; the KB-wide delete has to.
+    """
+
+    def test_whole_kb_delete_removes_chunks_with_no_files(
+        self, mocker, organization, kb
+    ):
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+
+        develop_dataset.remove_kb_files._original_func(
+            None, str(organization.id), [str(kb.id)]
+        )
+
+        indexer.remove_all_chunks_from_kb.assert_called_once_with(
+            str(kb.id), str(organization.id)
+        )
+
+    def test_kb_wide_delete_failure_marks_kb_failed(self, mocker, organization, kb):
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+        indexer.remove_all_chunks_from_kb.side_effect = RuntimeError("ch down")
+
+        develop_dataset.remove_kb_files._original_func(
+            None, str(organization.id), [str(kb.id)]
+        )
+
+        kb.refresh_from_db()
+        assert kb.status == StatusType.FAILED.value
+        assert kb.last_error == "ch down"

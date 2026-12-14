@@ -474,6 +474,11 @@ class KBIndexer:
             logger.exception(f"Error deleting chunks from knowledge base: {str(e)}")
             return {"file_id": file_id, "kb_id": kb_id, "error": str(e)}
 
+    def remove_all_chunks_from_kb(self, kb_id: str, organization_id: str) -> None:
+        """Remove every chunk of a knowledge base, including ones ingested
+        from dataset rows, which have no ``Files`` record to delete by."""
+        self.embedding_manager.delete_kb_chunks(kb_id, KB_TABLE_NAME, organization_id)
+
 
 def main():
     # Example usage
