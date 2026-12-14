@@ -3,9 +3,11 @@
 import pytest
 
 from accounts.models.organization import Organization
+from ee.usage.deployment import DeploymentMode
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import entitlements
 from ee.usage.services.config import BillingConfig
+from ee.usage.services.sandbox_job_limit import EntitlementJobLimitResolver
 from simulate.services import sandbox_limits
 
 pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
@@ -21,6 +23,7 @@ def cloud(settings, monkeypatch):
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
     settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
     monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: "boost")
     # Only the rows a test creates, whether or not the overlay is checked out.
     monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: cls._empty()))
@@ -38,9 +41,8 @@ def _row(value, *, organization=None, plan="boost"):
 
 
 def test_ee_registers_its_limit_resolver_at_startup():
-    assert not isinstance(
-        sandbox_limits.get_org_job_limit_resolver(),
-        sandbox_limits.NullOrgJobLimitResolver,
+    assert isinstance(
+        sandbox_limits.get_org_job_limit_resolver(), EntitlementJobLimitResolver
     )
 
 
@@ -69,3 +71,9 @@ def test_an_org_row_of_zero_disables_hosted_jobs(org):
     _row(0, organization=org)
     with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
         sandbox_limits.resolve_org_hosted_job_limit(org.id)
+
+
+def test_a_self_hosted_license_has_no_plan_cap(org, monkeypatch):
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: False))
+    _row(10)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 5
