@@ -162,7 +162,7 @@ class TOTPSetupView(APIView):
                 return self._gm.bad_request(setup_error)
             logger.warning(
                 "totp_setup_failed",
-                user_id=str(request.user.id),
+                user_id_hash=hashed_user_id(request.user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Could not complete the two-factor step.")

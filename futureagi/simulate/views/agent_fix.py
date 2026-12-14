@@ -590,6 +590,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         source_run = self._source_run(request, data["source_run_id"])
         if source_run is None:
             return _not_found()
+        # A coding-agent reader can launch only against scenarios it may read.
+        readable = cases_readable(request, source_run.environment)
         fix_run = launch_fix_run(
             source_run,
             target_scenario_keys=data["target_scenario_keys"],
@@ -600,10 +602,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
+            proposer_model=data.get("proposer_model"),
             reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
             notify_user_ids=[str(request.user.id)] if data.get("notify_me") else (),
+            readable=readable,
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),

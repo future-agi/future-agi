@@ -67,8 +67,11 @@ simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
 its own links. The trace row list, whose rows name nothing of their spans,
 also starts it where one bounded probe finds a span of its traces with a
 resource mark path (``read_resource_marked_traces``), and so do the span
-detail by physical reference, the eval playground's span context, and the AI
-trace explorer's span read, which serve one span of a trace. A read or a
+detail by physical reference and the eval playground's span context, which
+serve one span of a trace. The AI trace explorer's span read and trace span
+list (``ai_tools.tools.web.trace_explorer``) run the read for every trace
+they serve, with no probe first, and add the trace's Postgres trace row and
+a bounded scan of its Postgres span rows. A read or a
 probe that fails or runs out of time raises ``TraceEvidenceUnavailable``: no
 verdict is reached, and the read it serves is unavailable rather than served.
 
