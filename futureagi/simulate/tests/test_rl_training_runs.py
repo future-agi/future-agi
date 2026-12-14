@@ -473,3 +473,4 @@ def test_start_evaluation_hosted_agent_with_request_none(
             request=None,
         )
     assert exc_info.value.code == "public_base_url_missing"
+    assert not RlEvaluation.no_workspace_objects.filter(checkpoint_id="ckpt-2").exists()
