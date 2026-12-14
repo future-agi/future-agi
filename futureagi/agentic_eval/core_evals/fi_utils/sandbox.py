@@ -788,6 +788,9 @@ def main():
     _PANDAS_DISPATCH = frozenset({{
         "agg", "aggregate", "apply", "applymap", "transform",
     }})
+    # Method names a string func must not name: they re-dispatch to another
+    # method with caller-supplied arguments.
+    _PANDAS_STRING_DISPATCH = _PANDAS_DISPATCH | frozenset({{"map", "pipe"}})
 
     class _SafeModuleProxy:
         __slots__ = ("_name", "_attrs")
@@ -895,7 +898,11 @@ def main():
         if depth > 4:
             return
         if isinstance(arg, str):
-            if arg.startswith("_") or arg in _BLOCKED_PANDAS_OBJ:
+            if (
+                arg.startswith("_")
+                or arg in _BLOCKED_PANDAS_OBJ
+                or arg in _PANDAS_STRING_DISPATCH
+            ):
                 raise AttributeError(
                     f"Access to '{{arg}}' is not allowed on pandas objects"
                 )
@@ -912,20 +919,15 @@ def main():
 
     def _wrap_pandas_dispatch(fn, is_unbound=False):
         def _guarded(*args, **kwargs):
-            func_idx = 1 if is_unbound else 0
-            if len(args) > func_idx:
-                _check_pandas_func_arg(args[func_idx])
-            if "func" in kwargs:
-                _check_pandas_func_arg(kwargs["func"])
-            for key, value in kwargs.items():
-                if key == "func":
-                    continue
-                if isinstance(value, tuple) and len(value) == 2:
-                    _check_pandas_func_arg(value[1])
-                else:
-                    aggfunc = getattr(value, "aggfunc", None)
-                    if aggfunc is not None:
-                        _check_pandas_func_arg(aggfunc)
+            # A string func can name another dispatch method whose own
+            # arguments are forwarded positionally or by keyword, e.g.
+            # df.agg("apply", 0, "to_csv", path_or_buf=...). Check every
+            # argument and keyword value, not just the func slot.
+            first_idx = 1 if is_unbound else 0
+            for arg in args[first_idx:]:
+                _check_pandas_func_arg(arg)
+            for value in kwargs.values():
+                _check_pandas_func_arg(value)
             return fn(*args, **kwargs)
         return _guarded
 

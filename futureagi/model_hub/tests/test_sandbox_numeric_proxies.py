@@ -308,6 +308,36 @@ def evaluate(**kwargs):
     ),
     pytest.param(
         """
+import pandas as pd
+def evaluate(**kwargs):
+    df = pd.DataFrame({"a": [1, 2]})
+    df.agg("apply", 0, "to_csv", path_or_buf=kwargs["marker"])
+    return {"score": 1.0}
+""",
+        id="pandas-agg-nested-apply-to-csv",
+    ),
+    pytest.param(
+        """
+import pandas as pd
+def evaluate(**kwargs):
+    df = pd.DataFrame({"a": [1, 2]})
+    df.agg("apply", 0, "query", expr="a > 0")
+    return {"score": 1.0}
+""",
+        id="pandas-agg-nested-apply-query",
+    ),
+    pytest.param(
+        """
+import pandas as pd
+def evaluate(**kwargs):
+    df = pd.DataFrame({"a": [1, 2]})
+    df.transform("pipe", "to_csv", kwargs["marker"])
+    return {"score": 1.0}
+""",
+        id="pandas-transform-nested-pipe-to-csv",
+    ),
+    pytest.param(
+        """
 import os
 def evaluate(**kwargs):
     rc = os.path.os.system(f"echo x > {kwargs['marker']}")
