@@ -17,7 +17,7 @@ import {
   useDeleteApiKey,
   DELETE_MODAL_TYPE,
 } from "src/hooks/use-delete-api-key";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import SvgColor from "../../../../components/svg-color/svg-color";
 
@@ -95,7 +95,8 @@ const ConfigureKeys = ({ open, onClose }) => {
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="solar:magnifier-linear" width={16}
+                      icon="solar:magnifier-linear"
+                      width={16}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>

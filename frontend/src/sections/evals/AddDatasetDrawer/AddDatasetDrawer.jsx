@@ -34,7 +34,7 @@ const AddDatasetDrawer = ({
   return (
     <>
       <SideDrawer
-        size="md"
+      size="md"
         open={open}
         onClose={onClose}
         PaperProps={{
@@ -42,6 +42,8 @@ const AddDatasetDrawer = ({
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
+            borderRadius: "8px",
+            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -66,7 +68,7 @@ const AddDatasetDrawer = ({
         </Box>
       </SideDrawer>
       <SideDrawer
-        size="md"
+      size="md"
         open={Boolean(selectedEval)}
         onClose={onClickClose}
         PaperProps={{
@@ -74,6 +76,8 @@ const AddDatasetDrawer = ({
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
+            borderRadius: "8px",
+            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{

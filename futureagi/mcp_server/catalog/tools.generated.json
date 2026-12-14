@@ -7685,6 +7685,7 @@
             ]
           },
           "user_eval_template_ids": {
+            "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
             "type": "array",
             "items": {
               "type": "string",

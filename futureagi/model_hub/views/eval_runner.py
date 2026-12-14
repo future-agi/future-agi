@@ -1,7 +1,6 @@
 import gc
 import json
 import re
-import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -4415,7 +4414,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except (ValidationError, ValueError) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"Error in fetching evaluation stats: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(get_error_message("FAILED_TO_GET_OF_DATASET"))
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_GET_OF_DATASET")
+            )

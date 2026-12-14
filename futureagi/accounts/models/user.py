@@ -1,7 +1,10 @@
 import copy
 import datetime
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial
+from typing import Any
 
 from django.contrib.auth.models import (
     AbstractBaseUser,
@@ -48,6 +51,34 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 
 # ``User.deactivation_source`` for an account turned off through staff tooling:
 # unticking "active" in the Django admin records it (CustomUserAdmin).
+# Invocation-scoped memo for active membership lookups during a single
+# authorization check. Remains ``None`` outside ``scoped_membership_read_memo()``
+# so direct calls always query live rows.
+_MEMBERSHIP_READ_MEMO: ContextVar[dict[tuple[str, Any, Any], Any] | None] = ContextVar(
+    "_membership_read_memo", default=None
+)
+
+
+@contextmanager
+def scoped_membership_read_memo():
+    """Deduplicate identical active-membership reads within one check step."""
+    token = _MEMBERSHIP_READ_MEMO.set({})
+    try:
+        yield
+    finally:
+        _MEMBERSHIP_READ_MEMO.reset(token)
+
+
+@contextmanager
+def uncached_membership_reads():
+    """Ensure live database membership reads inside an outer memo scope."""
+    token = _MEMBERSHIP_READ_MEMO.set(None)
+    try:
+        yield
+    finally:
+        _MEMBERSHIP_READ_MEMO.reset(token)
+
+
 DEACTIVATION_SOURCE_STAFF = "staff"
 
 # When ``User.activated_at`` was added. An accepted invite that does not record
@@ -375,15 +406,28 @@ class User(AbstractBaseUser, PermissionsMixin):
         """Get the active OrganizationMembership for a specific org, or None.
 
         Membership changes can happen during invite, removal, and org-switch
-        flows. Always query the current active row so access-control decisions
-        do not reuse stale per-instance state after a membership is changed.
+        flows. Always query the current active row outside an explicit
+        ``scoped_membership_read_memo()`` block so access-control decisions do
+        not reuse stale per-instance state after a membership is changed.
         """
+        memo = _MEMBERSHIP_READ_MEMO.get()
+        org_id = getattr(organization, "pk", organization)
+        key = (
+            ("org", self.pk, org_id)
+            if memo is not None and self.pk is not None and org_id is not None
+            else None
+        )
+        if memo is not None and key is not None and key in memo:
+            return memo[key]
         try:
-            return OrganizationMembership.no_workspace_objects.get(
+            membership = OrganizationMembership.no_workspace_objects.get(
                 user=self, organization=organization, is_active=True
             )
         except OrganizationMembership.DoesNotExist:
-            return None
+            membership = None
+        if key is not None and memo is not None:
+            memo[key] = membership
+        return membership
 
     def get_membership_level(self, organization):
         """Get integer RBAC level for a specific org."""
@@ -479,6 +523,33 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     # --- Workspace access ---
 
+    def _get_active_workspace_membership(self, workspace):
+        """Get the active WorkspaceMembership for ``workspace``, or None.
+
+        Memoizes within an active ``scoped_membership_read_memo()`` block so
+        chained workspace access and role checks execute one lookup.
+        """
+        from accounts.models.workspace import WorkspaceMembership
+
+        memo = _MEMBERSHIP_READ_MEMO.get()
+        ws_id = getattr(workspace, "pk", workspace)
+        key = (
+            ("ws", self.pk, ws_id)
+            if memo is not None and self.pk is not None and ws_id is not None
+            else None
+        )
+        if memo is not None and key is not None and key in memo:
+            return memo[key]
+        try:
+            membership = WorkspaceMembership.no_workspace_objects.get(
+                user=self, workspace=workspace, is_active=True
+            )
+        except WorkspaceMembership.DoesNotExist:
+            membership = None
+        if key is not None and memo is not None:
+            memo[key] = membership
+        return membership
+
     def can_access_workspace(self, workspace):
         """Check if user can access a specific workspace."""
         from accounts.models.workspace import WorkspaceMembership
@@ -490,6 +561,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         if self.has_global_workspace_access(org):
             return True
+
+        if _MEMBERSHIP_READ_MEMO.get() is not None:
+            try:
+                return self._get_active_workspace_membership(workspace) is not None
+            except WorkspaceMembership.MultipleObjectsReturned:
+                return True
 
         # Use no_workspace_objects to avoid workspace-scoped filtering,
         # which would prevent cross-workspace access checks.
@@ -508,11 +585,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         # Check specific workspace membership (use no_workspace_objects to
         # avoid workspace-scoped filtering during cross-workspace checks)
         try:
-            from accounts.models.workspace import WorkspaceMembership
-
-            membership = WorkspaceMembership.no_workspace_objects.get(
-                user=self, workspace=workspace, is_active=True
-            )
+            membership = self._get_active_workspace_membership(workspace)
+            if membership is None:
+                return None
             # Prefer level-based role (new RBAC) over legacy role string
             if membership.level is not None:
                 from tfc.constants.levels import Level
