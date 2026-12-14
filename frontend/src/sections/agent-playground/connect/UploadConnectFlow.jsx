@@ -13,6 +13,8 @@ import {
   useStartScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { DEFAULT_BUNDLE_PATH } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
   FormFooter,
   PreflightRow,
@@ -81,6 +83,7 @@ export default function UploadConnectFlow({
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -459,6 +462,7 @@ export default function UploadConnectFlow({
           testId="connect-upload-dropzone"
         />
         {found}
+        {showLocalAlk && <RunWithAlk path={DEFAULT_BUNDLE_PATH} />}
       </>
     );
     const ready = !!scanId && (manual || !!picked);
@@ -652,4 +656,5 @@ UploadConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };

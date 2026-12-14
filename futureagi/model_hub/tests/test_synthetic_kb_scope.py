@@ -215,9 +215,23 @@ def _run_job(dataset, organization, kb_id):
 
 def _refuse_clients(monkeypatch):
     clients = Mock(side_effect=AssertionError("Unusable KB reached a client"))
-    monkeypatch.setattr(develop_dataset, "SyntheticTaskManager", clients)
     monkeypatch.setattr(develop_dataset, "SyntheticDataAgent", clients)
     monkeypatch.setattr(develop_dataset, "KBIndexer", clients)
+    # Recording the failure reason may only ask whether this request is still
+    # the latest; it must not start or change any task state.
+    task_manager = Mock()
+    task_manager.return_value.is_latest_request.return_value = True
+    for method in (
+        "start_task",
+        "stop_task",
+        "update_progress",
+        "clear_task_data",
+        "operation_regenerate_key",
+    ):
+        getattr(task_manager.return_value, method).side_effect = AssertionError(
+            "Unusable KB changed synthetic task state"
+        )
+    monkeypatch.setattr(develop_dataset, "SyntheticTaskManager", task_manager)
     return clients
 
 
@@ -231,6 +245,12 @@ def test_synthetic_job_refuses_unusable_kb_before_any_client(
         _run_job(synthetic_dataset, organization, knowledge_bases[case].pk)
 
     clients.assert_not_called()
+    # The data tab shows why the job stopped.
+    synthetic_dataset.refresh_from_db()
+    assert (
+        synthetic_dataset.dataset_config["synthetic_generation_error"]["code"]
+        == develop_dataset.SYNTHETIC_KNOWLEDGE_BASE_UNAVAILABLE
+    )
 
 
 def test_synthetic_job_checks_the_dataset_workspace(

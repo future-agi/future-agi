@@ -212,7 +212,7 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			StatusCode:         rec.StatusCode,
 			LatencyMs:          rec.LatencyMs,
 			IsStream:           rec.IsStream,
-			IsError:            rec.StatusCode >= 400,
+			IsError:            rec.StatusCode >= 400 && rec.StatusCode != 499,
 			ErrorMessage:       rec.ErrorMessage,
 			CacheHit:           rec.CacheHit,
 			FallbackUsed:       rec.FallbackUsed,

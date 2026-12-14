@@ -1,6 +1,8 @@
 import { alpha } from "@mui/material/styles";
 import { buttonClasses } from "@mui/material/Button";
 
+import { TOUCH_TARGET_MEDIA, TOUCH_TARGET_SIZE } from "../../sizes";
+
 // ----------------------------------------------------------------------
 
 const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
@@ -255,6 +257,10 @@ export function button(theme) {
             outline: `2px solid ${theme.palette.border.focus}`,
             outlineOffset: -2,
           },
+          [TOUCH_TARGET_MEDIA]: {
+            minHeight: TOUCH_TARGET_SIZE,
+            minWidth: TOUCH_TARGET_SIZE,
+          },
         },
         sizeSmall: { padding: 4 },
         sizeMedium: { padding: 6 },
@@ -266,6 +272,7 @@ export function button(theme) {
         root: ({ ownerState }) => [
           { whiteSpace: "nowrap" },
           ...rootStyles(ownerState),
+          { [TOUCH_TARGET_MEDIA]: { minHeight: TOUCH_TARGET_SIZE } },
         ],
       },
     },

@@ -35,6 +35,7 @@ export default function FalconAIFab() {
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
   const openFalconAI = useOpenFalconAI();
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
@@ -49,6 +50,10 @@ export default function FalconAIFab() {
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [openFalconAI]);
+
+  // No floating button when the deployment does not allow Falcon AI;
+  // Cmd+K above stays mounted and opens the full page with its upsell.
+  if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
   if (pathname.startsWith("/dashboard/falcon-ai")) return null;

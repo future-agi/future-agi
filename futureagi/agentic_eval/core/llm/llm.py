@@ -718,7 +718,7 @@ class LLM:
                 response_cost = hidden.get("response_cost", 0) or 0
 
         if response_cost > 0:
-            self.cost["total_cost"] = self.cost.get("total_cost", 0) + response_cost
+            self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
         else:
             self.cost.update(catalog)
 

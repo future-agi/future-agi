@@ -365,7 +365,7 @@ Finding an answer:
 
 Support channels:
 
-- **Ask a question** in [GitHub Discussions](https://github.com/orgs/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
+- **Ask a question** in [GitHub Discussions](https://github.com/future-agi/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
 - **Report a bug** or **request a feature** with the [issue templates](https://github.com/future-agi/future-agi/issues/new/choose).
 - **Cloud account or billing:** email [support@futureagi.com](mailto:support@futureagi.com).
 - **Security:** report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
@@ -375,8 +375,8 @@ Support channels:
 
 Contributions are welcome:
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/orgs/future-agi/discussions).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr).
+- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/future-agi/future-agi/discussions).
 - See what's next on the [public roadmap](https://futureagi.com/roadmap?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=roadmap), in [releases](https://github.com/future-agi/future-agi/releases) and in the [changelog](CHANGELOG.md).
 
 Follow along on [X](https://x.com/FutureAGI_), [LinkedIn](https://www.linkedin.com/company/futureagi/), [YouTube](https://www.youtube.com/@Future_AGI) and the [blog](https://futureagi.com/blog?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=community).

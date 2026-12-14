@@ -14,10 +14,14 @@ def soft_delete_expired_data_activity():
         soft_delete_expired_data = None
 
     if soft_delete_expired_data is None:
-        logger.info(
+        logger.warning(
             "soft_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
+            detail=(
+                "Automatic retention soft-deletion did not run because "
+                "ee.cloud.tasks.retention is unavailable in this build."
+            ),
         )
         return {}
 
@@ -39,10 +43,14 @@ def hard_delete_expired_data_activity():
         hard_delete_expired_data = None
 
     if hard_delete_expired_data is None:
-        logger.info(
+        logger.warning(
             "hard_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
+            detail=(
+                "Automatic retention hard-deletion did not run because "
+                "ee.cloud.tasks.retention is unavailable in this build."
+            ),
         )
         return {}
 
