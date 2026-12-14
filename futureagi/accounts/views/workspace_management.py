@@ -135,29 +135,72 @@ logger = structlog.get_logger(__name__)
 
 def clear_user_redis_cache(user_id):
     """
-    Clear all Redis cache entries for a user (access tokens and refresh tokens)
-    This ensures immediate logout when user is deleted or deactivated
+    Retire all active database sessions and clear Redis cache entries for a user
+    (access tokens and refresh tokens). Deactivating the database rows runs
+    before any cache eviction so an unavailable session cache never leaves a
+    removed or deactivated member's sessions alive until expiry.
     """
     try:
-        # Get all active tokens for the user
-        user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
+        # Snapshot active token ids first, then retire them in the database
+        # before touching Redis so cache unavailability cannot skip revocation.
+        active_tokens = list(
+            AuthToken.objects.filter(user_id=user_id, is_active=True).values_list(
+                "id", "auth_type"
+            )
+        )
+        access_ids = [
+            token_id
+            for token_id, auth_type in active_tokens
+            if auth_type == AuthTokenType.ACCESS.value
+        ]
+        refresh_ids = [
+            token_id
+            for token_id, auth_type in active_tokens
+            if auth_type == AuthTokenType.REFRESH.value
+        ]
+        all_token_ids = [token_id for token_id, _ in active_tokens]
 
-        # Clear access token cache entries
-        for token in user_tokens.filter(auth_type=AuthTokenType.ACCESS.value):
-            cache_key = f"access_token_{str(token.id)}"
-            cache.delete(cache_key)
-            logger.info(f"Cleared access token cache: {cache_key}")
+        if all_token_ids:
+            AuthToken.objects.filter(id__in=all_token_ids, is_active=True).update(
+                is_active=False
+            )
 
-        # Clear refresh token cache entries
-        for token in user_tokens.filter(auth_type=AuthTokenType.REFRESH.value):
-            cache_key = f"refresh_token_{str(token.id)}"
-            cache.delete(cache_key)
-            logger.info(f"Cleared refresh token cache: {cache_key}")
-
-        # Clear any other potential user-related cache entries
-        # This is a safety measure to catch any other cached user data
+        # Once this commits, every open socket of the user rechecks its token,
+        # whichever organization it is bound to, and one opened with a retired
+        # token closes. Run independently of Redis availability.
         try:
-            # Clear any user-specific cache keys that might exist
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user_id)
+        except Exception as socket_error:  # noqa: BLE001 - best-effort cleanup
+            logger.warning(
+                "clear_user_redis_cache_socket_revalidation_failed",
+                user_id=str(user_id),
+                error=str(socket_error),
+            )
+
+        # Best-effort Redis cache eviction: failures are logged but do not undo
+        # the database token retirement above.
+        cache_ok = True
+        try:
+            for token_id in access_ids:
+                cache_key = f"access_token_{str(token_id)}"
+                cache.delete(cache_key)
+                logger.info(f"Cleared access token cache: {cache_key}")
+
+            for token_id in refresh_ids:
+                cache_key = f"refresh_token_{str(token_id)}"
+                cache.delete(cache_key)
+                logger.info(f"Cleared refresh token cache: {cache_key}")
+        except Exception as cache_error:  # noqa: BLE001 - best-effort cleanup
+            cache_ok = False
+            logger.error(
+                "clear_user_redis_cache_token_eviction_failed",
+                user_id=str(user_id),
+                error=str(cache_error),
+            )
+
+        try:
             user_cache_patterns = [
                 f"user_{user_id}",
                 f"user_profile_{user_id}",
@@ -167,23 +210,14 @@ def clear_user_redis_cache(user_id):
             for pattern in user_cache_patterns:
                 cache.delete(pattern)
                 logger.info(f"Cleared potential user cache: {pattern}")
-        except Exception as cache_error:
+        except Exception as cache_error:  # noqa: BLE001 - best-effort cleanup
             logger.warning(
                 f"Error clearing additional user cache patterns: {str(cache_error)}"
             )
 
-        # Deactivate all tokens in database
-        user_tokens.update(is_active=False)
-
-        # Once this commits, every open socket of the user rechecks its token,
-        # whichever organization it is bound to, and one opened with a retired
-        # token closes.
-        from sockets.membership import revalidate_user_sockets
-
-        revalidate_user_sockets(user_id)
-
-        logger.info(f"Cleared Redis cache for user {user_id}")
-        return True
+        if cache_ok:
+            logger.info(f"Cleared Redis cache for user {user_id}")
+        return cache_ok
 
     except Exception as e:  # noqa: BLE001 - best-effort cleanup
         logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")

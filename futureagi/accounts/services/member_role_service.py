@@ -96,7 +96,7 @@ def update_member_role(
             organization=organization,
             target_user_id=target_user_id,
             target_membership=target_membership,
-            lock_invites=org_level is not None,
+            lock_invites=org_level is not None or ws_level is not None,
         )
 
         actor_membership = get_org_membership(actor, organization=organization)
@@ -119,11 +119,13 @@ def update_member_role(
 
         if ws_level is not None and workspace_id is not None:
             old_level = _apply_ws_level_change(
+                organization=organization,
                 actor=actor,
                 actor_level=actor_level,
                 target_membership=target_membership,
                 workspace_id=workspace_id,
                 ws_level=ws_level,
+                checked_invite_levels=checked_invite_levels,
             )
             changes["ws_level"] = {"old": old_level, "new": ws_level}
 
@@ -620,11 +622,13 @@ def _apply_workspace_access(
         ws_level = ws_entry.get("level", default_ws_level)
         if ws_id:
             _apply_ws_level_change(
+                organization=organization,
                 actor=actor,
                 actor_level=actor_level,
                 target_membership=target_membership,
                 workspace_id=ws_id,
                 ws_level=ws_level,
+                checked_invite_levels=None,
             )
 
     if not workspace_access_provided:
@@ -714,13 +718,78 @@ def _revocable_workspace_ids(
 
 def _apply_ws_level_change(
     *,
+    organization: Organization,
     actor: User,
     actor_level: int,
     target_membership: OrganizationMembership,
     workspace_id: UUID,
     ws_level: int,
+    checked_invite_levels: dict[UUID, int] | None = None,
 ) -> int | None:
-    """Set one seat's level in the role edit transaction and return its old level."""
+    """Set one seat's level in the role edit transaction and return its old level.
+
+    When the target has not accepted their organization membership yet
+    (``target_membership.is_active`` is False) and ``checked_invite_levels`` is
+    supplied (a standalone workspace-level edit), only workspaces currently
+    granted on a locked pending invite may be updated — a workspace previously
+    revoked from the invite is refused rather than resurrected as an active
+    seat, and the pending invite's ``workspace_access`` is updated in lockstep.
+    """
+    if not target_membership.is_active and checked_invite_levels is not None:
+        ws_id_str = str(workspace_id)
+        pending_invites = list(
+            OrganizationInvite.objects.filter(
+                id__in=list(checked_invite_levels),
+                organization=organization,
+                status=InviteStatus.PENDING,
+            )
+        )
+        matched_invites = []
+        old_invite_level: int | None = None
+        for invite in pending_invites:
+            entries = list(invite.workspace_access or [])
+            for entry in entries:
+                if str(entry.get("workspace_id")) == ws_id_str:
+                    old_invite_level = entry.get("level", Level.WORKSPACE_VIEWER)
+                    matched_invites.append(invite)
+                    break
+        if not matched_invites:
+            raise MemberRoleUpdateError("WS_MEMBER_NOT_FOUND")
+        if (
+            actor_level < Level.ADMIN
+            and old_invite_level is not None
+            and old_invite_level >= Level.WORKSPACE_ADMIN
+        ):
+            raise MemberRoleUpdateError("WS_ROLE_MODIFY_FORBIDDEN", status_code=403)
+        for invite in matched_invites:
+            updated_entries = []
+            for entry in invite.workspace_access or []:
+                if str(entry.get("workspace_id")) == ws_id_str:
+                    updated_entries.append({**entry, "level": ws_level})
+                else:
+                    updated_entries.append(entry)
+            invite.workspace_access = updated_entries
+            invite.save(update_fields=["workspace_access"])
+        # Keep any waiting workspace membership row in sync without activating
+        # an unaccepted invitee's seat.
+        existing_seat = (
+            WorkspaceMembership._base_manager.select_for_update()
+            .filter(
+                workspace_id=workspace_id,
+                user_id=target_membership.user_id,
+                deleted=False,
+            )
+            .first()
+        )
+        if existing_seat is not None:
+            existing_seat.level = ws_level
+            existing_seat.role = Level.to_ws_role(ws_level)
+            existing_seat.granted_by = actor
+            existing_seat.save(
+                update_fields=["level", "role", "granted_by", "updated_at"]
+            )
+        return old_invite_level
+
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
     # get_or_create retries on the same locking queryset if another insert wins.

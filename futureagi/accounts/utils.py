@@ -176,6 +176,25 @@ def lock_owner_memberships(organization, target_membership_id):
     return target, active_owner_count
 
 
+def lock_accounts_in_order(*users):
+    """Lock the given account rows in pk order with ``FOR NO KEY UPDATE`` and
+    return a mapping of ``pk -> is_active``.
+
+    Callers that check both an actor's authority and a target's state inside
+    the same transaction lock both accounts in pk order first so concurrent
+    mutually-targeting mutations cannot deadlock.
+    """
+    pks = {user.pk for user in users if user is not None}
+    if not pks:
+        return {}
+    return dict(
+        User.objects.select_for_update(no_key=True)
+        .filter(pk__in=pks)
+        .order_by("pk")
+        .values_list("pk", "is_active")
+    )
+
+
 def lock_account_and_membership(organization, target_user, *, no_key=False):
     """Lock ``target_user``'s account row, then their membership row in
     ``organization``, and return that row (active or not) or ``None``.
