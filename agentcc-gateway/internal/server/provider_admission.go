@@ -163,9 +163,13 @@ func refusedFallbackError(rc *models.RequestContext) error {
 // the logical name and the name to be sent), the key does not grant is skipped.
 // Skipping a candidate is not a refusal of the job: when no granted candidate
 // serves it, the primary's own error is returned, so a transient primary
-// failure stays retryable. Only a primary the key does not grant is refused,
-// and that arrives here already as a dispatch rejection; a key that is gone,
-// changed or inactive by the time a candidate is checked refuses the job too.
+// failure stays retryable. The job is refused, not retried, when the key no
+// longer grants the primary: a primary refused at dispatch arrives here
+// already as a dispatch rejection, and the requested model's grant and access
+// group are checked again here before any candidate is walked (and with each
+// candidate), so a key that has lost them ends the run as not authorized. A
+// key that is gone, changed or inactive by the time a candidate is checked
+// refuses the job too.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
