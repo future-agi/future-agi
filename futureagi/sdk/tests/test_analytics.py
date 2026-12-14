@@ -2066,7 +2066,11 @@ class TestSimulationAnalyticsEvalNameAverages:
             binding["name"]
             for template in result["eval_results"]
             for binding in template["result"]
-        ) == sorted(name for name in ("Accuracy", "Fluency") if f"avg_{name.lower()}" in expected)
+        ) == sorted(
+            name
+            for name in ("Accuracy", "Fluency")
+            if f"avg_{name.lower()}" in expected
+        )
         # The execution-wide summary is not narrowed by the eval filter
         assert result["system_summary"]["total_calls"] == 1
 
