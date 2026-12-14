@@ -113,9 +113,9 @@ func TestAdaptiveHealthExcludesPipelineOutcomes(t *testing.T) {
 				if scenario == "local-rate-limit" && i == 1 {
 					want = http.StatusTooManyRequests
 				}
-				// On the line a post-plugin's error does not refuse the answer
-				// (only an output check withholds one): the answer is served,
-				// and the refusal-free call is still one upstream success.
+				if scenario == "output-policy" {
+					want = models.ErrGuardrailBlocked("", "").Status
+				}
 				if status != want {
 					t.Fatalf("status=%d want=%d", status, want)
 				}
