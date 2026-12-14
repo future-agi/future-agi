@@ -19,6 +19,14 @@ const subscribe = (l) => {
   return () => listeners.delete(l);
 };
 const topId = () => (stack.length ? stack[stack.length - 1] : null);
+const hasOpenDrawer = () => stack.length > 0;
+
+/**
+ * True while any right-side drawer is currently open in the stack.
+ */
+export function useHasOpenDrawer() {
+  return useSyncExternalStore(subscribe, hasOpenDrawer, hasOpenDrawer);
+}
 
 /**
  * True while a drawer opened after this one is still open.

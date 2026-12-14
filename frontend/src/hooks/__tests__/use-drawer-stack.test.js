@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { renderHook } from "@testing-library/react";
-import { useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  useDrawerCovered,
+  useHasOpenDrawer,
+} from "src/hooks/use-drawer-stack";
 
 const drawer = (open, options) =>
   renderHook(({ isOpen }) => useDrawerCovered(isOpen, options), {
@@ -41,5 +44,31 @@ describe("useDrawerCovered", () => {
     drawer(true);
     expect(parent.result.current).toBe(true);
     expect(overlay.result.current).toBe(false);
+  });
+});
+
+describe("useHasOpenDrawer", () => {
+  it("reports true while any non-overlay drawer is open and false once all close", () => {
+    const indicator = renderHook(() => useHasOpenDrawer());
+    expect(indicator.result.current).toBe(false);
+
+    const first = drawer(true);
+    expect(indicator.result.current).toBe(true);
+
+    const second = drawer(true);
+    expect(indicator.result.current).toBe(true);
+
+    second.rerender({ isOpen: false });
+    expect(indicator.result.current).toBe(true);
+
+    first.unmount();
+    expect(indicator.result.current).toBe(false);
+  });
+
+  it("ignores overlay panels", () => {
+    const indicator = renderHook(() => useHasOpenDrawer());
+    const overlay = drawer(true, { overlay: true });
+    expect(indicator.result.current).toBe(false);
+    overlay.unmount();
   });
 });

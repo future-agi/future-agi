@@ -190,6 +190,13 @@ export default function WidgetChart({
     () => JSON.stringify(queryConfig || {}),
     [queryConfig],
   );
+  const queryStructureSignature = useMemo(
+    () =>
+      JSON.stringify(
+        queryConfig ? { ...queryConfig, time_range: undefined } : {},
+      ),
+    [queryConfig],
+  );
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
   const initialSnapshot = getDashboardSnapshot(
@@ -198,6 +205,34 @@ export default function WidgetChart({
   );
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
+  const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
+    signature: querySignature,
+    structureSignature: queryStructureSignature,
+    refreshRequestId,
+  }));
+  if (
+    lastRequestIdentity.signature !== querySignature ||
+    lastRequestIdentity.refreshRequestId !== refreshRequestId
+  ) {
+    const isRelativeManualRefresh =
+      refreshRequestId > lastRequestIdentity.refreshRequestId &&
+      queryStructureSignature === lastRequestIdentity.structureSignature;
+    if (
+      isRelativeManualRefresh &&
+      lastRenderableSnapshot &&
+      lastRenderableSnapshot.signature === lastRequestIdentity.signature
+    ) {
+      setLastRenderableSnapshot({
+        ...lastRenderableSnapshot,
+        signature: querySignature,
+      });
+    }
+    setLastRequestIdentity({
+      signature: querySignature,
+      structureSignature: queryStructureSignature,
+      refreshRequestId,
+    });
+  }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
     unavailable: Boolean(queryMutation.data && !initialSnapshot),
