@@ -28,6 +28,7 @@ import {
   RL_RUNS_COPY,
   RL_TABLE_SX,
   RUN_CELL_SX,
+  RUN_NAME_CELL_SX,
   lockDays,
   pct,
   runTitle,
@@ -115,7 +116,7 @@ function LockRuns({ envId, lockId, open }) {
             {data
               ? data.results.map((run) => (
                   <TableRow key={run.id}>
-                    <TableCell sx={RUN_CELL_SX}>
+                    <TableCell sx={RUN_NAME_CELL_SX}>
                       <RlRunName
                         name={runTitle(run)}
                         detail={
@@ -145,8 +146,11 @@ function LockRuns({ envId, lockId, open }) {
                 ))
               : Array.from({ length: SKELETON_RUNS }, (_, index) => (
                   <TableRow key={index}>
-                    {COLUMNS.map(({ label, sx, bar: width }) => (
-                      <TableCell key={label} sx={sx}>
+                    {COLUMNS.map(({ label, sx, bar: width }, column) => (
+                      <TableCell
+                        key={label}
+                        sx={column === 0 ? RUN_NAME_CELL_SX : sx}
+                      >
                         <Skeleton
                           variant="text"
                           width={width}
@@ -155,6 +159,14 @@ function LockRuns({ envId, lockId, open }) {
                             ...(sx?.textAlign === "right" && { ml: "auto" }),
                           }}
                         />
+                        {/* Run's second line: what the run trains. */}
+                        {column === 0 && (
+                          <Skeleton
+                            variant="text"
+                            width={64}
+                            sx={{ bgcolor: "divider", typography: "s3" }}
+                          />
+                        )}
                       </TableCell>
                     ))}
                   </TableRow>

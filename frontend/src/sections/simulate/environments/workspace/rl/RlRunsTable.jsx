@@ -28,7 +28,7 @@ import {
   RL_RUNS_COPY,
   RL_RUNS_FRAME_SX,
   RL_TABLE_SX,
-  RUN_CELL_SX,
+  RUN_NAME_CELL_SX,
   pct,
   rlCapSx,
   runTitle,
@@ -97,31 +97,30 @@ Sparkline.propTypes = {
   height: PropTypes.number,
 };
 
-// A run's name, then what it trains (or the untagged hint) in small type; also in S13.
+// A run's name, then what it trains (or the untagged hint) on a line below in small type;
+// also in S13. Two lines, so neither cuts the other short; each still ends in "…" alone.
 export function RlRunName({ name, detail }) {
   return (
-    <Stack direction="row" alignItems="center" sx={{ minWidth: 0 }}>
-      <OverflowTooltip title={detail ? `${name} · ${detail}` : name}>
+    <Stack sx={{ minWidth: 0 }}>
+      <OverflowTooltip title={name}>
         <Typography
           noWrap
-          sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+          sx={{
+            typography: "s2",
+            color: "text.primary",
+            fontWeight: "fontWeightSemiBold",
+          }}
         >
-          <Box
-            component="span"
-            sx={{ color: "text.primary", fontWeight: "fontWeightSemiBold" }}
-          >
-            {name}
-          </Box>
-          {detail && (
-            <Box
-              component="span"
-              sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}
-            >
-              {detail}
-            </Box>
-          )}
+          {name}
         </Typography>
       </OverflowTooltip>
+      {detail && (
+        <OverflowTooltip title={detail}>
+          <Typography noWrap sx={{ typography: "s3", color: "text.tertiary" }}>
+            {detail}
+          </Typography>
+        </OverflowTooltip>
+      )}
     </Stack>
   );
 }
@@ -271,7 +270,7 @@ export default function RlRunsTable({
         sx={{ cursor: open ? "pointer" : "default" }}
       >
         {pickCell(pickable ? run : null)}
-        <TableCell sx={RUN_CELL_SX}>
+        <TableCell sx={RUN_NAME_CELL_SX}>
           <RlRunName name={name} detail={detail} />
         </TableCell>
         <TableCell>

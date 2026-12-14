@@ -12,6 +12,7 @@ import {
   RL_HEADERS,
   RL_RUNS_FRAME_SX,
   RL_TABLE_SX,
+  RUN_NAME_CELL_SX,
 } from "./rl.constants";
 
 // A full page (D33): ten rows, then the pager.
@@ -40,7 +41,10 @@ export default function RlRunsTableSkeleton() {
                   />
                 </TableCell>
                 {RL_HEADERS.map(({ label, sx }, column) => (
-                  <TableCell key={label} sx={sx}>
+                  <TableCell
+                    key={label}
+                    sx={column === 0 ? RUN_NAME_CELL_SX : sx}
+                  >
                     <Skeleton
                       variant="text"
                       width={column === 0 ? "50%" : BAR_WIDTHS[column]}
@@ -49,6 +53,14 @@ export default function RlRunsTableSkeleton() {
                         ...(sx?.textAlign === "right" && { ml: "auto" }),
                       }}
                     />
+                    {/* Run's second line: what the run trains. */}
+                    {column === 0 && (
+                      <Skeleton
+                        variant="text"
+                        width={64}
+                        sx={{ ...bar, typography: "s3" }}
+                      />
+                    )}
                   </TableCell>
                 ))}
               </TableRow>

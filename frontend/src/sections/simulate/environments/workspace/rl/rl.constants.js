@@ -393,6 +393,9 @@ export const NUM_SX = {
 };
 // Takes the room the others leave, down to minWidth; then the table scrolls in its frame.
 export const RUN_CELL_SX = { width: "100%", maxWidth: 0, minWidth: 180 };
+// A run row's Run cell: name over what it trains, with room above and below the two lines.
+// "&&" outranks the table's "& td" padding.
+export const RUN_NAME_CELL_SX = { ...RUN_CELL_SX, "&&": { py: 0.75 } };
 
 // The runs table's scroll frame, a container its cells size against: the longest values
 // are capped while it is narrow (beside the chat) and show in full once it is wide.
