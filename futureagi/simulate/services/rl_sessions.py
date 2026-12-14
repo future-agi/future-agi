@@ -3693,7 +3693,8 @@ _usage_event_id = usage_event_id
 
 def _judge_usage_record(session: RlSession) -> dict:
     """The one-unit text_call record a finished episode is charged when the sandbox's own
-    record is missing or refused, and an interrupted one after a customer turn ran."""
+    record is missing or refused (or reports nothing used on an episode with no turn or
+    grading the server saw), and an interrupted one after a customer turn ran."""
     return {
         "id": str(_usage_event_id(session)),
         "action": "text_call",
@@ -3721,28 +3722,24 @@ def _emit_episode_usage(
     - A sandbox-supplied ``failure_domain`` in ``PLATFORM_FAILURE_DOMAINS``
       never cancels billing; only a server-observed platform failure
       (``server_platform_failure=True``) waives the charge.
-    - When the server observed turns/grading (``billable`` or
-      ``server_move_count > 0``), a missing, malformed, or tiny sandbox usage
-      amount cannot reduce the charge below the server-observed minimum
-      (``max(1, server_move_count)``).
+    - A finished episode is always charged at least ``max(1, server_move_count)``,
+      so a missing, malformed or tiny sandbox usage amount cannot make it free.
+    - When the server observed no turn and no grading (``billable`` false and
+      ``server_move_count == 0``) and the sandbox reports nothing used, the
+      platform's own one-unit record is charged in place of the sandbox's,
+      keeping the funding the sandbox's record named.
     """
     if server_platform_failure:
         return
-    server_min_amount = (
-        max(1, int(server_move_count)) if (billable or server_move_count > 0) else 0
-    )
-    if record is None:
-        if server_min_amount <= 0:
-            return
-        valid = _valid_usage_record(session, _judge_usage_record(session))
-    else:
-        valid = _valid_usage_record(session, record)
-        if valid is None:
-            if server_min_amount <= 0:
-                return
-            valid = _valid_usage_record(session, _judge_usage_record(session))
+    server_observed = billable or server_move_count > 0
+    server_min_amount = max(1, int(server_move_count))
+    valid = _valid_usage_record(session, record) if record is not None else None
     if valid is None:
         valid = _valid_usage_record(session, _judge_usage_record(session))
+    elif not server_observed and not int(valid.get("amount") or 0):
+        valid = _valid_usage_record(
+            session, {**_judge_usage_record(session), "funding": valid["funding"]}
+        )
     if valid is None:  # pragma: no cover - the platform's own record always passes
         logger.error(
             "rl_episode_usage_floor_record_rejected", session_id=str(session.id)
@@ -3756,12 +3753,7 @@ def _emit_episode_usage(
             claimed_failure_domain=valid.get("failure_domain"),
         )
         valid["failure_domain"] = "agent"
-    amount = int(valid.get("amount") or 0)
-    if server_min_amount > 0:
-        amount = max(amount, server_min_amount)
-    if amount <= 0:
-        return
-    valid["amount"] = amount
+    valid["amount"] = max(int(valid["amount"]), server_min_amount)
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
 
