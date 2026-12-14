@@ -4209,13 +4209,14 @@ class TestRecordingIdentityPerRun:
         # The observability (and Retell, Bland) callers pass no call id.
         storage = _StoredObjects()
         response = MagicMock()
+        response.content = b"audio"
         response.iter_content.return_value = [b"audio"]
         with ExitStack() as stack:
             for active in storage.patches():
                 stack.enter_context(active)
             stack.enter_context(
                 patch(
-                    "simulate.temporal.utils.async_storage.requests.get",
+                    "simulate.temporal.utils.async_storage.safe_fetch",
                     return_value=response,
                 )
             )
