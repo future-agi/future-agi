@@ -832,7 +832,6 @@ def _entries_from(
             r["pass_rate"] for r in trend_source[-10:] if r["pass_rate"] is not None
         ]
 
-        held_out_latest = _eval_summary(entry["evals"][0]) if entry["evals"] else None
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
@@ -841,12 +840,13 @@ def _entries_from(
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend
         entry["by_round"] = by_round
-        entry["held_out_latest"] = held_out_latest
 
     return entries
 
 
 def _run_row(e: dict[str, Any]) -> dict[str, Any]:
+    """A shown run's row. Its latest held-out result is summarised here, not in _entries_from,
+    because the summary reads the evaluation's trials: only a page's rows pay for it."""
     return {
         "run_ref": e["run_ref"],
         "kind": e["kind"],
@@ -864,7 +864,7 @@ def _run_row(e: dict[str, Any]) -> dict[str, Any]:
         "trend": e["trend"],
         "credits": e["credits"],
         "credits_partial": e["credits_partial"],
-        "held_out": e["held_out_latest"],
+        "held_out": _eval_summary(e["evals"][0]) if e["evals"] else None,
         "started_at": e["started_at"].isoformat(),
         "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
     }
@@ -922,10 +922,11 @@ def list_workspace_runs(
     environment with no run yet is one row with ``run`` null, dated by its latest lock, or by
     its creation when it was never locked (``active_lock`` null too).
 
-    Cost: a fixed number of queries however many environments the workspace has. The runs of
-    every ever-locked environment are read together, one query per kind, then
-    grouped, sorted and paged in memory; a never-locked one has no run, since a run needs a
-    lock."""
+    Cost: a fixed number of queries however many environments the workspace has, plus one
+    per shown run with a held-out result. The runs of every ever-locked environment are read
+    together, one query per kind, then grouped, sorted and paged in memory; a never-locked
+    one has no run, since a run needs a lock. Only the page's runs become rows, so only
+    they summarise a held-out result."""
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
@@ -943,7 +944,8 @@ def list_workspace_runs(
         locks_by_environment[lock.environment_id].append(lock)
 
     inputs = _fetch_workspace_run_inputs(locks_by_environment)
-    dated_rows: list[tuple[datetime, dict[str, Any]]] = []
+    # (date, environment fields, run entry or None), turned into rows once paged.
+    dated_rows: list[tuple[datetime, dict[str, Any], dict[str, Any] | None]] = []
     for locks in locks_by_environment.values():
         environment = locks[0].environment
         active = next((lock for lock in locks if lock.unlocked_at is None), None)
@@ -957,9 +959,9 @@ def list_workspace_runs(
         # The same rows as the environment's own runs list.
         entries = _entries_from(target, inputs[environment.id], None)
         for e in entries:
-            dated_rows.append((e["started_at"], {**shown, "run": _run_row(e)}))
+            dated_rows.append((e["started_at"], shown, e))
         if not entries:
-            dated_rows.append((locks[0].locked_at, {**shown, "run": None}))
+            dated_rows.append((locks[0].locked_at, shown, None))
 
     # Never-locked rows follow the Environments list, so benchmark jobs and finished
     # adaptations stay hidden here too.
@@ -975,13 +977,20 @@ def list_workspace_runs(
                     "environment_id": str(environment.id),
                     "environment_name": environment_name(environment),
                     "active_lock": None,
-                    "run": None,
                 },
+                None,
             )
         )
 
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
-    return paginate_items([row for _, row in dated_rows], page, page_size)
+    paged = paginate_items(
+        [(shown, entry) for _, shown, entry in dated_rows], page, page_size
+    )
+    paged["results"] = [
+        {**shown, "run": _run_row(entry) if entry is not None else None}
+        for shown, entry in paged["results"]
+    ]
+    return paged
 
 
 def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:

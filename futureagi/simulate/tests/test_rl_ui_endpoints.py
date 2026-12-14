@@ -2363,8 +2363,10 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
     signed_in_client, user, workspace, lock, storage
 ):
     """Every environment's runs are read together: one locked environment and
-    five, each with runs and an untagged attempt, cost the same queries, and a never-locked
-    one adds none. Each environment's rows stay the ones its own runs list shows."""
+    five, each with a run that has a finished held-out result and an untagged attempt, cost
+    the same queries plus one per shown held-out result, and a never-locked one adds none. A
+    page reads only its own runs' held-out results. Each environment's rows stay the ones its
+    own runs list shows."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -2376,21 +2378,46 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         run = _training_run(env, key, f"run-{env.id.hex[:6]}")
         _make_session(locked, api_key=key, training_run=run, round_num=1)
         _make_session(locked, api_key=key, reward=0.0)
+        RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=locked,
+            target_key=f"lock:{locked.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=5,
+            total=5,
+            graded=5,
+            passed=4,
+            failed=1,
+            training_run=run,
+            request_digest=f"held-out-{env.id.hex[:6]}",
+        )
 
-    def queries():
+    def queries(params=""):
+        """The read's queries less one per held-out result it shows."""
         # Warm once: the first read after a change fills per-process caches.
-        assert signed_in_client.get(WORKSPACE_RUNS).status_code == 200
+        assert signed_in_client.get(WORKSPACE_RUNS + params).status_code == 200
         with CaptureQueriesContext(connection) as captured:
-            body = signed_in_client.get(WORKSPACE_RUNS)
+            body = signed_in_client.get(WORKSPACE_RUNS + params)
         assert body.status_code == 200
-        return len(captured.captured_queries)
+        shown = [
+            row for row in body.json()["results"] if row["run"] and row["run"]["held_out"]
+        ]
+        return len(captured.captured_queries) - len(shown)
 
     with_attempts(lock)
     one = queries()
     for name in ("second", "third", "fourth", "fifth"):
         with_attempts(_locked_environment(user, workspace, storage, name))
-    five = queries()
-    assert five == one
+    assert queries() == one
+    # Two rows of ten, so one held-out result at most: the other environments' cost nothing.
+    assert queries("?page_size=2") == one
     _environment(user, workspace, storage, "never-locked")
     assert queries() == one
 
@@ -2401,6 +2428,8 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         if row["run"] is not None:
             by_env.setdefault(row["environment_id"], []).append(row["run"])
     assert len(by_env) == 5
+    # Each environment's run shows its held-out result, so the counts above paid for five.
+    assert sum(1 for row in rows if row["run"] and row["run"]["held_out"]) == 5
     by_ref = itemgetter("run_ref")
     for environment_id, runs in by_env.items():
         own = signed_in_client.get(
