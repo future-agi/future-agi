@@ -123453,9 +123453,8 @@ export const TelemetryHeartbeatCreateResponse = zod.object({
 export const telemetryRegisterCreateBodySchemaVersionDefault = 1;
 export const telemetryRegisterCreateBodyVersionMax = 100;
 
-export const telemetryRegisterCreateBodyVersionRegExp = new RegExp(
-  "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
-);
+export const telemetryRegisterCreateBodyDeploymentTypeMax = 50;
+
 export const telemetryRegisterCreateBodyUsersItemEmailMax = 254;
 
 export const telemetryRegisterCreateBodyUsersItemDomainMax = 253;
@@ -123467,12 +123466,11 @@ export const TelemetryRegisterCreateBody = zod.object({
     .number()
     .default(telemetryRegisterCreateBodySchemaVersionDefault),
   instance_id: zod.string().uuid(),
-  version: zod
+  version: zod.string().min(1).max(telemetryRegisterCreateBodyVersionMax),
+  deployment_type: zod
     .string()
     .min(1)
-    .max(telemetryRegisterCreateBodyVersionMax)
-    .regex(telemetryRegisterCreateBodyVersionRegExp),
-  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
+    .max(telemetryRegisterCreateBodyDeploymentTypeMax),
   timestamp: zod.string().datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
@@ -123494,7 +123492,7 @@ export const TelemetryRegisterCreateBody = zod.object({
 
 export const TelemetryRegisterCreateResponse = zod.object({
   status: zod.enum(["ok"]),
-  instance_secret: zod.string().min(1).optional(),
+  instance_secret: zod.string().min(1),
 });
 
 export const TracerAlertsListQueryParams = zod.object({

@@ -90309,14 +90309,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         version: {
           title: "Version",
           type: "string",
-          pattern: "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
           maxLength: 100,
           minLength: 1,
         },
         deployment_type: {
           title: "Deployment type",
           type: "string",
-          enum: ["docker", "kubernetes", "bare_metal"],
+          maxLength: 50,
+          minLength: 1,
         },
         timestamp: {
           title: "Timestamp",
@@ -90337,7 +90337,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentRegistrationResponse: {
-      required: ["status"],
+      required: ["status", "instance_secret"],
       type: "object",
       properties: {
         status: {
