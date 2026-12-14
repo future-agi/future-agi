@@ -27,9 +27,10 @@ import pytest
 
 # Cycle-breaker -- same rationale as test_eval_task_runtime.
 import model_hub.tasks  # noqa: F401, E402
+from tfc.settings.xdist_isolation import worker_scoped_name
 
 
-_TEST_DATABASE = "test_trace_session_ch_query"
+_TEST_DATABASE = worker_scoped_name("test_trace_session_ch_query")
 
 
 @pytest.fixture(scope="module")
@@ -293,6 +294,6 @@ class TestTraceListingCHQuery:
         # clickhouse-driver returns DateTime64 as naive datetimes; the
         # value is in UTC but tzinfo is dropped, so compare via the
         # naive form of our base instant.
-        assert rows[0]["trace_min_start_time"] == (
-            base + timedelta(seconds=1)
-        ).replace(tzinfo=None)
+        assert rows[0]["trace_min_start_time"] == (base + timedelta(seconds=1)).replace(
+            tzinfo=None
+        )

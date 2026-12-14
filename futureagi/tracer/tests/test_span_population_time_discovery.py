@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import pytest
+from django.conf import settings as django_settings
 
 from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
@@ -82,6 +83,7 @@ def run(builder, executor=None, **kwargs):
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_uncapped_span_discovery_waits_for_empty_seed_then_skips_only_proven_tail():
     row = {"id": "span", "start_time": END - timedelta(days=2, minutes=20)}
     subject = fake([row])
@@ -98,6 +100,7 @@ def test_uncapped_span_discovery_waits_for_empty_seed_then_skips_only_proven_tai
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_active_recent_full_page_does_not_pay_for_discovery():
     subject = fake(
         [{"id": key, "start_time": END - timedelta(minutes=1)} for key in ["a", "b"]]
@@ -109,11 +112,10 @@ def test_active_recent_full_page_does_not_pay_for_discovery():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("width_days", [1, 7])
-@pytest.mark.parametrize(
-    "caller_workers,expected_broad", [(None, 2), (1, 1), (2, 2), (4, 2)]
-)
-def test_broad_key_discovery_uses_finite_workers_and_preserves_explicit_caps(
-    monkeypatch, width_days, caller_workers, expected_broad
+@pytest.mark.parametrize("caller_workers", [None, 1, 2, 4])
+@pytest.mark.usefixtures("population_clock")
+def test_key_discovery_owns_its_worker_budget_and_preserves_explicit_caps(
+    monkeypatch, width_days, caller_workers
 ):
     from tracer.selectors import trace_filter_reads as selector
 
@@ -132,16 +134,17 @@ def test_broad_key_discovery_uses_finite_workers_and_preserves_explicit_caps(
         settings for query, _, settings in executor.envelopes if query == "root_probe"
     ]
     assert probes
-    assert all(
-        settings["max_threads"] == (expected_broad if width_days > 1 else 1)
-        for settings in probes
-    )
+    # The probe's worker budget is its own runtime setting at every width. A
+    # caller's page-read worker count sizes hydration, not this proof, so it
+    # no longer clamps the probe; the caller's byte/memory caps still hold.
+    assert all(settings["max_threads"] == 2 for settings in probes)
     assert all(settings["max_memory_usage"] == 64 * 1024**2 for settings in probes)
     assert all(settings["result_overflow_mode"] == "throw" for settings in probes)
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("fail_second_probe", [False, True])
+@pytest.mark.usefixtures("population_clock")
 def test_rearmed_gap_after_rejected_hour_keeps_older_matches(fail_second_probe):
     rejected = {"id": "rejected", "start_time": END - timedelta(days=2)}
     older = {"id": "older", "start_time": END - timedelta(days=6)}
@@ -180,6 +183,7 @@ def test_rearmed_gap_after_rejected_hour_keeps_older_matches(fail_second_probe):
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_failed_metadata_query_does_not_skip_unread_slice():
     row = {"id": "span", "start_time": END - timedelta(hours=2)}
     subject = fake([row])
@@ -193,6 +197,7 @@ def test_failed_metadata_query_does_not_skip_unread_slice():
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_raw_hit_is_still_rejected_by_exact_classifier():
     subject = fake(
         [{"id": "deleted", "start_time": END - timedelta(hours=2)}], match_rows=[]
@@ -202,6 +207,7 @@ def test_raw_hit_is_still_rejected_by_exact_classifier():
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_unfinished_timestamp_keyset_is_not_jumped():
     stamp = END - timedelta(hours=3)
     subject = fake([{"id": name, "start_time": stamp} for name in ["a", "b", "c"]])
@@ -447,6 +453,9 @@ def test_exact_sampled_sparse_selection_preserves_latest_membership(request):
 
 @pytest.fixture
 def population_clock(monkeypatch):
+    # The selector's request deadline (deadline_ms) is wall time. A unit read
+    # under it stops early when a loaded runner spends the budget, so every
+    # unit read here runs on this clock, which moves only when a test moves it.
     import tracer.selectors.trace_filter_reads as selector
 
     clock = [0.0]
@@ -568,8 +577,7 @@ def _engine_population_page(execute, subject, filters, **overrides):
         supports_bounded_speculative_reads = False
 
         def execute_ch_query(self, sql, params, **_kwargs):
-            rows = execute(sql, params)
-            return QueryResult(rows, len(rows), "clickhouse", 0)
+            return execute(sql, params, with_stats=True)
 
     options = {
         "builder": subject,
@@ -582,7 +590,8 @@ def _engine_population_page(execute, subject, filters, **overrides):
         "include_incomplete_rows": True,
         "bounded_continuation": True,
         "max_seed_attempts": 64,
-        "max_query_count": 128,
+        # Leave room under the 128-statement ceiling for physical density probes.
+        "max_query_count": 64,
     }
     options.update(overrides)
     return read_bounded_filter_page(**options)
@@ -651,10 +660,10 @@ def test_adaptive_population_batches_preserve_physical_ties_and_latest_winners(
     assert subject.recommended_filter_cursor_adaptive_seed_batch_size() == 200
     seed_limits = []
 
-    def record(sql, params):
+    def record(sql, params, **kwargs):
         if "filter_seed_limit" in params:
             seed_limits.append(params["filter_seed_limit"])
-        return execute(sql, params)
+        return execute(sql, params, **kwargs)
 
     first = _engine_population_page(record, subject, filters, page_size=2)
     assert first.complete and first.has_more
@@ -974,7 +983,7 @@ def test_population_real_application_wrapper_clears_caps_and_restores_context(
         server_enforced_readonly = False
         server_profile_locked = False
 
-        def execute_read(self, query, params, *, timeout_ms, settings):
+        def execute_read_with_progress(self, query, params, *, timeout_ms, settings):
             assert is_application_read()
             assert timeout_ms is None
             assert all(settings[key] == 0 for key in UNLIMITED_STATEMENT_SETTINGS)
@@ -996,6 +1005,8 @@ def test_population_real_application_wrapper_clears_caps_and_restores_context(
                 [tuple(row[key] for key in columns) for row in result.data],
                 [(key, "String") for key in columns],
                 0.0,
+                len(result.data),
+                0,
             )
 
     monkeypatch.setattr(query_service, "get_v2_query_client", lambda: LocalClient())
@@ -1014,4 +1025,8 @@ def test_population_real_application_wrapper_clears_caps_and_restores_context(
             assert any(a.error_code for a in page.attempts)
     assert not is_application_read()
     probes = [settings for query, settings in envelopes if query == "population_probe"]
-    assert len(probes) == 1 and probes[0]["max_threads"] == 1
+    assert len(probes) == 1
+    assert (
+        probes[0]["max_threads"]
+        == django_settings.FILTER_SELECTOR_POPULATION_MAX_THREADS
+    )

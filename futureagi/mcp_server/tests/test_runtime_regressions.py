@@ -1,0 +1,1112 @@
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier
+from unittest.mock import patch
+
+import pytest
+from django.db import connections
+from django.db.models import QuerySet
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
+
+from accounts.tests.test_rbac_regressions import _viewer_client
+from mcp_server.api_executor import (
+    APIExecutionError,
+    MCPRequestContext,
+    ensure_urlconf_loaded,
+    executor,
+    load_urlconf_outside_workspace,
+)
+from mcp_server.generated_registry import registry
+from mcp_server.models.connection import MCPConnection
+from mcp_server.models.session import MCPSession
+from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.usage_helpers import (
+    get_enabled_tools,
+    get_or_create_connection,
+    get_or_create_session,
+    update_session_counters,
+)
+from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.models.run_prompt import PromptTemplate
+from model_hub.serializers.contracts import CreateEmptyDatasetRequestSerializer
+from model_hub.serializers.prompt_requests import PromptRunRequestSerializer
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    get_current_workspace,
+    workspace_context,
+)
+
+
+def test_workbench_save_accepts_existing_nullable_provider_settings():
+    serializer = PromptRunRequestSerializer(
+        data={
+            "is_run": None,
+            "name": "Saved prompt",
+            "variable_names": {},
+            "placeholders": [],
+            "evaluation_configs": [],
+            "source": "dataset",
+            "prompt_config": [
+                {
+                    "messages": [{"role": "user", "content": "Hello"}],
+                    "configuration": {
+                        "model": "gpt-4o-mini",
+                        "temperature": None,
+                        "max_tokens": None,
+                        "response_format": None,
+                    },
+                }
+            ],
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_usage_never_persists_nested_provider_credentials(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    params = {
+        "agent_name": "Support",
+        "api_key": "secret-provider-key",
+        "config": {"livekit_api_secret": "nested-secret"},
+        "providers": [{"websocket_headers": {"X-Custom-Auth": "private-header"}}],
+    }
+    record_usage(
+        mcp_session,
+        "create_agent",
+        "simulation",
+        params,
+        "error",
+        "Invalid secret-provider-key",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["agent_name"] == "Support"
+    assert record.request_params["api_key"] == "[Filtered]"
+    assert record.request_params["config"]["livekit_api_secret"] == "[Filtered]"
+    assert record.request_params["providers"][0]["websocket_headers"] == "[Filtered]"
+    assert "secret-provider-key" not in record.error_message
+    assert params["api_key"] == "secret-provider-key"
+
+
+@pytest.mark.django_db
+def test_usage_keeps_candidate_ids_and_token_counts_with_their_errors(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    epoch_id = str(uuid.uuid4())
+    candidate_id = str(uuid.uuid4())
+    record_usage(
+        mcp_session,
+        "make_epoch_candidate_default",
+        "epoch",
+        {"id": epoch_id, "candidate_id": candidate_id},
+        "error",
+        "Candidate refused by checks",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {"prompt_config": [{"configuration": {"max_tokens": 256}}]},
+        "error",
+        "Requested version not found",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "save_environment_drafts",
+        "epoch",
+        {"candidates": {"a": str(uuid.uuid4()), "b": str(uuid.uuid4())}},
+        "error",
+        "Drafts refused",
+        10,
+    )
+    epoch, prompt, drafts = mcp_session.usage_records.order_by("called_at")
+    assert epoch.request_params["candidate_id"] == candidate_id
+    assert epoch.error_message == "Candidate refused by checks"
+    config = prompt.request_params["prompt_config"][0]["configuration"]
+    assert config["max_tokens"] == 256
+    assert prompt.error_message == "Requested version not found"
+    assert "[Filtered]" not in drafts.request_params["candidates"].values()
+    assert drafts.error_message == "Drafts refused"
+
+
+@pytest.mark.django_db
+def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {
+            "max_tokens": "sk-live-secret",
+            "candidate_id": "sk-live-secret",
+            "access_token": "sk-live-secret",
+        },
+        "error",
+        "Invalid sk-live-secret",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["max_tokens"] == "[Filtered]"
+    assert record.request_params["candidate_id"] == "[Filtered]"
+    assert record.request_params["access_token"] == "[Filtered]"
+    assert "sk-live-secret" not in record.error_message
+
+
+def test_minimal_dataset_request_has_a_valid_model_type():
+    serializer = CreateEmptyDatasetRequestSerializer(
+        data={"new_dataset_name": "MCP dataset"}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["model_type"] == "GenerativeLLM"
+
+
+@pytest.mark.django_db
+def test_unknown_dataset_columns_reject_row_creation(user, workspace):
+    dataset = Dataset.objects.create(
+        name="MCP columns",
+        organization=user.organization,
+        workspace=workspace,
+        user=user,
+    )
+    with pytest.raises(APIExecutionError, match="missing") as error:
+        executor.execute_sync(
+            registry.get("add_dataset_rows"),
+            {
+                "dataset_id": str(dataset.id),
+                "rows": [
+                    {"cells": [{"column_name": "missing", "value": "must survive"}]}
+                ],
+            },
+            MCPRequestContext(user, user.organization, workspace),
+        )
+    assert error.value.status_code == 400
+    assert not Row.objects.filter(dataset=dataset).exists()
+
+
+@pytest.mark.django_db
+def test_urlconf_loading_refuses_to_run_inside_a_bound_workspace(user, workspace):
+    # Importing view modules evaluates class-level querysets such as
+    # ``queryset = Model.objects.all()``; a bound workspace would be pinned.
+    clear_workspace_context()
+    ensure_urlconf_loaded()
+    with workspace_context(workspace, organization=user.organization, user=user):
+        with pytest.raises(RuntimeError, match="before a workspace is bound"):
+            ensure_urlconf_loaded()
+
+
+@pytest.mark.django_db
+def test_urlconf_loading_clears_bound_workspace_for_in_process_callers(user, workspace):
+    with workspace_context(workspace, organization=user.organization, user=user):
+        assert get_current_workspace() == workspace
+        load_urlconf_outside_workspace()
+        assert get_current_workspace() == workspace
+
+
+@pytest.mark.django_db
+def test_workspace_denial_preserves_forbidden_status(user, workspace):
+    context = MCPRequestContext(user, user.organization, workspace)
+    with patch(
+        "mcp_server.api_executor.APIKeyAuthentication._set_workspace_context",
+        side_effect=PermissionDenied("Read-only workspace"),
+    ):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(
+                registry.get("create_prompt_template"),
+                {"name": "Must not be created"},
+                context,
+            )
+    assert error.value.status_code == 403
+    assert not PromptTemplate.objects.filter(name="Must not be created").exists()
+
+
+def _org_member_with_own_workspace(organization, name):
+    """A member-level user whose only workspace is a non-default one.
+
+    Member level (not admin) means workspace access comes purely from the
+    WorkspaceMembership row, so revoking it is a real loss of access.
+    """
+    from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email=f"{name}-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name=name,
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    own_workspace = Workspace.objects.create(
+        name=f"{name} workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=member,
+    )
+    ws_membership = WorkspaceMembership.no_workspace_objects.create(
+        user=member,
+        workspace=own_workspace,
+        role="Workspace Admin",
+        level=Level.WORKSPACE_ADMIN,
+        is_active=True,
+        organization_membership=org_membership,
+    )
+    return member, own_workspace, org_membership, ws_membership
+
+
+def _assert_denied_without_side_effects(context, dataset_name):
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("create_dataset"),
+            {"new_dataset_name": dataset_name},
+            context,
+        )
+    assert error.value.status_code == 403
+    assert not Dataset.no_workspace_objects.filter(name=dataset_name).exists()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(registry.get("list_datasets"), {}, context)
+    assert error.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_revoked_workspace_membership_fails_closed(user, workspace):
+    """Losing the credential's workspace must not fall back to another one.
+
+    Django's resolver would otherwise auto-join the member to the default
+    workspace and run the tool there, in a workspace the key never targeted.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    member, own_workspace, _, ws_membership = _org_member_with_own_workspace(
+        user.organization, "revoked-member"
+    )
+    context = MCPRequestContext(member, user.organization, own_workspace)
+    executor.execute_sync(
+        registry.get("create_dataset"), {"new_dataset_name": "before revoke"}, context
+    )
+    assert Dataset.no_workspace_objects.get(name="before revoke").workspace_id == (
+        own_workspace.id
+    )
+
+    ws_membership.is_active = False
+    ws_membership.save(update_fields=["is_active"])
+
+    _assert_denied_without_side_effects(context, "after revoke")
+    assert not Dataset.no_workspace_objects.filter(workspace=workspace).exists()
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=workspace
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_deactivated_workspace_fails_closed(user, workspace):
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        user.organization, "inactive-workspace-member"
+    )
+    context = MCPRequestContext(member, user.organization, own_workspace)
+
+    own_workspace.is_active = False
+    own_workspace.save(update_fields=["is_active"])
+
+    _assert_denied_without_side_effects(context, "in deactivated workspace")
+    assert not Dataset.no_workspace_objects.filter(workspace=workspace).exists()
+
+
+@pytest.mark.django_db
+def test_revoked_organization_membership_fails_closed(user, workspace):
+    """A user removed from the org must get 403, not their next organization."""
+    from accounts.models import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    member, own_workspace, org_membership, _ = _org_member_with_own_workspace(
+        user.organization, "moved-member"
+    )
+    other_org = Organization.objects.create(name="Other Organization")
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=other_org,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+    other_workspace = Workspace.objects.create(
+        name="Other default",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=member,
+    )
+    context = MCPRequestContext(member, user.organization, own_workspace)
+
+    org_membership.is_active = False
+    org_membership.save(update_fields=["is_active"])
+
+    _assert_denied_without_side_effects(context, "after leaving org")
+    assert not Dataset.no_workspace_objects.filter(organization=other_org).exists(), (
+        "tool must not run in the user's other organization"
+    )
+    assert not Dataset.no_workspace_objects.filter(workspace=other_workspace).exists()
+
+
+@pytest.mark.django_db
+def test_resolved_tenant_drift_is_denied_even_if_membership_checks_pass(
+    user, workspace
+):
+    """Defense in depth: if Django resolves any tenant other than the one the
+    credential authenticated as, the executor refuses rather than proceeding."""
+    from accounts.models.workspace import Workspace
+
+    other_workspace = Workspace.objects.create(
+        name="Drifted",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    context = MCPRequestContext(user, user.organization, workspace)
+
+    def resolve_elsewhere(self, request, _user):
+        request.organization = user.organization
+        request.workspace = other_workspace
+
+    with patch(
+        "mcp_server.api_executor.APIKeyAuthentication._set_workspace_context",
+        resolve_elsewhere,
+    ):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(
+                registry.get("create_dataset"),
+                {"new_dataset_name": "drifted dataset"},
+                context,
+            )
+    assert error.value.status_code == 403
+    assert not Dataset.no_workspace_objects.filter(name="drifted dataset").exists()
+
+
+@pytest.mark.django_db
+def test_api_key_context_resolves_tenant_from_the_key(user, workspace):
+    """With the OrgApiKey on the context, Django resolves the org from the key
+    (as the REST API does) and the key's workspace is honoured."""
+    from accounts.models import OrgApiKey
+
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        user.organization, "keyed-member"
+    )
+    org_api_key = OrgApiKey.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=own_workspace,
+        user=member,
+        type="user",
+        enabled=True,
+        api_key=f"fi-{uuid.uuid4().hex}",
+        secret_key=f"sk-{uuid.uuid4().hex}",
+    )
+    context = MCPRequestContext(
+        member, user.organization, own_workspace, api_key=org_api_key
+    )
+
+    executor.execute_sync(
+        registry.get("create_dataset"), {"new_dataset_name": "keyed dataset"}, context
+    )
+
+    created = Dataset.no_workspace_objects.get(name="keyed dataset")
+    assert created.workspace_id == own_workspace.id
+    assert created.organization_id == user.organization.id
+
+
+@pytest.mark.django_db
+def test_workbench_get_requires_write_access_before_creating_a_draft(user, workspace):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = PromptTemplate.objects.create(
+        name="Read-only workbench",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    with patch(
+        "accounts.models.user.User.can_write_to_workspace",
+        return_value=False,
+    ):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(
+                registry.get("get_prompt_template"),
+                {"id": str(template.id)},
+                MCPRequestContext(user, user.organization, workspace),
+            )
+    assert error.value.status_code == 403
+    assert not PromptVersion.objects.filter(original_template=template).exists()
+
+
+def _workspace_role_user(organization, name, level, role):
+    member, workspace, _, ws_membership = _org_member_with_own_workspace(
+        organization, name
+    )
+    ws_membership.level = level
+    ws_membership.role = role
+    ws_membership.save(update_fields=["level", "role"])
+    return member, workspace
+
+
+@pytest.mark.django_db
+def test_viewer_can_open_a_saved_prompt_template_without_a_new_version(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Saved template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=False,
+        is_default=True,
+    )
+    # The fixture's workspace is still bound; a cold URLconf would pin to it.
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(viewer, user.organization, workspace),
+    )
+
+    assert result["prompt_config"] == [{"messages": []}]
+    assert PromptVersion.objects.filter(original_template=template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_create_a_first_draft_but_member_can(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer2", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Versionless template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    load_urlconf_outside_workspace()
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(viewer, user.organization, workspace),
+        )
+    assert error.value.status_code == 403
+    assert not PromptVersion.objects.filter(original_template=template).exists()
+
+    member, member_workspace = _workspace_role_user(
+        user.organization, "tpl-member", Level.WORKSPACE_MEMBER, "Workspace Member"
+    )
+    member_template = PromptTemplate.objects.create(
+        name="Member template",
+        organization=user.organization,
+        workspace=member_workspace,
+    )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(member_template.id)},
+        MCPRequestContext(member, user.organization, member_workspace),
+    )
+    assert result["is_draft"] is True
+    assert PromptVersion.objects.filter(original_template=member_template).count() == 1
+
+
+TOOL_CALL_URL = "/mcp/internal/tool-call/"
+
+
+def _template(organization, workspace, name, *, saved):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = PromptTemplate.objects.create(
+        name=name, organization=organization, workspace=workspace
+    )
+    if saved:
+        PromptVersion.objects.create(
+            original_template=template,
+            template_version="v1",
+            prompt_config_snapshot={"messages": []},
+            is_draft=False,
+            is_default=True,
+        )
+    return template
+
+
+def _versions(template):
+    from model_hub.models.run_prompt import PromptVersion
+
+    return PromptVersion.no_workspace_objects.filter(original_template=template)
+
+
+@pytest.mark.django_db
+def test_viewer_opens_a_saved_template_through_the_tool_call_route(user, workspace):
+    template = _template(user.organization, workspace, "Transport saved", saved=True)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["data"]["prompt_config"] == [{"messages": []}]
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_still_refuses_viewer_drafts_and_writes(user, workspace):
+    template = _template(
+        user.organization, workspace, "Transport versionless", saved=False
+    )
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not _versions(template).exists()
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "create_prompt_template", "params": {"name": "Viewer write"}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not PromptTemplate.no_workspace_objects.filter(name="Viewer write").exists()
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_refuses_a_member_with_no_workspace(user):
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        user.organization, "unbound-member"
+    )
+    template = _template(user.organization, own_workspace, "Unbound call", saved=True)
+    # No authentication runs here, so the call resolves no workspace.
+    client = APIClient()
+    client.force_authenticate(user=member)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.data
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_rest_get_does_not_create_a_first_draft(user, workspace):
+    template = _template(user.organization, workspace, "REST versionless", saved=False)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.get(f"/model-hub/prompt-templates/{template.id}/")
+
+    assert response.status_code == 403, response.data
+    assert not _versions(template).exists()
+
+
+def _open_without_a_workspace(caller, template):
+    from model_hub.views.prompt_template import PromptTemplateViewSet
+
+    request = APIRequestFactory().get(f"/model-hub/prompt-templates/{template.id}/")
+    request.workspace = None
+    request.organization = template.organization
+    force_authenticate(request, user=caller)
+    view = PromptTemplateViewSet.as_view({"get": "retrieve"})
+    with workspace_context(None, organization=template.organization, user=caller):
+        return view(request, pk=str(template.id))
+
+
+@pytest.mark.django_db
+def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
+    from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    # The legacy templates have no workspace, so none is bound while they save.
+    clear_workspace_context()
+    load_urlconf_outside_workspace()
+    template = PromptTemplate.objects.create(
+        name="Legacy template", organization=user.organization
+    )
+    admin_template = PromptTemplate.objects.create(
+        name="Legacy admin template", organization=user.organization
+    )
+    template.refresh_from_db()
+    admin_template.refresh_from_db()
+    assert template.workspace_id is None
+    assert admin_template.workspace_id is None
+    member, *_ = _org_member_with_own_workspace(user.organization, "legacy-member")
+    # An organization Admin with no workspace membership at all.
+    admin = User.objects.create_user(
+        email=f"legacy-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="legacy-admin",
+        organization=user.organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=user.organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+
+    # Below organization Admin, a read with no workspace reads no rows, so the
+    # member never reaches the draft check: the template is not found, which
+    # this view answers with 404.
+    response = _open_without_a_workspace(member, template)
+    assert response.status_code == 404, response.data
+    assert "No PromptTemplate matches" in str(response.data)
+    assert not _versions(template).exists()
+
+    response = _open_without_a_workspace(admin, admin_template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(admin_template).count() == 1
+
+    response = _open_without_a_workspace(user, template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_saved_template_read_remains_a_size_error(user, workspace):
+    template = _template(user.organization, workspace, "Large saved", saved=True)
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_read_of_an_existing_draft_remains_a_size_error(user, workspace):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = _template(user.organization, workspace, "Large draft", saved=False)
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=True,
+    )
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_write_response_retains_success_and_created_id(user, workspace):
+    result = executor.execute_sync(
+        registry.get("create_prompt_template"),
+        {"name": "Large MCP prompt", "description": "x" * 70000},
+        MCPRequestContext(user, user.organization, workspace),
+    )
+    assert result["_mcp"]["truncated"] is True
+    assert "succeeded" in result["_mcp"]["message"]
+    saved = PromptTemplate.objects.get(pk=result["id"])
+    assert saved.description == "x" * 70000
+
+
+@pytest.fixture
+def execute_write_response(user, workspace):
+    def execute(name, arguments, response):
+        with patch("mcp_server.api_executor.resolve") as resolve:
+            match = resolve.return_value
+            match.args, match.kwargs = (), {}
+            match.func.return_value = response
+            return executor.execute_sync(
+                registry.get(name),
+                arguments,
+                MCPRequestContext(user, workspace.organization, workspace),
+            )
+
+    return execute
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "outcomes,extra",
+    [
+        ([("refused", "scenario_unknown")], {}),
+        ([("refused", "not_saved")], {}),
+        ([("queued", "applied")], {}),
+        (
+            [("applied", "applied"), ("refused", "needs_rework")],
+            {"draft": {"id": "draft-1", "revision": 3}},
+        ),
+    ],
+)
+def test_oversized_amend_summarizes_receipts(execute_write_response, outcomes, extra):
+    rows = [
+        {
+            "scenario": f"scenario-{i}",
+            "outcome": outcome,
+            "code": code,
+            "why": "A detailed explanation for this scenario change.",
+            "field": None,
+            "problems": [],
+        }
+        for i, (outcome, code) in enumerate(outcomes * (600 // len(outcomes)))
+    ]
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows, **extra}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    count = len(rows) // len(outcomes)
+    assert result["receipt_counts"] == {
+        outcome: {"count": count, "codes": {code: count}} for outcome, code in outcomes
+    }
+    if "draft" in extra:
+        assert result["draft"] == extra["draft"]
+        assert result["_mcp"]["target"] == "draft"
+    elif "queued" in result["receipt_counts"]:
+        assert result["_mcp"]["target"] == "environment"
+
+
+@pytest.mark.django_db
+def test_oversized_default_move_preserves_validation(execute_write_response):
+    validation = {"state": "validating", "job_id": "job-1"}
+    result = execute_write_response(
+        "set_environment_default_version",
+        {"id": "env", "piece": "agent", "version_id": "v", "expected_default_id": None},
+        Response({"versions": ["x" * 70000], "validation": validation}, status=202),
+    )
+    assert result["_mcp"]["http_status"] == 202
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["validation"] == validation
+    assert "versions" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_completed_default_move_returns_receipt(execute_write_response):
+    agents = [{"id": f"v{i}", "is_default": i == 0} for i in range(2500)]
+    result = execute_write_response(
+        "set_environment_default_version",
+        {
+            "id": "env",
+            "piece": "agent",
+            "version_id": "v0",
+            "expected_default_id": None,
+        },
+        Response(
+            {"agent": agents, "environment": [], "suite": [], "locked_versions": []}
+        ),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert result["_mcp"]["truncated"] is True
+    assert "list_environment_versions" not in result["_mcp"]["message"]
+    assert "agent" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_write_without_item_outcomes_preserves_status(execute_write_response):
+    result = execute_write_response(
+        "create_prompt_template",
+        {"name": "example"},
+        Response({"id": "template-1", "items": ["x" * 70000]}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["id"] == "template-1"
+    assert "items" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_unknown_write_names_verification_read(execute_write_response):
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "create_prompt_template",
+            {"name": "example"},
+            Response({"id": "template-1", "receipts": [{"detail": "x" * 70000}]}),
+        )
+    assert error.value.status_code == 413
+    assert "list_prompt_templates before retrying" in str(error.value)
+    assert error.value.data["_mcp"]["http_status"] == 200
+    assert error.value.data["id"] == "template-1"
+
+
+@pytest.mark.django_db
+def test_oversized_read_post_remains_a_size_error(user, workspace):
+    # List-eval-templates is a read even though its filters use a POST body.
+    with patch.object(
+        executor, "_normalize_response", return_value={"items": ["x" * 100000]}
+    ):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(
+                registry.get("list_eval_templates"),
+                {},
+                MCPRequestContext(user, user.organization, workspace),
+            )
+    assert error.value.status_code == 413
+
+
+@pytest.mark.django_db
+def test_oversized_workbench_get_preserves_its_write_receipt(user, workspace):
+    template = PromptTemplate.objects.create(
+        name="Oversized workbench",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    with patch.object(
+        executor,
+        "_normalize_response",
+        return_value={"id": str(template.id), "items": ["x" * 100000]},
+    ):
+        result = executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+    assert result["id"] == str(template.id)
+    assert result["_mcp"]["truncated"] is True
+
+
+@pytest.mark.django_db
+def test_http_reuse_extends_the_window_before_tool_completion(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    for minutes in (29, 31):
+        admitted_at = session.started_at + timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=admitted_at):
+            reused = get_or_create_session(mcp_connection, transport="streamable_http")
+        assert reused.pk == session.pk
+
+
+@pytest.mark.django_db
+def test_http_reuse_closes_all_older_active_http_sessions(mcp_session):
+    connection = mcp_session.connection
+    now = timezone.now()
+    history = []
+    for minutes in (40, 10, 1):
+        started = now - timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=started):
+            history.append(
+                MCPSession.objects.create(
+                    connection=connection,
+                    user=connection.user,
+                    organization=connection.organization,
+                    workspace=connection.workspace,
+                    transport="streamable_http",
+                )
+            )
+
+    with patch.object(timezone, "now", return_value=now):
+        current = get_or_create_session(connection, transport="streamable_http")
+
+    assert current.pk == history[-1].pk
+    for older in history[:-1]:
+        older.refresh_from_db()
+        assert (older.status, older.ended_at) == ("disconnected", now)
+    mcp_session.refresh_from_db()
+    assert (mcp_session.status, mcp_session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db
+def test_http_id_cannot_reopen_a_replaced_session(mcp_connection):
+    old = get_or_create_session(mcp_connection, transport="streamable_http")
+    rollover = old.last_activity_at + timedelta(minutes=31)
+    with patch.object(timezone, "now", return_value=rollover):
+        current = get_or_create_session(mcp_connection, transport="streamable_http")
+    with patch.object(timezone, "now", return_value=rollover + timedelta(minutes=1)):
+        reused = get_or_create_session(
+            mcp_connection, old.pk, transport="streamable_http"
+        )
+
+    assert reused.pk == current.pk != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", rollover)
+
+
+@pytest.mark.django_db
+def test_http_id_reconnect_requires_matching_transport_and_clears_end(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    ended = timezone.now()
+    MCPSession.objects.filter(pk=session.pk).update(
+        status="disconnected", ended_at=ended
+    )
+
+    other = get_or_create_session(mcp_connection, session.pk, transport="stdio")
+    assert other.pk != session.pk
+    assert other.transport == "stdio"
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("disconnected", ended)
+
+    reopened = get_or_create_session(
+        mcp_connection, session.pk, transport="streamable_http"
+    )
+    assert reopened.pk == session.pk
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_overlapping_http_rollovers_share_one_replacement(mcp_connection, auth_client):
+    now = timezone.now()
+    with patch.object(timezone, "now", return_value=now - timedelta(minutes=31)):
+        old = get_or_create_session(mcp_connection, transport="streamable_http")
+
+    barrier = Barrier(2)
+    update = QuerySet.update
+
+    def overlap(qs, **fields):
+        # Let both callers reach rollover before either can close the idle session.
+        if qs.model is MCPSession and fields.get("status") == "disconnected":
+            barrier.wait(timeout=10)
+        return update(qs, **fields)
+
+    def admit():
+        try:
+            return get_or_create_session(mcp_connection, transport="streamable_http").pk
+        finally:
+            connections.close_all()
+
+    with (
+        patch.object(timezone, "now", return_value=now),
+        patch.object(QuerySet, "update", overlap),
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        futures = [pool.submit(admit) for _ in range(2)]
+        first, second = [future.result(timeout=30) for future in futures]
+
+    assert first == second != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", now)
+    summary = auth_client.get("/mcp/analytics/summary/")
+    assert summary.status_code == 200
+    assert summary.data["result"]["total_sessions"] == 2
+    assert summary.data["result"]["active_sessions"] == 1
+    listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.data["result"]] == [str(first)]
+
+
+@pytest.mark.django_db
+def test_session_counters_do_not_lose_updates_from_stale_instances(mcp_session):
+    another = MCPSession.objects.get(pk=mcp_session.pk)
+    update_session_counters(mcp_session, False)
+    update_session_counters(another, True)
+    mcp_session.refresh_from_db()
+    assert (mcp_session.tool_call_count, mcp_session.error_count) == (2, 1)
+
+
+@pytest.mark.django_db
+def test_agents_only_connection_sees_exactly_the_legacy_agents_tools(mcp_connection):
+    """A pre-migration config with only `agents` enabled must not silently gain
+    write access to agent definitions or environments. Its retired legacy
+    scenario, saved-test and run-detail tools are gone; its reads remain."""
+    config = mcp_connection.tool_config
+    config.enabled_groups = ["agents"]
+    config.save(update_fields=["enabled_groups"])
+
+    assert get_enabled_tools(mcp_connection) == {
+        "list_agents",
+        "get_agent",
+        "list_test_executions",
+    }
+
+
+@pytest.mark.django_db
+def test_disabling_every_group_keeps_every_tool_disabled(mcp_connection):
+    config = mcp_connection.tool_config
+    config.enabled_groups = []
+    config.save(update_fields=["enabled_groups"])
+    assert get_enabled_tools(mcp_connection) == set()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_first_requests_share_connection_and_config(user, workspace):
+    barrier = Barrier(2)
+
+    def initialize():
+        try:
+            with workspace_context(
+                user=user, organization=user.organization, workspace=workspace
+            ):
+                barrier.wait(timeout=10)
+                return get_or_create_connection(user, user.organization, workspace).pk
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(initialize) for _ in range(2)]
+        ids = [future.result(timeout=30) for future in futures]
+    assert ids[0] == ids[1]
+    assert (
+        MCPConnection.no_workspace_objects.filter(
+            user=user, workspace=workspace
+        ).count()
+        == 1
+    )
+    assert (
+        MCPToolGroupConfig.no_workspace_objects.filter(connection_id=ids[0]).count()
+        == 1
+    )
+
+
+def test_discovery_retains_full_input_schema_and_hides_unmounted_routes():
+    from django.test import override_settings
+
+    tool = registry.get("run_prompt")
+    assert tool.to_discovery_dict()["input_schema"] == tool.input_schema
+    with override_settings(ROOT_URLCONF="mcp_server.urls"):
+        assert not tool.is_available()

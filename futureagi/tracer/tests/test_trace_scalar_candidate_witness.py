@@ -78,7 +78,14 @@ def test_reported_scalar_witness_is_finite_indexed_and_all_child_time(
     indexed = builder_cls is TraceListQueryBuilderV2
     assert builder.prefer_filter_candidate_witness_probe_first() is not indexed
     assert builder.recommended_filter_cursor_seed_batch_size() == 200
-    assert builder.recommended_filter_classify_batch_size() == (200 if indexed else 10)
+    # The short exact-string lane now classifies the ordered prefix its page can
+    # publish plus a quarter - a 25-row page asks for 26, so the quarter lands
+    # under this lane's 64-row floor and the floor wins. The numeric witness
+    # lane keeps the coordinate-replay batch, and the legacy builder keeps its
+    # structured ten-trace envelope.
+    assert builder.recommended_filter_classify_batch_size() == (
+        64 if indexed and kind == "company" else (200 if indexed else 10)
+    )
     assert builder.filter_candidate_witness_replays_global_membership() is True
     assert params["filter_candidate_trace_ids"] == ("first", "second")
     assert params["filter_candidate_witness_limit"] == 2
@@ -170,7 +177,7 @@ def test_scalar_candidate_seed_bounds_roots_to_12m_but_keeps_all_child_history()
         before_start_time=datetime(2026, 8, 1),
         before_id="previous-root",
     )
-    child, root = sql.split("SELECT trace_id, id AS root_span_id, start_time", 1)
+    child, root = sql.split("SELECT trace_id, start_time", 1)
     assert "matching_scalar_trace_identities" in child
     assert "indexHint(has(mapKeys(" in child
     assert "project_id = %(project_id)s" in child
@@ -317,12 +324,18 @@ def test_user_detail_company_seeds_native_user_and_replays_both_filters(
     assert "matching_user_trace_identities" in sql
     assert "matching_scalar_trace_identities" not in sql
     child = sql.split(
-        "SELECT "
-        + ("project_id, " if org_scope else "")
-        + "trace_id, id AS root_span_id",
+        "SELECT " + ("project_id, " if org_scope else "") + "trace_id, start_time",
         1,
     )[0]
-    assert "start_time" not in child
+    # The candidate CTE is bounded by the request window plus the adjacent-day
+    # envelope, never by the narrower slice: a keyset continuation still has to
+    # see a witness span that sits outside the slice it is currently reading.
+    # It is still never truncated — an inner LIMIT could hide an older
+    # matching root.
+    assert "start_time >= %(start_date)s - INTERVAL 1 DAY" in child
+    assert "start_time < %(end_date)s + INTERVAL 1 DAY" in child
+    assert "filter_slice_start_us" not in child
+    assert "filter_slice_end_us" not in child
     assert "LIMIT" not in child
     assert "attrs_string" not in sql
     assert "(project_id, trace_id) IN" in sql

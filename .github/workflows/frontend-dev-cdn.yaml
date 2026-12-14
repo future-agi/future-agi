@@ -13,6 +13,15 @@ on:
         description: "Branch to deploy"
         required: false
         default: "dev"
+      repair_spa_routes:
+        description: "Install the guarded dev-only SPA route rewrite"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: frontend-dev-cdn
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -48,7 +57,6 @@ jobs:
           VITE_GENERATE_LINK=${{ secrets.DEV_VITE_GENERATE_LINK }}
           VITE_HELP_LINK=${{ secrets.DEV_VITE_HELP_LINK }}
           VITE_GOOGLE_SITE_KEY=${{ secrets.DEV_VITE_GOOGLE_SITE_KEY }}
-          VITE_MIXPANEL_TOKEN=${{ secrets.DEV_VITE_MIXPANEL_TOKEN }}
           VITE_STRIPE_PUBLIC_KEY=${{ secrets.DEV_VITE_STRIPE_PUBLIC_KEY }}
           VITE_AG_GRID_LICENSE_KEY=${{ secrets.DEV_VITE_AG_GRID_LICENSE_KEY }}
           VITE_PENDO_API_KEY=${{ secrets.DEV_VITE_PENDO_API_KEY }}
@@ -69,12 +77,44 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.DEV_AWS_REGION }}
 
-      - name: Sync dist/ to S3
+      # Check and apply the optional routing change before replacing assets.
+      # A permission failure must not strand a new asset set without invalidation.
+      - name: Repair dev SPA routes
+        if: github.event_name == 'workflow_dispatch' && inputs.repair_spa_routes
+        env:
+          DEV_DISTRIBUTION_ID: ${{ secrets.DEV_CLOUDFRONT_DISTRIBUTION_ID }}
         run: |
-          aws s3 sync dist/ s3://${{ secrets.DEV_S3_BUCKET_NAME }}/ --delete
+          python ../scripts/deploy-dev-spa-router.py \
+            --distribution-id "$DEV_DISTRIBUTION_ID" \
+            --code ../deploy/dev-cdn/spa-router.js
 
-      - name: Invalidate CloudFront cache
+      # Upload new hashed chunks before publishing index.html and prune old
+      # chunks only after CloudFront invalidation completes so no request sees
+      # the new index.html before its chunks exist (serialized by concurrency).
+      - name: Upload new assets to S3
+        env:
+          DEV_S3_BUCKET_NAME: ${{ secrets.DEV_S3_BUCKET_NAME }}
         run: |
-          aws cloudfront create-invalidation \
-            --distribution-id ${{ secrets.DEV_CLOUDFRONT_DISTRIBUTION_ID }} \
-            --paths "/*"
+          aws s3 sync dist/ "s3://${DEV_S3_BUCKET_NAME}/" --exclude "index.html"
+
+      - name: Publish index.html and invalidate CloudFront cache
+        env:
+          DEV_S3_BUCKET_NAME: ${{ secrets.DEV_S3_BUCKET_NAME }}
+          DEV_DISTRIBUTION_ID: ${{ secrets.DEV_CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          aws s3 cp dist/index.html "s3://${DEV_S3_BUCKET_NAME}/index.html" \
+            --cache-control "no-cache, must-revalidate"
+          invalidation_id="$(aws cloudfront create-invalidation \
+            --distribution-id "$DEV_DISTRIBUTION_ID" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$DEV_DISTRIBUTION_ID" \
+            --id "$invalidation_id"
+
+      - name: Prune superseded assets from S3
+        env:
+          DEV_S3_BUCKET_NAME: ${{ secrets.DEV_S3_BUCKET_NAME }}
+        run: |
+          aws s3 sync dist/ "s3://${DEV_S3_BUCKET_NAME}/" --exclude "index.html" --delete

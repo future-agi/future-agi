@@ -23,6 +23,10 @@ from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+)
 from tracer.views.observation_span import (
     _merge_span_page_content,
     _span_cursor_order_for_partial_page,
@@ -118,7 +122,8 @@ def test_legacy_and_v2_identity_and_keyset_are_separate():
             before_start_time=sample["start_time"],
             before_id=target.bounded_filter_row_order_token(sample),
         )
-        assert ("FROM spans FINAL" in sql) is not legacy
+        assert ("argMax(tuple(" in sql) is not legacy
+        assert "FINAL" not in sql
         assert ("filter_before_service_name" in sql) is not legacy
 
 
@@ -186,21 +191,40 @@ def engine(tmp_path):
         get_timezone=lambda: "UTC"
     )
 
-    def execute(sql, params=None):
+    def execute(sql, params=None, *, with_stats=False):
         if params:
             sql = formatter.substitute_params(sql, params, formatter.connection.context)
-        result = str(session.query(sql, "JSONEachRow"))
-        rows = [json.loads(line) for line in result.splitlines() if line]
+        if with_stats:
+            envelope = json.loads(str(session.query(sql, "JSON")))
+            rows = envelope["data"]
+        else:
+            result = str(session.query(sql, "JSONEachRow"))
+            rows = [json.loads(line) for line in result.splitlines() if line]
         for value in rows:
             if isinstance(value.get("start_time"), str):
                 value["start_time"] = datetime.fromisoformat(value["start_time"])
+        if with_stats:
+            stats = envelope["statistics"]
+            return QueryResult(
+                rows,
+                len(rows),
+                "clickhouse",
+                stats["elapsed"] * 1000,
+                columns=[column["name"] for column in envelope["meta"]],
+                read_rows=stats["rows_read"],
+                read_bytes=stats["bytes_read"],
+            )
         return rows
 
+    execute("SET output_format_json_quote_64bit_integers = 0")
     execute("""CREATE TABLE spans (
         project_id UUID, observation_type LowCardinality(String),
         service_name LowCardinality(String), start_time DateTime64(6, 'UTC'),
         trace_id String, id String, parent_span_id Nullable(String),
         name String DEFAULT '', status Nullable(String),
+        -- Deployed by v2 schema 012/015; explicitly projected after SELECT *.
+        -- These identity fixtures do not exercise the trace-dictionary lookup.
+        trace_name String MATERIALIZED '',
         end_time Nullable(DateTime64(6, 'UTC')), latency_ms Nullable(Int64),
         cost Float64 DEFAULT 0, total_tokens Int64 DEFAULT 0,
         prompt_tokens Int64 DEFAULT 0, completion_tokens Int64 DEFAULT 0,
@@ -236,6 +260,16 @@ def engine(tmp_path):
 
     yield execute, insert
     session.close()
+
+
+def add_span_metadata(execute):
+    """Add the stored ``metadata`` and ``resource_attrs`` columns of the
+    deployed spans table (v2 schema 002), which the table above leaves out. The
+    span list's content read selects ``metadata``, as JSON text, for the
+    simulation call link a span may hold, and tests its resource paths for the
+    resource-mark flag; a test that runs that read adds them first."""
+    execute("ALTER TABLE spans ADD COLUMN metadata Map(String, String)")
+    execute("ALTER TABLE spans ADD COLUMN resource_attrs JSON(max_dynamic_paths=512)")
 
 
 @pytest.mark.integration
@@ -318,6 +352,7 @@ def test_engine_separate_physical_keys_and_tie_pagination(engine):
 @pytest.mark.parametrize("new_pv", [None, OTHER_PROJECT])
 def test_engine_project_version_applies_after_latest(engine, new_pv):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(project_version_id=PV)
     insert(_version=2, project_version_id=new_pv)
     target = builder(project_version_id=PV)
@@ -347,6 +382,7 @@ def test_engine_project_version_applies_after_latest(engine, new_pv):
 @pytest.mark.parametrize("old_minute,new_minute", [(20, 10), (10, 20), (20, 40)])
 def test_engine_boundary_replay_and_null_content(engine, old_minute, new_minute):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(start_time=START + timedelta(minutes=old_minute), latency_ms=9, input="old")
     latest = START + timedelta(minutes=new_minute)
     insert(
@@ -382,6 +418,7 @@ def test_engine_boundary_replay_and_null_content(engine, old_minute, new_minute)
 @pytest.mark.integration
 def test_engine_cross_hour_and_equal_version_winner_coherence(engine):
     execute, insert = engine
+    add_span_metadata(execute)
     insert(input="first", output="first", attrs_string={"tag": "first"})
     insert(input="second", output="second", attrs_string={"tag": "second"})
     insert(start_time=START + timedelta(hours=1, minutes=20), input="next-hour")
@@ -400,6 +437,31 @@ def test_engine_cross_hour_and_equal_version_winner_coherence(engine):
         for value in actual
     ] == expected
     assert len(execute(*target.build_filter_match_query(["span"]))) == 2
+
+
+@pytest.mark.integration
+def test_engine_content_flag_covers_every_stored_version(engine):
+    execute, insert = engine
+    add_span_metadata(execute)
+    mark = json.dumps({RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE})
+    # The mark sits only in the resource attributes of the older version.
+    insert(resource_attrs=mark, input="old")
+    insert(_version=2, resource_attrs="{}", input="new")
+    # The same public span id under another service holds no mark in any
+    # version, and its flag stays unset.
+    insert(service_name="service-b", resource_attrs="{}", input="old")
+    insert(service_name="service-b", _version=2, resource_attrs="{}", input="new")
+    target = builder()
+    page = [row(), row(service_name="service-b")]
+    identities = [target.bounded_filter_row_identity(value) for value in page]
+    content = execute(*target.build_content_query(["span"], span_identities=identities))
+    # One row per span, from its latest version, with the flag set when any
+    # stored version of that span holds the mark.
+    flags = sorted(
+        (value["service_name"], value["input"], value["has_resource_mark"])
+        for value in content
+    )
+    assert flags == [("service-a", "new", 1), ("service-b", "new", 0)]
 
 
 @pytest.mark.integration

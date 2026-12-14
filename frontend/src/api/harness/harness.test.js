@@ -1,14 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("src/utils/axios", () => ({
-  default: { post: vi.fn(() => Promise.resolve({ data: { ok: true } })) },
+  default: {
+    get: vi.fn(() => Promise.resolve({ data: { ok: true } })),
+    post: vi.fn(() => Promise.resolve({ data: { ok: true } })),
+  },
 }));
 
 import axios from "src/utils/axios";
 import {
   cancelHarnessJob,
   createHarnessJob,
+  getHarnessJob,
   harnessIdempotencyKey,
+  listHarnessChatHistory,
+  sendHarnessConversationMessage,
 } from "./harness";
 
 const JOB_ID = "d1fd7560-0143-4cb8-88ed-36518b848cbf";
@@ -73,5 +79,43 @@ describe("createHarnessJob", () => {
         value: originalCrypto,
       });
     }
+  });
+});
+
+describe("builder chat events", () => {
+  const job = `/simulate/api/harness-jobs/${JOB_ID}/`;
+
+  it("polls for the ones after a sequence and reads back the ones before", async () => {
+    await getHarnessJob(JOB_ID, { eventsAfter: 5 });
+    expect(axios.get).toHaveBeenLastCalledWith(job, {
+      params: { events_after: 5 },
+    });
+    await listHarnessChatHistory(JOB_ID, { kind: "events", before: 201 });
+    expect(axios.get).toHaveBeenLastCalledWith(`${job}conversation/history/`, {
+      params: { kind: "events", before: 201 },
+    });
+    await listHarnessChatHistory(JOB_ID, { kind: "messages", around: "m1" });
+    expect(axios.get).toHaveBeenLastCalledWith(`${job}conversation/history/`, {
+      params: { kind: "messages", around: "m1" },
+    });
+  });
+});
+
+describe("sendHarnessConversationMessage", () => {
+  beforeEach(() => {
+    axios.post.mockClear();
+  });
+
+  it("posts the durable message envelope to the contracted endpoint", async () => {
+    const payload = {
+      content: "Add five payment-failure scenarios",
+      client_request_id: "message-1",
+      kind: "user_message",
+    };
+    await sendHarnessConversationMessage(JOB_ID, payload);
+    expect(axios.post).toHaveBeenCalledWith(
+      `/simulate/api/harness-jobs/${JOB_ID}/conversation/messages/`,
+      payload,
+    );
   });
 });

@@ -1,0 +1,117 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ post: vi.fn(), enqueueSnackbar: vi.fn() }));
+
+vi.mock("src/utils/axios", () => ({
+  default: { post: mocks.post },
+  endpoints: {
+    project: { addAnnotationValuesForSpan: () => "/annotations/values/" },
+  },
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: mocks.enqueueSnackbar }));
+
+import { useSpanAnnotationSave } from "../useSpanAnnotationSave";
+
+// The labels AnnotateDrawer loaded through useAnnotationLabels("project-1").
+const seedLabels = (queryClient) =>
+  queryClient.setQueryData(
+    ["project-annotations-labels-paginated", "project-1"],
+    {
+      pages: [
+        {
+          data: {
+            results: [
+              { id: "label-a", name: "Quality" },
+              { id: "label-b", name: "Tone" },
+            ],
+          },
+        },
+      ],
+      pageParams: [1],
+    },
+  );
+
+const renderSave = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  seedLabels(queryClient);
+  function Wrapper({ children }) {
+    return (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+  }
+  Wrapper.propTypes = { children: PropTypes.node };
+  const onSaved = vi.fn();
+  const { result } = renderHook(
+    () => useSpanAnnotationSave({ projectId: "project-1", onSaved }),
+    { wrapper: Wrapper },
+  );
+  return { result, onSaved };
+};
+
+describe("useSpanAnnotationSave", () => {
+  beforeEach(() => {
+    mocks.post.mockReset();
+    mocks.enqueueSnackbar.mockReset();
+  });
+
+  it("names the refused labels and keeps the drawer open", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { failed_labels: ["label-b"], success_labels: [] },
+      },
+    });
+    const { result, onSaved } = renderSave();
+
+    act(() => {
+      result.current.mutate({
+        observation_span_id: "span-1",
+        annotation_values: { "label-b": "rude" },
+      });
+    });
+
+    await waitFor(() =>
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+        "Could not save annotations for Tone",
+        { variant: "error" },
+      ),
+    );
+    expect(mocks.post).toHaveBeenCalledWith("/annotations/values/", {
+      observation_span_id: "span-1",
+      annotation_values: { "label-b": "rude" },
+    });
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Annotation saved",
+      expect.anything(),
+    );
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("closes the drawer when every label saved", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { failed_labels: [], success_labels: ["label-a"] },
+      },
+    });
+    const { result, onSaved } = renderSave();
+
+    act(() => {
+      result.current.mutate({
+        observation_span_id: "span-1",
+        annotation_values: { "label-a": "good" },
+      });
+    });
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledWith("Annotation saved", {
+      variant: "success",
+    });
+  });
+});

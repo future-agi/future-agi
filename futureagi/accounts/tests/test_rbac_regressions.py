@@ -14,7 +14,13 @@ from accounts.authentication import (
 )
 from tfc.constants.levels import Level
 
+_DASHBOARD_ROUTE = "/tracer/dashboard/00000000-0000-0000-0000-000000000704/"
+_WIDGETS_ROUTE = f"{_DASHBOARD_ROUTE}widgets/"
+_WIDGET_ROUTE = f"{_WIDGETS_ROUTE}00000000-0000-0000-0000-000000000705/"
+
 READ_POST_PATHS = (
+    "/tracer/dashboard/metrics/",
+    "/tracer/dashboard/filter_values/",
     "/tracer/trace/list_traces_of_session/",
     "/tracer/observation-span/list_spans_observe/",
     "/tracer/trace-session/list_sessions/",
@@ -27,6 +33,9 @@ READ_POST_PATHS = (
     "/tracer/observation-span/get_trace_id_by_index_spans_as_base/",
     "/tracer/observation-span/get_trace_id_by_index_spans_as_observe/",
     "/tracer/trace/agent_graph/",
+    # Chart data for an ad-hoc query and for a saved widget.
+    "/tracer/dashboard/query/",
+    f"{_WIDGET_ROUTE}query/",
 )
 
 
@@ -46,11 +55,12 @@ def reader_auth(monkeypatch):
     monkeypatch.setattr(
         user, "get_workspace_role", lambda _: OrganizationRoles.WORKSPACE_VIEWER
     )
+    monkeypatch.setattr(user, "get_membership_level", lambda _: Level.VIEWER)
     auth = APIKeyAuthentication()
     monkeypatch.setattr(auth, "_resolve_organization", lambda *_: organization)
     monkeypatch.setattr(auth, "_get_requested_workspace", lambda *_: workspace)
     monkeypatch.setattr(
-        "accounts.authentication.decode_token", lambda _: (user, "fixture-token")
+        "accounts.authentication.decode_token", lambda _: (user, "fixture-token", None)
     )
     clear_workspace_context()
     yield auth, user, workspace, access
@@ -91,6 +101,17 @@ def test_reader_real_authentication_get_post_parity(reader_auth, path):
         ("PUT", "/tracer/trace/fixture/"),
         ("PATCH", "/tracer/trace/fixture/"),
         ("DELETE", "/tracer/trace/fixture/"),
+        # Only the two chart-data reads are open to readers; every other
+        # dashboard write is still refused.
+        ("POST", "/tracer/dashboard/"),
+        ("PATCH", _DASHBOARD_ROUTE),
+        ("POST", _WIDGETS_ROUTE),
+        ("POST", f"{_WIDGETS_ROUTE}preview/"),
+        ("POST", f"{_WIDGETS_ROUTE}reorder/"),
+        ("PUT", _WIDGET_ROUTE),
+        ("PATCH", _WIDGET_ROUTE),
+        ("DELETE", _WIDGET_ROUTE),
+        ("POST", f"{_WIDGET_ROUTE}duplicate/"),
     ],
 )
 def test_reader_mutating_routes_still_denied(reader_auth, method, path):
@@ -265,7 +286,6 @@ def test_mutating_eval_views_are_not_write_exempt():
         EvalTemplateBulkDeleteView,
     ):
         assert getattr(view, "workspace_write_exempt", False) is False, view.__name__
-
 
 
 EVAL_READ_ENDPOINTS = (
