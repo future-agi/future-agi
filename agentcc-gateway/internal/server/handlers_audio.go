@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -691,7 +692,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 			// Headers are already sent, so a cut-off clip is reported in-band
 			// instead of being closed out as complete.
 			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", readErr)
-			apiErr := models.ErrUpstreamProvider(0, "reading speech stream: "+readErr.Error())
+			apiErr := models.ErrUpstreamProvider(0, "reading speech stream: "+common.TransportCause(readErr))
 			rc.AddError(apiErr)
 			sse.WriteError(apiErr)
 			finalize(false)

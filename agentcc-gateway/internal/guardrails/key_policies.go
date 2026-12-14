@@ -100,6 +100,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
 			}
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {
