@@ -168,7 +168,10 @@ def test_org_config_encrypts_list_shaped_partner_keys_masks_reads_and_pushes_dec
             "name": "crowdstrike-guard",
             "_policy": str(policy.id),
             "client_id": ENCRYPTED_SENTINEL,
-            "config": {"client_secret": ENCRYPTED_SENTINEL},
+            "config": {
+                "provider": "crowdstrike",
+                "client_secret": ENCRYPTED_SENTINEL,
+            },
         }
     ]
     _inject_guardrail_credentials(push_checks, user.organization_id, policies=[policy])
