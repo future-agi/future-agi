@@ -213,8 +213,13 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         return DaytonaSandbox(sandbox)
 
     def get(
-        self, sandbox_id: str, *, request_timeout: int | None = None
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
     ) -> DaytonaSandbox:
+        del fail_fast_429
         sandbox = _call(
             self._client.get,
             sandbox_id,

@@ -678,13 +678,19 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
-    def get(self, sandbox_id: str, *, request_timeout: int | None = None) -> E2BSandbox:
+    def get(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> E2BSandbox:
         from e2b import Sandbox
 
         sandbox = _call(
             Sandbox.connect,
             sandbox_id,
-            retry_capacity=False,
+            retry_capacity=not fail_fast_429,
             api_key=self.api_key,
             request_timeout=request_timeout,
         )

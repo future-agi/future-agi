@@ -14812,7 +14812,7 @@ def test_start_chat_sandbox_activates_slot_before_capability_and_keeps_active_wh
     monkeypatch.setattr(
         f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
     )
-    scheduled_stops: list[tuple[Any, str]] = []
+    scheduled_stops: list[tuple[object, str]] = []
 
     def _fake_stop_detached(conversation_id, provider_ref, *, delete_now=None):
         if delete_now is not None and delete_now():

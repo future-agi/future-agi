@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections import defaultdict
@@ -1162,18 +1163,27 @@ def release_slot(
     *,
     reason: str = "released",
     fence_expired: bool = False,
+    allow_active: bool = True,
 ) -> int:
     if not slot_id:
         return 0
     now = timezone.now()
     clipped_reason = reason[:64]
-    updated = SandboxSlot.no_workspace_objects.filter(
-        id=slot_id,
-        state__in=(
+    states = (
+        (
             SandboxSlot.State.WAITING,
             SandboxSlot.State.ACQUIRING,
             SandboxSlot.State.ACTIVE,
-        ),
+        )
+        if allow_active
+        else (
+            SandboxSlot.State.WAITING,
+            SandboxSlot.State.ACQUIRING,
+        )
+    )
+    updated = SandboxSlot.no_workspace_objects.filter(
+        id=slot_id,
+        state__in=states,
     ).update(
         state=SandboxSlot.State.RELEASED,
         released_at=now,
@@ -1412,6 +1422,22 @@ def _reconcile_provider() -> Any | None:
         return None
 
 
+def _provider_get_fail_fast(
+    client: Any, provider_ref: str, *, request_timeout: int = 10
+) -> Any:
+    try:
+        params = inspect.signature(client.get).parameters
+    except (TypeError, ValueError):
+        return client.get(provider_ref, request_timeout=request_timeout)
+    if "fail_fast_429" in params or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+    ):
+        return client.get(
+            provider_ref, request_timeout=request_timeout, fail_fast_429=True
+        )
+    return client.get(provider_ref, request_timeout=request_timeout)
+
+
 def delete_provider_sandbox_confirm_gone(client: Any, provider_ref: str) -> bool:
     """Fail-closed provider deletion matching hosted_harness_gateway._delete_and_record."""
     from simulate.services.hosted_sandbox import (
@@ -1420,7 +1446,7 @@ def delete_provider_sandbox_confirm_gone(client: Any, provider_ref: str) -> bool
     )
 
     try:
-        sandbox = client.get(provider_ref, request_timeout=10)
+        sandbox = _provider_get_fail_fast(client, provider_ref, request_timeout=10)
     except SandboxNotFoundError:
         return True
     except SandboxCapacityError:
@@ -1435,7 +1461,7 @@ def delete_provider_sandbox_confirm_gone(client: Any, provider_ref: str) -> bool
     if absent:
         return True
     try:
-        client.get(provider_ref, request_timeout=10)
+        _provider_get_fail_fast(client, provider_ref, request_timeout=10)
     except SandboxNotFoundError:
         return True
     except SandboxCapacityError:
@@ -1839,7 +1865,9 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                     break
                 probes_used += 1
                 try:
-                    provider.get(slot.provider_ref, request_timeout=10)
+                    _provider_get_fail_fast(
+                        provider, slot.provider_ref, request_timeout=10
+                    )
                     consecutive_errors = 0
                 except SandboxNotFoundError:
                     consecutive_errors = 0

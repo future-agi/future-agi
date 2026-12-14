@@ -199,7 +199,13 @@ class SandboxRuntimeProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get(self, sandbox_id: str, *, request_timeout: int | None = None) -> Any:
+    def get(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> Any:
         raise NotImplementedError
 
     @abstractmethod

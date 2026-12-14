@@ -2898,7 +2898,7 @@ def test_reconciler_and_delete_confirm_gone_pass_fail_fast_429_to_provider_get(
         "simulate.services.sandbox_admission._reconcile_provider",
         return_value=spy_reconcile,
     ):
-        counts = reconcile_sandbox_slots()
+        counts = sandbox_admission.reconcile_sandbox_slots()
     assert counts["reconciled_dead_sandboxes"] == 0
     assert len(spy_reconcile.get_calls) == 1
     assert spy_reconcile.get_calls[0][1] is True

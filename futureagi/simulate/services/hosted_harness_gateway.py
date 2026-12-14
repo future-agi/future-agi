@@ -6040,6 +6040,7 @@ class HostedHarnessGateway:
             "slot_id": slot_id,
             "handled": False,
             "transitioning": False,
+            "live_sandbox_unconfirmed": False,
         }
         if slot_id and (
             effective_abort.is_set()
@@ -6074,8 +6075,12 @@ class HostedHarnessGateway:
             return attempt
         except bundle_cache.CertifyWaitRequired:
             active_slot_id = slot_state["slot_id"]
-            if active_slot_id and not slot_state["handled"]:
-                release_slot(active_slot_id, reason="certify_wait")
+            if (
+                active_slot_id
+                and not slot_state["handled"]
+                and not slot_state["live_sandbox_unconfirmed"]
+            ):
+                release_slot(active_slot_id, reason="certify_wait", allow_active=False)
                 slot_state["handled"] = True
             raise
         except _LaunchCancelled:
@@ -6086,8 +6091,14 @@ class HostedHarnessGateway:
             raise
         finally:
             active_slot_id = slot_state["slot_id"]
-            if active_slot_id and not slot_state["handled"]:
-                release_slot(active_slot_id, reason="phase_a_exited")
+            if (
+                active_slot_id
+                and not slot_state["handled"]
+                and not slot_state["live_sandbox_unconfirmed"]
+            ):
+                release_slot(
+                    active_slot_id, reason="phase_a_exited", allow_active=False
+                )
 
     def _acquire_slot_inline_for_launch(
         self,
@@ -6973,6 +6984,7 @@ class HostedHarnessGateway:
                     sandbox = self.client.create(
                         launch_spec, timeout=self.client.create_timeout_seconds
                     )
+                    slot_state["live_sandbox_unconfirmed"] = True
                     break
                 except _LaunchCancelled:
                     raise
@@ -6998,6 +7010,7 @@ class HostedHarnessGateway:
                     slot_state["transitioning"] = True
                     try:
                         if exc.unverified_sandbox_id:
+                            slot_state["live_sandbox_unconfirmed"] = True
                             prior_enqueued_at, prior_alerted_at = (
                                 get_slot_wait_metadata(slot_id)
                             )
@@ -7010,6 +7023,7 @@ class HostedHarnessGateway:
                                 organization_id=job.organization_id,
                                 is_fix_check_run=bool(job.fix_run_id),
                             )
+                            slot_state["live_sandbox_unconfirmed"] = False
                             if not activated:
                                 try:
                                     delete_provider_sandbox_confirm_gone(
@@ -7101,6 +7115,7 @@ class HostedHarnessGateway:
                     slot_state["transitioning"] = True
                     try:
                         if unverified_id:
+                            slot_state["live_sandbox_unconfirmed"] = True
                             activated = activate_slot(
                                 slot_id,
                                 provider_ref=unverified_id,
@@ -7110,6 +7125,7 @@ class HostedHarnessGateway:
                                 organization_id=job.organization_id,
                                 is_fix_check_run=bool(job.fix_run_id),
                             )
+                            slot_state["live_sandbox_unconfirmed"] = False
                             if not activated:
                                 try:
                                     delete_provider_sandbox_confirm_gone(
@@ -7191,6 +7207,7 @@ class HostedHarnessGateway:
                 slot_state["transitioning"] = True
                 try:
                     if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
                         released_now = release_slot(slot_id, reason="launch_cancelled")
                         if released_now and owns_slot:
                             _release_remote_browser_semaphore_best_effort(job)
@@ -7204,6 +7221,7 @@ class HostedHarnessGateway:
                             organization_id=job.organization_id,
                             is_fix_check_run=bool(job.fix_run_id),
                         )
+                        slot_state["live_sandbox_unconfirmed"] = False
                     slot_state["handled"] = True
                 finally:
                     slot_state["transitioning"] = False
@@ -7223,6 +7241,7 @@ class HostedHarnessGateway:
                 slot_state["transitioning"] = True
                 try:
                     if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
                         release_slot(slot_id, reason="launch_aborted")
                     else:
                         activate_slot(
@@ -7234,6 +7253,7 @@ class HostedHarnessGateway:
                             organization_id=job.organization_id,
                             is_fix_check_run=bool(job.fix_run_id),
                         )
+                        slot_state["live_sandbox_unconfirmed"] = False
                     slot_state["handled"] = True
                 finally:
                     slot_state["transitioning"] = False
@@ -7242,15 +7262,45 @@ class HostedHarnessGateway:
                 )
             slot_state["transitioning"] = True
             try:
-                activated = activate_slot(
-                    slot_id,
-                    provider_ref=str(sandbox.id),
-                    ttl_seconds=ttl_seconds,
-                    kind=SandboxSlot.Kind.HOSTED_JOB,
-                    owner_id=str(job.id),
-                    organization_id=job.organization_id,
-                    is_fix_check_run=bool(job.fix_run_id),
-                )
+                try:
+                    activated = activate_slot(
+                        slot_id,
+                        provider_ref=str(sandbox.id),
+                        ttl_seconds=ttl_seconds,
+                        kind=SandboxSlot.Kind.HOSTED_JOB,
+                        owner_id=str(job.id),
+                        organization_id=job.organization_id,
+                        is_fix_check_run=bool(job.fix_run_id),
+                    )
+                except Exception:
+                    gone = False
+                    try:
+                        gone = delete_provider_sandbox_confirm_gone(
+                            self.client, str(sandbox.id)
+                        )
+                    except Exception:
+                        logger.exception(
+                            "activate_slot failure sandbox cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            sandbox.id,
+                        )
+                    if gone:
+                        slot_state["live_sandbox_unconfirmed"] = False
+                        try:
+                            release_slot(
+                                slot_id,
+                                reason="activate_slot_failed",
+                                allow_active=False,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "activate_slot failure slot release failed job=%s slot_id=%s",
+                                job.id,
+                                slot_id,
+                            )
+                    slot_state["handled"] = True
+                    raise
+                slot_state["live_sandbox_unconfirmed"] = False
                 slot_state["handled"] = True
             finally:
                 slot_state["transitioning"] = False
@@ -8629,22 +8679,27 @@ class HostedHarnessGateway:
                                 exc_info=True,
                             )
                 return  # Otherwise the draft sweep still owns this retired lease.
+        deleted_now = False
+
+        def _delete_now() -> bool:
+            nonlocal deleted_now
+            deleted_now = (
+                self._delete_chat_sandbox(
+                    provider_ref,
+                    conversation.id,
+                    ephemeral_key_id=ephemeral_key_id,
+                )
+                if ephemeral_key_id is not None
+                else self._delete_chat_sandbox(provider_ref, conversation.id)
+            )
+            return deleted_now
+
         stop_detached_sandbox(
             conversation.id,
             provider_ref,
-            delete_now=(
-                (
-                    lambda: self._delete_chat_sandbox(
-                        provider_ref,
-                        conversation.id,
-                        ephemeral_key_id=ephemeral_key_id,
-                    )
-                )
-                if ephemeral_key_id is not None
-                else (lambda: self._delete_chat_sandbox(provider_ref, conversation.id))
-            ),
+            delete_now=_delete_now,
         )
-        if slot_id is not None and not db_unavailable:
+        if deleted_now and slot_id is not None and not db_unavailable:
             try:
                 release_slot(slot_id, reason="unclaimed_chat_sandbox")
             except (DatabaseError, InterfaceError):
@@ -8920,6 +8975,14 @@ class HostedHarnessGateway:
         capability = None
         started = False
         try:
+            activate_slot(
+                chat_slot.id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=ttl_seconds,
+                kind=SandboxSlot.Kind.CHAT,
+                owner_id=chat_owner,
+                organization_id=job.organization_id,
+            )
             capability = issue_conversation_capability(
                 conversation,
                 endpoint_base_url=endpoint_base_url,
@@ -8935,14 +8998,6 @@ class HostedHarnessGateway:
             )
             if capability is None:
                 return None
-            activate_slot(
-                chat_slot.id,
-                provider_ref=str(sandbox.id),
-                ttl_seconds=ttl_seconds,
-                kind=SandboxSlot.Kind.CHAT,
-                owner_id=chat_owner,
-                organization_id=job.organization_id,
-            )
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(

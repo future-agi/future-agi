@@ -196,7 +196,12 @@ async def recover_or_release_hosted_harness_launch(
                         terminal_job,
                     )
 
-            release_slot(input.slot_id, reason=release_reason, fence_expired=True)
+            release_slot(
+                input.slot_id,
+                reason=release_reason,
+                fence_expired=True,
+                allow_active=False,
+            )
             return (
                 HostedHarnessLaunchRecoveryOutput(state=target_state),
                 None,
@@ -259,7 +264,12 @@ async def launch_hosted_harness_job(
                 .first()
             )
             if job is None or job.deleted:
-                release_slot(input.slot_id, reason="deleted", fence_expired=True)
+                release_slot(
+                    input.slot_id,
+                    reason="deleted",
+                    fence_expired=True,
+                    allow_active=False,
+                )
                 raise ApplicationError(
                     "Hosted harness job was deleted before launch",
                     {
@@ -443,7 +453,12 @@ async def record_hosted_harness_launch_failure(
                 .first()
             )
             if job is None or job.deleted:
-                release_slot(input.slot_id, reason="canceled", fence_expired=True)
+                release_slot(
+                    input.slot_id,
+                    reason="canceled",
+                    fence_expired=True,
+                    allow_active=False,
+                )
                 terminal_job = job
                 outcome = HostedHarnessLaunchRecoveryOutput(
                     state=HostedHarnessJob.State.CANCELED
@@ -453,7 +468,12 @@ async def record_hosted_harness_launch_failure(
                 HostedHarnessJob.State.FAILED,
                 HostedHarnessJob.State.CANCELED,
             }:
-                release_slot(input.slot_id, reason="terminal", fence_expired=True)
+                release_slot(
+                    input.slot_id,
+                    reason="terminal",
+                    fence_expired=True,
+                    allow_active=False,
+                )
                 terminal_job = job
                 outcome = HostedHarnessLaunchRecoveryOutput(state=job.state)
             else:
@@ -468,7 +488,12 @@ async def record_hosted_harness_launch_failure(
                     return HostedHarnessLaunchRecoveryOutput(
                         state=job.state, attempt_id=str(attempt.id)
                     )
-                release_slot(input.slot_id, reason="launch_failed", fence_expired=True)
+                release_slot(
+                    input.slot_id,
+                    reason="launch_failed",
+                    fence_expired=True,
+                    allow_active=False,
+                )
                 if job.cancel_requested_at is None:
                     outcome = _fail(job)
                     terminal_job = job
