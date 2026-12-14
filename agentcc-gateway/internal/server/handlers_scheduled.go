@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,16 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
+
+func writeScheduledStoreUnavailable(w http.ResponseWriter, err error) {
+	slog.Warn("scheduled store unavailable", "error", err)
+	models.WriteError(w, &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    models.ErrTypeServer,
+		Code:    "store_unavailable",
+		Message: "Scheduled store unavailable, try again",
+	})
+}
 
 // scheduledSubmitRequest is the API request body for submitting a scheduled job.
 type scheduledSubmitRequest struct {
@@ -119,32 +130,38 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	// OrgID stays empty, so max_pending_jobs keeps counting every pending job
 	// together as before; ownership is the Principal.
 	job := &scheduled.ScheduledJob{
-		ID:          scheduled.NewJobID(),
-		Principal:   caller.principal,
-		Submitter:   caller.identity,
-		ClientIP:    trustedClientIP(r, h.resultIPACL.TrustedProxies),
-		Headers:     scheduledReplayHeaders(r),
-		Status:      scheduled.StatusPending,
-		ScheduledAt: scheduledAt,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-		Request:     req.Request,
-		Model:       partial.Model,
-		MaxAttempts: h.scheduledRetryAttempts,
-		WebhookURL:  req.WebhookURL,
-		Metadata:    req.Metadata,
+		ID:            scheduled.NewJobID(),
+		Principal:     caller.principal,
+		Submitter:     caller.identity,
+		SubmitterHash: caller.keyHash,
+		ClientIP:      trustedClientIP(r, h.resultIPACL.TrustedProxies),
+		Headers:       scheduledReplayHeaders(r),
+		Status:        scheduled.StatusPending,
+		ScheduledAt:   scheduledAt,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
+		Request:       req.Request,
+		Model:         partial.Model,
+		MaxAttempts:   h.scheduledRetryAttempts,
+		WebhookURL:    req.WebhookURL,
+		Metadata:      req.Metadata,
 	}
 
 	// A job can become due before the submit response has finished encoding.
 	queued := *job
 	if err := h.scheduledStore.Create(&queued); err != nil {
-		if err == scheduled.ErrOrgLimitExceeded {
+		if errors.Is(err, scheduled.ErrOrgLimitExceeded) {
 			models.WriteError(w, &models.APIError{
 				Status:  http.StatusTooManyRequests,
 				Type:    "rate_limit_error",
 				Code:    "too_many_jobs",
 				Message: "Maximum pending scheduled jobs exceeded",
 			})
+			return
+		}
+		var storeErr *scheduled.StoreError
+		if errors.As(err, &storeErr) {
+			writeScheduledStoreUnavailable(w, err)
 			return
 		}
 		models.WriteError(w, models.ErrInternal("Failed to create scheduled job: "+err.Error()))
@@ -177,7 +194,11 @@ func (h *Handlers) GetScheduledJob(w http.ResponseWriter, r *http.Request) {
 	// Another owner's job gets the same 404 as an unknown id.
 	job, err := h.scheduledStore.GetForPrincipal(jobID, caller.principal)
 	if err != nil {
-		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+		if errors.Is(err, scheduled.ErrJobNotFound) {
+			models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+			return
+		}
+		writeScheduledStoreUnavailable(w, err)
 		return
 	}
 
@@ -209,6 +230,11 @@ func (h *Handlers) ListScheduledJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, err := h.scheduledStore.ListByPrincipal(caller.principal, status, limit)
 	if err != nil {
+		var storeErr *scheduled.StoreError
+		if errors.As(err, &storeErr) {
+			writeScheduledStoreUnavailable(w, err)
+			return
+		}
 		models.WriteError(w, models.ErrInternal("Failed to list jobs: "+err.Error()))
 		return
 	}
@@ -251,7 +277,11 @@ func (h *Handlers) CancelScheduledJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+		if errors.Is(err, scheduled.ErrJobNotFound) {
+			models.WriteError(w, models.ErrNotFound("job_not_found", "Scheduled job not found"))
+			return
+		}
+		writeScheduledStoreUnavailable(w, err)
 		return
 	}
 
