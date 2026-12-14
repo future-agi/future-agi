@@ -229,10 +229,52 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _caller_has_connector_access(
+    connector: Any,
+    caller: Any,
+    workspace: Any = None,
+) -> bool:
+    """Return whether ``caller`` can use ``connector`` in ``workspace``.
+
+    Delegates to ``ee.falcon_ai.mcp_tools._caller_has_connector_access`` when
+    available so the eval prompt applies the same per-user check as the call
+    path.
+    """
+    from ee.falcon_ai import mcp_tools
+
+    shared_check = getattr(mcp_tools, "_caller_has_connector_access", None)
+    if shared_check is not None:
+        return bool(shared_check(connector, caller, workspace))
+
+    from accounts.models import Workspace
+    from accounts.models.user import User
+
+    caller_pk = getattr(caller, "pk", None)
+    if caller_pk is None:
+        return False
+    live_user = User.objects.filter(pk=caller_pk, is_active=True).first()
+    if live_user is None:
+        return False
+    if not live_user.can_access_organization(connector.organization):
+        return False
+    workspace_ids = {connector.workspace_id, getattr(workspace, "id", None)}
+    for workspace_id in workspace_ids - {None}:
+        live = Workspace.no_workspace_objects.filter(
+            id=workspace_id,
+            organization_id=connector.organization_id,
+            is_active=True,
+        ).first()
+        if live is None or not live_user.can_access_workspace(live):
+            return False
+    return True
+
+
 def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
+    user: Any = None,
+    workspace: Any = None,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -242,6 +284,8 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
+        user:             Caller User instance from request context, or None.
+        workspace:        Workspace instance from request context, or None.
 
     Returns:
         {
@@ -298,31 +342,43 @@ def gather_available_resources(
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
-    # MCP tools — fetch from Falcon AI connectors for this org
+    # MCP tools — fetch from Falcon AI connectors the caller can use
     try:
-        from ee.falcon_ai.models import MCPConnector
+        if organization_id and getattr(user, "pk", None) is not None:
+            from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
+            from ee.falcon_ai.models import MCPConnector
+            from tfc.middleware.workspace_context import no_workspace_access_bound
 
-        connectors = MCPConnector.objects.filter(
-            organization_id=organization_id,
-            is_active=True,
-            is_verified=True,
-        )
-        mcp_tools = []
-        for connector in connectors:
-            discovered = connector.discovered_tools or []
-            enabled = connector.enabled_tool_names or []
-            for tool_schema in discovered:
-                tool_name = tool_schema.get("name", "")
-                # If enabled list is set, only include enabled tools
-                if enabled and tool_name not in enabled:
-                    continue
-                mcp_tools.append(
-                    {
-                        "name": tool_name,
-                        "description": tool_schema.get("description", ""),
-                    }
-                )
-        resources["mcp_tools"] = mcp_tools
+            if workspace is not None or not no_workspace_access_bound():
+                connectors = MCPConnector.no_workspace_objects.filter(
+                    organization_id=organization_id,
+                    is_active=True,
+                    is_verified=True,
+                ).select_related("organization")
+                if workspace is not None:
+                    from model_hub.utils.workspace_scope import workspace_filter
+
+                    connectors = connectors.filter(
+                        workspace_filter(workspace, field_name="workspace")
+                    )
+
+                mcp_tools: list[dict[str, Any]] = []
+                for connector in connectors:
+                    if not _caller_has_connector_access(connector, user, workspace):
+                        continue
+                    for tool_schema in _enabled_tool_schemas(connector):
+                        if not isinstance(tool_schema, dict):
+                            continue
+                        tool_name = tool_schema.get("name", "")
+                        if not isinstance(tool_name, str) or not tool_name:
+                            continue
+                        mcp_tools.append(
+                            {
+                                "name": tool_name,
+                                "description": tool_schema.get("description", ""),
+                            }
+                        )
+                resources["mcp_tools"] = mcp_tools
     except Exception as e:
         logger.debug("Could not fetch MCP tools", error=str(e))
 
