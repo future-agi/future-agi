@@ -188,6 +188,15 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    InvalidTagsError,
+    SavedTagsError,
+    normalize_tag_items,
+    span_project_in_scope,
+    write_saved_tags,
+)
 from tracer.services.clickhouse.v2.span_selectors import (
     bound_observe_list_value,
     flatten_span_attributes_into_entry,
@@ -807,6 +816,16 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
         return scope
 
     return scope & Q(**{workspace_field: workspace})
+
+
+def _collector_span_project(request, span_id: str) -> Project | None:
+    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
+    no Postgres row; ``None`` when no project the caller can write holds it."""
+    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
+        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    )
+    project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
+    return projects.filter(id=project_id).first() if project_id else None
 
 
 def _span_relation_scopes(request: Any, project: Project) -> dict[str, QuerySet[Any]]:
@@ -2511,6 +2530,73 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=False, methods=["post"], url_path="update-tags")
     def update_tags(self, request, *args, **kwargs):
         """Update tags for an observation span."""
+        # The docstring above is the published API description; keep it as is.
+        # With FI_SAVED_TAGS_ENABLED off (the default) this is the Postgres-only
+        # edit: ``tags`` must be a list and the span must have a Postgres row.
+        # With it on, ``tags`` is a list of strings or {name, color} objects,
+        # checked by normalize_tag_items (the trace tags endpoint applies the
+        # same rule), and a span that exists only in ClickHouse can be tagged
+        # too. The PII-scrubbed tags are saved to the Postgres row first, when
+        # there is one, and then to the saved-tags table. A failed saved-tags
+        # write answers 500 and leaves the Postgres edit in place.
+        if not saved_tags_enabled():
+            return self._update_tags_postgres_only(request)
+        try:
+            span_id = request.data.get("span_id")
+            if not span_id:
+                return self._gm.bad_request("span_id is required")
+            raw_tags = request.data.get("tags")
+            if raw_tags is None:
+                return self._gm.bad_request("tags field is required")
+            try:
+                tags = normalize_tag_items(raw_tags)
+            except InvalidTagsError as exc:
+                return self._gm.bad_request(str(exc))
+            span = (
+                ObservationSpan.objects.using("default")
+                .select_related("project")
+                .filter(
+                    _project_workspace_scope_q(request),
+                    id=span_id,
+                    project__organization=_get_request_organization(request),
+                )
+                .first()
+            )
+            project = (
+                span.project
+                if span is not None
+                else _collector_span_project(request, str(span_id))
+            )
+            if project is None:
+                return self._gm.bad_request("Observation span not found")
+            row: dict[str, Any] = {"project": project, "tags": tags}
+            scrub_pii_in_span_rows([row])
+            tags = row["tags"]
+            if span is not None:
+                span.tags = tags
+                span.save(update_fields=["tags"])
+            write_saved_tags(
+                project_id=project.id,
+                entity_type=ENTITY_SPAN,
+                entity_id=span_id,
+                tags=tags,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+                updated_by=getattr(request.user, "id", None),
+            )
+            return self._gm.success_response({"id": str(span_id), "tags": tags})
+        except SavedTagsError:
+            logger.exception("Error saving span tags")
+            return self._gm.internal_server_error_response("Error updating tags")
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("span_tags_update_failed", error_type=type(e).__name__)
+            return self._gm.bad_request("Error updating tags")
+
+    def _update_tags_postgres_only(self, request):
+        """The span tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
+        Postgres row only, with no saved-tags read or write."""
         try:
             span_id = request.data.get("span_id")
             if not span_id:
