@@ -378,7 +378,7 @@ def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkey
     sandbox = provider.create.return_value
     sandbox.process.exec.return_value.exit_code = 0
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
-    sandbox.fs.download_file.return_value = archives.pack_archive(files)
+    sandbox.fs.download_file_stream.return_value = (archives.pack_archive(files),)
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )

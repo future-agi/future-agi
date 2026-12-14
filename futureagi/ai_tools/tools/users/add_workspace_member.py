@@ -69,11 +69,10 @@ class AddWorkspaceMemberTool(BaseTool):
             role, level = workspace_role_and_level(params.role)
         except UnknownWorkspaceRole as error:
             return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
+        requested_org_level = Level.STRING_TO_LEVEL[params.role]
         # The requested role grants at most the actor's own organization level,
         # as for invite_users, even though it is stored as a workspace role.
-        if not can_invite_at_level(
-            membership_level(actor, org), Level.STRING_TO_LEVEL[params.role]
-        ):
+        if not can_invite_at_level(membership_level(actor, org), requested_org_level):
             return ToolResult.error(
                 "You can't give someone a role above your own.",
                 error_code="PERMISSION_DENIED",
