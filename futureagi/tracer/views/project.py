@@ -465,8 +465,14 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # The collector caches each project's trace_type; drop it on commit,
             # the same way a delete does, so the next ingest reads the new one.
             project_ids = [str(instance.id)]
+            org_id = str(instance.organization_id) if instance.organization_id else None
+            ws_id = str(instance.workspace_id) if instance.workspace_id else None
             transaction.on_commit(
-                lambda: project_deletion.publish_project_invalidation(project_ids)
+                lambda: project_deletion.publish_project_invalidation(
+                    project_ids,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
             )
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
@@ -571,9 +577,17 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     # The collector briefly caches that a name has no Experiment
                     # project; drop that on commit so the new one is seen at once.
                     project_ids = [str(project.id)]
+                    org_id = (
+                        str(project.organization_id)
+                        if project.organization_id
+                        else None
+                    )
+                    ws_id = str(project.workspace_id) if project.workspace_id else None
                     transaction.on_commit(
                         lambda: project_deletion.publish_project_invalidation(
-                            project_ids
+                            project_ids,
+                            organization_id=org_id,
+                            workspace_id=ws_id,
                         )
                     )
 
