@@ -74,7 +74,8 @@ def test_simulation_optimiser_fallback_with_disagreeing_model_fields_builds_no_e
 
     fallback.assert_not_called()
     assert score == 0.0
-    assert MESSAGE in reason
+    assert reason == "evaluation failed"
+    assert MESSAGE not in reason
 
 
 def test_direct_evaluator_fallback_on_a_template_naming_a_decision_model_builds_no_evaluator():
@@ -92,4 +93,5 @@ def test_direct_evaluator_fallback_on_a_template_naming_a_decision_model_builds_
 
     fallback.assert_not_called()
     assert score == 0.0
-    assert MESSAGE in reason
+    assert reason == "evaluation failed"
+    assert MESSAGE not in reason

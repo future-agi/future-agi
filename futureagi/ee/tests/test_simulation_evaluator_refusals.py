@@ -180,7 +180,7 @@ def test_other_eval_errors_still_score_zero(fake_eval):
     )
     assert result.metadata["component_evals"] == {
         "cfg-measured_eval": {"score": 1.0, "reason": "good"},
-        "cfg-broken_eval": {"score": 0.0, "reason": "Evaluation error: eval boom"},
+        "cfg-broken_eval": {"score": 0.0, "reason": "evaluation failed"},
     }
     assert "not_measured" not in result.metadata
     assert sorted(fake_eval.runs) == ["error", "pass"]
