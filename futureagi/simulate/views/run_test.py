@@ -270,6 +270,7 @@ from simulate.utils.test_execution import (
 from simulate.utils.test_execution_utils import (
     TestExecutionUtils,
     build_eval_column,
+    eval_template_visible_to_organization,
     reconcile_eval_column_order,
     reconcile_scenario_column_order,
 )
@@ -3086,16 +3087,28 @@ class TestExecutionDetailView(APIView):
                 .prefetch_related("transcripts", "snapshots", "chat_messages")
             ).order_by("created_at")
 
+            run_organization_id = test_execution.run_test.organization_id
             # ``all_objects``: an eval removed from the environment keeps its
             # stored verdicts and its column on this surface, marked rather
             # than hidden. ``select_related`` covers the template reads in
             # ``build_eval_column`` and in the row serializer's
-            # ``template_type`` lookup.
-            all_eval_configs = list(
+            # ``template_type`` lookup. Bindings to another organization's
+            # template are excluded regardless of soft-delete state so their
+            # template config is never exposed by the run grid.
+            raw_eval_configs = list(
                 SimulateEvalConfig.all_objects.filter(
                     run_test=test_execution.run_test
                 ).select_related("eval_template")
             )
+            all_eval_configs: list[SimulateEvalConfig] = []
+            hidden_eval_ids: set[str] = set()
+            for config in raw_eval_configs:
+                if eval_template_visible_to_organization(
+                    config.eval_template, run_organization_id
+                ):
+                    all_eval_configs.append(config)
+                else:
+                    hidden_eval_ids.add(str(config.id))
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
@@ -3179,7 +3192,11 @@ class TestExecutionDetailView(APIView):
                     default_columns = copy.deepcopy(DEFAULT_CHAT_SIM_COL)
 
                 for eval_config in eval_configs:
-                    default_columns.append(build_eval_column(eval_config))
+                    default_columns.append(
+                        build_eval_column(
+                            eval_config, organization_id=run_organization_id
+                        )
+                    )
 
                 # Save the default column order
                 _save_column_order(test_execution, default_columns, mark_provider=True)
@@ -3201,11 +3218,13 @@ class TestExecutionDetailView(APIView):
                 if isinstance(eo, dict):
                     evaluated_eval_ids.update(eo.keys())
                     for eval_id, eval_output in eo.items():
+                        eval_id_str = str(eval_id)
                         if (
-                            isinstance(eval_output, dict)
+                            eval_id_str not in hidden_eval_ids
+                            and isinstance(eval_output, dict)
                             and eval_output.get("source") == "harness"
                         ):
-                            harness_eval_outputs.setdefault(str(eval_id), eval_output)
+                            harness_eval_outputs.setdefault(eval_id_str, eval_output)
             # Reconciled against every config the run test has ever had, so a
             # removed eval keeps its column and the table can draw it marked.
             column_order, eval_columns_changed = reconcile_eval_column_order(
@@ -3213,6 +3232,7 @@ class TestExecutionDetailView(APIView):
                 eval_configs=all_eval_configs,
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
+                organization_id=run_organization_id,
             )
             if eval_columns_changed:
                 _save_column_order(test_execution, column_order)
