@@ -256,7 +256,7 @@ def mark_refused_export_columns_failed(
         list(
             Dataset.no_workspace_objects.using("default")
             .select_for_update(no_key=True)
-            .filter(pk=dataset_pk)
+            .filter(pk=dataset_pk, organization_id=organization_pk)
             .values("pk")
         )
         filters: list[Any] = []
