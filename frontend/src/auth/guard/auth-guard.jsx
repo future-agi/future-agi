@@ -16,8 +16,15 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
-import { usePostLoginPath } from "src/hooks/useDeploymentMode";
-import { safeInAppPath } from "src/utils/safeInAppPath";
+import {
+  useDeploymentMode,
+  usePostLoginPath,
+} from "src/hooks/useDeploymentMode";
+import {
+  consumeStoredReturnTo,
+  isFalconRoute,
+  resolvePostLoginTarget,
+} from "src/utils/postLoginTarget";
 
 // ----------------------------------------------------------------------
 
@@ -43,6 +50,7 @@ function Container({ children }) {
   const router = useRouter();
 
   const { authenticated, method, user, initialize } = useAuthContext();
+  const { isOSS } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
 
   const [checked, setChecked] = useState(false);
@@ -60,7 +68,6 @@ function Container({ children }) {
       queryParams.get("sso_token") || queryParams.get("access_token");
     const refreshToken = queryParams.get("refresh_token");
     const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
     if (!authenticated) {
       if (sso_token) {
@@ -77,12 +84,11 @@ function Container({ children }) {
         //   // redirect to onboarding page
         //   window.location.href = "/auth/jwt/setup-org";
         // } else {
+        const returnTo = consumeStoredReturnTo({ isOSS });
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
           window.location.href = returnTo;
         } else {
-          localStorage.removeItem("redirectUrl");
           window.location.href = window.location.pathname;
         }
         // }
@@ -103,14 +109,16 @@ function Container({ children }) {
 
       const loginPath = loginPaths[method];
 
-      const href = `${loginPath}?${searchParams}`;
+      // Self-hosted builds have no Falcon AI page to come back to.
+      const skipReturnTo = isOSS && isFalconRoute(window.location.pathname);
+      const href = skipReturnTo ? loginPath : `${loginPath}?${searchParams}`;
 
       router.replace(href);
     } else {
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
-        const samlNext = safeInAppPath(storedSamlNext);
+        const samlNext = resolvePostLoginTarget(storedSamlNext, { isOSS });
         if (samlNext) {
           router.replace(samlNext);
           return;
@@ -118,7 +126,7 @@ function Container({ children }) {
       }
       setChecked(true);
     }
-  }, [authenticated, method, router, initialize]);
+  }, [authenticated, method, router, initialize, isOSS]);
 
   useEffect(() => {
     check();
