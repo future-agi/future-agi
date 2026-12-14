@@ -69,7 +69,8 @@ PROJECT_SET = "takes its project set from a project manager"
 # project. A closed set of readers, each called only from the modules listed in
 # ``HIDDEN_READERS``.
 HIDDEN_ON_PURPOSE = "reads the hidden project on purpose"
-# Deployment telemetry counts every span and trace, hidden projects included.
+# Deployment telemetry, and Cloud's measure of the storage an org is billed
+# for, count every span and trace, hidden projects included.
 COUNTS_ON_PURPOSE = "counts it on purpose"
 # Matched only through a ``FROM {...}`` template over a table that holds no
 # span; its filing names that table.
@@ -791,6 +792,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "trace_stats_query",
             )
         },
+    },
+    "ee.cloud.billing.billing_v2_views": {
+        name: filed(
+            COUNTS_ON_PURPOSE,
+            why=(
+                "Billing V2 extended retention: sums the bytes an org stores "
+                "(spans, gateway logs, eval results, recordings) to bill it per "
+                "GB; every stored span counts, hidden projects included, and "
+                "only a byte total leaves it"
+            ),
+        )
+        for name in (
+            "_measure_clickhouse_span_bytes",
+            "_measure_stored_rows_bytes",
+            "_pg_sum_column_sizes",
+        )
     },
     "ee.agenthub.traceerroragent.error_cluster": {
         (
@@ -3088,6 +3105,16 @@ BY_ID_WITHOUT_AN_ID = {
 }
 
 TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
+# The other readers that count every span on purpose: Cloud's billed-storage
+# measure (Billing V2 extended retention).
+BILLED_STORAGE_MEASURES = frozenset(
+    f"ee.cloud.billing.billing_v2_views:{name}"
+    for name in (
+        "_measure_clickhouse_span_bytes",
+        "_measure_stored_rows_bytes",
+        "_pg_sum_column_sizes",
+    )
+)
 
 
 def operator_tooling(module):
@@ -3294,11 +3321,14 @@ def _filing_problems(readers):
             problems.append(
                 f"{key} opens the hidden project and is not in the callers map"
             )
-        if COUNTS_ON_PURPOSE in filing.buckets and not module.startswith(
-            TELEMETRY_MODULE_PREFIX
+        if (
+            COUNTS_ON_PURPOSE in filing.buckets
+            and not module.startswith(TELEMETRY_MODULE_PREFIX)
+            and key not in BILLED_STORAGE_MEASURES
         ):
             problems.append(
-                f"{key} counts it on purpose but is not deployment telemetry"
+                f"{key} counts it on purpose but is not deployment telemetry "
+                "or the billed-storage measure"
             )
         no_live_caller = filing.why.startswith("no live caller")
         if NO_CALLER_WORDS.search(filing.why) and NOT_A_USER_READ not in filing.buckets:

@@ -162,10 +162,18 @@ def _tiers(
 
 @pytest.fixture
 def cloud_billing(monkeypatch):
-    """Enable cloud list-rate pricing backed by BillingConfig (no hardcoded bypass)."""
+    """Enable cloud list-rate pricing backed by BillingConfig (no hardcoded bypass).
+
+    With the Cloud V2 billing package, dimension_unit_usd prices from the V2
+    catalog before BillingConfig. These tests set their own rates, so the
+    catalog lookup is left out and the stubbed tiers below are the price.
+    """
     from ee.usage.services.config import BillingConfig
 
     tiers = _tiers()
+    monkeypatch.setattr(
+        harness_usage, "_v2_dimension_unit_usd", lambda dimension, org_id=None: None
+    )
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
     monkeypatch.setattr(

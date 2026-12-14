@@ -29,6 +29,12 @@ requires_cloud_billing = pytest.mark.skipif(
     not has_ee("ee.cloud"), reason="requires ee/cloud billing.yaml (OSS lane)"
 )
 
+# The authoring stages below, priced on gemini-3.7-flash, in credits (100 per
+# dollar). Pricing V2 bills model cost at list price (ee billing.yaml
+# ai_cost_markup: 1.0); the 1.2 markup before it made these 70.2 and 185.4.
+ONE_STAGE_CREDITS = 58.5  # $0.585
+TWO_ATTEMPTS_CREDITS = 154.5  # $1.545
+
 
 @pytest.fixture
 def hosted_attempt(organization):
@@ -168,13 +174,13 @@ def test_authoring_tokens_become_deterministic_ai_credit_events(
     assert len(events) == 2
     assert events[0].event_id == events[1].event_id
     assert events[0].event_type == "harness_authoring"
-    assert events[0].amount == pytest.approx(70.2)
+    assert events[0].amount == pytest.approx(ONE_STAGE_CREDITS)
     assert events[0].properties["model"] == "gemini-3.7-flash"
     assert events[0].properties["cached_input_tokens"] == 800_000
     capability.attempt.job.refresh_from_db()
     assert harness_usage.harness_consumption(capability.attempt.job)[
         "ai_credits"
-    ] == pytest.approx(70.2)
+    ] == pytest.approx(ONE_STAGE_CREDITS)
 
 
 @pytest.mark.django_db
@@ -238,7 +244,7 @@ def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     job.save(update_fields=["payload"])
 
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(70.2)
+    assert consumption["ai_credits"] == pytest.approx(ONE_STAGE_CREDITS)
     assert events == []
 
     second = register_attempt(job.id, endpoint_base_url="https://platform.example")
@@ -246,21 +252,23 @@ def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     job.refresh_from_db()
     job.payload["metadata"]["harness_spend"]["attempts"]["2"] = second_spend
     job.save(update_fields=["payload"])
-    assert harness_usage.harness_consumption(job)["ai_credits"] == pytest.approx(185.4)
+    assert harness_usage.harness_consumption(job)["ai_credits"] == pytest.approx(
+        TWO_ATTEMPTS_CREDITS
+    )
     assert events == []
 
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(capability.attempt.id, provider_ref="", verified_absent=True)
     job.refresh_from_db()
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(185.4)
+    assert consumption["ai_credits"] == pytest.approx(TWO_ATTEMPTS_CREDITS)
 
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(second.attempt.id, provider_ref="", verified_absent=True)
     job.refresh_from_db()
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(185.4)
-    assert sum(event.amount for event in events) == pytest.approx(185.4)
+    assert consumption["ai_credits"] == pytest.approx(TWO_ATTEMPTS_CREDITS)
+    assert sum(event.amount for event in events) == pytest.approx(TWO_ATTEMPTS_CREDITS)
     register_attempt(job.id, endpoint_base_url="https://platform.example")
     job.refresh_from_db()
     job.payload["metadata"]["harness_spend"]["attempts"]["3"] = {
@@ -339,7 +347,7 @@ def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     assert [(event.event_type, event.properties["model"]) for event in events] == [
         ("harness_authoring", "gemini-3.7-flash")
     ]
-    assert events[0].amount == pytest.approx(70.2)
+    assert events[0].amount == pytest.approx(ONE_STAGE_CREDITS)
 
 
 @pytest.mark.django_db

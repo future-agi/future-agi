@@ -35,13 +35,24 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.mark.unit
 class TestCheckUsageUnit:
-    """Unit tests for check_usage logic. Redis is mocked."""
+    """Unit tests for check_usage logic. Redis is mocked.
+
+    The free-plan cases test the Redis quota check of an install without the
+    Cloud V2 billing package. With that package, Cloud's V2 admission answers
+    for a hard-cap plan instead (tested in ee), so its hop is switched off.
+    """
 
     @pytest.fixture(autouse=True)
     def _active_billing_status(self):
-        with patch(
-            "ee.usage.services.metering._get_cached_billing_status",
-            return_value="active",
+        with (
+            patch(
+                "ee.usage.services.metering._get_cached_billing_status",
+                return_value="active",
+            ),
+            patch(
+                "ee.usage.services.metering._check_cloud_v2_usage_admission",
+                return_value=None,
+            ),
         ):
             yield
 

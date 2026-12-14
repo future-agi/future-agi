@@ -73,8 +73,11 @@ def _rate(key, default=None):
     return None if value is None else Decimal(str(value)) / 1_000_000
 
 
-# billing.yaml: credits = cost * ai_cost_markup (1.2) / 0.01 USD per credit.
-CREDITS_PER_USD = Decimal("1.2") / Decimal("0.01")
+# Pricing V2 (ee billing.yaml): credits = cost * ai_cost_markup (1.0, list
+# price) / 0.01 USD per credit, and a harness_authoring charge lands on the
+# ai_feature_usd dimension (pricing_v2.event_types), not ai_credits.
+CREDITS_PER_USD = Decimal("1.0") / Decimal("0.01")
+CHARGE_DIMENSION = "ai_feature_usd"
 
 
 def _cost_file(model=PRODUCTION_READING_MODEL, extra_stage=None):
@@ -208,7 +211,7 @@ def test_a_reading_is_charged_its_cost_file_once_to_its_organization(
     assert row.organization_id == organization.id
     assert row.event_id == uuid5(subject_id, "reading:agent:understand-agent")
     assert row.event_type == "harness_authoring"
-    assert row.dimension == "ai_credits"
+    assert row.dimension == CHARGE_DIMENSION
     assert row.amount_raw == pytest.approx(expected_credits, abs=Decimal("0.001"))
     assert Decimal(str(report["records"][0]["cost_usd"])) == pytest.approx(
         expected_usd, abs=Decimal("0.000002")
@@ -223,7 +226,7 @@ def test_a_reading_is_charged_its_cost_file_once_to_its_organization(
     assert row.properties["complete"] is False
     assert not UsageEventLog.objects.filter(organization=other_organization).exists()
     summary = UsageSummary.objects.get(
-        organization=organization, dimension="ai_credits"
+        organization=organization, dimension=CHARGE_DIMENSION
     )
     charged = summary.total_usage
 
@@ -285,7 +288,7 @@ def test_three_attempts_at_one_reading_are_charged_once(ledger, organization):
     _record(organization, uuid4(), spend, subject_id)
     _drain()
     charged = UsageSummary.objects.get(
-        organization=organization, dimension="ai_credits"
+        organization=organization, dimension=CHARGE_DIMENSION
     ).total_usage
     _record(organization, uuid4(), spend, subject_id)
     _record(organization, uuid4(), spend, subject_id)
@@ -294,7 +297,7 @@ def test_three_attempts_at_one_reading_are_charged_once(ledger, organization):
     assert UsageEventLog.objects.filter(organization=organization).count() == 1
     assert (
         UsageSummary.objects.get(
-            organization=organization, dimension="ai_credits"
+            organization=organization, dimension=CHARGE_DIMENSION
         ).total_usage
         == charged
     )
