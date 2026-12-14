@@ -418,8 +418,6 @@ describe("BillingPageV2", () => {
 
 
   it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
-
-  it("formats raw meter keys into readable invoice line descriptions", async () => {
     const { formatInvoiceLineDescription } = await import("../BillingPage");
     expect(
       formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
