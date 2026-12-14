@@ -60,6 +60,7 @@ from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
+from tfc.middleware.workspace_context import bind_membership_memo
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
 from tfc.routers import primary_required
 from tfc.utils.api_errors import (
@@ -482,11 +483,15 @@ class APIKeyAuthentication(BaseAuthentication):
                 # Validate that organization is active
 
                 # Bind user context for structured logging
+                bind_membership_memo(request, user)
                 request.auth_scope = auth_scope
                 self._bind_user_context(user, auth_scope)
 
                 # Set workspace context after JWT authentication
                 self._set_workspace_context(request, user)
+                if request.method not in ("GET", "HEAD", "OPTIONS"):
+                    # The view may change its own memberships during a mutation.
+                    request._membership_user = None
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -1453,12 +1458,25 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
         raise AuthenticationFailed("Invalid token format") from ex
 
 
-def _touch_non_saml_access_token(token_id, user_id, now):
-    """One-query liveness check; even a poisoned cache cannot authorize SAML.
+def _touch_live_token(rows, now, *, throttle):
+    if throttle:
+        rows = rows.using("default")
+        cutoff = now - timedelta(seconds=60)
+        if rows.filter(last_used_at__gt=cutoff).exists():
+            return True
+        if rows.filter(last_used_at__lte=cutoff).update(last_used_at=now):
+            return True
+        # A concurrent request may already have advanced this live token.
+        return rows.filter(last_used_at__gt=cutoff).exists()
+    return rows.update(last_used_at=now) == 1
+
+
+def _touch_non_saml_access_token(token_id, user_id, now, *, throttle=False):
+    """Validate the backing token before recording activity.
 
     A row backing a password reset link is never a session, so it neither
     passes here nor has its ``last_used_at`` moved forward."""
-    return (
+    rows = (
         AuthToken.objects.filter(
             id=token_id,
             user_id=user_id,
@@ -1470,9 +1488,8 @@ def _touch_non_saml_access_token(token_id, user_id, now):
         )
         .exclude(auth_origin=AuthTokenOrigin.SAML)
         .exclude(auth_origin=PASSWORD_RESET_ORIGIN)
-        .update(last_used_at=now)
-        == 1
     )
+    return _touch_live_token(rows, now, throttle=throttle)
 
 
 def _cache_transport_category(exc):
@@ -1586,16 +1603,20 @@ def decode_token(token: str, *, transport: str = "http"):
                 and str(user.pk) == str(user_id)
                 and user.is_active
                 and cache_data.get("token") == token
-                and _touch_non_saml_access_token(token_id, user_id, now)
-            ):
-                if "organization" not in user._state.fields_cache:
-                    user = User.objects.select_related("organization").get(pk=user.pk)
-                token_cache.call(
-                    "set",
-                    cache_key,
-                    {"token": token, "user": user, "non_saml_v1": True},
-                    timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+                and _touch_non_saml_access_token(
+                    token_id, user_id, now, throttle=transport == "http"
                 )
+            ):
+                reload_user = "organization" not in user._state.fields_cache
+                if reload_user:
+                    user = User.objects.select_related("organization").get(pk=user.pk)
+                if reload_user or transport != "http":
+                    token_cache.call(
+                        "set",
+                        cache_key,
+                        {"token": token, "user": user, "non_saml_v1": True},
+                        timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+                    )
                 outcome = "authenticated"
                 return user, token, None
 
@@ -1628,11 +1649,10 @@ def decode_token(token: str, *, transport: str = "http"):
                 token_row, user_id, now=now, transport=transport
             )
             user = User.objects.select_related("organization").get(id=user_id)
-            if (
-                AuthToken.objects.filter(id=token_id, is_active=True).update(
-                    last_used_at=now
-                )
-                != 1
+            if not _touch_live_token(
+                AuthToken.objects.filter(id=token_id, is_active=True),
+                now,
+                throttle=transport == "http",
             ):
                 raise SamlCredentialInvalid("token_inactive")
             outcome = "authenticated"
@@ -1663,7 +1683,9 @@ def decode_token(token: str, *, transport: str = "http"):
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
         )
-        if not _touch_non_saml_access_token(token_id, user_id, now):
+        if not _touch_non_saml_access_token(
+            token_id, user_id, now, throttle=transport == "http"
+        ):
             raise AuthenticationFailed("Invalid auth token")
 
         token_cache.call(

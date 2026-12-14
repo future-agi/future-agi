@@ -15,6 +15,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles, RoleMapping
+from tfc.middleware.workspace_context import membership_memo
 from tfc.utils.base_model import BaseModel
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
@@ -327,18 +328,20 @@ class User(AbstractBaseUser, PermissionsMixin):
     # --- Multi-org helpers ---
 
     def get_membership(self, organization):
-        """Get the active OrganizationMembership for a specific org, or None.
-
-        Membership changes can happen during invite, removal, and org-switch
-        flows. Always query the current active row so access-control decisions
-        do not reuse stale per-instance state after a membership is changed.
-        """
+        """Reuse the active membership within the authenticated request."""
+        memo = membership_memo(self)
+        org_id = getattr(organization, "pk", organization)
+        if memo is not None and org_id in memo:
+            return memo[org_id]
         try:
-            return OrganizationMembership.no_workspace_objects.get(
+            membership = OrganizationMembership.no_workspace_objects.get(
                 user=self, organization=organization, is_active=True
             )
         except OrganizationMembership.DoesNotExist:
-            return None
+            membership = None
+        if memo is not None:
+            memo[org_id] = membership
+        return membership
 
     def get_membership_level(self, organization):
         """Get integer RBAC level for a specific org."""
