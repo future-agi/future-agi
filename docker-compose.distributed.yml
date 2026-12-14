@@ -273,7 +273,9 @@ services:
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       working_dir: /app/backend
       restart: "no"
     environment:
@@ -348,7 +350,9 @@ services:
   # ==========================================================================
 
   frontend:
-    image: futureagi/frontend:${FRONTEND_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${FRONTEND_PORT:-3000}:80"
     environment:
@@ -369,7 +373,9 @@ services:
     restart: unless-stopped
 
   backend:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
     env_file:
@@ -420,7 +426,9 @@ services:
     restart: unless-stopped
 
   worker:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -452,7 +460,9 @@ services:
 
   worker-default:
     <<: &queue-worker
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
         - path: .env
@@ -567,7 +577,9 @@ services:
     # compose is local/dev only (prod runs on k8s/helm), so default the tag
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.66.0}
+    # x-release-please-end
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
@@ -629,7 +641,9 @@ services:
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
@@ -667,7 +681,9 @@ services:
     restart: unless-stopped
 
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
     env_file:
@@ -689,7 +705,9 @@ services:
   # A service added in docker-compose.override.yml that calls code-executor
   # must list both networks: [default, executor].
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
@@ -1135,7 +1153,7 @@ services:
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233
