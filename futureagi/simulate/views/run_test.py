@@ -172,12 +172,9 @@ from simulate.services.call_rerun import (
     call_snapshot,
     clear_call_for_rerun,
     closed_attempt_metadata,
-    eval_snapshot,
     has_active_eval_only_claim,
     has_newer_eval_stamp,
     hide_earlier_call_logs,
-    kept_on_eval_rerun,
-    reread_under_lock,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )

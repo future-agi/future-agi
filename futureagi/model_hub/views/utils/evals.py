@@ -133,6 +133,123 @@ def _canonical_playground_output(
     return payload
 
 
+def _build_eval_setup(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
+):
+    safe_config = (
+        without_call_context_urls(config) if isinstance(config, dict) else config
+    )
+    call_type = safe_config.get("call_type", None) if isinstance(safe_config, dict) else None
+    protect = False
+    is_only_eval = True
+    if call_type:
+        if call_type == "protect":
+            protect = True
+            is_only_eval = False
+
+    # The evaluator set-up writes its settings into the dict it is given.
+    data_config = (
+        copy.deepcopy(safe_config.get("config"))
+        if isinstance(safe_config, dict)
+        else {}
+    )
+    if not isinstance(data_config, dict):
+        data_config = {}
+    eval_id = eval_id or template.config.get("eval_type_id")
+
+    # Code evals: if the template is explicitly a code eval AND has code,
+    # ensure eval_id is set to CustomCodeEval (guards against frontend saving
+    # the wrong eval_type_id). Don't override for other eval types even if
+    # they happen to have a stale "code" key in their config.
+    if (
+        template.config.get("code")
+        and template.config.get("eval_type_id") == "CustomCodeEval"
+        and eval_id != "CustomCodeEval"
+    ):
+        eval_id = "CustomCodeEval"
+
+    # get eval class from eval_id (use provided eval_id if available, otherwise from template)
+    from evaluations.engine.registry import get_eval_class
+
+    eval_class = globals().get(eval_id)
+    if not eval_class:
+        try:
+            eval_class = get_eval_class(eval_id)
+        except Exception:
+            pass
+    futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
+    runner = EvaluationRunner(
+        eval_id,
+        is_only_eval=is_only_eval,
+        format_output=True,
+        futureagi_eval=futureagi_eval,
+        source=source,
+        source_id=str(template.id),
+        protect=protect,
+        organization_id=org.id,
+        workspace_id=workspace.id if workspace else None,
+        use_working_copy=use_working_copy,
+    )
+    # Ground-truth and feedback examples join the evaluator's message. A caller
+    # that measured that message before sending passes ``with_examples=False``,
+    # so what it measured is what is sent.
+    runner.examples_from_feedback = with_examples
+    # Read by the evaluator's set-up below, so set first. The caller passes the
+    # version only when building from saved versions is enabled; otherwise the
+    # legacy branch overlays its snapshot.
+    runner._resolved_version = resolved_version
+    runner.eval_template = template
+    if "mapping" in data_config:
+        data_config.pop("mapping")
+
+    eval_instance = runner._create_eval_instance(
+        config=data_config,
+        eval_class=eval_class,
+        model=model,
+        kb_id=kb_id,
+        runtime_config=safe_config,
+    )
+    return runner, eval_instance, eval_id, futureagi_eval
+
+
+def build_eval_instance(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+):
+    """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    _, eval_instance, _, _ = _build_eval_setup(
+        config,
+        template,
+        org,
+        model=model,
+        eval_id=eval_id,
+        workspace=workspace,
+        kb_id=kb_id,
+        source=source,
+        with_examples=with_examples,
+    )
+    return eval_instance
+
+
 def run_eval_func(
     config,
     mappings,

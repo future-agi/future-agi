@@ -18,7 +18,6 @@ from model_hub.views.scores import ScoreViewSet
 def test_score_list_allows_pagination_query_params():
     """ScoreViewSet.list must accept page/limit query params instead of returning 400."""
     from rest_framework.request import Request
-    from rest_framework.response import Response
     from rest_framework.test import APIRequestFactory
 
     factory = APIRequestFactory()

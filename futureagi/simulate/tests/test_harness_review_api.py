@@ -540,10 +540,52 @@ def test_a_draft_edited_while_its_changes_were_read_is_refused_and_nothing_is_de
         assert not ((open_draft(environment2, piece).documents or {}).get("review"))
 
 
-def test_healing_the_suite_index_keeps_every_decision(
-
-
 def test_actors_added_beside_empty_saved_limits_are_reviewed_one_by_one(
+    user, workspace, storage, auth_client
+):
+    import json
+
+    from simulate.services.harness_actor_rules import ACTORS_FILE, actor_rules
+    from simulate.services.harness_versioning.versions import record_authoring
+    from simulate.tests.test_harness_actors import CRM_CONTRACT, NAMES
+    from simulate.tests.test_harness_versioning_record import _authoring
+
+    # A build saves `limits: {}` and `unresolved: []`; the actors writer leaves empty ones out.
+    saved = {
+        "schema": actor_rules({})["formats"][ACTORS_FILE],
+        "actors": [],
+        "limits": {},
+        "unresolved": [],
+    }
+    environment = _versioned(user, workspace, "review-empty-limits", storage)
+    record_authoring(
+        environment,
+        _authoring(
+            names=NAMES[:1],
+            contract=CRM_CONTRACT,
+            **{ACTORS_FILE: json.dumps(saved)},
+        ),
+        origin="manual",
+        user=user,
+    )
+    environment.refresh_from_db()
+    for actor in (MANAGER, AUDITOR):
+        added = _add(auth_client, environment, actor)
+        assert added.status_code == 200, added.content
+
+    changes = [
+        one
+        for one in _review(auth_client, environment)["changes"]
+        if one["kind"] == "actor" or one["key"] == ACTORS_FILE
+    ]
+    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
+        ("actor:auditor", "added", "Add actor auditor"),
+        ("actor:manager", "added", "Add actor manager"),
+    ]
+    assert changes[1]["patch"][0]["value"]["name"] == MANAGER["name"]
+
+
+def test_healing_the_suite_index_keeps_every_decision(
     user, workspace, storage, auth_client
 ):
     import json
@@ -703,43 +745,3 @@ def test_a_non_lock_database_error_is_not_masked_as_draft_busy(
             expected_revisions=revisions,
             user=user,
         )
-
-
-    from simulate.services.harness_actor_rules import ACTORS_FILE, actor_rules
-    from simulate.services.harness_versioning.versions import record_authoring
-    from simulate.tests.test_harness_actors import CRM_CONTRACT, NAMES
-    from simulate.tests.test_harness_versioning_record import _authoring
-
-    # A build saves `limits: {}` and `unresolved: []`; the actors writer leaves empty ones out.
-    saved = {
-        "schema": actor_rules({})["formats"][ACTORS_FILE],
-        "actors": [],
-        "limits": {},
-        "unresolved": [],
-    }
-    environment = _versioned(user, workspace, "review-empty-limits", storage)
-    record_authoring(
-        environment,
-        _authoring(
-            names=NAMES[:1],
-            contract=CRM_CONTRACT,
-            **{ACTORS_FILE: json.dumps(saved)},
-        ),
-        origin="manual",
-        user=user,
-    )
-    environment.refresh_from_db()
-    for actor in (MANAGER, AUDITOR):
-        added = _add(auth_client, environment, actor)
-        assert added.status_code == 200, added.content
-
-    changes = [
-        one
-        for one in _review(auth_client, environment)["changes"]
-        if one["kind"] == "actor" or one["key"] == ACTORS_FILE
-    ]
-    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
-        ("actor:auditor", "added", "Add actor auditor"),
-        ("actor:manager", "added", "Add actor manager"),
-    ]
-    assert changes[1]["patch"][0]["value"]["name"] == MANAGER["name"]
