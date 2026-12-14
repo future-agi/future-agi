@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { replayBlockProps } from "src/utils/replay-block";
 import { CopyButton } from "../../buildDrawer/starts/startBits";
 import { MONO } from "../../buildDrawer/forms/formBits";
 import { RL_COPY } from "./rl.constants";
@@ -35,6 +36,7 @@ function KeyLine({ label, value }) {
         {label}
       </Typography>
       <Typography
+        {...replayBlockProps()}
         sx={{
           typography: "s2",
           fontFamily: MONO,

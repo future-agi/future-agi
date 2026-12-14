@@ -1,5 +1,5 @@
 // runs/ and runs/<run_ref>/ in the real shapes
-// (simulate/serializers/rl_ui.py in PR #9709). Rates are 0-1; credits are decimal
+// (simulate/serializers/rl_ui.py). Rates are 0-1; credits are decimal
 // strings, null when the stack has no prices. Each row's lock and its held-out lock are
 // null here; the handler fills them from the environment's lock history.
 
@@ -199,7 +199,7 @@ const longResults = [
 export const runsFixture = {
   full: { results: fullResults },
   long: { results: longResults },
-  // Long mode's runs on the lock before, more than one page of them, so S13 pages.
+  // Long mode's runs on the lock before, more than one page of them, so Earlier locks pages.
   longEarlier: Array.from({ length: 12 }, (_, index) =>
     row(index + 20, { name: `${LONG_RUN}-old-${index + 1}` }),
   ),

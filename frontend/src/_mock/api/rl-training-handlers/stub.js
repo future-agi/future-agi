@@ -2,8 +2,8 @@ import { HttpResponse, delay, passthrough } from "msw";
 
 /*
  * localStorage.rlStub picks what every RL handler does, without a reload:
- * - unset: answer with the full fixture
- * - "off": pass every RL request through to the backend
+ * - unset or "off": pass every RL request through to the backend
+ * - "full": answer with the full fixture
  * - "loading" | "empty" | "error" | "long": that state everywhere
  * - JSON {"default": "full", "<handler>": "<mode>"}: a mode per handler
  * Handlers: access, versions, lockPreview, lock, unlock, keyCreate (stand-ins); support,
@@ -22,7 +22,7 @@ import { HttpResponse, delay, passthrough } from "msw";
  * reads no runs (it lists the active lock's, runs/?lock=<id>).
  * Recipes:
  * - not locked: {"access":"empty"}
- * - locked, no trainer key yet (S5 offers Create key, S7 doesn't listen): {"access":"noKey"}
+ * - locked, no trainer key yet (the RL training drawer offers Create key, Training runs doesn't listen): {"access":"noKey"}
  * - lock refused, too few test scenarios: {"access":"empty","lockPreview":"empty"}
  * - ready-made refusal: {"access":"empty","lockPreview":"ready","lock":"ready"}
  * - real versions/ untouched: {"versions":"off"}
@@ -33,7 +33,7 @@ import { HttpResponse, delay, passthrough } from "msw";
  * - a run with more attempts than one page: {"attempts":"many"}
  * - a run with more logs than one page: {"runLogs":"many"}
  * - a run with more scenarios than one page: {"scenarios":"many"}
- * - held-out switched off (S5 step 5 shows why): {"support":"heldOutOff"}
+ * - held-out switched off (the RL training drawer step 5 shows why): {"support":"heldOutOff"}
  * - mixed compare (400 compare_mixed): no recipe, open ?tab=rl-training&rlCompare= with
  *   rebook-ppo-3 (a model) and rebook-ppo-4 (an agent):
  *   tr_2a4c6e80-1b3d-4f5a-8c7e-000000000003,tr_2a4c6e80-1b3d-4f5a-8c7e-000000000004
@@ -60,7 +60,7 @@ const known = (mode) => (MODES.has(mode) ? mode : "full");
 
 export const rlMode = (name) => {
   const raw = globalThis.localStorage?.getItem("rlStub");
-  if (!raw) return "full";
+  if (!raw) return "off";
   try {
     const parsed = JSON.parse(raw);
     if (typeof parsed === "string") return known(parsed);

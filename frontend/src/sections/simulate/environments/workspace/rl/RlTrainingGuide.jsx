@@ -141,9 +141,10 @@ export default function RlTrainingGuide({
       lock.testTasks,
       lock.rewardVersion,
     );
-  const heldOutOff =
-    support.data?.heldOut.available === false &&
-    (support.data.heldOut.reason || RL_COPY.steps.heldOut.off);
+  const heldOutOff = support.isError
+    ? RL_COPY.steps.heldOut.unknown
+    : support.data?.heldOut.available === false &&
+      (support.data.heldOut.reason || RL_COPY.steps.heldOut.off);
   const failed = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
 
@@ -223,7 +224,7 @@ export default function RlTrainingGuide({
     {
       title: RL_COPY.steps.heldOut.title,
       body: RL_COPY.steps.heldOut.body,
-      // Held-out switched off here: support/'s reason in place of the snippet (D56).
+      // Held-out switched off here: support/'s reason in place of the snippet.
       ...(heldOutOff
         ? {
             extra: (
@@ -295,6 +296,8 @@ export default function RlTrainingGuide({
         {!loading &&
           (locked
             ? canUnlockVersion &&
+              // A locked benchmark release refuses Unlock (409), so it isn't offered.
+              !env.benchmarkRelease?.isLocked &&
               active && (
                 <TextLink
                   onClick={() =>
@@ -339,7 +342,15 @@ export default function RlTrainingGuide({
               )))}
       </Stack>
 
-      <LocalSteps steps={steps} dense loading={loading} />
+      <LocalSteps
+        steps={steps.map((step) =>
+          createdKey && step.cmd?.includes(createdKey.secretKey)
+            ? { ...step, blocked: true }
+            : step,
+        )}
+        dense
+        loading={loading}
+      />
 
       <Box
         sx={{ ...BOX, "& > * + *": { borderTop: 1, borderColor: "divider" } }}
@@ -422,7 +433,7 @@ const wayStatus = (way) => {
   return way.reason ? `${WAYS.notSupported}. ${way.reason}` : WAYS.notSupported;
 };
 
-// What each way needs, and whether it works here (D2, D6), from support/.
+// What each way needs, and whether it works here, from support/.
 function WaysToTrain({ support }) {
   const [open, setOpen] = useState(false);
   const reduce = usePrefersReducedMotion();

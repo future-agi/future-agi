@@ -56,7 +56,7 @@ export const snippetValues = (lock) => ({
   secretKey: "<secret key>",
 });
 
-// Karthik's snippets (handoff 10 Dec, UI 1 to 5), laid out as short lines: comments above
+// The trainer snippets, laid out as short lines: comments above
 // the code they describe, one argument per line, placeholders quoted so each still runs.
 // The RL API on this site's host (app, dev, us, eu or local), so the snippets and the
 // Endpoint fact agree.
@@ -226,6 +226,8 @@ export const RL_COPY = {
       body: "Test scenarios run here and never reach your trainer. The second call reads the score.",
       // When support/ says off but sends no reason.
       off: "Held-out scoring is off for this environment.",
+      unknown:
+        "Couldn't check whether held-out scoring is on here. Reopen to try again.",
     },
   },
   key: {
@@ -294,7 +296,7 @@ export const pts = (change) =>
     ? "0 pts"
     : `${change > 0 ? "+" : "−"}${Math.abs(change).toLocaleString()} pts`;
 
-// Runs › Training runs (S7).
+// Runs › Training runs.
 export const RL_RUNS_COPY = {
   tabBar: (count) =>
     `Held-out score uses ${count ? count.toLocaleString() : "the"} scenarios your trainer never sees.`,
@@ -437,7 +439,7 @@ export const RL_HEADERS = [
   { label: RL_RUNS_COPY.columns.status, sx: { width: 90, minWidth: 90 } },
 ];
 
-// The Overview locked-version card's RL training row (S2).
+// The Overview locked-version card's RL training row.
 export const RL_ROW_COPY = {
   open: "Open RL training",
   notLocked: "Lock versions first, so rewards stay comparable.",
@@ -451,7 +453,7 @@ export const RL_ROW_COPY = {
 // Opens How grading works, from the Training runs tab bar.
 export const RL_HELP_PARAM = "rlHelp";
 
-// The Training runs help drawers (S11 to S13).
+// The Training runs help drawers.
 export const RL_HELP_COPY = {
   close: "Close",
   grading: {
@@ -521,7 +523,7 @@ export const lockDays = (lock) =>
 // "2026.11.2 Nov 20 – Dec 1", for the Training runs line.
 export const lockSpan = (lock) => `${lock.label} ${lockDays(lock)}`;
 
-// The run view (S8), opened in place from a Training runs row with ?rlRun=<id>.
+// The run view, opened in place from a Training runs row with ?rlRun=<id>.
 export const RL_RUN_PARAM = "rlRun";
 
 const plural = (count, one) =>
@@ -638,7 +640,7 @@ export const RL_RUN_VIEW_COPY = {
 // Attempts sent with no training_run label have no name: the Untagged row.
 export const runTitle = (run) => run.name ?? RL_RUNS_COPY.untagged;
 
-// The attempt drawer (S9), opened from an Attempts row.
+// The attempt drawer, opened from an Attempts row.
 export const RL_ATTEMPT_COPY = {
   // The row's round and checkpoint, then its number in the run.
   subtitle: (attempt) =>
@@ -667,7 +669,7 @@ export const RL_ATTEMPT_COPY = {
   loadError: "Couldn't load this attempt",
 };
 
-// Compare training runs (S10), opened in place with ?rlCompare=<id>,<id>.
+// Compare training runs, opened in place with ?rlCompare=<id>,<id>.
 export const RL_COMPARE_PARAM = "rlCompare";
 // compare/ refuses more runs than this (compare_invalid).
 export const RL_COMPARE_MAX = 5;

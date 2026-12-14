@@ -1,5 +1,5 @@
 // scenarios/, pass-rules/, attempts/, runs/<run_ref>/logs/, attempts/<ref>/ and its log/ in
-// the real shapes (simulate/serializers/rl_ui.py on release/2026-12-11).
+// the real shapes (simulate/serializers/rl_ui.py in the RL UI backend).
 
 const LONG_SCENARIO =
   "Passenger on a cancelled overnight connection asks to rebook onto a partner airline";

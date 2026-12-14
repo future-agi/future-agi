@@ -189,7 +189,7 @@ const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
   const navigate = useNavigate();
   const path = runPath(group.environmentId, run.id);
   const name = runTitle(run);
-  // As in S7: untagged attempts say how to get a curve, not what they train.
+  // As in Training runs: untagged attempts say how to get a curve, not what they train.
   const kind =
     run.kind === "untagged"
       ? RL_RUNS_COPY.untaggedDetail

@@ -1,6 +1,7 @@
 export const rlTrainingKeys = {
   all: ["rl-training"],
-  access: (envId) => ["rl-training", "access", envId],
+  // The same cache as src/api/simulate-environments/rlAccess.ts, which reads the same route.
+  access: (envId) => ["simulate", "rl-access", envId],
   support: (envId) => ["rl-training", "support", envId],
   // Without a page: the prefix every page of one environment's runs shares.
   runs: (envId, page, lock, pageSize) =>
@@ -26,4 +27,12 @@ export const rlTrainingKeys = {
     "workspace-runs",
     { page, pageSize },
   ],
+};
+
+// A lock or unlock changes what every RL read of the environment says.
+export const invalidateRlTraining = (queryClient, envId) => {
+  queryClient.invalidateQueries({ queryKey: rlTrainingKeys.access(envId) });
+  queryClient.invalidateQueries({ queryKey: rlTrainingKeys.runs(envId) });
+  queryClient.invalidateQueries({ queryKey: rlTrainingKeys.locks(envId) });
+  queryClient.invalidateQueries({ queryKey: rlTrainingKeys.support(envId) });
 };

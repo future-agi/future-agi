@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { setupServer } from "msw/node";
 import { HOST_API } from "src/config-global";
 import {
@@ -17,7 +25,7 @@ afterAll(() => server.close());
 
 describe("rlMode", () => {
   it.each([
-    [null, "access", "full"],
+    [null, "access", "off"],
     ["off", "access", "off"],
     ["loading", "runs", "loading"],
     ['{"default":"empty","locks":"full"}', "locks", "full"],
@@ -39,6 +47,8 @@ const createKey = (body) =>
   });
 
 describe("stand-ins follow the generated contract", () => {
+  beforeEach(() => localStorage.setItem("rlStub", "full"));
+
   it("answers an RL trainer key as the backend does, and refuses its name twice", async () => {
     const first = await createKey({
       key_name: "RL trainer · a",

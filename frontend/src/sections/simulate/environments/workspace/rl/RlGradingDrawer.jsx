@@ -103,7 +103,7 @@ export default function RlGradingDrawer({ envId, open, onClose }) {
           sx={{ mb: 2 }}
         >
           {COPY.samples.map((one) => (
-            <ToggleButton key={one.id} value={one.id} sx={{ px: 1.5 }}>
+            <ToggleButton key={one.id} value={one.id}>
               {one.label}
             </ToggleButton>
           ))}

@@ -1,4 +1,4 @@
-// support/ and compare/ in the real shapes (simulate/serializers/rl_ui.py in PR #9709).
+// support/ and compare/ in the real shapes (simulate/serializers/rl_ui.py).
 
 const daysAgo = (days) =>
   new Date(Date.now() - days * 86_400_000).toISOString();
@@ -152,7 +152,7 @@ const scenarioRate = (run, at, index) =>
       );
 
 // "worse": both ends scored on held-out, the newer 15 pts under the baseline, so the API's
-// worse verdict (D58's red) shows.
+// worse verdict (red) shows.
 const scoredAt = (run, passRate) => ({
   ...run,
   held_out: {

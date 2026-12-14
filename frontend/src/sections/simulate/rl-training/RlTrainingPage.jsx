@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Button } from "@mui/material";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
@@ -15,24 +14,33 @@ import {
 
 // The skeleton's height, so an error or empty state lands in the same frame.
 const FRAME_MIN_HEIGHT = 340;
+// The pager's rows-per-page options; any other ?pageSize= falls back to the default.
+const PAGE_SIZES = [10, 25, 50];
 
 // Simulate › RL training: every training run, grouped by environment like Epochs. The
-// page lives in the URL, so coming back from an environment returns to it.
+// page and its size live in the URL, so coming back from an environment returns to it.
 // shortcut: workspace/runs/ pages by run, so one environment's runs can span pages and
 // each page groups only its own rows; group by environment in the backend if that misleads.
 export default function RlTrainingPage() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("page")) || 1);
-  const [pageSize, setPageSize] = useState(RL_TRAINING_PAGE_SIZE);
+  const sizeParam = Number(params.get("pageSize"));
+  const pageSize = PAGE_SIZES.includes(sizeParam)
+    ? sizeParam
+    : RL_TRAINING_PAGE_SIZE;
   const runs = useWorkspaceRuns({ page, pageSize });
   const { data } = runs;
 
-  const setPage = (next) =>
+  // One write for both, since a second setParams in the same handler reads stale params.
+  const setPage = (next, size = pageSize) =>
     setParams(
       (previous) => {
         const nextParams = new URLSearchParams(previous);
         if (next > 1) nextParams.set("page", String(next));
         else nextParams.delete("page");
+        if (size !== RL_TRAINING_PAGE_SIZE)
+          nextParams.set("pageSize", String(size));
+        else nextParams.delete("pageSize");
         return nextParams;
       },
       { replace: true },
@@ -79,13 +87,11 @@ export default function RlTrainingPage() {
           <DataTablePagination
             page={page - 1}
             pageSize={pageSize}
+            pageSizeOptions={PAGE_SIZES}
             total={data.count}
             disabled={runs.isPlaceholderData}
             onPageChange={(next) => setPage(next + 1)}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(1);
-            }}
+            onPageSizeChange={(size) => setPage(1, size)}
           />
         )}
       </>

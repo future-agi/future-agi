@@ -507,14 +507,23 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
             <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
-        <CustomTabs
-          value={tab}
-          onChange={(_, next) => setPicked({ id: attempt?.id, tab: next })}
-          sx={{ px: 2.5, flexShrink: 0 }}
+        {/* The inset lives here so the tab rail still spans the drawer's full width. */}
+        <Box
+          sx={{
+            px: 2.5,
+            flexShrink: 0,
+            boxShadow: (theme) => `inset 0 -1px 0 ${theme.palette.divider}`,
+          }}
         >
-          <Tab value="replay" label={COPY.tabs.replay} />
-          {withLog && <Tab value="logs" label={COPY.tabs.logs} />}
-        </CustomTabs>
+          <CustomTabs
+            value={tab}
+            onChange={(_, next) => setPicked({ id: attempt?.id, tab: next })}
+            sx={{ boxShadow: "none" }}
+          >
+            <Tab value="replay" label={COPY.tabs.replay} />
+            {withLog && <Tab value="logs" label={COPY.tabs.logs} />}
+          </CustomTabs>
+        </Box>
         <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>{body}</Box>
       </Stack>
     </SideDrawer>

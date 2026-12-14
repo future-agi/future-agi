@@ -98,7 +98,7 @@ Sparkline.propTypes = {
 };
 
 // A run's name, then what it trains (or the untagged hint) on a line below in small type;
-// also in S13. Two lines, so neither cuts the other short; each still ends in "…" alone.
+// also in Earlier locks. Two lines, so neither cuts the other short; each still ends in "…" alone.
 export function RlRunName({ name, detail }) {
   return (
     <Stack sx={{ minWidth: 0 }}>
@@ -172,7 +172,7 @@ function Score({ score }) {
 }
 Score.propTypes = { score: PropTypes.object };
 
-// A run's state as a badge, here and on the RL training page (S14).
+// A run's state as a badge, here and on the RL training page.
 export function RlRunStatus({ state }) {
   if (!state) return DASH;
   return <StatusBadge status={state} label={RL_RUNS_COPY.status[state]} />;

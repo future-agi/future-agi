@@ -15,7 +15,7 @@ import {
   RUN_NAME_CELL_SX,
 } from "./rl.constants";
 
-// A full page (D33): ten rows, then the pager.
+// A full page: ten rows, then the pager.
 const ROWS = 10;
 // Held-out at the narrow frame's 100px cap, so its column matches the loaded one.
 const BAR_WIDTHS = [null, 40, 32, 72, 100, 64, 24, 36, 56];

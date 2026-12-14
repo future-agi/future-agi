@@ -50,7 +50,7 @@ const bar = (width, height = 12) => (
 );
 
 // The design's columns from what runs/ sends: what a run trains sits under its name, as
-// in S7, and Status stands in for the design's Result (runs/ sends no verdict).
+// in Training runs, and Status stands in for the design's Result (runs/ sends no verdict).
 const COLUMNS = [
   { label: RL_RUNS_COPY.columns.run, sx: RUN_CELL_SX, bar: "60%" },
   { label: RL_RUNS_COPY.columns.attempts, sx: NUM_SX, bar: 32 },
@@ -256,7 +256,6 @@ export default function RlEarlierLocksDrawer({ envId, open, onClose }) {
       onClose={onClose}
       title={COPY.title}
       subtitle={COPY.subtitle}
-      width={760}
     >
       {body}
     </RlHelpDrawer>

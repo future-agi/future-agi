@@ -15,6 +15,7 @@ import UnlockConfirm, {
   type UnlockTarget,
 } from "../workspace/overview/UnlockConfirm";
 import useSimulationAccess from "./useSimulationAccess";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 
 // The lock a refused delete names, with the pair its confirmation names.
 interface LockedVersionRef extends UnlockTarget {
@@ -83,6 +84,7 @@ export default function useDeleteRefusal(): DeleteRefusal {
     onSuccess: (data, { envId, target }) => {
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
       queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      invalidateRlTraining(queryClient, envId);
       // The answer's history names the pair the lock covered.
       const unlocked = data?.locked_versions.find(
         (one) => one.id === target.id,

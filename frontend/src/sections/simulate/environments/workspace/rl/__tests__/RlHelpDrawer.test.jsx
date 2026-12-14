@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { runsFromApi } from "src/api/rl-training/trainingRuns";
 

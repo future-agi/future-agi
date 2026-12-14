@@ -39,7 +39,7 @@ describe("training runs adapters", () => {
         },
       ],
     });
-    // Run counts read named_count, which leaves the bucket out (D56).
+    // Run counts read named_count, which leaves the bucket out.
     expect(runs).toMatchObject({ count: 2, namedCount: 1 });
     expect(runs.results[0]).toMatchObject({
       id: "untagged",

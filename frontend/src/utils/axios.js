@@ -491,7 +491,7 @@ export const endpoints = {
       apiPath("/simulate/api/rl-access/{environment_id}/", {
         environment_id: environmentId,
       }),
-    // Real routes on release/2026-12-11 (rl_ui.py); dev's swagger has none yet.
+    // Real routes in the RL UI backend (rl_ui.py); dev's swagger has none yet.
     support: (environmentId) =>
       uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/support/", {
         environment_id: environmentId,
@@ -536,7 +536,7 @@ export const endpoints = {
       uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
         environment_id: environmentId,
       }),
-    // PR #9709 routes; not on dev or the release yet.
+    // RL UI routes not in dev's swagger yet.
     locks: (environmentId) =>
       uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
         environment_id: environmentId,

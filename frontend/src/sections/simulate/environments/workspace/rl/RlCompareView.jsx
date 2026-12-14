@@ -24,13 +24,17 @@ const SKELETON_HEIGHT = 8 + 30 + (16 + 1) + (16 + 84) + (16 + 331) - 16;
   Training runs side by side, in place of the list (?rlCompare=a,b, the baseline first):
   the runs as chips, the training and held-out score with compare/'s headline change, then
   a row per scenario. compare/ sends no kind, so the kind and Add run's candidates come
-  from page 1 of the runs read (shortcut: page 1 only, until compare/ sends them).
+  from page 1 of the runs read (shortcut: page 1 only, until compare/ sends them). Added
+  runs keep the ids oldest first by that read's startedAt; runs/ is newest first, so a run
+  off page 1 is older and sorts first.
 */
 export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
   const compare = useCompare(env.id, runIds);
   const list = useTrainingRuns(env.id, { page: 1 });
   const listed = list.data?.results ?? [];
   const kind = listed.find((run) => runIds.includes(run.id))?.trains;
+  const startedAt = (id) =>
+    listed.find((run) => run.id === id)?.startedAt ?? "";
   // The comparison on screen stays while an added or removed run loads.
   const shown = useRef(null);
   if (compare.data) shown.current = compare.data;
@@ -116,7 +120,13 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
             candidates={candidates}
             removable={runIds.length > 2}
             full={runIds.length >= RL_COMPARE_MAX}
-            onAdd={(id) => onChangeRuns([...runIds, id])}
+            onAdd={(id) =>
+              onChangeRuns(
+                [...runIds, id].sort((a, b) =>
+                  startedAt(a).localeCompare(startedAt(b)),
+                ),
+              )
+            }
             onRemove={(id) => onChangeRuns(runIds.filter((one) => one !== id))}
           />
         ) : (

@@ -15,6 +15,7 @@ import {
 } from "src/api/simulate-environments/versions";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
+import { useEarlierLocks } from "src/api/rl-training/support";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
 import WorldPanel from "./world/WorldPanel";
@@ -29,6 +30,7 @@ import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
 import RlTrainingView from "./rl/RlTrainingView";
 import RlTrainingTabBar from "./rl/RlTrainingTabBar";
+import { RL_COMPARE_PARAM, RL_RUN_PARAM } from "./rl/rl.constants";
 import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
 import BlockedHandoffAlert from "../evidence/BlockedHandoffAlert";
@@ -147,15 +149,27 @@ export default function WorkspacePanels({
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
     (backed && !!fixesError);
-  // Training runs appears once RL is in use here (locked, or a trainer session came in),
-  // and stays for its own link while that read is in flight.
+  // Training runs appears once RL is in use here (locked, a trainer session came in, or an
+  // earlier lock whose runs stay readable after Unlock), and stays for its own link while
+  // those reads are in flight.
   const rlOn = rlTraining && env?.buildStatus === BUILD_STATUS.READY;
   const rlAccess = useRlAccess(env?.id, { enabled: rlOn });
+  const rlInUse = Boolean(
+    rlAccess.data?.locked || rlAccess.data?.sessions.length,
+  );
+  // Asked only when rl-access shows nothing: after Unlock it reports no lock and no sessions.
+  const earlierLocks = useEarlierLocks(env?.id, {
+    enabled: rlOn && Boolean(rlAccess.data) && !rlInUse,
+  });
   const showRlTraining =
     rlOn &&
-    (Boolean(rlAccess.data?.locked || rlAccess.data?.sessions.length) ||
-      ((rlAccess.isLoading || rlAccess.isError) && tab === "rl-training"));
-  // The header's RL training button re-checks this read every 30s while a run is live (D31).
+    (rlInUse ||
+      Boolean(earlierLocks.data?.length) ||
+      searchParams.has(RL_RUN_PARAM) ||
+      searchParams.has(RL_COMPARE_PARAM) ||
+      ((rlAccess.isLoading || rlAccess.isError || earlierLocks.isLoading) &&
+        tab === "rl-training"));
+  // The header's RL training button re-checks this read every 30s while a run is live.
   const rlLive = Boolean(
     rlAccess.data?.sessions.some((session) => session.status === "running"),
   );
@@ -537,7 +551,10 @@ export default function WorkspacePanels({
               label={tabLabel(
                 g.label,
                 g.kids,
-                g.kids.length > 1 ? null : g.badge,
+                g.kids.some((kid) => kid.id === "rl-training") &&
+                  g.kids.length > 1
+                  ? null
+                  : g.badge,
               )}
             />
           ))}

@@ -62,13 +62,19 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const locks = useEarlierLocks(env.id);
   const earlier = locks.data ?? [];
 
+  const runId = params.get(RL_RUN_PARAM);
+  const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
+  const inPlace = Boolean(runId || comparing);
+
   const access = useRlAccess(env.id);
   const listeningFor = Boolean(access.data?.locked && access.data.trainerKey);
+  // The list is hidden while a run or a comparison is open, so it stops polling then.
   const runs = useTrainingRuns(env.id, {
     page,
     pageSize,
     refetchInterval: ({ state }) =>
-      (listeningFor && hasNoRuns(state.data)) || anyTesting(state.data)
+      !inPlace &&
+      ((listeningFor && hasNoRuns(state.data)) || anyTesting(state.data))
         ? POLL_MS
         : false,
   });
@@ -91,9 +97,6 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const openSetup = () => setParam(RL_SETUP_PARAM, "1");
 
   // A run or a comparison opens at its top; Back returns to where the list was scrolled.
-  const runId = params.get(RL_RUN_PARAM);
-  const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
-  const inPlace = Boolean(runId || comparing);
   const rootRef = useRef(null);
   const listScroll = useRef(0);
   const scroller = () => {

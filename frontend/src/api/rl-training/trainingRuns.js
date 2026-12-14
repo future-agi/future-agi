@@ -72,7 +72,7 @@ export const runFromApi = (row) =>
     : null;
 
 // The untagged bucket is a row of its own (kind "untagged"), counted in count and first on
-// page 1; run counts on screen use namedCount, the named runs only (D56).
+// page 1; run counts on screen use namedCount, the named runs only.
 export const runsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   namedCount: data.named_count ?? 0,
@@ -172,8 +172,8 @@ export const useTrainingRuns = (
   } = {},
 ) => {
   const access = useRlAccess(envId, { enabled: enabled && !lockId });
-  // undefined while rl-access loads, null when not locked; a lock with no id (a backend
-  // before PR #9709) lists unfiltered.
+  // undefined while rl-access loads, null when not locked; a lock with no id (an older
+  // backend) lists unfiltered.
   const activeLock = access.data
     ? access.data.locked
       ? access.data.lock?.id ?? ""

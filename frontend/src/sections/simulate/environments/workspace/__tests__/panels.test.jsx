@@ -97,6 +97,11 @@ const trainingRuns = vi.hoisted(() =>
 );
 vi.mock("src/api/rl-training/trainingRuns", () => ({
   useTrainingRuns: trainingRuns,
+  RUNS_PAGE_SIZE: 10,
+}));
+const earlierLocks = vi.hoisted(() => ({ value: {} }));
+vi.mock("src/api/rl-training/support", () => ({
+  useEarlierLocks: () => earlierLocks.value,
 }));
 
 const NO_FIXES = { fixes: [], count: 0, isLoading: false };
@@ -106,6 +111,7 @@ vi.mock("src/api/simulate-environments/fixRuns", () => ({
 }));
 beforeEach(() => {
   rlAccess.value = {};
+  earlierLocks.value = {};
   fixRuns.value = NO_FIXES;
 });
 
@@ -367,6 +373,13 @@ describe("WorkspacePanels", () => {
       ).toBeInTheDocument();
       expect(screen.getByText("rl-training-body")).toBeInTheDocument();
       expect(screen.getByText("rl-tab-bar")).toBeInTheDocument();
+    });
+
+    it("keeps Training runs after Unlock while earlier locks hold runs", () => {
+      rlAccess.value = { data: { locked: false, sessions: [] } };
+      earlierLocks.value = { data: [{ id: "lock-1" }] };
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "rl-training" });
+      expect(screen.getByText("rl-training-body")).toBeInTheDocument();
     });
 
     it("reads training runs only while the Runs group is open", () => {

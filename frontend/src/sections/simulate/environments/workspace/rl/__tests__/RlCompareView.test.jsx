@@ -122,7 +122,8 @@ describe("RlCompareView", () => {
     // ppo-3 and ppo-9 train a model, so only the other agents are offered.
     expect(menu.queryByText("rebook-ppo-3")).toBeNull();
     await userEvent.click(menu.getByText("rebook-ppo-5"));
-    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 4, 2, 5));
+    // Oldest first, so the baseline and the latest run stay the ends.
+    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 5, 4, 2));
   });
 
   it("keeps both of two adds made while the first one loads", async () => {
@@ -132,14 +133,14 @@ describe("RlCompareView", () => {
     await userEvent.click(
       within(screen.getByRole("menu")).getByText("rebook-ppo-5"),
     );
-    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 4, 5));
+    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 5, 4));
     // The URL has three runs; the answer on screen still has two.
-    rerender(view(idsOf(7, 4, 5)));
+    rerender(view(idsOf(7, 5, 4)));
     await userEvent.click(screen.getByRole("button", { name: "Add run" }));
     const menu = within(screen.getByRole("menu"));
     expect(menu.queryByText("rebook-ppo-5")).toBeNull();
     await userEvent.click(menu.getByText("run 2a4c"));
-    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 4, 5, 2));
+    expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 5, 4, 2));
   });
 
   it("loads as the same blocks with their labels, and fails with the reason and one Try again", async () => {

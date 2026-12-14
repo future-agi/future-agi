@@ -112,8 +112,8 @@ const lockedRow = (lock, versions, unlockedAt = null) => {
   };
 };
 
-// Adds the stand-in's locked-version history to a versions body that predates it (the
-// 20 Nov backend). A body that already has locked_versions (a current backend) is left as is.
+// Adds the stand-in's locked-version history to a versions body that predates it (an older
+// backend). A body that already has locked_versions (a current backend) is left as is.
 export const withLocks = (envId, versions) => {
   if ("locked_versions" in versions) return versions;
   const lock = lockOf(envId, versions);

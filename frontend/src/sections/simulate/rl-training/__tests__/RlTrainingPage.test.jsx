@@ -72,7 +72,7 @@ describe("RlTrainingPage", () => {
     );
     expect(screen.getByText("rebook-ppo-1")).toBeInTheDocument();
     expect(screen.getAllByText(/^2026\.12\.3 · locked /)).toHaveLength(5);
-    // Untagged attempts read as in S7, not as what they train.
+    // Untagged attempts read as in Training runs, not as what they train.
     expect(
       screen.getByRole("row", { name: "Open Untagged attempts" }),
     ).toHaveTextContent("add run and round to see a curve");
@@ -141,6 +141,6 @@ describe("RlTrainingPage", () => {
       "25",
     );
     expect(read.args.at(-1)).toEqual({ page: 1, pageSize: 25 });
-    expect(screen.getByRole("status")).not.toHaveTextContent("?page=");
+    expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
   });
 });

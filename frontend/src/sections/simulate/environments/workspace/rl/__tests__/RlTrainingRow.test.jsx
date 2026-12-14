@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { renderWithRouter, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 const reads = { access: {}, runs: {} };
 const asked = [];
@@ -20,11 +20,12 @@ const { default: RlTrainingRow } = await import("../RlTrainingRow");
 
 const Search = () => <output>{useLocation().search}</output>;
 const renderRow = (surface = "chat") =>
-  render(
-    <MemoryRouter initialEntries={["/env?tab=overview"]}>
+  renderWithRouter(
+    <>
       <RlTrainingRow envId="env-1" surface={surface} />
       <Search />
-    </MemoryRouter>,
+    </>,
+    { route: "/env?tab=overview" },
   );
 const lockedOn = (lock) => ({ data: { locked: true, lock, sessions: [] } });
 

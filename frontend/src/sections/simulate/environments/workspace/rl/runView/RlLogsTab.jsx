@@ -52,7 +52,7 @@ const HEADERS = [
 ];
 
 // The run's attempts that kept a log (the list sends no lines). A row opens in place to
-// that attempt's log with the full toolbar; any number can be open. Pages like Attempts (D56, D63).
+// that attempt's log with the full toolbar; any number can be open. Pages like Attempts.
 export default function RlLogsTab({ envId, runId }) {
   const theme = useTheme();
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");

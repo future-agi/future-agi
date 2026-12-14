@@ -65,19 +65,28 @@ const DOT = {
 // Newest first, as sent: green passed, red failed, a dash for Not scored.
 function Last20({ values }) {
   if (!values.length) return "—";
+  const count = (kind) => values.filter((value) => value === kind).length;
+  const passed = count("pass");
+  const failed = count("fail");
+  const notScored = values.length - passed - failed;
+  const label = `${COPY.last20}: ${passed} passed, ${failed} failed${
+    notScored ? `, ${notScored} not scored` : ""
+  }`;
   return (
-    <Stack
-      direction="row"
-      alignItems="center"
-      role="img"
-      aria-label={COPY.last20}
-      sx={{ gap: "3px" }}
-    >
-      {values.map((value, index) => (
-        // eslint-disable-next-line react/no-array-index-key
-        <Box key={index} sx={DOT[value] ?? DOT.not_scored} />
-      ))}
-    </Stack>
+    <Tooltip arrow title={label}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        role="img"
+        aria-label={label}
+        sx={{ gap: "3px" }}
+      >
+        {values.map((value, index) => (
+          // eslint-disable-next-line react/no-array-index-key
+          <Box key={index} sx={DOT[value] ?? DOT.not_scored} />
+        ))}
+      </Stack>
+    </Tooltip>
   );
 }
 Last20.propTypes = { values: PropTypes.arrayOf(PropTypes.string).isRequired };

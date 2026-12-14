@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
+import { getRlAccess } from "src/api/simulate-environments/rlAccess";
 import { rlTrainingKeys } from "./keys";
 
 /**
@@ -83,8 +83,8 @@ export const accessFromApi = (data = {}) => ({
   sessions: (data.sessions ?? []).map(sessionFromApi),
 });
 
-export const getRlAccess = async (envId) =>
-  (await axios.get(endpoints.rlTraining.access(envId))).data;
+// One reader for the route, shared with the Run from code drawer.
+export { getRlAccess };
 
 export const useRlAccess = (
   envId,

@@ -7,7 +7,7 @@ import {
   RL_RUNS_COPY,
 } from "src/sections/simulate/environments/workspace/rl/rl.constants";
 
-// Simulate › RL training (S14).
+// Simulate › RL training.
 export const RL_TRAINING_COPY = {
   setupFor: (name) => `Set up RL training for ${name}`,
   title: "RL training",
@@ -24,7 +24,7 @@ export const RL_TRAINING_COPY = {
 };
 
 // The design's shares, so folding a group never moves a column. Run and Trains on give way
-// (maxWidth 0) down to a floor, then the table scrolls in its frame, as S7 does (D34).
+// (maxWidth 0) down to a floor, then the table scrolls in its frame, as Training runs does.
 const GIVES_WAY = { maxWidth: 0 };
 export const RL_TRAINING_COLUMNS = [
   {
@@ -54,7 +54,7 @@ export const RL_TRAINING_PAGE_SIZE = 10;
 export const trainingRunsPath = (envId) =>
   paths.dashboard.simulate.environments.workspaceTab(envId, "rl-training");
 
-// An environment with no runs may not have the Training runs tab yet (D13), so it opens setup.
+// An environment with no runs may not have the Training runs tab yet, so it opens setup.
 export const groupPath = (envId, hasRuns) =>
   hasRuns
     ? trainingRunsPath(envId)

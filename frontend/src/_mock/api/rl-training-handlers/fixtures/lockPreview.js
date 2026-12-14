@@ -13,7 +13,7 @@ export const lockPreviewFixture = {
     ready_release: null,
     comparable_with_ready: null,
   },
-  // Too few test scenarios (D9).
+  // Too few test scenarios.
   empty: {
     proved: true,
     can_lock: false,

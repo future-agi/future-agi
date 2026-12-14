@@ -18,7 +18,7 @@ import {
 } from "./fixtures/runParts";
 import { compareBody, supportFixture } from "./fixtures/support";
 
-// The real rl-ui routes (release/2026-12-11 and PR #9709), answered in their real shapes
+// The real rl-ui routes (simulate/views/rl_ui.py), answered in their real shapes
 // because the local backend has none.
 
 const RL_UI = `${HOST_API}/simulate/api/rl-ui`;
@@ -77,14 +77,15 @@ const findRun = (envId, mode, ref) =>
   runsOf(envId, "full").find((run) => run.run_ref === ref);
 
 // The local environment's group comes from the same lock history and runs as its runs/,
-// so S14 names the lock S5, S7 and S8 do. Rows go newest first across environments: a
-// run by started_at, an environment with none by its latest lock, else its creation.
+// so the RL training page names the same lock the drawer, Training runs and the run view
+// do. Rows go newest first across environments: a run by started_at, an environment with
+// none by its latest lock, else its creation.
 const localGroup = (mode) => {
   const envId = LOCAL_ENV.environment_id;
   const active = lockOf(envId);
   const [latest] = lockHistory(envId);
   const shown = { ...LOCAL_ENV, active_lock: active ? lockRef(active) : null };
-  // In full, the runs the runs/ handler's mode gives, so S14 and S7 list the same.
+  // In full, the runs the runs/ handler's mode gives, so the RL training page and Training runs list the same.
   const rows = runsOf(envId, mode === "full" ? rlMode("runs") : mode);
   if (rows.length)
     return rows.map((run) => [run.started_at, { ...shown, run }]);

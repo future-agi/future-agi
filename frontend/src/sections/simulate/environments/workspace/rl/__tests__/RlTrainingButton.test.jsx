@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { renderWithRouter, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 const access = { current: {} };
 vi.mock("src/api/rl-training/rlAccess", () => ({
@@ -12,11 +12,12 @@ const { default: RlTrainingButton } = await import("../RlTrainingButton");
 
 const Search = () => <output>{useLocation().search}</output>;
 const renderButton = () =>
-  render(
-    <MemoryRouter initialEntries={["/env?tab=runs"]}>
+  renderWithRouter(
+    <>
       <RlTrainingButton envId="env-1" />
       <Search />
-    </MemoryRouter>,
+    </>,
+    { route: "/env?tab=runs" },
   );
 
 describe("RlTrainingButton", () => {

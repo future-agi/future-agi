@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { replayBlockProps } from "src/utils/replay-block";
 import { useEffect, useRef, useState } from "react";
 import {
   Box,
@@ -435,14 +436,18 @@ export function LocalSteps({ steps, dense = false, loading = false }) {
               {s.body}
             </Typography>
             {s.extra}
-            {s.cmd == null ? null : dense || s.cmd.includes("\n") ? (
-              <CodeBlock
-                code={s.cmd}
-                dense={dense}
-                loading={loading || Boolean(s.loading)}
-              />
-            ) : (
-              <CopyField value={s.cmd} wrap />
+            {s.cmd == null ? null : (
+              <Box {...(s.blocked && replayBlockProps())}>
+                {dense || s.cmd.includes("\n") ? (
+                  <CodeBlock
+                    code={s.cmd}
+                    dense={dense}
+                    loading={loading || Boolean(s.loading)}
+                  />
+                ) : (
+                  <CopyField value={s.cmd} wrap />
+                )}
+              </Box>
             )}
             {s.hint && (
               <Typography sx={{ ...T12, color: "text.secondary", mt: 0.75 }}>
@@ -456,8 +461,9 @@ export function LocalSteps({ steps, dense = false, loading = false }) {
   );
 }
 LocalSteps.propTypes = {
-  // [{ title, body, hint?, cmd?, extra?, loading? }]; `extra` sits above the command, a
-  // step with no `cmd` has none, and `loading` holds bars over that step's command alone.
+  // [{ title, body, hint?, cmd?, extra?, loading?, blocked? }]; `extra` sits above the command, a
+  // step with no `cmd` has none, `loading` holds bars over that step's command alone, and
+  // `blocked` keeps a command holding a secret out of session replay.
   steps: PropTypes.arrayOf(PropTypes.object).isRequired,
   // The RL drawer's compact size (11px titles and code); the build drawer keeps today's.
   dense: PropTypes.bool,

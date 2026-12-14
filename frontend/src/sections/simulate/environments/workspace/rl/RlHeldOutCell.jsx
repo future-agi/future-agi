@@ -30,6 +30,7 @@ function Testing() {
           bgcolor: "text.secondary",
           "@keyframes rl-testing": { "50%": { opacity: 0.3 } },
           animation: "rl-testing 1.6s ease-in-out infinite",
+          "@media (prefers-reduced-motion: reduce)": { animation: "none" },
         }}
       />
       <Box component="span" sx={{ color: "text.primary" }}>
@@ -55,7 +56,7 @@ export default function RlHeldOutCell({ run }) {
   if (heldOut.state === "running") return <Testing />;
   if (heldOut.passRate == null) {
     // The longest value: capped while the runs frame is narrow (beside the chat), so the
-    // column doesn't push Status past it; S14 has no such frame and keeps the cap.
+    // column doesn't push Status past it; the RL training page has no such frame and keeps the cap.
     if (heldOut.coverageTooLow) {
       return (
         <OverflowTooltip title={COPY.coverageTooLow}>
