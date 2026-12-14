@@ -17838,7 +17838,11 @@ class ComparePreviewRunEvalView(APIView):
                 source_id=template_id,
                 protect=protect,
             )
-            runner._resolved_version = resolved_version
+            from model_hub.models.evals_metric import EvalTemplateVersion
+
+            runner._resolved_version = EvalTemplateVersion.no_workspace_objects.filter(
+                eval_template=eval_template, is_default=True, deleted=False
+            ).first()
             runner.eval_template = eval_template
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)

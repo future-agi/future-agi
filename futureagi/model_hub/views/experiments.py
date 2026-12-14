@@ -158,20 +158,6 @@ from model_hub.utils.eval_result_columns import infer_eval_result_column_data_ty
 from model_hub.utils.experiment_reference_scope import (
     voice_references_for,
 )
-
-
-def _validate_voice_prompt_references(entries, organization, workspace):
-    for entry in entries or []:
-        http = entry.get("http") or {}
-        if http.get("protocol") == "voice":
-            voice_references_for(
-                organization,
-                workspace,
-                http.get("agent_definition_id"),
-                http.get("scenario_id"),
-            )
-
-
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -202,6 +188,18 @@ except ImportError:
     )
 
 logger = structlog.get_logger(__name__)
+
+
+def _validate_voice_prompt_references(entries, organization, workspace):
+    for entry in entries or []:
+        http = entry.get("http") or {}
+        if http.get("protocol") == "voice":
+            voice_references_for(
+                organization,
+                workspace,
+                http.get("agent_definition_id"),
+                http.get("scenario_id"),
+            )
 
 
 def get_rank_suffix(rank):

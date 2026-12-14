@@ -340,6 +340,7 @@ def bulk_update_or_create_cells(
     new_values,
     user_eval_metric_id=None,
     skip_completed=False,
+    preserve_existing_value=False,
 ):
     """
     Bulk update or create cells matching the filter criteria
@@ -2254,8 +2255,8 @@ class EvaluationRunner:
                 logger.error(
                     "Error in evaluation of row",
                     error_type=type(e).__name__,
-                    row_id=row_id,
-                    metric_id=metric_id,
+                    row_id=str(getattr(row, "id", "")),
+                    metric_id=str(getattr(self.user_eval_metric, "id", "")),
                     exception_traceback=sanitized_exception_traceback(e),  # noqa: F405
                 )
 

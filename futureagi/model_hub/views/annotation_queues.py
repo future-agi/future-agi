@@ -201,10 +201,6 @@ except ImportError:
         ExtendedPageNumberPagination,
         PageSizeTooLarge,
     )
-try:
-    from tfc.utils.tenant_scope import scope_to_caller
-except ImportError:
-    pass
 from tracer.models.observation_span import EvalLogger  # noqa: I001
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
