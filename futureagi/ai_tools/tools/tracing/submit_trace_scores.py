@@ -151,8 +151,11 @@ class SubmitTraceScoresTool(BaseTool):
         if analysis is not None and analysis.project_id != project.id:
             analysis = None
 
-        # Fallback: get the most recent analysis for this trace in its project
-        if analysis is None:
+        if params.analysis_id is not None:
+            if analysis is None:
+                return ToolResult.not_found("Analysis", str(params.analysis_id))
+        else:
+            # Fallback: get the most recent analysis for this trace in its project
             analysis = (
                 TraceErrorAnalysis.objects.filter(
                     trace_id=params.trace_id, project=project
@@ -161,16 +164,16 @@ class SubmitTraceScoresTool(BaseTool):
                 .first()
             )
 
-        # If still no analysis, create one (scores-only, no findings)
-        if analysis is None:
-            analysis = TraceErrorAnalysis.objects.create(
-                trace_id=params.trace_id,
-                project=project,
-                overall_score=params.overall_score,
-                total_errors=0,
-                recommended_priority=priority,
-                agent_version="falcon-skill-1.0",
-            )
+            # If still no analysis, create one (scores-only, no findings)
+            if analysis is None:
+                analysis = TraceErrorAnalysis.objects.create(
+                    trace_id=params.trace_id,
+                    project=project,
+                    overall_score=params.overall_score,
+                    total_errors=0,
+                    recommended_priority=priority,
+                    agent_version="falcon-skill-1.0",
+                )
 
         # Update scores
         analysis.overall_score = params.overall_score
