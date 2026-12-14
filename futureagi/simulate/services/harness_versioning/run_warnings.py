@@ -372,20 +372,21 @@ def _readiness_blocked(
     if pins is None:
         return 0
     from simulate.services.harness_readiness import Pairing, select_for_run
-    from simulate.services.harness_tool_reach import (
-        _version_documents,
-        _version_scenarios,
-        scenario_key,
-    )
+    from simulate.services.harness_scenario_needs import case_needs
 
     keys = scenario_keys
     if keys is None:
-        keys = [
-            scenario_key(one)
-            for one in _version_scenarios(
-                environment, _version_documents(environment, pins)
+        if pins.environment_version is None or pins.suite_version is None:
+            return 0
+        keys = list(
+            dict.fromkeys(
+                one.key
+                for one in case_needs(
+                    environment_version=pins.environment_version,
+                    suite_version=pins.suite_version,
+                )
             )
-        ]
+        )
     selected = [key for key in keys if key not in hidden]
     if not selected:
         return 0
