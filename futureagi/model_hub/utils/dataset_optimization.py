@@ -20,6 +20,7 @@ from model_hub.models.dataset_optimization_trial_item import (
     DatasetOptimizationTrialItem,
 )
 from model_hub.models.optimize_dataset import OptimizeDataset
+from model_hub.utils.not_measured import is_not_measured, merge_not_measured_rows
 
 logger = structlog.get_logger(__name__)
 
@@ -56,6 +57,82 @@ OPTIMIZATION_RUN_TABLE_CONFIG = [
     {"id": "optimizer_algorithm", "name": "Optimizer Type", "is_visible": True},
     {"id": "status", "name": "Status", "is_visible": True},
 ]
+
+OPTIMIZER_PARAMETER_LABELS = {
+    "num_variations": {
+        "label": "Number of Variations",
+        "description": "Number of prompt variations to generate",
+    },
+    "max_metric_calls": {
+        "label": "Max Metric Calls",
+        "description": "Maximum number of metric evaluations",
+    },
+    "beam_size": {
+        "label": "Beam Size",
+        "description": "Number of candidates to keep at each step",
+    },
+    "num_gradients": {
+        "label": "Number of Gradients",
+        "description": "Number of gradient samples",
+    },
+    "errors_per_gradient": {
+        "label": "Errors per Gradient",
+        "description": "Number of errors to sample per gradient",
+    },
+    "prompts_per_gradient": {
+        "label": "Prompts per Gradient",
+        "description": "Number of prompts per gradient",
+    },
+    "num_rounds": {
+        "label": "Number of Rounds",
+        "description": "Number of optimization rounds",
+    },
+    "min_examples": {
+        "label": "Min Examples",
+        "description": "Minimum number of examples to use",
+    },
+    "max_examples": {
+        "label": "Max Examples",
+        "description": "Maximum number of examples to use",
+    },
+    "n_trials": {
+        "label": "Number of Trials",
+        "description": "Number of trials to run",
+    },
+    "task_description": {
+        "label": "Task Description",
+        "description": "Description of the task",
+    },
+    "mutate_rounds": {
+        "label": "Mutate Rounds",
+        "description": "Number of mutation rounds",
+    },
+    "refine_iterations": {
+        "label": "Refine Iterations",
+        "description": "Number of refinement iterations",
+    },
+}
+
+
+def build_parameters_array(optimizer_config, optimizer_algorithm=None):
+    """Build the parameters array shown in the run-detail sidebar."""
+    if not optimizer_config:
+        return []
+
+    parameters = []
+    for key, value in optimizer_config.items():
+        if key == "model_name":
+            continue
+        info = OPTIMIZER_PARAMETER_LABELS.get(key, {"label": key, "description": ""})
+        parameters.append(
+            {
+                "key": key,
+                "label": info["label"],
+                "description": info.get("description", ""),
+                "value": value,
+            }
+        )
+    return parameters
 
 
 def create_dataset_optimization_steps(optimization_run_id: str) -> None:
@@ -201,9 +278,8 @@ def store_single_trial(
     )
 
     if not created:
+        previous_metadata = trial.metadata
         trial.average_score = trial_data.get("average_score", trial.average_score)
-        trial.metadata = metadata
-        trial.save(update_fields=["average_score", "metadata", "updated_at"])
 
         if individual_results:
             existing_row_ids = set(trial.trial_items.values_list("row_id", flat=True))
@@ -219,11 +295,15 @@ def store_single_trial(
                     total_items=len(existing_row_ids) + len(new_results),
                 )
 
+        _note_not_measured_rows(trial, metadata, previous_metadata, individual_results)
+        trial.save(update_fields=["average_score", "metadata", "updated_at"])
         return trial
 
     # Create TrialItem records for each row result
     if individual_results:
         _create_trial_items(trial, individual_results, user_eval_metrics)
+    _note_not_measured_rows(trial, metadata, None, individual_results)
+    trial.save(update_fields=["metadata", "updated_at"])
 
     logger.info(
         "Stored new trial",
@@ -241,6 +321,14 @@ def store_single_trial(
     )
 
     return trial
+
+
+def _note_not_measured_rows(trial, metadata, previous_metadata, individual_results):
+    """Merge the rows run with nothing graded into the trial's metadata."""
+    graded_row_ids = set(trial.trial_items.values_list("row_id", flat=True))
+    trial.metadata = merge_not_measured_rows(
+        metadata, previous_metadata, individual_results, graded_row_ids
+    )
 
 
 def _create_trial_items(
@@ -265,6 +353,10 @@ def _create_trial_items(
     eval_metrics_list = list(user_eval_metrics) if user_eval_metrics else []
 
     for row_id, eval_result in individual_results.items():
+        if is_not_measured(eval_result):
+            # Nothing was graded for this row: it gets no item (its score
+            # would read as a real 0). The trial's metadata notes it.
+            continue
         # Extract data from EvaluationResult (can be dict or object)
         if isinstance(eval_result, dict):
             score = eval_result.get("score", 0)
@@ -325,9 +417,18 @@ def _create_trial_items(
             eval_metadata = getattr(eval_result, "metadata", {}) or {}
 
         individual_scores = eval_metadata.get("individual_scores", [])
+        # Evals refused unsent keep their place in individual_scores (the
+        # scores match the metrics by position) and are marked here; they
+        # get no evaluation record, never a 0.
+        refused_positions = {
+            refused.get("position")
+            for refused in eval_metadata.get("not_measured") or []
+        }
 
         # Create evaluation records for each eval metric score
         for idx, (score, reason) in enumerate(individual_scores):
+            if idx in refused_positions:
+                continue
             if idx < len(eval_metrics_list):
                 eval_metric = eval_metrics_list[idx]
                 item_evaluations_to_create.append(
@@ -487,7 +588,7 @@ def _build_trial_row(
         "score_percentage_change": score_percentage_change,
         "prompt": trial.prompt,
         "is_best": trial.id == best_trial_id,
-        **eval_scores,
+        "eval_scores": eval_scores,
     }
 
 

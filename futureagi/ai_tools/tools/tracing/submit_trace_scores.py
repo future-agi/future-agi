@@ -8,6 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -82,8 +83,10 @@ class SubmitTraceScoresTool(BaseTool):
     def execute(
         self, params: SubmitTraceScoresInput, context: ToolContext
     ) -> ToolResult:
-        from tracer.models.trace import Trace, TraceErrorAnalysisStatus
+        from tracer.models.project import Project
         from tracer.models.trace_error_analysis import TraceErrorAnalysis
+        from tracer.queries import deep_analysis_state
+        from tracer.services.clickhouse.v2 import get_reader
 
         # Validate priority
         priority = params.recommended_priority.upper()
@@ -93,30 +96,67 @@ class SubmitTraceScoresTool(BaseTool):
                 "Must be HIGH, MEDIUM, or LOW."
             )
 
-        # Verify trace access
-        try:
-            trace = Trace.objects.select_related("project").get(
-                id=params.trace_id,
-                project__organization=context.organization,
-            )
-        except Trace.DoesNotExist:
+        # Verify trace access. The trace lives only in CH post-cutover; resolve
+        # its project from the CH root span and check organization and
+        # workspace access via the PG Project (kept). A project outside them
+        # answers like an unknown trace id. Trace ids are client-set, so the
+        # root is read only from the caller's in-scope projects.
+        scoped_projects = Project.no_workspace_objects.filter(
+            project_scope_q(context, project_prefix="")
+        )
+        scoped_project_ids: list[str] = [
+            str(pk) for pk in scoped_projects.values_list("id", flat=True)
+        ]
+        if not scoped_project_ids:
             return ToolResult.not_found("Trace", str(params.trace_id))
-
-        # Find the analysis record
+        # A named analysis in scope decides the project when that project
+        # holds the trace; otherwise the earliest in-scope root does.
         analysis = None
         if params.analysis_id:
-            try:
-                analysis = TraceErrorAnalysis.objects.get(
-                    id=params.analysis_id,
-                    trace=trace,
+            analysis = TraceErrorAnalysis.objects.filter(
+                id=params.analysis_id,
+                trace_id=params.trace_id,
+                project_id__in=scoped_project_ids,
+            ).first()
+        with get_reader() as reader:
+            root = None
+            if analysis is not None:
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=[str(analysis.project_id)]
                 )
-            except TraceErrorAnalysis.DoesNotExist:
+                root = roots.get(str(params.trace_id))
+            if root is None:
                 analysis = None
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=scoped_project_ids
+                )
+                root = roots.get(str(params.trace_id))
+        project_id = root[1] if root else None
+        project = (
+            Project.objects.filter(
+                project_scope_q(context, project_prefix=""), id=project_id
+            ).first()
+            if project_id
+            else None
+        )
+        if project is None:
+            return ToolResult.not_found("Trace", str(params.trace_id))
 
-        # Fallback: get the most recent analysis for this trace
+        # Saving scores, releasing the analysis marker, embedding and
+        # clustering all need write access to the caller's workspace.
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
+
+        if analysis is not None and analysis.project_id != project.id:
+            analysis = None
+
+        # Fallback: get the most recent analysis for this trace in its project
         if analysis is None:
             analysis = (
-                TraceErrorAnalysis.objects.filter(trace=trace)
+                TraceErrorAnalysis.objects.filter(
+                    trace_id=params.trace_id, project=project
+                )
                 .order_by("-analysis_date")
                 .first()
             )
@@ -124,8 +164,8 @@ class SubmitTraceScoresTool(BaseTool):
         # If still no analysis, create one (scores-only, no findings)
         if analysis is None:
             analysis = TraceErrorAnalysis.objects.create(
-                trace=trace,
-                project=trace.project,
+                trace_id=params.trace_id,
+                project=project,
                 overall_score=params.overall_score,
                 total_errors=0,
                 recommended_priority=priority,
@@ -161,16 +201,17 @@ class SubmitTraceScoresTool(BaseTool):
             ]
         )
 
-        # Mark trace analysis as completed
-        trace.error_analysis_status = TraceErrorAnalysisStatus.COMPLETED
-        trace.save(update_fields=["error_analysis_status"])
+        # Done derives from the TraceErrorAnalysis row above; release the marker.
+        deep_analysis_state.clear(str(params.trace_id))
 
         # Trigger embedding ingestion for this trace's errors
         try:
             from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
             db = TraceErrorAnalysisDB()
-            db.ingest_trace_error_embeddings(str(params.trace_id))
+            db.ingest_trace_error_embeddings(
+                str(params.trace_id), project_id=str(project.id)
+            )
         except Exception as e:
             logger.warning(
                 "embedding_ingestion_failed",
@@ -182,11 +223,11 @@ class SubmitTraceScoresTool(BaseTool):
         try:
             from tracer.tasks.error_analysis import cluster_project_errors
 
-            cluster_project_errors.delay(str(trace.project_id))
+            cluster_project_errors.delay(str(project.id))
         except Exception as e:
             logger.warning(
                 "clustering_trigger_failed",
-                project_id=str(trace.project_id),
+                project_id=str(project.id),
                 error=str(e),
             )
 

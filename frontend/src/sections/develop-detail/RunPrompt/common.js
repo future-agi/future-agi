@@ -1,6 +1,7 @@
 import _ from "lodash";
 import { normalizeForComparison } from "src/sections/workbench/createPrompt/Playground/common";
 import { getRandomId } from "src/utils/utils";
+import { canonicalResponseFormat } from "src/utils/responseFormat";
 import { z } from "zod";
 
 function getIdFromObject(obj) {
@@ -67,26 +68,17 @@ export const transformDefaultData = (editConfigData, allColumns) => {
           };
         }
 
-        // Handle media content (image, pdf, audio) with nested keys
-        const mediaTypes = {
-          image_url: "imageUrl",
-          pdf_url: "pdfUrl",
-          audio_url: "audioUrl",
-        };
-
-        if (mediaTypes[part?.type] && part[mediaTypes[part?.type]]) {
-          const original = part?.[mediaTypes?.[part?.type]];
-          const converted = Object?.fromEntries(
-            Object.entries(original)?.map(([key, value]) => [
+        const MEDIA_TYPES = ["image_url", "pdf_url", "audio_url"];
+        if (MEDIA_TYPES.includes(part?.type) && part[part.type]) {
+          const original = part[part.type];
+          const converted = Object.fromEntries(
+            Object.entries(original).map(([key, value]) => [
               _.snakeCase(key),
               value,
             ]),
           );
 
-          return {
-            ...part,
-            [mediaTypes[part.type]]: converted,
-          };
+          return { ...part, [part.type]: converted };
         }
 
         return part;
@@ -137,6 +129,14 @@ export const transformDefaultData = (editConfigData, allColumns) => {
   const resolvedModelType =
     runPromptConfig?.model_type || runPromptConfig?.modelType;
 
+  // Prompts saved elsewhere store the backend's `json` spelling; map it onto
+  // the menu's `json_object` row.
+  const rawResponseFormat = editConfigData?.response_format;
+  const resolvedResponseFormat =
+    typeof rawResponseFormat === "object"
+      ? rawResponseFormat?.name ?? "text"
+      : canonicalResponseFormat(rawResponseFormat ?? "text");
+
   let voiceInputColumn = "";
   if (resolvedModelType === MODEL_TYPES.STT) {
     const userMessage = editConfigData?.messages?.find(
@@ -155,7 +155,9 @@ export const transformDefaultData = (editConfigData, allColumns) => {
         providers: runPromptConfig?.providers,
         isAvailable: runPromptConfig?.isAvailable,
         voice: runPromptConfig?.voice || "",
-        voiceId: runPromptConfig?.voiceId || "",
+        // Saved config is snake_case (`voice_id`); read it first so TTS/STT
+        // prompts keep their voice on edit.
+        voiceId: runPromptConfig?.voice_id || runPromptConfig?.voiceId || "",
       },
       modelType: resolvedModelType || MODEL_TYPES.LLM,
       voiceInputColumn,
@@ -211,10 +213,7 @@ export const transformDefaultData = (editConfigData, allColumns) => {
 
         return msgs;
       })(),
-      responseFormat:
-        typeof editConfigData?.responseFormat === "object"
-          ? editConfigData?.responseFormat?.name
-          : editConfigData?.responseFormat,
+      responseFormat: resolvedResponseFormat,
       // temperature: editConfigData?.temperature,
       // topP: editConfigData?.topP,
       // maxTokens: editConfigData?.maxTokens,
@@ -528,7 +527,7 @@ export const TextContent = z.object({
 
 export const ImageContent = z.object({
   type: z.literal("image_url"),
-  imageUrl: z.object({
+  image_url: z.object({
     img_name: z.string().optional(),
     url: z.string(),
     img_size: z.number().optional(),
@@ -537,7 +536,7 @@ export const ImageContent = z.object({
 
 export const PdfContent = z.object({
   type: z.literal("pdf_url"),
-  pdfUrl: z.object({
+  pdf_url: z.object({
     pdf_name: z.string().optional(),
     file_name: z.string().optional(),
     url: z.string(),
@@ -547,7 +546,7 @@ export const PdfContent = z.object({
 
 export const AudioContent = z.object({
   type: z.literal("audio_url"),
-  audioUrl: z.object({
+  audio_url: z.object({
     audio_name: z.string().optional(),
     url: z.string(),
     audio_size: z.number().optional(),
@@ -582,7 +581,9 @@ export const modelTypeByValueType = {
 };
 
 export const getOutputFormatFromCatalogType = (catalogType) =>
-  getOutputFormatForModelType(modelTypeByValueType[catalogType] ?? MODEL_TYPES.LLM);
+  getOutputFormatForModelType(
+    modelTypeByValueType[catalogType] ?? MODEL_TYPES.LLM,
+  );
 
 export const DUMMY_MODEL_PARAMS = [
   {
@@ -811,4 +812,16 @@ export const getReasoningFormValues = (reasoningConfig, savedValues) => {
     ),
     showReasoningProcess: savedValues?.showReasoningProcess ?? true,
   };
+};
+
+// The sample dataset's Run Prompt column comes preselected with the built-in
+// gpt-4o-mini, so ask for an OpenAI key before running it when none is
+// configured. The seeded column saves no provider, so a missing provider
+// counts as built-in. A custom model with the same name under another
+// provider brings its own credentials and needs no OpenAI key.
+export const needsOpenAiKey = (config, apiKeysStatus) => {
+  if (config?.model !== "gpt-4o-mini") return false;
+  const provider = config?.run_prompt_config?.providers;
+  if (provider && provider !== "openai") return false;
+  return !apiKeysStatus?.find((key) => key.provider === "openai")?.hasKey;
 };

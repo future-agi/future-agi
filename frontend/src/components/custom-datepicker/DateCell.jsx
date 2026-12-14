@@ -2,8 +2,9 @@ import React from "react";
 import { isSameDay, isWithinInterval, isSameMonth, isToday } from "date-fns";
 import { Box, ButtonBase } from "@mui/material";
 import PropTypes from "prop-types";
+import { isDateSelectable } from "./dateRangeLimits";
 
-export default function DateCell({ day, monthStart, range, onClick }) {
+export default function DateCell({ day, monthStart, range, onClick, maxDate }) {
   const { start, end } = range;
 
   const isStart = start && isSameDay(day, start);
@@ -11,6 +12,7 @@ export default function DateCell({ day, monthStart, range, onClick }) {
   const inRange = start && end && isWithinInterval(day, { start, end });
   const isCurrentMonth = isSameMonth(day, monthStart);
   const today = isToday(day);
+  const isDisabled = !isDateSelectable(day, maxDate);
 
   if (!isCurrentMonth) {
     return <Box sx={{ p: 0, textAlign: "center", color: "transparent" }}></Box>;
@@ -19,6 +21,7 @@ export default function DateCell({ day, monthStart, range, onClick }) {
   return (
     <ButtonBase
       onClick={onClick}
+      disabled={isDisabled}
       sx={{
         width: "100%",
         aspectRatio: "1 / 1",
@@ -33,23 +36,27 @@ export default function DateCell({ day, monthStart, range, onClick }) {
         borderColor: today ? "text.primary" : undefined,
         bgcolor:
           isStart || isEnd
-            ? "purple.300"
+            ? "action.hover"
             : inRange
               ? "action.hover"
               : "transparent",
-        color: isStart || isEnd ? "white" : "text.primary",
+        color: isDisabled
+          ? "text.disabled"
+          : isStart || isEnd
+            ? "white"
+            : "text.primary",
         "&:hover": {
           bgcolor:
             isStart || isEnd
-              ? "purple.400"
+              ? "action.hover"
               : inRange
-                ? "purple.200"
+                ? "action.hover"
                 : "action.hover",
         },
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        fontSize: "11px", // reduced from 14px
+        fontSize: "12px", // reduced from 14px
         fontWeight: isStart || isEnd ? "bold" : "normal",
       }}
     >
@@ -66,4 +73,5 @@ DateCell.propTypes = {
     end: PropTypes.instanceOf(Date),
   }).isRequired,
   onClick: PropTypes.func.isRequired,
+  maxDate: PropTypes.instanceOf(Date),
 };

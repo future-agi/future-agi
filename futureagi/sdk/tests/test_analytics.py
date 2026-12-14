@@ -9,7 +9,10 @@ Tests for the three simulation analytics endpoints:
 These endpoints use APIKeyAuthentication (x-api-key / x-secret-key headers).
 """
 
+import json
 import uuid
+from decimal import Decimal
+from itertools import permutations
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,9 +21,12 @@ from rest_framework import status
 
 from accounts.models import OrgApiKey
 from accounts.models.organization import Organization
-from simulate.models import CallExecution, TestExecution
+from model_hub.models.evals_metric import EvalTemplate
+from sdk.views.analytics import SimulationAnalyticsView
+from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
+from simulate.services.run_results_v3_queries import build_run_analytics
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -233,11 +239,6 @@ FAKE_KPI_ROW = (
     4.5,  # avg_csat_score
 )
 
-FAKE_EVAL_ROWS = [
-    ("eval-1", "Accuracy", "Pass/Fail", 50.0, None, None),
-    ("eval-2", "Fluency", "score", 0.85, None, None),
-]
-
 
 def _build_mock_cursor(description_columns, rows, single=True):
     """Build a mock cursor context manager that returns the given data."""
@@ -328,48 +329,10 @@ class TestAnalyticsAuth:
         self, sdk_client, run_test, test_execution
     ):
         """Valid API key returns 200 for analytics endpoint."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions") as mock_calls,
-            patch("sdk.views.analytics._build_template_statistics") as mock_stats,
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            mock_calls.return_value = []
-            mock_stats.return_value = {}
-
-            # Two cursor calls: one for eval metrics, one for kpi metrics
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                FAKE_EVAL_ROWS,
-                single=False,
-            )
-            mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
-
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id)},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id)},
+        )
         assert response.status_code == status.HTTP_200_OK
 
 
@@ -858,53 +821,14 @@ class TestSimulationRunsView:
 class TestSimulationAnalyticsView:
     """Happy path tests for GET /sdk/api/v1/simulation/analytics/."""
 
-    def _mock_connection_for_analytics(self, mock_conn):
-        """Set up mock connection returning eval and kpi cursors."""
-        mock_cursor_eval = _build_mock_cursor(
-            [
-                "metric_id",
-                "metric_name",
-                "output_type",
-                "avg_value",
-                "choice_value",
-                "choice_count",
-            ],
-            FAKE_EVAL_ROWS,
-            single=False,
-        )
-        mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
-
-        cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-        def side_effect():
-            cm = MagicMock()
-            cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-            cm.__exit__ = MagicMock(return_value=False)
-            return cm
-
-        mock_conn.cursor = side_effect
-
     def test_execution_id_returns_correct_structure(
         self, sdk_client, test_execution, call_execution
     ):
         """execution_id mode returns analytics with expected fields."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[{"name": "Accuracy", "avg_score": 50.0}],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            self._mock_connection_for_analytics(mock_conn)
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id)},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id)},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
@@ -920,61 +844,409 @@ class TestSimulationAnalyticsView:
         assert "eval_explanation_summary" in result
         assert "eval_explanation_summary_status" in result
 
+    @pytest.mark.parametrize(
+        ("passed", "failed"),
+        [({"failure": False}, "Failed"), ("Passed", {"failure": True})],
+    )
+    def test_stored_output_types_in_eval_rates(
+        self, sdk_client, organization, test_execution, scenario, passed, failed
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality", config={"output": " PASS_FAIL "}, organization=organization
+        )
+        accuracy = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        other = SimulateEvalConfig.objects.create(
+            name="Other", eval_template=template, run_test=test_execution.run_test
+        )
+        cells = [
+            (" pass_fail ", passed),
+            ("\tPASS/FAIL\n", failed),
+            ("unrecognized", "Failed"),
+            ("pass_fail", {"failure": "false"}),
+            ("pass_fail", []),
+        ]
+        for output_type, verdict in cells:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    str(accuracy.id): {
+                        "name": accuracy.name,
+                        "output_type": output_type,
+                        "output": verdict,
+                    },
+                    str(other.id): {
+                        "name": other.name,
+                        "output_type": "unrecognized",
+                        "output": "Passed",
+                    },
+                },
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        # Any stored output type is answered. The padded config output is not
+        # "pass/fail" as the scoring spec reads it, so the bindings report the
+        # score family, and every cell is graded as run results grade it.
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        assert summary["output_type"] == "score"
+        figures = {
+            row["id"]: row for row in build_run_analytics(test_execution)["evaluations"]
+        }
+        # A space-padded verdict type still marks a final verdict, while cells
+        # typed "unrecognized" grade nothing.
+        assert figures[str(accuracy.id)]["passed"] >= 1
+        assert figures[str(other.id)]["average_score"] is None
+        bindings = {binding["id"]: binding for binding in summary["result"]}
+        for config in (accuracy, other):
+            expected = figures[str(config.id)]
+            binding = bindings[str(config.id)]
+            mean = expected["average_score"]
+            average = result["eval_averages"][f"avg_{config.name.lower()}"]
+            assert binding["total_cells"] == expected["measured"]
+            if mean is None:
+                # Nothing graded reports no average rather than zero.
+                assert binding.get("avg_score") is None
+                assert binding["output"] == {}
+                assert average is None
+            else:
+                assert binding["avg_score"] == pytest.approx(mean * 100, abs=0.006)
+                assert average == pytest.approx(mean * 100, abs=0.06)
+                assert summary["total_avg"] == pytest.approx(mean * 100, abs=0.006)
+
+    def test_stored_outputs_that_are_not_objects_are_skipped(
+        self, sdk_client, organization, test_execution, scenario
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality", config={"output": "Pass/Fail"}, organization=organization
+        )
+        accuracy = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        for eval_outputs in (
+            ["not", "an", "object"],
+            {str(accuracy.id): ["Passed"]},
+            {
+                str(accuracy.id): {
+                    "name": accuracy.name,
+                    "output_type": "Pass/Fail",
+                    "output": "Passed",
+                }
+            },
+        ):
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs=eval_outputs,
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"] == {"avg_accuracy": 100}
+
+    def test_score_summary_clamps_before_converting_to_percent(
+        self, sdk_client, organization, test_execution, scenario
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality",
+            config={"output": "score"},
+            output_type_normalized="percentage",
+            organization=organization,
+        )
+        binding = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        for value in (1e307, -5, "NaN", "Infinity"):
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    str(binding.id): {
+                        "name": binding.name,
+                        "output_type": "score",
+                        "output": value,
+                    }
+                },
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        (stats,) = summary["result"]
+        assert stats["total_cells"] == 2
+        assert stats["output"]["p50"] == 50
+        assert stats["output"]["p100"] == 100
+        assert stats["avg_score"] == summary["total_avg"] == 50
+        assert result["eval_averages"] == {"avg_accuracy": 50}
+
     def test_execution_id_eval_averages_populated(
-        self, sdk_client, test_execution, call_execution
+        self, sdk_client, test_execution, call_execution, second_call_execution
     ):
         """eval_averages contains averaged eval metric values."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            self._mock_connection_for_analytics(mock_conn)
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id)},
+        )
 
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id)},
-            )
-
+        assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
         eval_averages = result["eval_averages"]
-        assert "avg_accuracy" in eval_averages
-        assert eval_averages["avg_accuracy"] == 50.0
-        assert "avg_fluency" in eval_averages
-        assert eval_averages["avg_fluency"] == 0.85
+        # Accuracy: Passed and Failed; Fluency: one 0.9.
+        assert eval_averages == {"avg_accuracy": 50.0, "avg_fluency": 90.0}
 
-    def test_execution_id_system_summary_populated(
-        self, sdk_client, test_execution, call_execution
+    @pytest.mark.parametrize(
+        ("output_type", "outputs", "expected"),
+        [
+            ("Pass/Fail", (None, "Not applicable"), None),
+            ("score", (None, "Not applicable"), None),
+            ("Pass/Fail", ("Passed", "Not applicable", "Failed"), 50.0),
+            ("score", (0.5, None, 1.0), 75.0),
+            ("Pass/Fail", ("Failed", "Failed"), 0.0),
+        ],
+    )
+    def test_eval_average_counts_only_graded_results(
+        self, sdk_client, test_execution, scenario, output_type, outputs, expected
     ):
-        """system_summary contains aggregated call statistics."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            self._mock_connection_for_analytics(mock_conn)
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id)},
+        for output in outputs:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    "eval-1": {
+                        "name": "Accuracy",
+                        "output_type": output_type,
+                        "output": output,
+                    },
+                },
             )
 
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        average = response.json()["result"]["eval_averages"]["avg_accuracy"]
+        assert average == expected
+        if expected is not None:
+            assert isinstance(average, float)
+
+    @pytest.mark.parametrize(
+        ("eval_rows", "expected_json"),
+        [
+            (
+                [
+                    ("eval-score", "Tone", "score", Decimal("NaN"), None, 0),
+                    ("eval-choice", "Rating", "choices", Decimal("1e400"), None, 0),
+                ],
+                '{"avg_tone":null}',
+            ),
+            (
+                [
+                    ("eval-score", "Tone", "score", 75.0, None, None),
+                    ("eval-choice", "Avg Tone", "choices", None, "positive", 4),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-choice":{"positive":4}}',
+            ),
+            (
+                [
+                    ("eval-choice", "Avg Tone", "choices", None, "positive", 4),
+                    ("eval-score", "Tone", "score", 75.0, None, None),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-choice":{"positive":4}}',
+            ),
+            (
+                [
+                    ("eval-score", "Tone", "score", 75.0, None, None),
+                    ("eval-choice", "Avg Tone", "choices", None, "positive", 4),
+                    ("eval-other", "Avg Tone__eval-choice", "choices", None, "no", 2),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-choice_":{"positive":4},'
+                '"avg_tone__eval-choice":{"no":2}}',
+            ),
+            (
+                [
+                    ("eval-numeric", "Tone", "choices", 4.0, None, 0),
+                    ("eval-score", "Tone", "score", 75.0, None, None),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-numeric":4.0}',
+            ),
+            (
+                [
+                    ("eval-first", "Tone", "score", 10.0, None, 0),
+                    ("x__y", "Tone", "score", 20.0, None, 0),
+                    ("eval-other", "Tone__x", "score", 30.0, None, 0),
+                    ("y", "Tone__x", "score", 40.0, None, 0),
+                ],
+                '{"avg_tone":10.0,"avg_tone__x__y":20.0,'
+                '"avg_tone__x":30.0,"avg_tone__x__y_":40.0}',
+            ),
+            (
+                [
+                    ("eval-first", "Tone", "score", 75.0, None, None),
+                    ("eval-second", "tone", "score", 65.0, None, None),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-second":65.0}',
+            ),
+            (
+                [
+                    ("eval-second", "tone", "score", 65.0, None, None),
+                    ("eval-first", "Tone", "score", 75.0, None, None),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-second":65.0}',
+            ),
+            (
+                [
+                    ("eval-score", "Tone", "score", 75.0, None, None),
+                    ("eval-choice", "Sentiment", "choices", None, "positive", 4),
+                ],
+                '{"avg_tone":75.0,"sentiment":{"positive":4}}',
+            ),
+            (
+                [
+                    ("eval-category", "Avg Tone", "choices", None, "positive", 2),
+                    ("eval-numeric", "Tone", "choices", 4.0, None, 0),
+                ],
+                '{"avg_tone":4.0,"avg_tone__eval-category":{"positive":2}}',
+            ),
+            (
+                [
+                    ("eval-numeric", "Tone", "choices", 4.0, None, 0),
+                    ("eval-category", "Avg Tone", "choices", None, "positive", 2),
+                ],
+                '{"avg_tone":4.0,"avg_tone__eval-category":{"positive":2}}',
+            ),
+            (
+                [
+                    ("eval-choice", "Avg Tone", "choices", None, "positive", 2),
+                    ("eval-empty", "Empty", "choices", None, None, 0),
+                    ("eval-score", "Tone", "score", 75.0, None, 0),
+                ],
+                '{"avg_tone":75.0,"avg_tone__eval-choice":{"positive":2}}',
+            ),
+            (
+                [
+                    ("eval-shared", "Tone", "Pass/Fail", 66.7, None, 0),
+                    ("eval-shared", "Tone", "score", None, None, 0),
+                    ("eval-other", "Accuracy", "score", 82.5, None, 0),
+                ],
+                '{"avg_tone":null,"avg_accuracy":82.5}',
+            ),
+            (
+                [
+                    ("eval-shared", "Tone", "score", None, None, 0),
+                    ("eval-shared", "Tone", "Pass/Fail", 66.7, None, 0),
+                    ("eval-other", "Accuracy", "score", 82.5, None, 0),
+                ],
+                '{"avg_tone":66.7,"avg_accuracy":82.5}',
+            ),
+            (
+                [
+                    ("eval-category", "Avg Tone", "choices", None, "positive", 2),
+                    ("eval-shared", "Tone", "score", None, None, 0),
+                    ("eval-shared", "Tone", "Pass/Fail", 66.7, None, 0),
+                ],
+                '{"avg_tone":66.7,"avg_tone__eval-category":{"positive":2}}',
+            ),
+        ],
+    )
+    def test_execution_id_eval_averages_keep_distinct_metrics(
+        self, eval_rows, expected_json
+    ):
+        # Some of these row sets (one binding id with both a Pass/Fail and a
+        # score row) no longer come from real rows, so the key rules are
+        # checked on the rows directly.
+        averages = SimulationAnalyticsView()._build_eval_averages(eval_rows)
+        assert json.loads(json.dumps(averages)) == json.loads(expected_json)
+
+    @pytest.mark.parametrize(
+        "eval_rows",
+        permutations(
+            [
+                ("eval-shared", "Tone", "score", 75.0, None, None),
+                ("eval-shared", "tone", "score", 65.0, None, None),
+                ("eval-shared", "TONE", "score", 55.0, None, None),
+            ]
+        ),
+    )
+    def test_execution_id_repeated_metric_names_keep_prior_value(self, eval_rows):
+        averages = SimulationAnalyticsView()._build_eval_averages(eval_rows)
+        assert averages == {"avg_tone": eval_rows[-1][3]}
+
+    @pytest.mark.parametrize(
+        "eval_rows",
+        [
+            [
+                ("eval-a", "Tone", "score", 75.0, None, None),
+                ("eval-b", "tone", "Pass/Fail", 50.0, None, None),
+                ("eval-b", "TONE", "score", 40.0, None, None),
+            ],
+            [
+                ("eval-b", "TONE", "score", 40.0, None, None),
+                ("eval-a", "Tone", "score", 75.0, None, None),
+                ("eval-b", "tone", "Pass/Fail", 50.0, None, None),
+            ],
+        ],
+    )
+    def test_execution_id_repeated_rows_reuse_metric_key(self, eval_rows):
+        averages = SimulationAnalyticsView()._build_eval_averages(eval_rows)
+        last_b_value = next(row[3] for row in reversed(eval_rows) if row[0] == "eval-b")
+        assert averages == {
+            "avg_tone": 75.0,
+            "avg_tone__eval-b": last_b_value,
+        }
+
+    @pytest.mark.parametrize(
+        "eval_rows",
+        [
+            [
+                ("eval-errored", "Tone", "choices", None, None, 0),
+                ("eval-valid", "TONE", "choices", None, "Positive", 4),
+            ],
+            [
+                ("eval-valid", "TONE", "choices", None, "Positive", 4),
+                ("eval-errored", "Tone", "choices", None, None, 0),
+            ],
+        ],
+    )
+    def test_execution_id_errored_choice_does_not_claim_key(self, eval_rows):
+        averages = SimulationAnalyticsView()._build_eval_averages(eval_rows)
+        assert averages == {"tone": {"positive": 4}}
+
+    def test_execution_id_system_summary_populated(
+        self, sdk_client, test_execution, call_execution, second_call_execution
+    ):
+        """system_summary contains aggregated call statistics."""
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
         system_summary = response.json()["result"]["system_summary"]
-        assert system_summary["total_calls"] == 3
+        assert system_summary["total_calls"] == 2
         assert system_summary["completed_calls"] == 2
-        assert system_summary["failed_calls"] == 1
+        assert system_summary["failed_calls"] == 0
+        # (85 + 80) / 2, (300 + 280) / 2 and 120 + 90.
         assert system_summary["avg_score"] == 82.5
         assert system_summary["avg_response_time_ms"] == 290
         assert system_summary["total_duration_seconds"] == 210
@@ -983,27 +1255,15 @@ class TestSimulationAnalyticsView:
         self, sdk_client, test_execution, call_execution
     ):
         """summary=false does not include eval_explanation_summary."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            self._mock_connection_for_analytics(mock_conn)
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {
+                "execution_id": str(test_execution.id),
+                "summary": "false",
+            },
+        )
 
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {
-                    "execution_id": str(test_execution.id),
-                    "summary": "false",
-                },
-            )
-
+        assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
         assert "eval_explanation_summary" not in result
         assert "eval_explanation_summary_status" not in result
@@ -1012,23 +1272,10 @@ class TestSimulationAnalyticsView:
         self, sdk_client, run_test, test_execution, call_execution
     ):
         """run_test_name mode uses the latest completed execution."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-            self._mock_connection_for_analytics(mock_conn)
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"run_test_name": run_test.name},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"run_test_name": run_test.name},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
@@ -1052,75 +1299,64 @@ class TestSimulationAnalyticsView:
         assert "message" in result
 
     def test_eval_name_filter_on_analytics(
-        self, sdk_client, test_execution, call_execution
+        self, sdk_client, organization, run_test, test_execution, scenario
     ):
-        """eval_name filter is passed through to eval config filtering."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_qs = MagicMock()
-            mock_eval.return_value = mock_qs
-            self._mock_connection_for_analytics(mock_conn)
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {
-                    "execution_id": str(test_execution.id),
-                    "eval_name": "Accuracy",
-                },
+        """eval_name filter keeps only the named bindings in eval_results."""
+        configs = {
+            name: SimulateEvalConfig.objects.create(
+                name=name,
+                run_test=run_test,
+                eval_template=EvalTemplate.objects.create(
+                    name=f"{name} template",
+                    organization=organization,
+                    output_type_normalized="pass_fail",
+                ),
             )
+            for name in ("Accuracy", "Fluency")
+        }
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "name": name,
+                    "status": "completed",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                }
+                for name, config in configs.items()
+            },
+        )
+
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {
+                "execution_id": str(test_execution.id),
+                "eval_name": "Accuracy",
+            },
+        )
 
         assert response.status_code == status.HTTP_200_OK
-        # Verify eval_configs.filter was called with eval_names
-        mock_qs.filter.assert_called_once_with(name__in=["Accuracy"])
+        eval_results = response.json()["result"]["eval_results"]
+        assert [
+            binding["name"]
+            for template in eval_results
+            for binding in template["result"]
+        ] == ["Accuracy"]
 
-    def test_analytics_empty_kpi_row(self, sdk_client, test_execution, call_execution):
-        """When SQL returns no row, system_summary is empty."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-
-            # Eval cursor returns empty, KPI cursor returns None
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                [],
-                single=False,
-            )
+    def test_analytics_empty_kpi_row(self, sdk_client, test_execution):
+        """When the KPI query returns no row, system_summary is empty."""
+        # A real COUNT(*) always returns a row, so only the KPI cursor is
+        # stubbed; the evaluation rows are read from the database.
+        with patch("sdk.views.analytics.connection") as mock_conn:
             mock_cursor_kpi = MagicMock()
             mock_cursor_kpi.description = [(col,) for col in FAKE_KPI_COLUMNS]
             mock_cursor_kpi.fetchone.return_value = None
-
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
+            mock_conn.cursor.return_value.__enter__ = MagicMock(
+                return_value=mock_cursor_kpi
+            )
+            mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
 
             response = sdk_client.get(
                 ANALYTICS_URL,
@@ -1372,55 +1608,27 @@ class TestAnalyticsEdgeCases:
         assert "call_execution_id" in result
         assert result["call_execution_id"] == str(call_execution.id)
 
-    def test_analytics_choices_eval_type(
-        self, sdk_client, test_execution, call_execution
-    ):
+    def test_analytics_choices_eval_type(self, sdk_client, test_execution, scenario):
         """Analytics correctly handles choices-type eval metrics."""
-        choice_eval_rows = [
-            ("eval-3", "Sentiment", "choices", None, "positive", 5),
-            ("eval-3", "Sentiment", "choices", None, "negative", 3),
-        ]
-
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                choice_eval_rows,
-                single=False,
+        for label in ["positive"] * 5 + ["negative"] * 3:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    "eval-3": {
+                        "name": "Sentiment",
+                        "status": "completed",
+                        "output": label,
+                        "output_type": "choices",
+                    }
+                },
             )
-            mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
 
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id)},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id)},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         eval_averages = response.json()["result"]["eval_averages"]
@@ -1513,6 +1721,84 @@ class TestAdditionalCoverage:
         assert result["eval_explanation_summary"] == {"summary": "test summary data"}
         assert result["eval_explanation_summary_status"] == "completed"
 
+    @pytest.mark.parametrize(
+        ("summary_status", "requested"),
+        [
+            ("pending", False),
+            ("running", True),
+            ("completed", True),
+            ("failed", True),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "url", [RUNS_URL, ANALYTICS_URL], ids=["runs", "analytics"]
+    )
+    def test_summary_says_whether_anyone_asked_for_it(
+        self, sdk_client, test_execution, call_execution, url, summary_status, requested
+    ):
+        """A run's summary is made only when a person asks for it in the app.
+        "pending" means nobody has asked since the run last changed, so a
+        script waiting on it would wait forever; the answer says so."""
+        test_execution.eval_explanation_summary_status = summary_status
+        # A job that is alive: asked for just now.
+        test_execution.eval_explanation_summary_last_updated = timezone.now()
+        test_execution.save(
+            update_fields=[
+                "eval_explanation_summary_status",
+                "eval_explanation_summary_last_updated",
+            ]
+        )
+        with (
+            patch(
+                "sdk.views.analytics._get_eval_configs_with_template"
+            ) as mock_configs,
+            patch("sdk.views.analytics._get_completed_call_executions"),
+            patch("sdk.views.analytics._build_template_statistics"),
+            patch(
+                "sdk.views.analytics._calculate_final_template_summaries",
+                return_value=[],
+            ),
+        ):
+            mock_configs.return_value = MagicMock(
+                filter=MagicMock(return_value=MagicMock())
+            )
+            response = sdk_client.get(
+                url, {"execution_id": str(test_execution.id), "summary": "true"}
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["eval_explanation_summary_status"] == summary_status
+        assert result["eval_explanation_summary_requested"] is requested
+
+    def test_a_script_can_ask_for_the_summary_with_its_api_keys(
+        self, sdk_client, test_execution
+    ):
+        """No SDK method starts the summary; a script with the SDK's API keys
+        asks for it through the same refresh route the app's button calls."""
+        test_execution.eval_explanation_summary_status = "pending"
+        test_execution.save(update_fields=["eval_explanation_summary_status"])
+        with patch(
+            "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async"
+        ) as queued:
+            response = sdk_client.post(
+                f"/simulate/test-executions/{test_execution.id}"
+                "/eval-explanation-summary/refresh/",
+                {},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        test_execution.refresh_from_db()
+        # The job is handed the press's stamp, the one it claims by.
+        queued.assert_called_once_with(
+            args=(
+                str(test_execution.id),
+                test_execution.eval_explanation_summary_last_updated.isoformat(),
+            )
+        )
+        assert test_execution.eval_explanation_summary_status == "running"
+
     def test_pagination_page_2_returns_different_data(
         self, sdk_client, run_test, scenario, db
     ):
@@ -1601,45 +1887,10 @@ class TestAdditionalCoverage:
     ):
         """AnalyticsResponseSerializer.to_representation excludes summary
         fields when summary=false."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                [],
-                single=False,
-            )
-            mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id), "summary": "false"},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id), "summary": "false"},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
@@ -1651,45 +1902,10 @@ class TestAdditionalCoverage:
     ):
         """AnalyticsResponseSerializer.to_representation includes summary
         fields when summary=true."""
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                [],
-                single=False,
-            )
-            mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"execution_id": str(test_execution.id), "summary": "true"},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"execution_id": str(test_execution.id), "summary": "true"},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
@@ -1763,45 +1979,10 @@ class TestAdditionalCoverage:
             completed_at=timezone.now() + datetime.timedelta(hours=1),
         )
 
-        with (
-            patch("sdk.views.analytics.connection") as mock_conn,
-            patch("sdk.views.analytics._get_eval_configs_with_template") as mock_eval,
-            patch("sdk.views.analytics._get_completed_call_executions"),
-            patch("sdk.views.analytics._build_template_statistics"),
-            patch(
-                "sdk.views.analytics._calculate_final_template_summaries",
-                return_value=[],
-            ),
-        ):
-            mock_eval.return_value = MagicMock(filter=MagicMock(return_value=[]))
-
-            mock_cursor_eval = _build_mock_cursor(
-                [
-                    "metric_id",
-                    "metric_name",
-                    "output_type",
-                    "avg_value",
-                    "choice_value",
-                    "choice_count",
-                ],
-                [],
-                single=False,
-            )
-            mock_cursor_kpi = _build_mock_cursor(FAKE_KPI_COLUMNS, FAKE_KPI_ROW)
-            cursors = iter([mock_cursor_eval, mock_cursor_kpi])
-
-            def side_effect():
-                cm = MagicMock()
-                cm.__enter__ = MagicMock(side_effect=lambda: next(cursors))
-                cm.__exit__ = MagicMock(return_value=False)
-                return cm
-
-            mock_conn.cursor = side_effect
-
-            response = sdk_client.get(
-                ANALYTICS_URL,
-                {"run_test_name": "shared-name"},
-            )
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {"run_test_name": "shared-name"},
+        )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]

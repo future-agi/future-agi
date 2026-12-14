@@ -4,9 +4,6 @@ import uuid
 import structlog
 from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -22,18 +19,28 @@ from model_hub.serializers.develop_dataset_contracts import (
     SyntheticDatasetCreateStartedResponseSerializer,
     SyntheticDatasetUpdateResponseSerializer,
 )
+from model_hub.services.knowledge_base_scope import (
+    KnowledgeBaseUnavailable,
+    resolve_request_knowledge_base,
+)
 from model_hub.tasks.develop_dataset import (
     create_synthetic_dataset,
     generate_new_columns,
     generate_new_rows,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
+from model_hub.views.utils.dataset_limit import dataset_add_refusal
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
 try:
     from ee.usage.utils.usage_entries import (
         ROW_LIMIT_REACHED_MESSAGE,
@@ -53,7 +60,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -78,6 +86,21 @@ def _request_dataset_queryset(request):
     )
 
 
+def _knowledge_base_refusal(gm, request, validated_data):
+    """Return a 400 response if the selected knowledge base cannot be used.
+
+    Runs before any usage charge, task or dataset change.
+    """
+    kb_id = validated_data.get("kb_id")
+    if not kb_id:
+        return None
+    try:
+        resolve_request_knowledge_base(kb_id, request)
+    except KnowledgeBaseUnavailable:
+        return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    return None
+
+
 class CreateSyntheticDataset(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -87,6 +110,7 @@ class CreateSyntheticDataset(APIView):
         responses={
             200: SyntheticDatasetCreateStartedResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
+            503: DatasetLimitCheckFailedErrorSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -117,7 +141,9 @@ class CreateSyntheticDataset(APIView):
 
             # SyntheticDataAgent requires the ee module.
             try:
-                from ee.agenthub.synthetic_data_agent.synthetic_data_agent import SyntheticDataAgent  # noqa: F401
+                from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (  # noqa: F401
+                    SyntheticDataAgent,
+                )
             except ImportError:
                 return self._gm.forbidden_response(
                     "Synthetic data generation is not available on your plan."
@@ -135,20 +161,19 @@ class CreateSyntheticDataset(APIView):
             if validated_data["num_rows"] < 10:
                 return self._gm.bad_request(get_error_message("10_ROWS_REQUIRED"))
 
+            kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
+            if kb_refusal is not None:
+                return kb_refusal
+
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row_entry is None
-                    or call_log_row_entry.status
-                    == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(
-                        get_error_message("DATASET_CREATE_LIMIT_REACHED")
-                    )
+                refusal = dataset_add_refusal(call_log_row_entry)
+                if refusal is not None:
+                    return refusal
                 call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
                 call_log_row_entry.save()
 
@@ -345,6 +370,10 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     get_error_message("NOT_A_SYNTHETIC_DATASET")
                 )
 
+            kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
+            if kb_refusal is not None:
+                return kb_refusal
+
             task_manager = SyntheticTaskManager()
 
             if validated_data.get("regenerate"):
@@ -394,7 +423,10 @@ class UpdateSyntheticDatasetConfigView(APIView):
                             status=CellStatus.RUNNING.value,
                         )
 
-                dataset.synthetic_dataset_config = validated_data
+                config_data = dict(validated_data)
+                if config_data.get("kb_id"):
+                    config_data["kb_id"] = str(config_data["kb_id"])
+                dataset.synthetic_dataset_config = config_data
                 dataset.save()
 
                 request_uuid = task_manager.start_task(str(dataset.id))
@@ -418,10 +450,6 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     }
                 )
 
-            else:
-                # Remove regenerate flag when regenerate is false or not present
-                task_manager.operation_regenerate_key(str(dataset_id), "remove")
-
             new_dataset_name = validated_data["dataset"]["name"]
             if (
                 new_dataset_name != dataset.name
@@ -431,6 +459,36 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 .exists()
             ):
                 return self._gm.bad_request(get_error_message("DATASET_EXIST_IN_ORG"))
+
+            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
+            current_row_count = existing_rows.count()
+            new_row_count = validated_data["num_rows"]
+            rows_to_add_count = max(new_row_count - current_row_count, 0)
+
+            # Only charge row-add usage when this edit actually appends rows.
+            # Description-only config saves should not mutate existing status
+            # or consume row capacity. The check runs before any mutation so a
+            # refusal leaves the dataset untouched.
+            if (
+                rows_to_add_count > 0
+                and log_and_deduct_cost_for_resource_request is not None
+            ):
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    _request_organization(request),
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": rows_to_add_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
+
+            # Remove regenerate flag when regenerate is false or not present
+            task_manager.operation_regenerate_key(str(dataset_id), "remove")
 
             # Update the dataset name if it changed
             if new_dataset_name != dataset.name:
@@ -516,32 +574,7 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     )
 
             # Handle row changes
-            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
-            current_row_count = existing_rows.count()
-            new_row_count = validated_data["num_rows"]
             new_rows_id = []
-            rows_to_add_count = max(new_row_count - current_row_count, 0)
-
-            # Only charge row-add usage when this edit actually appends rows.
-            # Description-only config saves should not mutate existing status
-            # or consume row capacity.
-            if (
-                rows_to_add_count > 0
-                and log_and_deduct_cost_for_resource_request is not None
-            ):
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    _request_organization(request),
-                    api_call_type=APICallTypeChoices.ROW_ADD.value,
-                    config={"total_rows": rows_to_add_count},
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
 
             if new_row_count > current_row_count:
                 last_row = existing_rows.order_by("-order").first()

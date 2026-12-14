@@ -1,0 +1,201 @@
+package pricing
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// rowQuerier is the subset of *pgxpool.Pool we need. Local interface keeps
+// the package testable without a live Postgres.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Matches Django's custom-rate lookup (tracer/utils/otel.py): the
+// organization's live row for the exact name, as visible from the span's
+// workspace under workspace_scope_q (tfc/utils/base_model.py). A default
+// workspace also sees other default workspaces' rows and the organization's
+// rows with no workspace; any other workspace sees only its own rows. A
+// workspace outside the organization sees nothing. deleted=false mirrors
+// Django's soft-delete manager, not a uniqueness constraint.
+const customPricingQuery = `
+SELECT m.input_token_cost, m.output_token_cost
+FROM model_hub_customaimodel m
+JOIN accounts_workspace w ON w.id = $3 AND w.organization_id = $1
+LEFT JOIN accounts_workspace mw ON mw.id = m.workspace_id
+WHERE m.organization_id = $1 AND m.user_model_id = $2 AND m.deleted = false
+  AND (m.workspace_id = w.id
+       OR (w.is_default AND (m.workspace_id IS NULL
+            OR (mw.is_default AND mw.organization_id = w.organization_id))))
+LIMIT 1`
+
+type customEntry struct {
+	inPerMillion, outPerMillion float64
+	found                       bool
+	expires                     time.Time
+}
+
+// errTTL bounds how long a transient DB failure is cached, distinct from the
+// (much longer) positive/negative-result TTL. Django never cached errors —
+// every unknown-model span retried the query — but that's a blocking DB call
+// on the hot ingestion path, so during a PG outage it would multiply into a
+// query storm. We deviate: cache the failure briefly so at most one query
+// (and one Warn) per (org,model) fires every 45s. Worst case, custom-priced
+// spans read cost 0 for up to 45s after PG recovers.
+const errTTL = 45 * time.Second
+
+// pgQueryTimeout bounds the detached PG lookup (see Cost). 500ms is well
+// above a healthy query's latency but short enough that a wedged PG doesn't
+// hold the query goroutine open indefinitely.
+const pgQueryTimeout = 500 * time.Millisecond
+
+// cacheSweepThreshold triggers an expired-entry sweep on the write path once
+// the cache grows this large. Live (org,model) cardinality bounds
+// steady-state size well below this in practice; the sweep exists only to
+// reclaim space from entries whose TTL has passed (dead weight), not to cap
+// live cardinality.
+const cacheSweepThreshold = 8192
+
+// CustomPricing resolves per-org model prices from PG with a TTL cache keyed
+// by organization, workspace and model, the scope the query reads. Mirrors
+// Django's Redis cache of the same scope (24h, negative results included).
+// Like Django, it keys the cache by a keyed digest of the model name instead
+// of the name; the key is random per process.
+type CustomPricing struct {
+	db        rowQuerier
+	ttl       time.Duration
+	log       *slog.Logger
+	digestKey [32]byte
+
+	mu    sync.RWMutex
+	cache map[string]customEntry
+}
+
+func NewCustomPricing(db rowQuerier, ttl time.Duration, log *slog.Logger) *CustomPricing {
+	c := &CustomPricing{db: db, ttl: ttl, log: log, cache: map[string]customEntry{}}
+	// crypto/rand.Read does not return an error; it stops the process when
+	// the system source fails.
+	_, _ = rand.Read(c.digestKey[:])
+	return c
+}
+
+// modelDigest is the keyed digest of model that stands in for the name in
+// the cache and, for a project whose values are scrubbed, in logs.
+func (c *CustomPricing) modelDigest(model string) []byte {
+	mac := hmac.New(sha256.New, c.digestKey[:])
+	mac.Write([]byte(model))
+	return mac.Sum(nil)
+}
+
+// cacheKey is the cache key for the model's price as seen from workspaceID.
+func (c *CustomPricing) cacheKey(orgID, workspaceID, model string) string {
+	return orgID + "\x00" + workspaceID + "\x00" + string(c.modelDigest(model))
+}
+
+type hiddenModelNameKey struct{}
+
+// withHiddenModelName marks a lookup whose model name must not be logged:
+// the span's project has PII redaction on, and the name is the one it was
+// sent with.
+func withHiddenModelName(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hiddenModelNameKey{}, true)
+}
+
+func modelNameHidden(ctx context.Context) bool {
+	hidden, _ := ctx.Value(hiddenModelNameKey{}).(bool)
+	return hidden
+}
+
+// Cost applies the configured USD rates per million input and output tokens,
+// or the legacy per-thousand units when perMillion is false. It returns
+// ok=false when no price for this model is visible from workspaceID, and
+// without a workspace it reads nothing: one workspace's price never prices
+// another workspace's span.
+func (c *CustomPricing) Cost(
+	ctx context.Context, orgID, workspaceID, model string, promptTokens, completionTokens int32, perMillion bool,
+) (float64, bool) {
+	if orgID == "" || workspaceID == "" {
+		return 0, false
+	}
+	key := c.cacheKey(orgID, workspaceID, model)
+
+	c.mu.RLock()
+	e, hit := c.cache[key]
+	c.mu.RUnlock()
+
+	if !hit || time.Now().After(e.expires) {
+		// Detach from the caller's (request) context: a client-cancelled
+		// export request must not stall this PG lookup, and it must not
+		// poison the 45s negative/error cache entry with a query that was
+		// never really given a chance to complete. qctx keeps span
+		// deadlines/values-free cancellation off the query, bounded by its
+		// own timeout instead.
+		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgQueryTimeout)
+		var in, out float64
+		err := c.db.QueryRow(qctx, customPricingQuery, orgID, model, workspaceID).Scan(&in, &out)
+		cancel()
+		switch {
+		case err == nil:
+			e = customEntry{inPerMillion: in, outPerMillion: out, found: true, expires: time.Now().Add(c.ttl)}
+		case errors.Is(err, pgx.ErrNoRows):
+			e = customEntry{found: false, expires: time.Now().Add(c.ttl)}
+		default:
+			// Transient DB failure: log and cache briefly (errTTL) so the
+			// hot path doesn't re-query — and re-Warn — for every span until
+			// PG recovers. See errTTL comment for the tradeoff.
+			c.logLookupFailure(ctx, orgID, workspaceID, model, err)
+			e = customEntry{found: false, expires: time.Now().Add(errTTL)}
+		}
+		c.mu.Lock()
+		if len(c.cache) >= cacheSweepThreshold {
+			// Reclaim dead entries before growing further. Live
+			// (org,model) cardinality bounds steady-state size; this only
+			// clears entries whose TTL has already passed.
+			now := time.Now()
+			for k, v := range c.cache {
+				if now.After(v.expires) {
+					delete(c.cache, k)
+				}
+			}
+		}
+		c.cache[key] = e
+		c.mu.Unlock()
+	}
+
+	if !e.found {
+		return 0, false
+	}
+	// The cache contains raw configured rates; the caller picks the units.
+	unit := 1_000.0
+	if perMillion {
+		unit = 1_000_000
+	}
+	return float64(promptTokens)*(e.inPerMillion/unit) +
+		float64(completionTokens)*(e.outPerMillion/unit), true
+}
+
+// logLookupFailure logs a failed lookup. For a project whose values are
+// scrubbed, the model is logged as a keyed digest, and the error text does
+// not repeat the name.
+func (c *CustomPricing) logLookupFailure(ctx context.Context, orgID, workspaceID, model string, err error) {
+	if !modelNameHidden(ctx) {
+		c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
+		return
+	}
+	text := err.Error()
+	if model != "" {
+		text = strings.ReplaceAll(text, model, "[model]")
+	}
+	c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID,
+		"model_digest", hex.EncodeToString(c.modelDigest(model)[:8]), "err", text)
+}

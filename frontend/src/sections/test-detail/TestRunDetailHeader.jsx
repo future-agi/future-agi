@@ -92,8 +92,16 @@ const TestRunDetailHeader = () => {
       },
     });
   };
+  // This run's own start; the run test's creation is when the test was made, so it stands in only while the KPI
+  // payload does not carry `started_at` at all. A run that has not started (`started_at: null`) shows no start, and
+  // nothing shows before the KPIs load.
+  let runStartedAt;
+  if (kpis) {
+    runStartedAt =
+      "started_at" in kpis ? kpis.started_at : testData?.created_at;
+  }
   const formattedStartTime = formatStartTimeByRequiredFormat(
-    testData?.created_at,
+    runStartedAt,
     "dd-MM-yyyy HH:mm:ss",
   );
 
@@ -150,10 +158,9 @@ const TestRunDetailHeader = () => {
                 onClick={() => exportLogs()}
                 startIcon={
                   <SvgColor
+                    width={16}
                     src="/assets/icons/action_buttons/ic_download.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
                       color: "text.primary",
                     }}
                   />
@@ -167,13 +174,12 @@ const TestRunDetailHeader = () => {
                   color="primary"
                   size="small"
                   sx={{
-                    borderRadius: "4px",
                     borderColor: "primary.main",
                   }}
                   onClick={() => setConfirmStop(true)}
                   startIcon={
                     <Iconify
-                      icon="bi:stop-circle"
+                      icon="solar:stop-circle-linear"
                       width="14px"
                       height="14px"
                       sx={{
@@ -214,7 +220,6 @@ const TestRunDetailHeader = () => {
                           name: "preventOverflow",
                           options: {
                             boundary: "viewport",
-                            padding: 12,
                           },
                         },
                       ],
@@ -227,8 +232,6 @@ const TestRunDetailHeader = () => {
                       variant="outlined"
                       sx={{
                         ...theme.typography.s2_1,
-                        fontWeight: 500,
-                        paddingX: 2,
                       }}
                       startIcon={
                         <SvgColor src="/assets/icons/navbar/ic_get_started.svg" />
@@ -327,8 +330,9 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "scenarios",
-                    condition: testData?.scenarios?.length > 0,
-                    value: `Scenarios: ${testData?.scenarios?.length || 0}`,
+                    condition:
+                      (kpis?.scenario_count ?? testData?.scenarios?.length) > 0,
+                    value: `Scenarios: ${kpis?.scenario_count ?? testData?.scenarios?.length ?? 0}`,
                   },
                   {
                     id: "phone",
@@ -343,7 +347,7 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "time",
-                    condition: testData?.created_at && !!formattedStartTime,
+                    condition: !!runStartedAt && !!formattedStartTime,
                     value: `Run Start: ${formattedStartTime}`,
                   },
                   {
@@ -356,7 +360,8 @@ const TestRunDetailHeader = () => {
                   {
                     id: "direction",
                     condition:
-                      agentType !== AGENT_TYPES.CHAT && kpis?.is_inbound != null,
+                      agentType !== AGENT_TYPES.CHAT &&
+                      kpis?.is_inbound != null,
                     value: kpis?.is_inbound === false ? "Outbound" : "Inbound",
                     variant: "chip",
                     iconSrc:

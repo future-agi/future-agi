@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import AttributeInventoryControls from "./AttributeInventoryControls";
 
 // Normalize an attribute entry to a string key.
 // The API may return plain strings OR objects like {key, type}.
@@ -27,8 +28,19 @@ const CustomColumnDialog = ({
   existingColumns,
   onAddColumns,
   onRemoveColumns,
+  onAttributeSearchChange,
+  hasNextAttributePage,
+  fetchNextAttributePage,
+  isFetchingNextAttributePage,
+  inventoryControlProps,
+  // Skill-trace columns offered under "Skills" (SKILL-TRACES §7.1, UX-12):
+  // [{ id, name }]. Never added by default; only shown when the caller
+  // passes them (the skillTraces flag is on and the tab is traces).
+  skillColumns,
+  skillColumnsTitle = "Skills",
 }) => {
   const [search, setSearch] = useState("");
+  const attributeListRef = useRef(null);
 
   // IDs of custom columns already added to the grid
   const existingCustomIds = useMemo(
@@ -49,15 +61,18 @@ const CustomColumnDialog = ({
     if (open) {
       setChecked(new Set(existingCustomIds));
       setSearch("");
+      onAttributeSearchChange?.("");
     }
-  }, [open, existingCustomIds]);
+  }, [open, existingCustomIds, onAttributeSearchChange]);
 
   const filteredAttributes = useMemo(() => {
     const allAttrs = attributes || [];
-    // Exclude attributes that are standard (non-custom) columns
-    const standardIds = new Set(
+    // Visible first-class columns are already shown. Keep hidden first-class
+    // attributes selectable: choosing one promotes it to a persisted custom
+    // visibility override without creating a duplicate grid column.
+    const visibleStandardIds = new Set(
       (existingColumns || [])
-        .filter((c) => c.groupBy !== "Custom Columns")
+        .filter((c) => c.groupBy !== "Custom Columns" && c.isVisible !== false)
         .map((c) => c.id),
     );
     // Build the union of API-surfaced attributes and currently-added
@@ -66,11 +81,11 @@ const CustomColumnDialog = ({
     // span attribute roll-up has rotated out the key) must still appear
     // here — otherwise it stays in state, invisibly checked, and the
     // panel's "X added" badge drifts above the user's selection (TH-4139).
-    const seen = new Set();
+    const seen = new Set((skillColumns || []).map((column) => column.id));
     const merged = [];
     for (const attr of allAttrs) {
       const key = attrKey(attr);
-      if (standardIds.has(key) || seen.has(key)) continue;
+      if (visibleStandardIds.has(key) || seen.has(key)) continue;
       seen.add(key);
       merged.push(attr);
     }
@@ -82,7 +97,22 @@ const CustomColumnDialog = ({
     if (!search.trim()) return merged;
     const q = search.toLowerCase();
     return merged.filter((attr) => attrKey(attr).toLowerCase().includes(q));
-  }, [attributes, existingColumns, search]);
+  }, [attributes, existingColumns, search, skillColumns]);
+  const skillColumnNames = useMemo(
+    () =>
+      new Map((skillColumns || []).map((column) => [column.id, column.name])),
+    [skillColumns],
+  );
+  const filteredSkillColumns = useMemo(() => {
+    const list = skillColumns || [];
+    if (!search.trim()) return list;
+    const q = search.toLowerCase();
+    return list.filter(
+      (column) =>
+        column.name.toLowerCase().includes(q) ||
+        column.id.toLowerCase().includes(q),
+    );
+  }, [search, skillColumns]);
 
   const handleToggle = (key) => {
     setChecked((prev) => {
@@ -104,7 +134,7 @@ const CustomColumnDialog = ({
       onAddColumns?.(
         toAdd.map((key) => ({
           id: key,
-          name: key,
+          name: skillColumnNames.get(key) || key,
           isVisible: true,
           groupBy: "Custom Columns",
         })),
@@ -122,14 +152,14 @@ const CustomColumnDialog = ({
     } else if (toAdd.length > 0) {
       enqueueSnackbar(
         toAdd.length === 1
-          ? `Column "${toAdd[0]}" added`
+          ? `Column "${skillColumnNames.get(toAdd[0]) || toAdd[0]}" added`
           : `${toAdd.length} columns added`,
         { variant: "success" },
       );
     } else if (toRemove.length > 0) {
       enqueueSnackbar(
         toRemove.length === 1
-          ? `Column "${toRemove[0]}" removed`
+          ? `Column "${skillColumnNames.get(toRemove[0]) || toRemove[0]}" removed`
           : `${toRemove.length} columns removed`,
         { variant: "success" },
       );
@@ -147,10 +177,16 @@ const CustomColumnDialog = ({
   }, [checked, existingCustomIds]);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 560 } }}
+      fullWidth
+    >
       <DialogTitle sx={{ pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Iconify icon="mdi:table-column-plus-after" width={20} />
+          <Iconify icon="solar:columns-3-linear" width={20} />
           <Typography variant="subtitle1" fontWeight={600}>
             Custom Columns
           </Typography>
@@ -165,19 +201,24 @@ const CustomColumnDialog = ({
           size="small"
           placeholder="Search attributes..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            onAttributeSearchChange?.(e.target.value);
+          }}
           sx={{ mb: 1.5 }}
           InputProps={{
             startAdornment: (
               <Iconify
-                icon="mdi:magnify"
-                width={18}
+                icon="solar:magnifier-linear"
+                width={16}
                 sx={{ mr: 0.5, color: "text.disabled" }}
               />
             ),
           }}
         />
         <Box
+          ref={attributeListRef}
+          data-attribute-inventory-scroll-container=""
           sx={{
             maxHeight: 300,
             overflowY: "auto",
@@ -186,7 +227,45 @@ const CustomColumnDialog = ({
             borderRadius: 1,
           }}
         >
-          {filteredAttributes.length === 0 ? (
+          {filteredSkillColumns.length > 0 && (
+            <Box data-custom-column-section="skills">
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: "block", px: 1.5, pt: 1, fontWeight: 600 }}
+              >
+                {skillColumnsTitle}
+              </Typography>
+              {filteredSkillColumns.map((column) => (
+                <FormControlLabel
+                  key={column.id}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={checked.has(column.id)}
+                      onChange={() => handleToggle(column.id)}
+                      sx={{ p: 0.5 }}
+                    />
+                  }
+                  label={
+                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                      {column.name}
+                    </Typography>
+                  }
+                  sx={{
+                    mx: 0,
+                    px: 1.5,
+                    py: 0.25,
+                    width: "100%",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                />
+              ))}
+            </Box>
+          )}
+          {filteredAttributes.length === 0 &&
+          filteredSkillColumns.length > 0 ? null : filteredAttributes.length ===
+            0 ? (
             <Box sx={{ p: 2, textAlign: "center" }}>
               <Typography variant="body2" color="text.disabled">
                 {attributes?.length === 0
@@ -209,7 +288,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                    <Typography variant="body2" sx={{ fontSize: 12 }}>
                       {key}
                     </Typography>
                   }
@@ -225,6 +304,15 @@ const CustomColumnDialog = ({
             })
           )}
         </Box>
+        <AttributeInventoryControls
+          hasNextPage={hasNextAttributePage}
+          isFetchingNextPage={isFetchingNextAttributePage}
+          onLoadMore={fetchNextAttributePage}
+          {...inventoryControlProps}
+          showSearch={false}
+          search={search}
+          scrollContainerRef={attributeListRef}
+        />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose} size="small" color="inherit">
@@ -250,6 +338,15 @@ CustomColumnDialog.propTypes = {
   existingColumns: PropTypes.array,
   onAddColumns: PropTypes.func,
   onRemoveColumns: PropTypes.func,
+  onAttributeSearchChange: PropTypes.func,
+  hasNextAttributePage: PropTypes.bool,
+  fetchNextAttributePage: PropTypes.func,
+  isFetchingNextAttributePage: PropTypes.bool,
+  inventoryControlProps: PropTypes.object,
+  skillColumns: PropTypes.arrayOf(
+    PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
+  ),
+  skillColumnsTitle: PropTypes.string,
 };
 
 export default React.memo(CustomColumnDialog);

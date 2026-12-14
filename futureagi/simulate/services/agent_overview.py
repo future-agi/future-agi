@@ -1,0 +1,774 @@
+import operator
+from collections.abc import Sequence
+from functools import reduce
+from typing import TYPE_CHECKING, Any, TypedDict
+from uuid import UUID
+
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    UUIDField,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KT
+from django.db.models.functions import Coalesce
+
+from simulate.constants.agent_filters import AGENT_SOURCE_VALUES
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    AgentVersionSetup,
+    HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
+    HostedHarnessJob,
+    RunTest,
+)
+from simulate.selectors.agent_environments import (
+    LISTED,
+    OWNER,
+    environment_jobs,
+    in_scope,
+    listed_environment_jobs,
+    owned_by,
+)
+from simulate.selectors.runs import user_executions
+from simulate.services.harness_environment import (
+    _environment_name,
+    environment_name,
+    run_summaries,
+)
+from simulate.services.production_project import project_has_traces
+from tracer.models.project import Project
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+ENVIRONMENTS_PER_ROW = 5
+
+_ENVIRONMENT_CONDITIONS = {
+    "with": Q(_in_environment=True),
+    "without": Q(_in_environment=False),
+}
+_OBSERVE_CONDITIONS = {"linked": Q(_observed=True), "not_linked": Q(_observed=False)}
+_FILTER_CONDITIONS = {
+    "agent_type": lambda value: Q(agent_type=value),
+    "source": lambda value: Q(_source__in=AGENT_SOURCE_VALUES[value]),
+    "environments": _ENVIRONMENT_CONDITIONS.__getitem__,
+    "observe": _OBSERVE_CONDITIONS.__getitem__,
+}
+
+
+class _JobOwner(TypedDict):
+    _owner: Any
+
+
+def _environment_jobs(
+    workspace: Any,
+) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
+    # The environments the list shows the viewer in ``workspace``, each with the agent it
+    # tests: an agent counts exactly the rows its Environments tab lists.
+    return listed_environment_jobs().filter(in_scope(workspace)).annotate(_owner=OWNER)
+
+
+def _environments(
+    workspace: Any,
+) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
+    return _environment_jobs(workspace).filter(owned_by(OuterRef("pk")))
+
+
+def _in_environment_exists(workspace: Any) -> Q:
+    """Index-friendly EXISTS split for ``owned_by(OuterRef('pk'))`` on listed workspace jobs.
+
+    Splitting the two ``OR`` branches into separate ``EXISTS`` predicates lets PostgreSQL use
+    the ``run_test.agent_definition_id`` and ``agent_version.agent_definition_id`` indexes
+    instead of sequentially scanning ``simulate_hosted_harness_job`` for every outer agent row.
+    """
+    listed_ws = listed_environment_jobs().filter(in_scope(workspace))
+    return Exists(
+        listed_ws.filter(
+            run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
+        )
+    ) | Exists(
+        listed_ws.filter(
+            run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
+        )
+    )
+
+
+def _tested_by_environment_exists() -> Q:
+    """Index-friendly EXISTS split for any live environment testing the outer agent."""
+    all_envs = environment_jobs()
+    return Exists(
+        all_envs.filter(
+            run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
+        )
+    ) | Exists(
+        all_envs.filter(
+            run_test__isnull=True, agent_version__agent_definition_id=OuterRef("pk")
+        )
+    )
+
+
+def _observed_q() -> Q:
+    return Q(
+        production_project_id__isnull=False,
+        production_project__deleted=False,
+        production_project__simulation_agent__isnull=True,
+    )
+
+
+def annotate_agent_rows(
+    queryset: QuerySet[AgentDefinition], *, workspace: Any
+) -> QuerySet[AgentDefinition]:
+    """The agent rows, each counting the environments the viewer in ``workspace`` lists."""
+    from simulate.services.agent_versions import configured_connector_expression
+
+    environments = _environments(workspace)
+    first_environment = environments.order_by("created_at")
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+    versions = AgentVersion.objects.filter(
+        agent_definition=OuterRef("pk"), deleted=False
+    )
+    source_kind = KT("payload__source__kind")
+    source_kinds = first_environment.annotate(kind=source_kind).values("kind")
+    version_source_kinds = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition=OuterRef("pk"),
+            agent_version__deleted=False,
+        )
+        .order_by("-agent_version__version_number")
+        .values("source_kind")
+    )
+    return queryset.annotate(
+        _agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        _version_source_kind=Subquery(version_source_kinds[:1]),
+        _build_source_kind=Coalesce(
+            Subquery(source_kinds[:1]),
+            Subquery(version_source_kinds[:1]),
+            output_field=CharField(),
+        ),
+        _version_count=Coalesce(
+            Subquery(
+                versions.values("agent_definition")
+                .annotate(total=Count("id"))
+                .values("total")
+            ),
+            0,
+        ),
+        _environment_count=Coalesce(
+            Subquery(
+                environments.values("_owner")
+                .annotate(total=Count("id"))
+                .values("total")
+            ),
+            0,
+        ),
+        _in_environment=_in_environment_exists(workspace),
+        # Whatever still tests the agent, listed here or not, as the delete guard reads
+        # it: the page offers Delete only when the server would delete.
+        _tested_by_environment=_tested_by_environment_exists(),
+    ).annotate(
+        _source=Case(
+            When(_agent_kind="source", then=F("_build_source_kind")),
+            When(
+                _agent_kind__isnull=True,
+                _version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                    HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                ],
+                then=F("_version_source_kind"),
+            ),
+            When(
+                _version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                    HarnessAgentVersionRuntime.SourceKind.PHONE,
+                ],
+                then=F("_version_source_kind"),
+            ),
+            When(
+                Q(provider__isnull=True) | Q(provider=""),
+                then=F("_build_source_kind"),
+            ),
+            default=configured_connector_expression(),
+            output_field=CharField(),
+        ),
+        _observed=Case(
+            When(_observed_q(), then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+    )
+
+
+def filter_agent_rows(
+    queryset: QuerySet[AgentDefinition], filters: dict[str, list[str]]
+) -> QuerySet[AgentDefinition]:
+    for field, condition in _FILTER_CONDITIONS.items():
+        if values := filters.get(field):
+            queryset = queryset.filter(reduce(operator.or_, map(condition, values)))
+    return queryset
+
+
+def filter_agent_queryset(
+    queryset: QuerySet[AgentDefinition],
+    filters: dict[str, list[str]],
+    *,
+    workspace: Any,
+) -> QuerySet[AgentDefinition]:
+    """Filter ``queryset`` by ``filters`` while only attaching annotations the active filters need.
+
+    Display-only columns are hydrated after pagination by ``hydrate_agent_rows`` so count and
+    pagination queries never execute 20 correlated subplans across non-page rows.
+    """
+    if values := filters.get("agent_type"):
+        queryset = queryset.filter(agent_type__in=values)
+    if values := filters.get("observe"):
+        obs_q = Q()
+        for value in values:
+            obs_q |= _observed_q() if value == "linked" else ~_observed_q()
+        queryset = queryset.filter(obs_q)
+    if values := filters.get("environments"):
+        if set(values) == {"with"}:
+            queryset = queryset.filter(_in_environment_exists(workspace))
+        elif set(values) == {"without"}:
+            queryset = queryset.filter(~_in_environment_exists(workspace))
+    if values := filters.get("source"):
+        from simulate.services.agent_versions import configured_connector_expression
+
+        environments = _environments(workspace)
+        source_kinds = (
+            environments.order_by("created_at")
+            .annotate(kind=KT("payload__source__kind"))
+            .values("kind")
+        )
+        stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition=OuterRef("pk"),
+            agent_version__deleted=False,
+            status=AgentVersionSetup.Status.STORED,
+        ).order_by("-agent_version__version_number")
+        version_source_kinds = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_definition=OuterRef("pk"),
+                agent_version__deleted=False,
+            )
+            .order_by("-agent_version__version_number")
+            .values("source_kind")
+        )
+        source_values = [
+            item for value in values for item in AGENT_SOURCE_VALUES[value]
+        ]
+        queryset = (
+            queryset.alias(
+                _f_agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+                _f_version_source_kind=Subquery(version_source_kinds[:1]),
+                _f_build_source_kind=Coalesce(
+                    Subquery(source_kinds[:1]),
+                    Subquery(version_source_kinds[:1]),
+                    output_field=CharField(),
+                ),
+            )
+            .alias(
+                _f_source=Case(
+                    When(_f_agent_kind="source", then=F("_f_build_source_kind")),
+                    When(
+                        _f_agent_kind__isnull=True,
+                        _f_version_source_kind__in=[
+                            HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                        ],
+                        then=F("_f_version_source_kind"),
+                    ),
+                    When(
+                        _f_version_source_kind__in=[
+                            HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                            HarnessAgentVersionRuntime.SourceKind.PHONE,
+                        ],
+                        then=F("_f_version_source_kind"),
+                    ),
+                    When(
+                        Q(provider__isnull=True) | Q(provider=""),
+                        then=F("_f_build_source_kind"),
+                    ),
+                    default=configured_connector_expression(),
+                    output_field=CharField(),
+                )
+            )
+            .filter(_f_source__in=source_values)
+        )
+    return queryset
+
+
+def _owned_environment_rows(
+    agent_ids: list[UUID],
+) -> tuple[
+    dict[UUID, list[tuple[Any, ...]]],
+    dict[UUID, bool],
+]:
+    """Fetch narrow environment rows owned by ``agent_ids`` via single-column index lookups.
+
+    Avoids ``OR`` across two ``LEFT OUTER JOIN``s on ``simulate_hosted_harness_job``, which
+    otherwise forces a sequential scan of every job in the workspace per agent.
+    """
+    if not agent_ids:
+        return {}, {}
+    av_to_agent = dict(
+        AgentVersion._base_manager.filter(
+            agent_definition_id__in=agent_ids
+        ).values_list("id", "agent_definition_id")
+    )
+    rt_to_agent = dict(
+        RunTest.no_workspace_objects.filter(
+            agent_definition_id__in=agent_ids, deleted=False
+        ).values_list("id", "agent_definition_id")
+    )
+    branch = Q()
+    if av_to_agent:
+        branch |= Q(run_test_id__isnull=True, agent_version_id__in=list(av_to_agent))
+    if rt_to_agent:
+        branch |= Q(run_test_id__in=list(rt_to_agent))
+    if not branch:
+        return {}, {}
+
+    rows = (
+        environment_jobs()
+        .filter(branch)
+        .annotate(
+            _is_listed=Case(
+                When(LISTED, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            _ref_agent_name=KT("payload__metadata__agent_name"),
+            _ref_name=KT("payload__metadata__name"),
+            _ref_repository=KT("payload__source__repository"),
+            _ref_source_kind=KT("payload__source__kind"),
+        )
+        .order_by("created_at", "id")
+        .values_list(
+            "id",
+            "name",
+            "workspace_id",
+            "run_test_id",
+            "agent_version_id",
+            "suite_version_id",
+            "_is_listed",
+            "_ref_agent_name",
+            "_ref_name",
+            "_ref_repository",
+            "_ref_source_kind",
+        )
+    )
+    by_owner: dict[UUID, list[tuple[Any, ...]]] = {}
+    tested: dict[UUID, bool] = {}
+    for row in rows:
+        run_test_id, agent_version_id = row[3], row[4]
+        owner = (
+            av_to_agent.get(agent_version_id)
+            if run_test_id is None
+            else rt_to_agent.get(run_test_id)
+        )
+        if owner is None:
+            continue
+        tested[owner] = True
+        by_owner.setdefault(owner, []).append(row)
+    return by_owner, tested
+
+
+def _resolve_agent_source(
+    agent: AgentDefinition,
+    *,
+    agent_kind: str | None,
+    version_source_kind: str | None,
+    build_source_kind: str | None,
+) -> str | None:
+    from simulate.services.agent_versions import _configured_connector
+
+    if agent_kind == "source":
+        return build_source_kind
+    if agent_kind is None and version_source_kind in (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    ):
+        return version_source_kind
+    if version_source_kind in (
+        HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+        HarnessAgentVersionRuntime.SourceKind.PHONE,
+    ):
+        return version_source_kind
+    if not agent.provider:
+        return build_source_kind
+    return _configured_connector(agent) or None
+
+
+def hydrate_agent_rows(
+    agents: Sequence[AgentDefinition],
+    *,
+    workspace: Any,
+    include_versions: bool = True,
+) -> tuple[dict[UUID, list[dict[str, str]]], dict[UUID, list[tuple[UUID, str, Any]]]]:
+    """Populate the exact annotated attributes expected by agent serializers in batched queries.
+
+    Returns ``(env_refs_by_agent, listed_envs_by_agent)`` where ``listed_envs_by_agent`` holds
+    ``(env_id, env_name, suite_version_id)`` tuples in ``(created_at, id)`` order so callers
+    like ``agent_must_pass_summary`` can reuse the same read without re-querying jobs.
+    """
+    agent_list = list(agents)
+    if not agent_list:
+        return {}, {}
+    agent_ids = [agent.id for agent in agent_list]
+    ws_id = workspace.id if workspace is not None else None
+
+    version_counts: dict[UUID, int] = {}
+    latest_versions: dict[UUID, tuple[int, UUID]] = {}
+    if include_versions:
+        for vid, aid, vnum in (
+            AgentVersion.objects.filter(
+                agent_definition_id__in=agent_ids, deleted=False
+            )
+            .order_by("agent_definition_id", "-version_number")
+            .values_list("id", "agent_definition_id", "version_number")
+        ):
+            version_counts[aid] = version_counts.get(aid, 0) + 1
+            if aid not in latest_versions:
+                latest_versions[aid] = (vnum, vid)
+
+    agent_kinds = dict(
+        AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id__in=agent_ids,
+            agent_version__deleted=False,
+            status=AgentVersionSetup.Status.STORED,
+        )
+        .order_by(
+            "agent_version__agent_definition_id", "-agent_version__version_number"
+        )
+        .distinct("agent_version__agent_definition_id")
+        .values_list("agent_version__agent_definition_id", "agent_kind")
+    )
+    version_source_kinds = dict(
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id__in=agent_ids,
+            agent_version__deleted=False,
+        )
+        .order_by("agent_definition_id", "-agent_version__version_number")
+        .distinct("agent_definition_id")
+        .values_list("agent_definition_id", "source_kind")
+    )
+    env_rows_by_owner, tested_by_owner = _owned_environment_rows(agent_ids)
+
+    refs: dict[UUID, list[dict[str, str]]] = {}
+    listed_envs_by_agent: dict[UUID, list[tuple[UUID, str, Any]]] = {}
+
+    for agent in agent_list:
+        aid = agent.id
+        owner_rows = env_rows_by_owner.get(aid) or []
+        in_ws_listed = [
+            row
+            for row in owner_rows
+            if row[6] and (row[2] is None if ws_id is None else row[2] == ws_id)
+        ]
+        first_source_kind = in_ws_listed[0][10] if in_ws_listed else None
+        v_source_kind = version_source_kinds.get(aid)
+        build_source_kind = (
+            first_source_kind if first_source_kind is not None else v_source_kind
+        )
+        kind = agent_kinds.get(aid)
+        source = _resolve_agent_source(
+            agent,
+            agent_kind=kind,
+            version_source_kind=v_source_kind,
+            build_source_kind=build_source_kind,
+        )
+        listed_tuples: list[tuple[UUID, str, Any]] = []
+        env_refs: list[dict[str, str]] = []
+        for row in in_ws_listed:
+            job_id, name, _, _, _, suite_ver_id, _, ref_an, ref_n, ref_repo, _ = row
+            resolved_name = _environment_name(job_id, name, ref_an, ref_n, ref_repo)
+            listed_tuples.append((job_id, resolved_name, suite_ver_id))
+            if len(env_refs) < ENVIRONMENTS_PER_ROW:
+                env_refs.append({"id": str(job_id), "name": resolved_name})
+        if env_refs:
+            refs[aid] = env_refs
+        listed_envs_by_agent[aid] = listed_tuples
+
+        agent_obj: Any = agent
+        agent_obj._agent_kind = kind
+        agent_obj._version_source_kind = v_source_kind
+        agent_obj._build_source_kind = build_source_kind
+        agent_obj._source = source
+        agent_obj._environment_count = len(in_ws_listed)
+        agent_obj._in_environment = bool(in_ws_listed)
+        agent_obj._tested_by_environment = bool(tested_by_owner.get(aid, False))
+        if include_versions:
+            latest = latest_versions.get(aid)
+            agent_obj._version_count = version_counts.get(aid, 0)
+            agent_obj._latest_version = latest[0] if latest else None
+            agent_obj._latest_version_id = latest[1] if latest else None
+
+    return refs, listed_envs_by_agent
+
+
+def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
+    """Read ``(environment_owned, connected_agent, found_check_required)``."""
+    from simulate.services.agent_connect import has_bound_environment
+    from simulate.services.harness_agent_versions import CONNECTED_OWNER
+
+    code_sources = (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    )
+    need_found_check = agent.found_checked_at is None
+    managed = False
+    connected = False
+    found_req = False
+    for deleted, trigger, source_kind, owner in (
+        HarnessAgentVersionRuntime._base_manager.filter(agent_definition_id=agent.id)
+        .annotate(_def_owner=KT("agent_payload__definition_owner"))
+        .values_list("deleted", "trigger", "source_kind", "_def_owner")
+    ):
+        if owner == "environment":
+            managed = True
+        elif owner == CONNECTED_OWNER:
+            connected = True
+        if (
+            need_found_check
+            and not deleted
+            and trigger == HarnessAgentVersionRuntime.Trigger.CONNECT
+            and source_kind in code_sources
+        ):
+            found_req = True
+    if found_req and has_bound_environment(agent.id):
+        found_req = False
+    return managed, connected, found_req
+
+
+def environment_refs(
+    agents: list[AgentDefinition], *, workspace: Any
+) -> dict[UUID, list[dict[str, str]]]:
+    if not agents:
+        return {}
+    ws_id = workspace.id if workspace is not None else None
+    env_rows_by_owner, _ = _owned_environment_rows([agent.id for agent in agents])
+    refs: dict[UUID, list[dict[str, str]]] = {}
+    for owner, owner_rows in env_rows_by_owner.items():
+        entries: list[dict[str, str]] = []
+        for row in owner_rows:
+            if not row[6]:
+                continue
+            if not (row[2] is None if ws_id is None else row[2] == ws_id):
+                continue
+            job_id, name, _, _, _, _, _, ref_an, ref_n, ref_repo, _ = row
+            entries.append(
+                {
+                    "id": str(job_id),
+                    "name": _environment_name(job_id, name, ref_an, ref_n, ref_repo),
+                }
+            )
+            if len(entries) >= ENVIRONMENTS_PER_ROW:
+                break
+        if entries:
+            refs[owner] = entries
+    return refs
+
+
+def agent_must_pass_summary(
+    agent: AgentDefinition,
+    *,
+    workspace: Any,
+    listed_environments: Sequence[tuple[UUID, str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Total must-pass scenarios across ``agent``'s visible environments."""
+    if listed_environments is None:
+        environments = list(
+            listed_environment_jobs()
+            .filter(in_scope(workspace))
+            .filter(owned_by(agent.id))
+            .only("id", "name", "payload", "suite_version_id")
+            .order_by("created_at", "id")
+        )
+        env_tuples = [
+            (env.id, environment_name(env), env.suite_version_id)
+            for env in environments
+        ]
+    else:
+        env_tuples = list(listed_environments)
+    if not env_tuples:
+        return {"total": 0, "environments": []}
+    suite_ids = [suite_id for _, _, suite_id in env_tuples if suite_id is not None]
+    counts_by_suite: dict[Any, int] = {}
+    if suite_ids:
+        counts_by_suite = dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id__in=suite_ids,
+                content__must_pass=True,
+            )
+            .order_by()
+            .values("suite_version_id")
+            .annotate(total=Count("id"))
+            .values_list("suite_version_id", "total")
+        )
+    env_rows = [
+        {
+            "id": str(env_id),
+            "name": env_name,
+            "count": int(counts_by_suite.get(suite_id, 0)),
+        }
+        for env_id, env_name, suite_id in env_tuples
+    ]
+    return {
+        "total": sum(row["count"] for row in env_rows),
+        "environments": env_rows,
+    }
+
+
+def observability_on(agent: AgentDefinition) -> bool:
+    row = agent.observability_provider
+    return bool(row and row.enabled and not row.deleted and not row.project.deleted)
+
+
+def observe_project(
+    agent: AgentDefinition, kind: str | None = None
+) -> dict[str, str] | None:
+    """The Observe project the agent's production traces or calls land in.
+
+    ``AgentDefinition.production_project`` is the single source of truth for
+    every agent kind (code, hosted voice, endpoint, and phone).
+    """
+    del kind  # Retained for caller compatibility; production_project is unified.
+    if agent.production_project_id is None:
+        return None
+    if AgentDefinition.production_project.is_cached(agent):
+        project = agent.production_project
+    else:
+        project = (
+            Project.no_workspace_objects.filter(
+                pk=agent.production_project_id,
+                deleted=False,
+            )
+            .only("id", "name", "deleted", "simulation_agent_id")
+            .first()
+        )
+    if project is None or project.deleted or project.simulation_agent_id is not None:
+        return None
+    return {"id": str(project.id), "name": project.name}
+
+
+def observe_project_detail(agent: AgentDefinition) -> dict[str, Any] | None:
+    """Detail-only ``observe_project`` ref enriched with bounded ``has_traces``."""
+    ref = observe_project(agent)
+    if ref is None:
+        return None
+    return {**ref, "has_traces": project_has_traces(ref["id"])}
+
+
+def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
+    """How many environments test each agent, in any workspace and whether or not the
+    list shows them, keyed by agent id; absent when none. For the delete guard: what
+    still tests an agent, not what one viewer's tab lists."""
+    rows = (
+        environment_jobs()
+        .annotate(_owner=OWNER)
+        .filter(_owner__in=agent_ids)
+        .values("_owner")
+        .annotate(total=Count("id"))
+    )
+    return {row["_owner"]: row["total"] for row in rows}
+
+
+def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
+    """What the versions list needs beside each row: its side row, how many
+    environments have it as their default, and its attached library skills."""
+    if not versions:
+        return {"runtimes": {}, "environments_count": {}, "library_skills": {}}
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.hosted_harness import current_agent_versions
+
+    ids = [version.id for version in versions]
+    runtimes = {
+        runtime.agent_version_id: runtime
+        for runtime in HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id__in=ids
+        ).defer("credential_blob", "diff")
+    }
+    following = {
+        definition_id: version.id
+        for definition_id, version in current_agent_versions(
+            version.agent_definition_id for version in versions
+        ).items()
+        if version.id in ids
+    }
+    held = Q(agent_version_id__in=ids) | Q(
+        agent_version__isnull=True, run_test__agent_version_id__in=ids
+    )
+    runs = Coalesce("agent_version_id", "run_test__agent_version_id")
+    if following:
+        held |= Q(
+            agent_version__isnull=True,
+            run_test__agent_version__isnull=True,
+            run_test__agent_definition_id__in=following,
+        )
+        runs = Coalesce(
+            "agent_version_id",
+            "run_test__agent_version_id",
+            Case(
+                *(
+                    When(run_test__agent_definition_id=agent_id, then=Value(version_id))
+                    for agent_id, version_id in following.items()
+                ),
+                output_field=UUIDField(),
+            ),
+        )
+    counts = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
+            environment__isnull=True,
+            deleted=False,
+        )
+        .annotate(_version=runs)
+        .values("_version")
+        .annotate(total=Count("id"))
+    )
+    return {
+        "runtimes": runtimes,
+        "environments_count": {row["_version"]: row["total"] for row in counts},
+        "library_skills": resolve_version_skills(versions),
+    }
+
+
+def environments_testing(version: AgentVersion) -> int:
+    """How many environments have this version as their default."""
+    return HostedHarnessJob.no_workspace_objects.filter(
+        agent_version=version,
+        run_test__deleted=False,
+        environment__isnull=True,
+        deleted=False,
+    ).count()
+
+
+def recent_agent_runs(agent: AgentDefinition, limit: int) -> list[dict[str, Any]]:
+    # A run of a deleted test or environment links to a page that no longer
+    # exists, and the environment count already leaves those environments out.
+    executions = list(
+        user_executions()
+        .filter(agent_definition=agent, run_test__deleted=False)
+        .exclude(hosted_harness_job__deleted=True)
+        .exclude(hosted_harness_job__environment__deleted=True)
+        .select_related("agent_version", "run_test")
+        .order_by("-created_at")[:limit]
+    )
+    summaries = run_summaries(executions)
+    return [summaries[execution.id] for execution in executions]

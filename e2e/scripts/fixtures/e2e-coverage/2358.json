@@ -1,0 +1,52 @@
+{
+  "pr": 2358,
+  "title": "test(e2e): end-to-end testing setup — stack, harness, flows, CI",
+  "titleType": "test",
+  "files": [
+    ".github/workflows/e2e-ci.yml",
+    "TESTING.md",
+    "bin/e2e",
+    "e2e/.gitignore",
+    "e2e/.quarantine.json",
+    "e2e/FLOWS.md",
+    "e2e/README.md",
+    "e2e/flows/auth/login.spec.ts",
+    "e2e/flows/evals/eval-task.spec.ts",
+    "e2e/flows/observe/span-filter-parity.spec.ts",
+    "e2e/flows/observe/trace-ingestion.spec.ts",
+    "e2e/harness/mock-llm.spec.ts",
+    "e2e/harness/otlp.spec.ts",
+    "e2e/harness/provisioning.spec.ts",
+    "e2e/harness/state-probe.spec.ts",
+    "e2e/lib/api-client.ts",
+    "e2e/lib/auth.ts",
+    "e2e/lib/env.ts",
+    "e2e/lib/fixtures.ts",
+    "e2e/lib/flow-meta.ts",
+    "e2e/lib/otlp.ts",
+    "e2e/lib/provisioning.ts",
+    "e2e/lib/quarantine.ts",
+    "e2e/lib/state-probe.ts",
+    "e2e/package.json",
+    "e2e/playwright.config.ts",
+    "e2e/scripts/flow-catalog.mjs",
+    "e2e/scripts/flow-catalog.test.mjs",
+    "e2e/scripts/flow-list-reporter.mjs",
+    "e2e/stack/docker-compose.e2e.yml",
+    "e2e/stack/e2e.env",
+    "e2e/stack/gateway.e2e.yaml",
+    "e2e/stack/mock-llm/server.mjs",
+    "e2e/tsconfig.json",
+    "e2e/yarn.lock"
+  ],
+  "addedLines": {},
+  "specs": [],
+  "flows": {
+    "areas": ["auth", "evals", "observe"],
+    "ids": ["AUTH-E2E-001", "EVAL-E2E-001", "OBS-E2E-001", "OBS-E2E-002"]
+  },
+  "expected": {
+    "classification": "EXEMPT",
+    "areas": []
+  }
+}

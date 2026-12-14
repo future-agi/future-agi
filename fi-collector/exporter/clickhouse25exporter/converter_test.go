@@ -1,6 +1,12 @@
 package clickhouse25exporter
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +130,129 @@ func TestConvertMinimalGenAISpan(t *testing.T) {
 	}
 }
 
+// Pin the runtime skill schema without introducing a new observation type.
+// chwriter serializes these maps directly as JSONEachRow; dotted list keys
+// must stay flat even after that JSON round trip (migration 013 stores text).
+func TestConvertSkillAttributes(t *testing.T) {
+	const version = "11111111-1111-4111-8111-111111111111"
+	const second = "22222222-2222-4222-8222-222222222222"
+	// The zero-value source is the original shape (no via/evidence keys); the
+	// host rows lock the contract values added in SKILL-LOAD-EMITTER §1.4.
+	sources := []struct{ via, evidence string }{
+		{},
+		{via: "host.claude-code", evidence: "agent_read"},
+		{via: "host.codex", evidence: "agent_read"},
+	}
+	for _, source := range sources {
+		for _, cached := range []bool{false, true} {
+			traces := buildOTLPSpan()
+			sp := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+			sp.SetName("skill.load")
+			sp.SetKind(ptrace.SpanKindInternal)
+			a := sp.Attributes()
+			a.Clear()
+			a.PutStr("fi.skill.version_id", version)
+			a.PutInt("fi.skill.version", 3)
+			a.PutInt("fi.skill.requested_version", 3)
+			a.PutBool("fi.skill.load.cached", cached)
+			a.PutBool("fi.skill.load.root_file", !cached)
+			wantStrings := map[string]string{"fi.skill.version_id": version}
+			if source.via != "" {
+				a.PutStr("fi.skill.load.via", source.via)
+				a.PutStr("fi.skill.load.evidence", source.evidence)
+				wantStrings["fi.skill.load.via"] = source.via
+				wantStrings["fi.skill.load.evidence"] = source.evidence
+			}
+			versions := a.PutEmptySlice("fi.skills.version_ids")
+			versions.AppendEmpty().SetStr(version)
+			versions.AppendEmpty().SetStr(second)
+			rows, err := Convert(traces)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("convert skill load (via=%q): rows=%d err=%v", source.via, len(rows), err)
+			}
+			r := rows[0]
+			if r["name"] != "skill.load" || r["observation_type"] != "unknown" {
+				t.Fatalf("skill.load must keep the existing observation type: %#v", r)
+			}
+			if got := r["attrs_string"].(map[string]string); !reflect.DeepEqual(got, wantStrings) {
+				t.Fatalf("skill strings (via=%q): %#v", source.via, got)
+			}
+			if got := r["attrs_number"].(map[string]float64); !reflect.DeepEqual(got, map[string]float64{"fi.skill.version": 3, "fi.skill.requested_version": 3}) {
+				t.Fatalf("skill numbers (via=%q): %#v", source.via, got)
+			}
+			var cachedByte uint8
+			if cached {
+				cachedByte = 1
+			}
+			if got := r["attrs_bool"].(map[string]uint8); !reflect.DeepEqual(got, map[string]uint8{"fi.skill.load.cached": cachedByte, "fi.skill.load.root_file": 1 - cachedByte}) {
+				t.Fatalf("skill booleans (via=%q): %#v", source.via, got)
+			}
+			encoded, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatal(err)
+			}
+			extra := wire["attributes_extra"].(map[string]any)
+			if !reflect.DeepEqual(extra["fi.skills.version_ids"], []any{version, second}) {
+				t.Fatalf("flat dotted array did not survive JSONEachRow encoding: %#v", extra)
+			}
+			if _, nested := extra["fi"]; nested {
+				t.Fatal("skill attribute names must not become nested JSON paths")
+			}
+			for _, key := range []string{"fi.skill.load.via", "fi.skill.load.evidence"} {
+				if _, inExtra := extra[key]; inExtra {
+					t.Fatalf("%s must stay a typed string, not overflow: %#v", key, extra)
+				}
+			}
+		}
+	}
+}
+
+func TestConvertFailedSkillAttributes(t *testing.T) {
+	// The host.codex/local_modification row locks the SKILL-LOAD-EMITTER §1.4
+	// failure values: a digest mismatch on disk is a failed load with no identity.
+	cases := []struct{ via, errorType string }{
+		{via: "sdk.read_file", errorType: "integrity"},
+		{via: "host.codex", errorType: "local_modification"},
+	}
+	for _, tc := range cases {
+		traces := buildOTLPSpan()
+		sp := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+		sp.SetName("skill.load")
+		sp.Status().SetCode(ptrace.StatusCodeError)
+		a := sp.Attributes()
+		a.Clear()
+		want := map[string]string{
+			"fi.skill.name":            "policy",
+			"fi.skill.requested_label": "production",
+			"fi.skill.load.via":        tc.via,
+			"error.type":               tc.errorType,
+			"gen_ai.agent.name":        "reviewer",
+			"fi.context.id":            "11111111-1111-4111-8111-111111111111",
+			"fi.context.version_id":    "22222222-2222-4222-8222-222222222222",
+		}
+		for key, value := range want {
+			a.PutStr(key, value)
+		}
+		rows, err := Convert(traces)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("convert failed load (error.type=%q): rows=%d err=%v", tc.errorType, len(rows), err)
+		}
+		if rows[0]["status"] != "ERROR" || !reflect.DeepEqual(rows[0]["attrs_string"], want) {
+			t.Fatalf("failure must preserve scope without manufacturing verified identity: %#v", rows[0])
+		}
+		extra := rows[0]["attributes_extra"].(map[string]any)
+		for _, key := range []string{"fi.skill.id", "fi.skill.version_id", "fi.skill.digest"} {
+			if _, fabricated := extra[key]; fabricated {
+				t.Fatalf("failed load (error.type=%q) must not carry %s: %#v", tc.errorType, key, extra)
+			}
+		}
+	}
+}
+
 func TestConvertHandlesMissingProjectID(t *testing.T) {
 	traces := buildOTLPSpan()
 	// Drop the project_id from resource attrs; fall-through must produce a
@@ -154,7 +283,7 @@ func TestConvertParentSpan(t *testing.T) {
 // ingest (the only other `traces` writer) is disabled CDC-off, so no double-write.
 
 func TestConvertWithIdentities_TraceFromRootSpan(t *testing.T) {
-	rows, ids, err := ConvertWithIdentities(buildOTLPSpan())
+	rows, ids, err := ConvertWithIdentities(context.Background(), buildOTLPSpan(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +322,7 @@ func TestConvertWithIdentities_NoTraceFromChildSpan(t *testing.T) {
 	traces := buildOTLPSpan()
 	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).
 		SetParentSpanID([8]byte{0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x1, 0x2})
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +337,7 @@ func TestConvertWithIdentities_NoTraceWhenTraceIDZero(t *testing.T) {
 	// malformed trace collapses onto one all-zeros trace_dict row (wrong project).
 	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).
 		SetTraceID(pcommon.NewTraceIDEmpty())
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +354,7 @@ func TestConvertWithIdentities_NoTraceWhenProjectInvalid(t *testing.T) {
 	// No fi.project_id → coalesceUUID stamps a RANDOM project; skip (trace would
 	// key on a meaningless project).
 	traces.ResourceSpans().At(0).Resource().Attributes().Remove("fi.project_id")
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +369,7 @@ func TestConvertWithIdentities_NoTraceWhenStartTimeZero(t *testing.T) {
 	// 197001 and never merges with the app's real-month row (poisons trace_dict). Skip.
 	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).
 		SetStartTimestamp(pcommon.Timestamp(0))
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +389,7 @@ func TestConvertWithIdentities_VersionIsIngestTimeNotFutureStart(t *testing.T) {
 	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).
 		SetStartTimestamp(pcommon.NewTimestampFromTime(future))
 	before := uint64(time.Now().UTC().UnixNano())
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +413,7 @@ func TestConvertWithIdentities_VersionAdvancesAcrossRePolls(t *testing.T) {
 	// Same deterministic id re-polled later must get a STRICTLY newer _version so
 	// the completed / recording-bearing row wins RMT dedup over the earlier poll.
 	convertOnce := func() uint64 {
-		rows, _, err := ConvertWithIdentities(buildOTLPSpan())
+		rows, _, err := ConvertWithIdentities(context.Background(), buildOTLPSpan(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -309,7 +438,7 @@ func TestConvertWithIdentities_TraceProjectCanonicalized(t *testing.T) {
 		t.Fatal("test fixture bug: uppercase form must differ from canonical")
 	}
 	traces.ResourceSpans().At(0).Resource().Attributes().PutStr("fi.project_id", upper)
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +456,7 @@ func TestConvertWithIdentities_RootAndChild_OneTrace(t *testing.T) {
 	child.SetParentSpanID([8]byte{9, 8, 7, 6, 5, 4, 3, 2}) // == root's span id
 	child.SetName("child.tool.call")
 	child.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 200_000_000)))
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,14 +618,14 @@ func TestStampEndUser_KnownType_Passthrough(t *testing.T) {
 	}
 }
 
-func TestStampSession_PresentEmptyName_Stamps(t *testing.T) {
-	// Python gate is `session_name is not None` on a bare .get — present-empty
-	// session.id ("") still stamps (with name "").
+func TestStampSession_PresentEmptyName_Null(t *testing.T) {
+	// A present but empty session.id ("") means no session on every writer:
+	// no trace_session_id is stamped. See session_gate_test.go for the other
+	// no-session values.
 	traces := buildObserveSpanWith("", false, "", false, "", true) // session.id = ""
 	rows, _ := Convert(traces)
-	want := detid.TraceSessionID(stampProject, "").String()
-	if rows[0]["trace_session_id"] != want {
-		t.Errorf("present-empty session.id must stamp with name \"\": got %#v want %s", rows[0]["trace_session_id"], want)
+	if rows[0]["trace_session_id"] != nil {
+		t.Errorf("present-empty session.id must yield nil trace_session_id, got %#v", rows[0]["trace_session_id"])
 	}
 }
 
@@ -571,7 +700,7 @@ func TestConvertWithIdentities_EndUserMatchesSpanColumn(t *testing.T) {
 	a.PutStr("user.id.hash", "hash-abc")
 	a.PutStr("user.metadata", `{"tier":"gold"}`)
 
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +755,7 @@ func TestConvertWithIdentities_UntypedUser_EmptySentinelType(t *testing.T) {
 	// Absent user.id.type → the "" sentinel on the curated row (consolidates
 	// with NULL-typed history), and absent hash/metadata coerce to ""/"{}".
 	traces := buildObserveSpanWith("u1", true, "", false, "", false)
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +785,7 @@ func TestConvertWithIdentities_NonObserve_NoEndUser_ButSession(t *testing.T) {
 	a := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
 	a.PutStr("user.id", "u1")
 	a.PutStr("session.id", "s1")
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +835,7 @@ func TestConvertWithIdentities_DedupAcrossSpans(t *testing.T) {
 	addSpan(3, "userB", "sessY")
 	addSpan(4, "userB", "sessY") // dup identity
 
-	rows, ids, err := ConvertWithIdentities(traces)
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -741,7 +870,7 @@ func TestConvertWithIdentities_NonStringMetadata_JSONEncoded(t *testing.T) {
 	a := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
 	md := a.PutEmptyMap("user.metadata")
 	md.PutStr("k", "v")
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -759,7 +888,7 @@ func TestConvertWithIdentities_MetadataHTMLNotEscaped(t *testing.T) {
 	a := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
 	md := a.PutEmptyMap("user.metadata")
 	md.PutStr("html", "<a>&</a>")
-	_, ids, err := ConvertWithIdentities(traces)
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -796,5 +925,719 @@ func TestResolveObservationType(t *testing.T) {
 		if got := resolveObservationType(c.attrs); got != c.want {
 			t.Errorf("%s: resolveObservationType=%q want %q", c.name, got, c.want)
 		}
+	}
+}
+
+type stubPricer struct {
+	cost            float64
+	ok              bool
+	calls           int
+	openRouterCalls int
+	lastOrg         string
+	lastModel       string
+}
+
+func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
+	s.calls++
+	s.lastOrg = orgID
+	s.lastModel = model
+	return s.cost, s.ok
+}
+
+func (s *stubPricer) OpenRouterTokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
+	s.openRouterCalls++
+	return s.TokenCost(ctx, orgID, model, p, c, projectID)
+}
+
+// makeLLMSpanOrgID is the org UUID stamped by makeLLMSpan's resource attrs —
+// exported here so tests asserting org-scoped pricer routing don't hardcode
+// the literal twice.
+const makeLLMSpanOrgID = "5a1b0000-0000-4000-8000-000000000002"
+
+func makeLLMSpan(attrs map[string]any) ptrace.Traces {
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	// Converter reads the UNDERSCORED resource keys (fi.project_id / fi.org_id —
+	// see ConvertWithIdentities), matching every other fixture in this file
+	// (see e.g. line 21-22 above). A dotted key here silently fails to
+	// populate projectID/orgID, defeating org-scoped pricer-routing assertions.
+	rs.Resource().Attributes().PutStr("fi.project_id", "3f2e0000-0000-4000-8000-000000000001")
+	rs.Resource().Attributes().PutStr("fi.org_id", makeLLMSpanOrgID)
+	span := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	span.SetName("llm-call")
+	span.SetTraceID([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	span.SetSpanID([8]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	for k, v := range attrs {
+		switch t := v.(type) {
+		case string:
+			span.Attributes().PutStr(k, t)
+		case float64:
+			span.Attributes().PutDouble(k, t)
+		case int:
+			span.Attributes().PutInt(k, int64(t))
+		}
+	}
+	return td
+}
+
+func TestSpanCost_UserProvidedSkipsPricer(t *testing.T) {
+	p := &stubPricer{cost: 99, ok: true}
+	rows, _, err := ConvertWithIdentities(context.Background(), makeLLMSpan(map[string]any{
+		"gen_ai.cost.total":          0.42,
+		"gen_ai.request.model":       "gpt-4o",
+		"gen_ai.usage.input_tokens":  100,
+		"gen_ai.usage.output_tokens": 50,
+	}), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["cost"].(float64); got != 0.42 {
+		t.Fatalf("user cost must win, got %v", got)
+	}
+	if p.calls != 0 {
+		t.Fatal("pricer must not be called when user provided cost")
+	}
+}
+
+func TestSpanCost_TokenPricedWhenNoUserCost(t *testing.T) {
+	p := &stubPricer{cost: 0.0075, ok: true}
+	rows, _, err := ConvertWithIdentities(context.Background(), makeLLMSpan(map[string]any{
+		"gen_ai.request.model":       "gpt-4o",
+		"gen_ai.usage.input_tokens":  1000,
+		"gen_ai.usage.output_tokens": 500,
+	}), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["cost"].(float64); got != 0.0075 {
+		t.Fatalf("want pricer cost 0.0075, got %v", got)
+	}
+	if rows[0]["prompt_tokens"].(int32) != 1000 || rows[0]["total_tokens"].(int32) != 1500 {
+		t.Fatalf("token columns wrong: %+v", rows[0])
+	}
+	// Org-scoped routing: the orgID the pricer receives must be the fixture's
+	// resource-stamped org, not empty/wrong — proves ConvertWithIdentities
+	// plumbs fi.org_id (not e.g. project_id) through to Pricer.TokenCost.
+	if p.lastOrg != makeLLMSpanOrgID {
+		t.Fatalf("pricer received orgID %q, want %q (fixture org)", p.lastOrg, makeLLMSpanOrgID)
+	}
+}
+
+// TestSpanCost_ExplicitZeroUserCostNotOverwritten pins a named coverage gap
+// (Task 8 review): a user who explicitly sets gen_ai.cost.total=0 means it —
+// the row cost must stay 0 even with a LIVE pricer that would return a
+// non-zero value, and the pricer must NOT be called (hot.CostUserSet gates
+// on presence, not truthiness/non-zero-ness of the attribute).
+func TestSpanCost_ExplicitZeroUserCostNotOverwritten(t *testing.T) {
+	p := &stubPricer{cost: 55.5, ok: true}
+	rows, _, err := ConvertWithIdentities(context.Background(), makeLLMSpan(map[string]any{
+		"gen_ai.cost.total":          0.0,
+		"gen_ai.request.model":       "gpt-4o",
+		"gen_ai.usage.input_tokens":  100,
+		"gen_ai.usage.output_tokens": 50,
+	}), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["cost"].(float64); got != 0 {
+		t.Fatalf("explicit-zero user cost must stay 0, got %v", got)
+	}
+	if p.calls != 0 {
+		t.Fatalf("pricer must not be called when user explicitly set cost=0, got %d calls", p.calls)
+	}
+}
+
+func TestSpanCost_NilPricerAndUnpriceable(t *testing.T) {
+	rows, _, err := ConvertWithIdentities(context.Background(), makeLLMSpan(map[string]any{
+		"gen_ai.request.model":      "mystery",
+		"gen_ai.usage.input_tokens": 10,
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["cost"].(float64); got != 0 {
+		t.Fatalf("nil pricer must leave cost 0, got %v", got)
+	}
+}
+
+// simulationMarkKey is spelled out here rather than read from the converter,
+// so a typo in the converter's constant fails these tests.
+const simulationMarkKey = "fi.simulation.origin"
+
+// addChildAndSecondTrace appends to the fixture's one scope a child of its root
+// span and the root of a second trace, both carrying user.id and session.id, so
+// a skip that only covers root spans or the first trace is caught.
+func addChildAndSecondTrace(traces ptrace.Traces, user, sess string) {
+	spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	rootTrace, rootSpan := spans.At(0).TraceID(), spans.At(0).SpanID()
+	child := spans.AppendEmpty()
+	child.SetTraceID(rootTrace)
+	child.SetSpanID(pcommon.SpanID([8]byte{0x71, 1}))
+	child.SetParentSpanID(rootSpan)
+	second := spans.AppendEmpty()
+	second.SetTraceID(pcommon.TraceID([16]byte{0x72, 2}))
+	second.SetSpanID(pcommon.SpanID([8]byte{0x72, 2}))
+	for _, sp := range []ptrace.Span{child, second} {
+		sp.SetName("agent.turn")
+		sp.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+		sp.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+		sp.Attributes().PutStr("user.id", user)
+		sp.Attributes().PutStr("session.id", sess)
+	}
+}
+
+func TestMarkedResourceWritesNoIdentityRows(t *testing.T) {
+	const user, sess = "sim-user@example.test", "sim-session-1"
+	wantEU := detid.EndUserID(stampProject, stampOrg, user, "").String()
+	wantSess := detid.TraceSessionID(stampProject, sess).String()
+
+	// The unmarked twin stamps both ids on every span and adds both rows, so
+	// the fixture would stamp if the mark were ignored.
+	twin := buildObserveSpanWith(user, true, "", false, sess, true)
+	addChildAndSecondTrace(twin, user, sess)
+	twinRows, twinIDs, err := ConvertWithIdentities(context.Background(), twin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(twinRows) != 3 {
+		t.Fatalf("unmarked twin: rows=%d want 3", len(twinRows))
+	}
+	for i, r := range twinRows {
+		if r["end_user_id"] != wantEU || r["trace_session_id"] != wantSess {
+			t.Fatalf("unmarked twin row %d: end_user_id=%#v trace_session_id=%#v, want %s and %s",
+				i, r["end_user_id"], r["trace_session_id"], wantEU, wantSess)
+		}
+	}
+	if len(twinIDs.EndUsers()) != 1 || len(twinIDs.Sessions()) != 1 || len(twinIDs.Traces()) != 2 {
+		t.Fatalf("unmarked twin: end_users=%d sessions=%d traces=%d, want 1, 1 and 2",
+			len(twinIDs.EndUsers()), len(twinIDs.Sessions()), len(twinIDs.Traces()))
+	}
+
+	cases := []struct {
+		name string
+		mark func(pcommon.Map)
+		want any // the mark's value as resource_attrs keeps it
+	}{
+		{"string value", func(m pcommon.Map) { m.PutStr(simulationMarkKey, "simulation") }, "simulation"},
+		{"empty string", func(m pcommon.Map) { m.PutStr(simulationMarkKey, "") }, ""},
+		{"int value", func(m pcommon.Map) { m.PutInt(simulationMarkKey, 7) }, int64(7)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := buildObserveSpanWith(user, true, "", false, sess, true)
+			addChildAndSecondTrace(traces, user, sess)
+			tc.mark(traces.ResourceSpans().At(0).Resource().Attributes())
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 3 {
+				t.Fatalf("rows=%d want 3", len(rows))
+			}
+			for i, r := range rows {
+				for _, col := range []string{"end_user_id", "trace_session_id"} {
+					if v, ok := r[col]; !ok || v != nil {
+						t.Errorf("row %d: %s = %#v (present %v), want untyped nil", i, col, v, ok)
+					}
+				}
+				attrs := r["attrs_string"].(map[string]string)
+				if attrs["user.id"] != user || attrs["session.id"] != sess {
+					t.Errorf("row %d: attrs_string must keep the span's identity attributes: user.id=%q session.id=%q",
+						i, attrs["user.id"], attrs["session.id"])
+				}
+				res := r["resource_attrs"].(map[string]any)
+				if got, ok := res[simulationMarkKey]; !ok || got != tc.want {
+					t.Errorf("row %d: resource_attrs[%q] = %#v (present %v), want %#v", i, simulationMarkKey, got, ok, tc.want)
+				}
+			}
+			if n := len(ids.EndUsers()); n != 0 {
+				t.Errorf("end_users=%d want 0", n)
+			}
+			if n := len(ids.Sessions()); n != 0 {
+				t.Errorf("sessions=%d want 0", n)
+			}
+			trs := ids.Traces()
+			if len(trs) != 2 {
+				t.Fatalf("traces=%d want 2 (each root span still writes its trace)", len(trs))
+			}
+			for _, tr := range trs {
+				if tr.SessionID != "" {
+					t.Errorf("trace %s SessionID = %q, want empty", tr.ID, tr.SessionID)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkedResourceOnlyIdentityDiffers(t *testing.T) {
+	const user, sess = "sim-user@example.test", "sim-session-2"
+	unmarked := buildObserveSpanWith(user, true, "email", true, sess, true)
+	marked := buildObserveSpanWith(user, true, "email", true, sess, true)
+	marked.ResourceSpans().At(0).Resource().Attributes().PutStr(simulationMarkKey, "simulation")
+
+	uRows, _, err := ConvertWithIdentities(context.Background(), unmarked, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mRows, _, err := ConvertWithIdentities(context.Background(), marked, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uRows) != 1 || len(mRows) != 1 {
+		t.Fatalf("rows: unmarked=%d marked=%d, want 1 and 1", len(uRows), len(mRows))
+	}
+	u, m := uRows[0], mRows[0]
+
+	// Same key set: equal counts here, and every unmarked key found below.
+	if len(u) != len(m) {
+		t.Errorf("key count: unmarked=%d marked=%d", len(u), len(m))
+	}
+
+	// Every other column is identical.
+	differ := map[string]bool{"end_user_id": true, "trace_session_id": true, "resource_attrs": true, "_version": true}
+	for k, uv := range u {
+		mv, ok := m[k]
+		if !ok {
+			t.Errorf("marked row lacks key %q", k)
+			continue
+		}
+		if differ[k] {
+			continue
+		}
+		if !reflect.DeepEqual(uv, mv) {
+			t.Errorf("%s: marked %#v, unmarked %#v", k, mv, uv)
+		}
+	}
+
+	// The identity columns are the one difference: set on the unmarked row, nil on the marked one.
+	for _, col := range []string{"end_user_id", "trace_session_id"} {
+		if u[col] == nil {
+			t.Errorf("unmarked %s is nil, want a stamped id", col)
+		}
+		if m[col] != nil {
+			t.Errorf("marked %s = %#v, want nil", col, m[col])
+		}
+	}
+
+	// resource_attrs: the unmarked map plus exactly the mark.
+	uRes := u["resource_attrs"].(map[string]any)
+	mRes := m["resource_attrs"].(map[string]any)
+	if _, ok := uRes[simulationMarkKey]; ok {
+		t.Fatalf("unmarked twin must not carry the mark: %#v", uRes)
+	}
+	wantRes := make(map[string]any, len(uRes)+1)
+	for k, v := range uRes {
+		wantRes[k] = v
+	}
+	wantRes[simulationMarkKey] = "simulation"
+	if !reflect.DeepEqual(mRes, wantRes) {
+		t.Errorf("marked resource_attrs = %#v, want %#v", mRes, wantRes)
+	}
+
+	for name, r := range map[string]map[string]any{"unmarked": u, "marked": m} {
+		if v, _ := r["_version"].(uint64); v == 0 {
+			t.Errorf("%s _version must be nonzero, got %#v", name, r["_version"])
+		}
+	}
+}
+
+// appendIdentityResource appends an observe resource holding one root span
+// with user.id and session.id, marked or not, and returns the span's row id.
+func appendIdentityResource(traces ptrace.Traces, idx byte, user, sess string, marked bool) string {
+	rs := traces.ResourceSpans().AppendEmpty()
+	ra := rs.Resource().Attributes()
+	ra.PutStr("service.name", "sim-agent")
+	ra.PutStr("fi.project_id", stampProject)
+	ra.PutStr("fi.org_id", stampOrg)
+	ra.PutStr("project_type", "observe")
+	if marked {
+		ra.PutStr(simulationMarkKey, "simulation")
+	}
+	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	var tid [16]byte
+	var sid [8]byte
+	tid[0], tid[15], sid[0], sid[7] = idx, idx, idx, idx
+	sp.SetTraceID(tid)
+	sp.SetSpanID(sid)
+	sp.SetName("agent.turn")
+	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	sp.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+	sp.Attributes().PutStr("user.id", user)
+	sp.Attributes().PutStr("session.id", sess)
+	return pcommon.SpanID(sid).String()
+}
+
+func TestMarkedAndUnmarkedResourcesInOneBatch(t *testing.T) {
+	const (
+		markedUser, markedSess = "sim-user-m@example.test", "sim-session-m"
+		plainUser, plainSess   = "plain-user-u@example.test", "plain-session-u"
+	)
+	wantEU := detid.EndUserID(stampProject, stampOrg, plainUser, "").String()
+	wantSess := detid.TraceSessionID(stampProject, plainSess).String()
+
+	for _, markedFirst := range []bool{true, false} {
+		name := "unmarked first"
+		if markedFirst {
+			name = "marked first"
+		}
+		t.Run(name, func(t *testing.T) {
+			traces := ptrace.NewTraces()
+			var markedSpan, plainSpan string
+			if markedFirst {
+				markedSpan = appendIdentityResource(traces, 0x31, markedUser, markedSess, true)
+				plainSpan = appendIdentityResource(traces, 0x32, plainUser, plainSess, false)
+			} else {
+				plainSpan = appendIdentityResource(traces, 0x32, plainUser, plainSess, false)
+				markedSpan = appendIdentityResource(traces, 0x31, markedUser, markedSess, true)
+			}
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 2 {
+				t.Fatalf("rows=%d want 2", len(rows))
+			}
+			byID := make(map[string]map[string]any, len(rows))
+			for _, r := range rows {
+				id, _ := r["id"].(string)
+				byID[id] = r
+			}
+			m, u := byID[markedSpan], byID[plainSpan]
+			if m == nil || u == nil {
+				t.Fatalf("rows by span id: marked %s found %v, unmarked %s found %v",
+					markedSpan, m != nil, plainSpan, u != nil)
+			}
+
+			// Per row: only the unmarked resource's span is stamped.
+			for _, col := range []string{"end_user_id", "trace_session_id"} {
+				if v := m[col]; v != nil {
+					t.Errorf("marked span %s = %#v, want nil", col, v)
+				}
+			}
+			if u["end_user_id"] != wantEU {
+				t.Errorf("unmarked span end_user_id = %#v, want %s", u["end_user_id"], wantEU)
+			}
+			if u["trace_session_id"] != wantSess {
+				t.Errorf("unmarked span trace_session_id = %#v, want %s", u["trace_session_id"], wantSess)
+			}
+
+			// Per batch: exactly the unmarked resource's identities.
+			if eus := ids.EndUsers(); len(eus) != 1 || eus[0].EndUserID != wantEU || eus[0].UserID != plainUser {
+				t.Errorf("end_users = %+v, want exactly the unmarked user %s", eus, wantEU)
+			}
+			if ss := ids.Sessions(); len(ss) != 1 || ss[0].TraceSessionID != wantSess || ss[0].ExternalSessionID != plainSess {
+				t.Errorf("sessions = %+v, want exactly the unmarked session %s", ss, wantSess)
+			}
+
+			// Both roots write their trace; only the unmarked one has a session.
+			mTrace, _ := m["trace_id"].(string)
+			uTrace, _ := u["trace_id"].(string)
+			trs := ids.Traces()
+			if len(trs) != 2 {
+				t.Fatalf("traces=%d want 2", len(trs))
+			}
+			for _, tr := range trs {
+				switch tr.ID {
+				case mTrace:
+					if tr.SessionID != "" {
+						t.Errorf("marked trace SessionID = %q, want empty", tr.SessionID)
+					}
+				case uTrace:
+					if tr.SessionID != wantSess {
+						t.Errorf("unmarked trace SessionID = %q, want %s", tr.SessionID, wantSess)
+					}
+				default:
+					t.Errorf("unexpected trace %q", tr.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestSpanAttributeIsNotTheResourceMark(t *testing.T) {
+	const user, sess = "attr-user@example.test", "attr-session-1"
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(simulationMarkKey, "simulation")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows=%d want 1", len(rows))
+	}
+	wantEU := detid.EndUserID(stampProject, stampOrg, user, "").String()
+	wantSess := detid.TraceSessionID(stampProject, sess).String()
+	if rows[0]["end_user_id"] != wantEU {
+		t.Errorf("end_user_id = %#v, want %s", rows[0]["end_user_id"], wantEU)
+	}
+	if rows[0]["trace_session_id"] != wantSess {
+		t.Errorf("trace_session_id = %#v, want %s", rows[0]["trace_session_id"], wantSess)
+	}
+	if eus := ids.EndUsers(); len(eus) != 1 || eus[0].EndUserID != wantEU {
+		t.Errorf("end_users = %+v, want exactly one with id %s", eus, wantEU)
+	}
+	if ss := ids.Sessions(); len(ss) != 1 || ss[0].TraceSessionID != wantSess {
+		t.Errorf("sessions = %+v, want exactly one with id %s", ss, wantSess)
+	}
+}
+
+func testSignSimHeader(runID, secret string) string {
+	id := runID
+	if id == "" {
+		id = simulationOriginValue
+	}
+	payload := signedHeaderPrefix + id
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))[:signedHeaderHexLen]
+}
+
+func TestForwardedSimulationHeaderFailsClosedByDefault(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+	const user, sess = "public-endpoint-user", "public-endpoint-sess"
+
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	attrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr(headerAttrSimulation, "true")
+	attrs.PutStr(headerAttrSimulationRunID, "spoofed-run")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotAttrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := gotAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("unsigned header must fail closed by default, got %q", gotAttrs[resAttrSimulationOrigin])
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("rejected unsigned header must not suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+}
+
+func TestForwardedSimulationHeaderPromotesMarkAndSkipsIdentity(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "true")
+	const user, sess = "sim-endpoint-user", "sim-endpoint-sess"
+
+	cases := []struct {
+		name      string
+		setAttrs  func(pcommon.Map)
+		wantRunID string
+	}{
+		{
+			name: "scalar string header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutStr(headerAttrSimulation, "true")
+				m.PutStr(headerAttrSimulationRunID, "run-scalar-1")
+			},
+			wantRunID: "run-scalar-1",
+		},
+		{
+			name: "otel semconv slice header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulation)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunID)
+				rsl.AppendEmpty().SetStr("run-slice-2")
+			},
+			wantRunID: "run-slice-2",
+		},
+		{
+			name: "hyphenated otel semconv header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulationHyphen)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunIDHyphen)
+				rsl.AppendEmpty().SetStr("run-hyphen-3")
+			},
+			wantRunID: "run-hyphen-3",
+		},
+		{
+			name: "bool header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutBool(headerAttrSimulation, true)
+			},
+			wantRunID: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := buildObserveSpanWith(user, true, "", false, sess, true)
+			tc.setAttrs(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 {
+				t.Fatalf("rows=%d want 1", len(rows))
+			}
+			attrs := rows[0]["attrs_string"].(map[string]string)
+			if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+				t.Errorf("attrs_string[%q] = %q, want %q", resAttrSimulationOrigin, attrs[resAttrSimulationOrigin], simulationOriginValue)
+			}
+			if attrs[spanAttrSimulationRunID] != tc.wantRunID {
+				t.Errorf("attrs_string[%q] = %q, want %q", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID], tc.wantRunID)
+			}
+			if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+				t.Errorf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+			}
+			if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+				t.Errorf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+			}
+		})
+	}
+}
+
+func TestForwardedSimulationHeaderHMACRejectsSpoofing(t *testing.T) {
+	const secret = "test-sim-signing-secret"
+	const user, sess = "real-prod-user", "real-prod-sess"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	// Spoofed unsigned header must be ignored when secret is configured.
+	spoofed := buildObserveSpanWith(user, true, "", false, sess, true)
+	spoofed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(headerAttrSimulation, "true")
+	rows, ids, err := ConvertWithIdentities(context.Background(), spoofed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := attrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("spoofed header must not promote %q", resAttrSimulationOrigin)
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("spoofed header must not skip identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Valid HMAC-signed slice header must be accepted and populate run_id from signed token.
+	signed := buildObserveSpanWith(user, true, "", false, sess, true)
+	sl := signed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice(headerAttrSimulation)
+	sl.AppendEmpty().SetStr(testSignSimHeader("run-hmac-42", secret))
+	rows, ids, err = ConvertWithIdentities(context.Background(), signed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if attrs[spanAttrSimulationRunID] != "run-hmac-42" {
+		t.Fatalf("attrs_string[%q] = %q, want run-hmac-42", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("signed header must suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Signed token without run_id must NOT fall back to unsigned X-FI-Simulation-Run-Id.
+	signedNoRun := buildObserveSpanWith(user, true, "", false, sess, true)
+	noRunAttrs := signedNoRun.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	noRunAttrs.PutStr(headerAttrSimulation, testSignSimHeader("", secret))
+	noRunAttrs.PutStr(headerAttrSimulationRunID, "forged-run-id")
+	rows, _, err = ConvertWithIdentities(context.Background(), signedNoRun, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed origin-only header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if got := attrs[spanAttrSimulationRunID]; got != "" {
+		t.Fatalf("signed mode must ignore unsigned run-id header, got %q", got)
+	}
+}
+
+func TestForwardedSimulationHeaderPropagatesAcrossTraceSpansInBatch(t *testing.T) {
+	const secret = "test-batch-sim-secret"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", stampProject)
+	rs.Resource().Attributes().PutStr("fi.org_id", stampOrg)
+	rs.Resource().Attributes().PutStr("project_type", "observe")
+	ss := rs.ScopeSpans().AppendEmpty().Spans()
+
+	simTraceID := pcommon.TraceID([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	prodTraceID := pcommon.TraceID([16]byte{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
+
+	// Simulated HTTP SERVER root span carries signed hyphenated header, no user/session.
+	httpRoot := ss.AppendEmpty()
+	httpRoot.SetTraceID(simTraceID)
+	httpRoot.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	httpRoot.SetName("POST /chat")
+	httpRoot.Attributes().PutStr(headerAttrSimulationHyphen, testSignSimHeader("run-multi-1", secret))
+
+	// Child LLM span inside route handler carries user.id + session.id, NO HTTP header.
+	llmChild := ss.AppendEmpty()
+	llmChild.SetTraceID(simTraceID)
+	llmChild.SetParentSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	llmChild.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 2}))
+	llmChild.SetName("llm.chat")
+	llmChild.Attributes().PutStr(attrUserID, "sim-child-user")
+	llmChild.Attributes().PutStr(attrSessionID, "sim-child-sess")
+
+	// Unrelated production trace in the same batch must keep its identity.
+	prodSpan := ss.AppendEmpty()
+	prodSpan.SetTraceID(prodTraceID)
+	prodSpan.SetSpanID(pcommon.SpanID([8]byte{2, 0, 0, 0, 0, 0, 0, 1}))
+	prodSpan.SetName("POST /prod")
+	prodSpan.Attributes().PutStr(attrUserID, "prod-user")
+	prodSpan.Attributes().PutStr(attrSessionID, "prod-sess")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows=%d want 3", len(rows))
+	}
+	// Both root and child of sim trace must carry promoted marks and nil identity.
+	for _, idx := range []int{0, 1} {
+		attrs := rows[idx]["attrs_string"].(map[string]string)
+		if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+			t.Errorf("row %d missing promoted %q", idx, resAttrSimulationOrigin)
+		}
+		if attrs[spanAttrSimulationRunID] != "run-multi-1" {
+			t.Errorf("row %d run_id = %q, want run-multi-1", idx, attrs[spanAttrSimulationRunID])
+		}
+		if rows[idx]["end_user_id"] != nil || rows[idx]["trace_session_id"] != nil {
+			t.Errorf("row %d leaked identity columns: eu=%#v sess=%#v", idx, rows[idx]["end_user_id"], rows[idx]["trace_session_id"])
+		}
+	}
+	// Production trace must remain unmarked and retain its identity.
+	prodAttrs := rows[2]["attrs_string"].(map[string]string)
+	if _, marked := prodAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("production span unexpectedly marked simulated")
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("expected exactly 1 production user & session, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+	wantProdEU := detid.EndUserID(stampProject, stampOrg, "prod-user", "").String()
+	if ids.EndUsers()[0].EndUserID != wantProdEU {
+		t.Fatalf("unexpected end user id: got %s want %s", ids.EndUsers()[0].EndUserID, wantProdEU)
+	}
+}
+
+func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
+	const user, sess = "voice-sim-user", "voice-sim-sess"
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(spanAttrSimulationCallID, "call-exec-123")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+		t.Fatalf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
 	}
 }

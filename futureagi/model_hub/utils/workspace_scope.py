@@ -10,6 +10,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_workspace,
 )
+from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
 
 def request_organization(request=None):
@@ -33,7 +34,25 @@ def request_workspace(request=None):
 
 
 def request_workspace_filter(request=None, field_name="workspace"):
+    """``workspace_filter`` for the request's workspace.
+
+    With no workspace, a request reads every workspace only for an
+    organization Admin or Owner and none otherwise (``no_workspace_q``).
+    Without a request (tasks) the current context's workspace is used as is;
+    inside a request that reads no workspace rows, no rows.
+    """
     workspace = request_workspace(request)
+    if workspace is None and (request is not None or withholds_workspace_rows()):
+        return no_workspace_q(request)
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def workspace_filter(workspace, field_name="workspace"):
+    """Return the visibility filter for rows owned through ``field_name``.
+
+    A default workspace also sees rows from the organization's other default
+    workspaces and rows with no workspace. ``None`` returns an empty filter.
+    """
     if workspace is None:
         return Q()
 
@@ -126,9 +145,9 @@ def scoped_optimize_dataset_queryset(request=None):
     scope = Q()
 
     if organization is not None:
-        direct_scope = Q(organization=organization)
-        if workspace is not None:
-            direct_scope &= request_workspace_filter(request)
+        # With no workspace this is Q() for tasks and Admins and Owners, and
+        # no rows for anyone else (see request_workspace_filter).
+        direct_scope = Q(organization=organization) & request_workspace_filter(request)
         scope |= direct_scope
 
         model_scope = Q(model__organization=organization, model__deleted=False)

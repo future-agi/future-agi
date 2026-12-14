@@ -278,6 +278,38 @@ class TestCreateScenarioSerializer:
         all_errors = str(serializer.errors).lower()
         assert "script_url" in all_errors
 
+    @pytest.mark.parametrize(
+        "script_url",
+        [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://scripts.example.com/script.txt",
+            "https://user:pass@scripts.example.com/script.txt",
+            "http://127.0.0.1/script.txt",
+            "http://10.0.0.5/script.txt",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/script.txt",
+            "http://localhost/script.txt",
+            "http://metadata.google.internal/script.txt",
+        ],
+    )
+    def test_create_scenario_serializer_script_url_refused(
+        self, mock_request, agent_definition, script_url
+    ):
+        """A script URL the fetch would never load fails at create time."""
+        data = {
+            "name": "Test Script Scenario",
+            "kind": "script",
+            "script_url": script_url,
+            "agent_definition_id": str(agent_definition.id),
+        }
+
+        serializer = CreateScenarioSerializer(
+            data=data, context={"request": mock_request}
+        )
+        assert not serializer.is_valid()
+        assert "script_url" in serializer.errors
+
     def test_create_scenario_serializer_graph_missing_requirements(
         self, mock_request, agent_definition
     ):

@@ -8,17 +8,25 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Agent represents a configured external A2A agent.
 type Agent struct {
-	Name        string   `json:"name"`
-	URL         string   `json:"url"`
-	Auth        A2AAuth  `json:"-"`
-	Card        *AgentCard `json:"card,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Skills      []Skill  `json:"skills,omitempty"`
+	Name        string  `json:"name"`
+	URL         string  `json:"url"`
+	Auth        A2AAuth `json:"-"`
+	Description string  `json:"description,omitempty"`
+	Skills      []Skill `json:"skills,omitempty"`
+	card        atomic.Pointer[AgentCard]
 	healthy     atomic.Bool
+}
+
+// Card returns the last fetched agent card, if any.
+// Safe for concurrent use with FetchCards.
+func (a *Agent) Card() *AgentCard {
+	return a.card.Load()
 }
 
 // Healthy returns whether this agent is reachable.
@@ -113,7 +121,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 			cardURL := a.URL + "/.well-known/agent.json"
 			req, err := http.NewRequestWithContext(ctx, "GET", cardURL, nil)
 			if err != nil {
-				slog.Warn("a2a: failed to create card request", "agent", a.Name, "error", err)
+				slog.Warn("a2a: failed to create card request", "agent", a.Name, "error", models.RedactRequestError(err))
 				return
 			}
 
@@ -121,7 +129,8 @@ func (r *Registry) FetchCards(ctx context.Context) {
 
 			resp, err := client.Do(req)
 			if err != nil {
-				slog.Warn("a2a: failed to fetch agent card", "agent", a.Name, "url", cardURL, "error", err)
+				slog.Warn("a2a: failed to fetch agent card", "agent", a.Name,
+					"url", models.RedactCredentials(cardURL), "error", models.RedactSecrets(err.Error()))
 				a.healthy.Store(false)
 				return
 			}
@@ -138,7 +147,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 				return
 			}
 
-			a.Card = &card
+			a.card.Store(&card)
 			a.healthy.Store(true)
 			slog.Info("a2a: fetched agent card", "agent", a.Name, "skills", len(card.Skills))
 		}(agent)

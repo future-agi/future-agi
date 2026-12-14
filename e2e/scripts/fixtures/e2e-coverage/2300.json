@@ -1,0 +1,16 @@
+{
+  "pr": 2300,
+  "title": "ci(contracts): fall back to the PR base branch for the EE checkout",
+  "titleType": "ci",
+  "files": [".github/workflows/api-contracts.yml"],
+  "addedLines": {},
+  "specs": [],
+  "flows": {
+    "areas": ["auth", "evals", "observe"],
+    "ids": ["AUTH-E2E-001", "EVAL-E2E-001", "OBS-E2E-001", "OBS-E2E-002"]
+  },
+  "expected": {
+    "classification": "EXEMPT",
+    "areas": []
+  }
+}

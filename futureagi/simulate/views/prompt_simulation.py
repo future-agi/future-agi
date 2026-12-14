@@ -30,10 +30,23 @@ from simulate.serializers.prompt_simulation import (
 from simulate.serializers.requests.run_test import (
     CreatePromptSimulationRequestSerializer,
     CreatePromptSimulationSerializer,
+    PromptSimulationListQuerySerializer,
 )
-from simulate.serializers.run_test import RunTestSerializer
+from simulate.serializers.run_test import (
+    RunTestSerializer,
+    harness_run_tests_context,
+)
+from simulate.services.eval_config_edit import (
+    resolve_eval_groups,
+    visible_eval_template_query,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
+from simulate.views.run_test import (
+    _bounded_run_test_list_read,
+    _run_test_read_queryset,
+    _run_test_response_data,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -55,11 +68,14 @@ class PromptSimulationListCreateView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @_bounded_run_test_list_read
+    @validated_request(
+        query_serializer=PromptSimulationListQuerySerializer,
         responses={
             200: PromptSimulationListResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
     )
@@ -86,22 +102,22 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
-            # Get query parameters
-            version_id = request.query_params.get("version_id")
-            limit = int(request.query_params.get("limit", 10))
-            page = int(request.query_params.get("page", 1))
+            # Get validated query parameters
+            query_data = request.validated_query_data
+            version_id = query_data.get("version_id")
+            limit = query_data["limit"]
+            page = query_data["page"]
 
             # Filter run tests by prompt_template and source_type='prompt'
             run_tests = (
-                RunTest.objects.filter(
-                    prompt_template=prompt_template,
-                    source_type="prompt",
-                    organization=user_organization,
-                    deleted=False,
+                _run_test_read_queryset(
+                    RunTest.objects.filter(
+                        prompt_template=prompt_template,
+                        source_type="prompt",
+                        organization=user_organization,
+                        deleted=False,
+                    )
                 )
-                .prefetch_related("scenarios", "simulate_eval_configs")
-                # ponytail: last_run_at is not a column, annotated here like
-                # run_test.py:363 does it
                 .annotate(last_run_at=Max("executions__created_at"))
                 .order_by("-created_at")
             )
@@ -113,10 +129,14 @@ class PromptSimulationListCreateView(APIView):
             # Pagination
             total_count = run_tests.count()
             offset = (page - 1) * limit
-            run_tests = run_tests[offset : offset + limit]
+            run_tests = list(run_tests[offset : offset + limit])
 
             # Serialize
-            serializer = RunTestSerializer(run_tests, many=True)
+            serializer = RunTestSerializer(
+                run_tests,
+                many=True,
+                context=harness_run_tests_context(run_tests),
+            )
 
             return self.gm.success_response(
                 {
@@ -208,6 +228,39 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
+            # Evaluation templates come only from those the caller can use:
+            # the request's organization and current workspace (a prompt
+            # template saved without a workspace adds none), plus the
+            # built-in templates. Any other id answers 404 before anything is
+            # created.
+            eval_templates = {}
+            visible_templates = EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(
+                    user_organization,
+                    getattr(request, "workspace", None) or prompt_template.workspace,
+                ),
+                deleted=False,
+            )
+            for eval_config_data in validated_data.get("evaluations_config", []):
+                template_id = eval_config_data.get("template_id")
+                if not template_id:
+                    continue
+                eval_template = visible_templates.filter(id=template_id).first()
+                if eval_template is None:
+                    return self.gm.not_found("Evaluation template not found.")
+                eval_templates[str(template_id)] = eval_template
+
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
+
             # Create the simulation run
             with transaction.atomic():
                 # Get workspace from prompt template if available
@@ -243,12 +296,12 @@ class PromptSimulationListCreateView(APIView):
                 if evaluations_config:
                     for eval_config_data in evaluations_config:
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    id=template_id
-                                )
+                                eval_template = eval_templates[str(template_id)]
 
                                 SimulateEvalConfig.objects.create(
                                     eval_template=eval_template,
@@ -263,9 +316,7 @@ class PromptSimulationListCreateView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
@@ -279,9 +330,8 @@ class PromptSimulationListCreateView(APIView):
                 )
 
                 # Serialize and return
-                response_serializer = RunTestSerializer(run_test)
                 return self.gm.success_response(
-                    response_serializer.data, status=status.HTTP_201_CREATED
+                    _run_test_response_data(run_test), status=status.HTTP_201_CREATED
                 )
 
         except Exception as e:
@@ -304,9 +354,11 @@ class PromptSimulationDetailView(APIView):
         responses={
             200: PromptSimulationRunResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
     )
+    @_bounded_run_test_list_read
     def get(self, request, prompt_template_id, run_test_id, *args, **kwargs):
         """Retrieve a specific prompt simulation run."""
         try:
@@ -322,7 +374,7 @@ class PromptSimulationDetailView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest,
+                _run_test_read_queryset(RunTest.objects),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -421,8 +473,7 @@ class PromptSimulationDetailView(APIView):
                 prompt_template_id=str(prompt_template_id),
             )
 
-            serializer = RunTestSerializer(run_test)
-            return self.gm.success_response(serializer.data)
+            return self.gm.success_response(_run_test_response_data(run_test))
 
         except Http404:
             return self.gm.not_found("Simulation or related resource not found")

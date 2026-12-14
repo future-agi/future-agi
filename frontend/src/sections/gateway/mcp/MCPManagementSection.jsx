@@ -1,5 +1,6 @@
 import React, { useState, useCallback } from "react";
-import { Box, Stack, Tab, Tabs, Card, Skeleton, Alert } from "@mui/material";
+import { Box, Stack, Tab, Tabs, Skeleton, Alert } from "@mui/material";
+import Section from "src/components/section";
 import { useNavigate, useParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import SectionHeader from "../components/SectionHeader";
@@ -78,8 +79,14 @@ const MCPManagementSection = () => {
   const handleReload = () => {
     if (!gatewayId) return;
     reloadMutation.mutate(gatewayId, {
-      onSuccess: () => {
-        enqueueSnackbar("Configuration reloaded", { variant: "success" });
+      onSuccess: (result) => {
+        const pushed = result?.gateway_synced === true;
+        enqueueSnackbar(
+          pushed
+            ? "Settings sent to the gateway. Reloading does not connect MCP servers."
+            : "Gateway configuration sync was not confirmed.",
+          { variant: pushed ? "info" : "warning" },
+        );
       },
       onError: () => {
         enqueueSnackbar("Failed to reload config", { variant: "error" });
@@ -108,7 +115,7 @@ const MCPManagementSection = () => {
           </Stack>
         </Stack>
         <Skeleton width="50%" height={40} sx={{ mb: 3 }} />
-        <Card>
+        <Section variant="panel">
           {[...Array(4)].map((_, i) => (
             <Stack
               key={i}
@@ -127,7 +134,7 @@ const MCPManagementSection = () => {
               <Skeleton width="15%" height={20} />
             </Stack>
           ))}
-        </Card>
+        </Section>
       </Box>
     );
   }
@@ -138,6 +145,7 @@ const MCPManagementSection = () => {
   return (
     <Box p={3}>
       <SectionHeader
+        sx={{ mb: 1.5 }}
         icon={GATEWAY_ICONS.mcp}
         title="MCP Tools"
         subtitle="Manage Model Context Protocol servers, tools, and guardrails"
@@ -146,14 +154,14 @@ const MCPManagementSection = () => {
             label: "Add Server",
             variant: "contained",
             size: "small",
-            icon: "mdi:plus",
+            icon: "solar:add-linear",
             onClick: () => setAddServerOpen(true),
           },
           {
             label: reloadMutation.isPending ? "Reloading..." : "Reload Config",
             variant: "outlined",
             size: "small",
-            icon: "mdi:refresh",
+            icon: "solar:refresh-linear",
             onClick: handleReload,
             disabled: reloadMutation.isPending,
           },
@@ -162,16 +170,14 @@ const MCPManagementSection = () => {
 
       {!mcpEnabled && (
         <Alert severity="info" sx={{ mb: 3 }}>
-          MCP is not enabled in the gateway configuration. Add an MCP server to
-          get started, or enable the &quot;mcp.enabled&quot; flag in the gateway
-          config.
+          MCP is disabled in the gateway configuration.
         </Alert>
       )}
 
       <Tabs
         value={tab}
         onChange={handleTabChange}
-        sx={{ mb: 3, borderBottom: 1, borderColor: "divider" }}
+        sx={{ boxShadow: "none", mb: 1.5, borderBottom: 1, borderColor: "divider" }}
       >
         <Tab label="Overview" />
         <Tab label="Tools" />
@@ -203,13 +209,15 @@ const MCPManagementSection = () => {
       {tab === 4 && (
         <MCPPromptsTab mcpPrompts={mcpPrompts} isLoading={promptsLoading} />
       )}
-      {tab === 5 && (
+      {/* Keep the draft mounted while navigating between MCP tabs. */}
+      <Box hidden={tab !== 5}>
         <MCPGuardrailsTab
+          key={gatewayId}
           config={config}
           mcpStatus={mcpStatus}
           gatewayId={gatewayId}
         />
-      )}
+      </Box>
       {tab === 6 && (
         <MCPPlaygroundTab mcpTools={mcpTools} gatewayId={gatewayId} />
       )}

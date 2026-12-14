@@ -12,14 +12,19 @@ import axios, { endpoints } from "src/utils/axios";
 import { getRandomId, sanitizeContent } from "src/utils/utils";
 import { useDebouncedFunction } from "src/hooks/use-debounced-function";
 import { useSnackbar } from "src/components/snackbar";
+import { RESPONSE_CODES } from "src/utils/constants";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import { DefaultMessages } from "../constant";
 import { isContentNotEmpty } from "./Playground/common";
 import { modelConfigDefault, PromptWorkbenchContext } from "./WorkbenchContext";
+import { visibleWorkbenchTab } from "./workbenchTab";
 import {
   getVariables,
+  handleAuthFailClose,
   normalizeConfigurationForLoad,
   normalizeConfigurationForSave,
+  normalizeMessagesForLoad,
   runPromptOverSocket,
 } from "./common";
 import logger from "src/utils/logger";
@@ -70,17 +75,30 @@ const buildPromptRunOutput = (runStatus) => {
 
 const WorkbenchProvider = ({ children }) => {
   const { id } = useParams();
+  const promptIdRef = useRef(id);
+  promptIdRef.current = id;
+  const mountedRef = useRef(false);
+  // Column index -> the Run click waiting on that column's save. Stop marks
+  // that click stopped; a later Run on the same column takes the column over.
+  const pendingRunsRef = useRef(new Map());
 
   const unsavedDrafts = useRef({});
   const streamingIds = useRef({});
   const queryClient = useQueryClient();
 
   //Multi States
-  const [currentTab, setCurrentTab] = useUrlState("tab", "Playground");
+  const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
+  const [urlTab, setCurrentTab] = useUrlState("tab", "Playground");
+  const currentTab = visibleWorkbenchTab(
+    urlTab,
+    restrictSimulateToEnvironments,
+  );
   const [selectedVersions, setSelectedVersions] = useUrlState(
     "selected-versions",
     [],
   );
+  const selectedVersionsRef = useRef(selectedVersions);
+  selectedVersionsRef.current = selectedVersions;
   const [prompts, setPrompts] = useState([]);
   const [placeholders, setPlaceholders] = useState([]);
   const [placeholderData, setPlaceholderData] = useState({});
@@ -131,11 +149,15 @@ const WorkbenchProvider = ({ children }) => {
   const stoppedIds = useRef([]);
   const runningVersionIndexMapping = useRef({});
   const activeSocketsRef = useRef({});
+  // Skip the next getPrompt(latest) load when collapsing compare -> single.
+  const skipLatestLoadOnce = useRef(false);
   const promptStreamUrl = usePromptStreamUrl();
 
   // Close all active sockets on unmount to prevent leaks
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       Object.values(activeSocketsRef.current).forEach((s) => s?.close());
       activeSocketsRef.current = {};
     };
@@ -175,7 +197,10 @@ const WorkbenchProvider = ({ children }) => {
       const newPre = [...pre];
       const newValue =
         typeof valueOrUpdater === "function"
-          ? { id: pre[index]?.id, prompts: valueOrUpdater(pre[index]?.prompts ?? []) }
+          ? {
+              id: pre[index]?.id,
+              prompts: valueOrUpdater(pre[index]?.prompts ?? []),
+            }
           : valueOrUpdater;
 
       newPre[index] = newValue;
@@ -356,6 +381,12 @@ const WorkbenchProvider = ({ children }) => {
   }, []);
 
   const closeSocketByIndex = useCallback((index) => {
+    // Stop Generating closes run-/compare- sockets; that also cancels a run that
+    // is still waiting for its save and has no socket yet.
+    const pendingTarget = /^(?:run|compare)-(\d+)$/.exec(index);
+    const pendingRun =
+      pendingTarget && pendingRunsRef.current.get(Number(pendingTarget[1]));
+    if (pendingRun) pendingRun.stopped = true;
     const socket = activeSocketsRef.current[index];
     if (socket) {
       socket.onerror = null;
@@ -368,6 +399,22 @@ const WorkbenchProvider = ({ children }) => {
 
   const setWsData = useCallback(
     (event) => {
+      // Surface backend-sent error frames before the loading gate — the
+      // whole point is to interrupt a stuck run, so this must run when
+      // compareIsLoading/isLoading is true.
+      if (event?.type === "error") {
+        // Skip late-arriving errors for runs the user already stopped
+        // (mirrors the stoppedIds guard the streaming branch uses below).
+        if (stoppedIds.current.includes(event?.session_uuid)) {
+          return;
+        }
+        enqueueSnackbar(event?.message || "Prompt run failed.", {
+          variant: "error",
+        });
+        setLoadingStatus((d) => d.map(() => false));
+        return;
+      }
+
       if (compareIsLoading || isLoading) {
         return;
       }
@@ -496,9 +543,6 @@ const WorkbenchProvider = ({ children }) => {
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
             });
-            queryClient.invalidateQueries({
-              queryKey: ["prompt-latest-version", id],
-            });
             break;
           }
           case "all_completed": {
@@ -507,9 +551,6 @@ const WorkbenchProvider = ({ children }) => {
             runningVersionIndexMapping.current[version] = null;
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
-            });
-            queryClient.invalidateQueries({
-              queryKey: ["prompt-latest-version", id],
             });
             break;
           }
@@ -553,6 +594,12 @@ const WorkbenchProvider = ({ children }) => {
     if (!data) {
       return;
     }
+    // Collapse already selected the remaining version; don't let latest overwrite it.
+    if (skipLatestLoadOnce.current) {
+      skipLatestLoadOnce.current = false;
+      return;
+    }
+    const loadedVersion = selectedVersions?.[0]?.version;
     setPromptName(data?.name);
     setSelectedVersions([
       {
@@ -570,8 +617,18 @@ const WorkbenchProvider = ({ children }) => {
       setCurrentTab("Playground");
     }
 
-    if (data?.prompt_config?.[0]?.messages && !prompts?.[0]?.prompts.length) {
-      const newPrompts = data?.prompt_config?.[0]?.messages?.map((prompt) => ({
+    // Load messages when the editor is empty or the fetched version differs from the
+    // one already loaded. Guarding only on empty `prompts` left stale content from
+    // another version in the editor after a switch; reloading on every `data` refetch
+    // (rename/commit/tag invalidations) would clobber the current same-version editor.
+    const isVersionSwitch = loadedVersion !== data?.version;
+    if (
+      data?.prompt_config?.[0]?.messages &&
+      (!prompts?.[0]?.prompts?.length || isVersionSwitch)
+    ) {
+      const newPrompts = normalizeMessagesForLoad(
+        data?.prompt_config?.[0]?.messages,
+      ).map((prompt) => ({
         ...prompt,
         id: getRandomId(),
       }));
@@ -655,6 +712,30 @@ const WorkbenchProvider = ({ children }) => {
               closeSocketByIndex(`compare-${versionIndex}`);
               reject({ version, error: err });
             },
+            onClose: (event) => {
+              // Server-initiated auth-fail closes: settle the version's
+              // Promise, clear its spinner, and surface the reason so
+              // Promise.allSettled + the UI don't hang.
+              const handled = handleAuthFailClose({
+                event,
+                cleanup: () => {
+                  closeSocketByIndex(`compare-${versionIndex}`);
+                  setLoadingStatusByIndex(versionIndex, false);
+                },
+                reject,
+                buildRejection: (reason) => ({ version, error: reason }),
+              });
+              if (handled) return;
+              // Any other close also settles this version, so its spinner
+              // stops and Promise.allSettled does not wait on it. The run is
+              // not sent again. A version that already completed keeps its
+              // result: rejecting a settled promise does nothing.
+              setLoadingStatusByIndex(versionIndex, false);
+              reject({
+                version,
+                error: "Connection closed before the run finished",
+              });
+            },
           });
           activeSocketsRef.current[`compare-${versionIndex}`] = socket;
         });
@@ -701,6 +782,7 @@ const WorkbenchProvider = ({ children }) => {
     const newModelConfigs = [];
     const newPlaceholders = [];
     const newPlaceholdersData = {};
+    const newVariableData = {};
 
     compareVersionData.data.forEach((version, _idx) => {
       newVersions.push({
@@ -715,12 +797,23 @@ const WorkbenchProvider = ({ children }) => {
       });
 
       newPrompts.push({
-        prompts: version?.prompt_config_snapshot?.messages,
+        prompts: normalizeMessagesForLoad(
+          version?.prompt_config_snapshot?.messages,
+        ),
         id: getRandomId(),
       });
 
       if (version?.placeholders) {
         Object.assign(newPlaceholdersData, version?.placeholders);
+      }
+
+      // Populate the shared variable panel; base (first) version wins on conflicts.
+      if (version?.variable_names) {
+        for (const [key, value] of Object.entries(version.variable_names)) {
+          if (!(key in newVariableData)) {
+            newVariableData[key] = value;
+          }
+        }
       }
 
       newModelConfigs.push({
@@ -759,6 +852,7 @@ const WorkbenchProvider = ({ children }) => {
     setResults(newResults);
     setPlaceholders(newPlaceholders);
     setPlaceholderData(newPlaceholdersData);
+    setVariableData(newVariableData);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compareVersionData]);
 
@@ -869,7 +963,9 @@ const WorkbenchProvider = ({ children }) => {
           lastPayload?.error_message ||
           lastPayload?.executions_result?.error_message;
 
-        if (outputs.length > 0) {
+        // Return only once the run has completed — the backend streams
+        // partial output while status is still "running".
+        if (status === "completed" && outputs.length > 0) {
           return lastPayload;
         }
 
@@ -898,9 +994,6 @@ const WorkbenchProvider = ({ children }) => {
       queryClient.invalidateQueries({
         queryKey: ["prompt-versions", id],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["prompt-latest-version", id],
-      });
     },
     [id, queryClient, setLoadingStatusByIndex, setResultsByIndex],
   );
@@ -921,7 +1014,7 @@ const WorkbenchProvider = ({ children }) => {
     [applyPromptRunStatus, getSaveTemplatePayload, id, pollPromptRunStatus],
   );
 
-  const { mutate: saveOrRunPromptTemplate } = useMutation({
+  const { mutateAsync: saveOrRunPromptTemplate } = useMutation({
     /**
      *
      * @param {Object} data
@@ -929,6 +1022,12 @@ const WorkbenchProvider = ({ children }) => {
      */
     mutationFn: (data) => {
       const { isRun, index } = data;
+      // A delayed or retried autosave only saves drafts. If the column now holds
+      // a committed version (e.g. one restored from history), the backend would
+      // write this content into the prompt's latest draft instead.
+      if (!isRun && !selectedVersions[index]?.isDraft) {
+        return Promise.resolve(null);
+      }
       const url = endpoints.develop.runPrompt.runTemplatePrompt(id);
       const payload = getSaveTemplatePayload(index, isRun);
 
@@ -1023,7 +1122,21 @@ const WorkbenchProvider = ({ children }) => {
                 reason: typeof err === "string" ? err : "prompt_stream_error",
               });
             },
-            onClose: () => {
+            onClose: (event) => {
+              // Server-initiated auth-fail closes: don't fall back to
+              // polling a run that never started. Settle the Promise and
+              // cancel the fallback timer.
+              const handled = handleAuthFailClose({
+                event,
+                cleanup: () => {
+                  completed = true;
+                  clearFallbackTimer();
+                  closeSocketByIndex(`run-${index}`);
+                  setLoadingStatusByIndex(index, false);
+                },
+                reject,
+              });
+              if (handled) return;
               if (!completed) {
                 fallbackToHttpPolling({
                   startRun: !receivedSocketMessage,
@@ -1236,11 +1349,12 @@ const WorkbenchProvider = ({ children }) => {
       };
     });
 
-    const newPrompts =
-      version?.prompt_config_snapshot?.messages?.map((rest) => ({
-        ...rest,
-        id: getRandomId(),
-      })) || [];
+    const newPrompts = normalizeMessagesForLoad(
+      version?.prompt_config_snapshot?.messages,
+    ).map((rest) => ({
+      ...rest,
+      id: getRandomId(),
+    }));
 
     setPrompts([{ prompts: newPrompts, id: getRandomId() }]);
 
@@ -1382,6 +1496,7 @@ const WorkbenchProvider = ({ children }) => {
     const newPlaceholders = [];
     const newResults = [];
     const newModelConfigs = [];
+    const addedVariableData = {};
 
     newCompareVersions.forEach((eachCompareVersions) => {
       newVersions.push({
@@ -1389,13 +1504,20 @@ const WorkbenchProvider = ({ children }) => {
         version: eachCompareVersions.template_version,
         lastSaved: eachCompareVersions.updated_at,
         isDefault: eachCompareVersions.is_default,
+        labels: eachCompareVersions.labels || [],
         id: getRandomId(),
       });
 
       newPrompts.push({
-        prompts: eachCompareVersions.prompt_config_snapshot.messages,
+        prompts: normalizeMessagesForLoad(
+          eachCompareVersions.prompt_config_snapshot.messages,
+        ),
         id: getRandomId(),
       });
+
+      if (eachCompareVersions?.variable_names) {
+        Object.assign(addedVariableData, eachCompareVersions.variable_names);
+      }
 
       const placeholderArray =
         eachCompareVersions.prompt_config_snapshot.placeholders || [];
@@ -1425,6 +1547,8 @@ const WorkbenchProvider = ({ children }) => {
     setPlaceholders((e) => [e[0], ...newPlaceholders]);
     setModelConfig((e) => [e[0], ...newModelConfigs]);
     setResults((e) => [e[0], ...newResults]);
+    // Merge added versions' variables into the shared panel; base (index 0) wins on conflicts.
+    setVariableData((prev) => ({ ...addedVariableData, ...prev }));
   };
 
   const removeFromCompare = (index) => {
@@ -1433,6 +1557,10 @@ const WorkbenchProvider = ({ children }) => {
     setSelectedVersions((pre) => {
       const newPre = [...pre];
       newPre.splice(index, 1);
+      // Collapsing to one version re-enables getPrompt(latest); skip that load.
+      if (newPre.length === 1) {
+        skipLatestLoadOnce.current = true;
+      }
       return newPre;
     });
     setPrompts((pre) => {
@@ -1463,7 +1591,83 @@ const WorkbenchProvider = ({ children }) => {
     unsavedDrafts.current[index] = null;
   };
 
-  const saveAndRun = (index) => {
+  const saveAndRun = async (index) => {
+    const promptId = id;
+    const targets =
+      index === undefined ? selectedVersions.map((_, idx) => idx) : [index];
+    if (index === undefined) {
+      setLoadingStatus(selectedVersions.map(() => true));
+    } else {
+      setLoadingStatusByIndex(index, true);
+    }
+
+    // Runs carry only a version: the backend must have the latest saved model.
+    const run = { stopped: false };
+    const pending = pendingRunsRef.current;
+    targets.forEach((target) => pending.set(target, run));
+    let saveError = null;
+    try {
+      // Edits typed while a save is in flight queue another save of the same
+      // draft; flush until none is left, so the run includes what the user sees.
+      while (!run.stopped) {
+        const busy = targets.filter((target) =>
+          debouncedSaveOrRunPromptTemplate.isPending(target),
+        );
+        if (!busy.length) break;
+        await Promise.all(
+          busy.map((target) => debouncedSaveOrRunPromptTemplate.flush(target)),
+        );
+      }
+    } catch (error) {
+      saveError = error;
+    }
+    // A later Run on one of these columns owns it now and keeps its spinner.
+    const owned = targets.filter((target) => pending.get(target) === run);
+    owned.forEach((target) => pending.delete(target));
+    if (!mountedRef.current || promptIdRef.current !== promptId) return;
+    // The dispatch below uses the click-time column positions and versions.
+    const current = selectedVersionsRef.current;
+    const columnsMoved = current.length !== selectedVersions.length;
+    const columnsChanged =
+      columnsMoved ||
+      targets.some((target) => {
+        const before = selectedVersions[target]?.version;
+        return before != null && current[target]?.version !== before;
+      });
+    const superseded = owned.length < targets.length;
+    if (saveError || run.stopped || superseded || columnsChanged) {
+      owned.forEach((target) => {
+        const column = columnsMoved
+          ? current.findIndex(
+              (version) =>
+                version?.version != null &&
+                version.version === selectedVersions[target]?.version,
+            )
+          : target;
+        if (column !== -1) setLoadingStatusByIndex(column, false);
+      });
+    }
+    if (run.stopped || superseded) return;
+    if (saveError) {
+      // The app's MutationCache handler already toasts HTTP errors with a body,
+      // except a rate limit, which it leaves to the caller.
+      if (
+        !saveError?.result ||
+        saveError?.statusCode == RESPONSE_CODES.LIMIT_REACHED
+      ) {
+        enqueueSnackbar(saveError?.message || "Prompt save failed.", {
+          variant: "error",
+        });
+      }
+      return;
+    }
+    if (columnsChanged) {
+      enqueueSnackbar("The prompt changed while saving. Run it again.", {
+        variant: "info",
+      });
+      return;
+    }
+
     // If no index we run all
     if (index === undefined) {
       runningVersionIndexMapping.current = selectedVersions.reduce(
@@ -1473,9 +1677,9 @@ const WorkbenchProvider = ({ children }) => {
         },
         {},
       );
-      setLoadingStatus(selectedVersions?.map(() => true));
-      setSelectedVersions(
-        selectedVersions?.map((version) => {
+      // Functional update: do not revert column changes made during the save.
+      setSelectedVersions((current) =>
+        current.map((version) => {
           if (!version.isDraft) {
             return { ...version };
           }
@@ -1496,7 +1700,6 @@ const WorkbenchProvider = ({ children }) => {
       return;
     }
 
-    setLoadingStatusByIndex(index, true);
     setResultsByIndex(index, {
       output: [],
       isAnimating: true,
@@ -1513,7 +1716,6 @@ const WorkbenchProvider = ({ children }) => {
       return { ...pre, isDraft: false };
     });
 
-    // saveOrRunPromptTemplate({ index, isRun: "prompt" });
     runPromptTemplate({ isRun: true, index });
   };
 

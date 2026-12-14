@@ -1,4 +1,13 @@
-from tfc.settings.settings import BASE_URL
+from model_hub.models.choices import AnnotationTypeChoices
+from tracer.utils.sdk_urls import sdk_api_url
+
+ANNOTATION_LABEL_VALUE_KEYS = {
+    AnnotationTypeChoices.TEXT.value: "text",
+    AnnotationTypeChoices.NUMERIC.value: "value",
+    AnnotationTypeChoices.STAR.value: "rating",
+    AnnotationTypeChoices.THUMBS_UP_DOWN.value: "value",
+    AnnotationTypeChoices.CATEGORICAL.value: "selected",
+}
 
 # ---------------------------------------------------------------------------
 # Dataset validation constants
@@ -7,10 +16,15 @@ MAX_DATASET_NAME_LENGTH = 2000
 MAX_MANUAL_ROWS = 100
 MAX_MANUAL_COLUMNS = 100
 MAX_EMPTY_DATASET_ROWS = 10
-MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-MAX_FILE_SIZE_MB = 10
+MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_FILE_SIZE_MB = 25
 MAX_BATCH_DELETE_SIZE = 50
 MAX_PAGE_SIZE = 100
+# Thread-pool size for one dataset column operation (classify, extract, JSON
+# key, code, conditional, API call, vector DB), which runs one job per row on a
+# shared worker. The cap matches the run-prompt column's concurrency cap.
+DEFAULT_DATASET_COLUMN_CONCURRENCY = 5
+MAX_DATASET_COLUMN_CONCURRENCY = 10
 ALLOWED_FILE_EXTENSIONS = {".csv", ".xls", ".xlsx", ".json", ".jsonl"}
 ALLOWED_DATASET_SOURCES = ["demo", "build", "observe"]
 SDK_API_KEY_PLACEHOLDER = "YOUR_API_KEY"
@@ -112,8 +126,10 @@ except Exception as e:
 
 
 def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
+    # The API an SDK or curl outside the stack reaches, as every SDK hint names it.
+    base_url = sdk_api_url()
     CURL_ADD_COLUMN_REQUEST = f"""curl --request POST \
-    --url {BASE_URL}/model-hub/develops/{dataset_id}/add_columns/ \
+    --url {base_url}/model-hub/develops/{dataset_id}/add_columns/ \
     --header 'X-Api-Key: {api_key}' \
     --header 'X-Secret-Key: {secret_key}' \
     --header 'content-type: application/json' \
@@ -135,7 +151,7 @@ def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
   }}'"""
 
     CURL_ADD_ROWS_REQUEST = f"""curl --request POST \
-    --url {BASE_URL}/model-hub/develops/{dataset_id}/add_rows/ \
+    --url {base_url}/model-hub/develops/{dataset_id}/add_rows/ \
     --header 'content-type: application/json' \
     --header 'X-Api-Key: {api_key}' \
     --header 'X-Secret-Key: {secret_key}' \
@@ -182,7 +198,7 @@ def get_curl_ts_code(dataset_id, api_key, secret_key, dataset_name):
 
 process.env["FI_API_KEY"] = "{api_key}";
 process.env["FI_SECRET_KEY"] = "{secret_key}";
-process.env["FI_BASE_URL"] = "{BASE_URL}";
+process.env["FI_BASE_URL"] = "{base_url}";
 
 async function main() {{
   try {{
@@ -233,7 +249,7 @@ main();
 
 process.env["FI_API_KEY"] = "{api_key}";
 process.env["FI_SECRET_KEY"] = "{secret_key}";
-process.env["FI_BASE_URL"] = "{BASE_URL}";
+process.env["FI_BASE_URL"] = "{base_url}";
 
 async function main() {{
   try {{
@@ -461,11 +477,12 @@ func main() {{{{
 }}}}
 """
 
+# The third placeholder of each KB snippet takes sdk_base_url_export().
 CREATE_KB_SDK_CODE = """
 # pip install futureagi
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
-from fi.kb.client import KnowledgeBase
+{}from fi.kb.client import KnowledgeBase
 # To create a knowledge base from scratch
 client = KnowledgeBase(
     fi_api_key="{}",
@@ -478,7 +495,7 @@ UPDATE_KB_SDK_CODE = """
 # pip install futureagi
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
-from fi.kb.client import KnowledgeBase
+{}from fi.kb.client import KnowledgeBase
 from fi.kb.types import KnowledgeBaseConfig
 # To update a knowledge base
 kbase = KnowledgeBaseConfig(
@@ -498,9 +515,10 @@ MAX_KB_SIZE = 1024 * 1024 * 1024
 MAX_KB_SIZE = 1024 * 1024 * 1024  # 1GB
 
 
+# The first placeholder takes sdk_base_url_export().
 EVAL_PLAYGROUND_PYTHON_CODE = """#pip install futureagi
 #pip install ai-evaluation
-
+{}
 from fi.evals import Evaluator
 
 evaluator = Evaluator(fi_api_key="{}", fi_secret_key="{}")

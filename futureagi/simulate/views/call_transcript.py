@@ -1,5 +1,7 @@
 import traceback
+from typing import Any
 
+from django.db.models import Prefetch
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -11,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
 from simulate.models import CallExecution, CallTranscript
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.response.test_execution import ErrorResponseSerializer
 from simulate.serializers.test_execution import (
     CallBranchAnalysisResponseSerializer,
@@ -62,20 +65,31 @@ class CallTranscriptView(APIView):
             )
 
             # Get all transcripts for this call
-            transcripts = CallTranscript.objects.filter(
-                call_execution=call_execution,
-                speaker_role__in=get_displayable_transcript_roles(),
+            transcripts = with_speakers(
+                CallTranscript.objects.filter(
+                    call_execution=call_execution,
+                    speaker_role__in=get_displayable_transcript_roles(),
+                )
             ).order_by("start_time_ms")
 
-            # Serialize the transcripts
-            serializer = CallTranscriptSerializer(transcripts, many=True)
+            from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+            rows: Any = CallTranscriptSerializer(transcripts, many=True).data
+            if rows:
+                rows = SpeakerRoleResolver.align_transcript_rows(
+                    rows,
+                    provider=SpeakerRoleResolver.detect_provider(
+                        call_execution.provider_call_data
+                    ),
+                    is_outbound=SpeakerRoleResolver.detect_is_outbound(call_execution),
+                )
 
             return Response(
                 {
                     "call_execution_id": str(call_execution.id),
                     "phone_number": call_execution.phone_number,
                     "status": call_execution.status,
-                    "transcripts": serializer.data,
+                    "transcripts": rows,
                     "total_transcripts": len(transcripts),
                 },
                 status=status.HTTP_200_OK,
@@ -118,7 +132,14 @@ class TestExecutionTranscriptsView(APIView):
                 test_execution_id=test_execution_id,
                 test_execution__run_test__organization=user_organization,
                 test_execution__run_test__deleted=False,
-            ).prefetch_related("transcripts", "scenario")
+            ).prefetch_related(
+                Prefetch(
+                    "transcripts", queryset=with_speakers(CallTranscript.objects.all())
+                ),
+                "scenario",
+            )
+
+            from simulate.utils.speaker_roles import SpeakerRoleResolver
 
             all_transcripts = []
             for call_execution in call_executions:
@@ -132,7 +153,19 @@ class TestExecutionTranscriptsView(APIView):
                 ]
                 transcripts.sort(key=lambda x: x.start_time_ms)
 
-                call_data = {
+                rows: Any = CallTranscriptSerializer(transcripts, many=True).data
+                if rows:
+                    rows = SpeakerRoleResolver.align_transcript_rows(
+                        rows,
+                        provider=SpeakerRoleResolver.detect_provider(
+                            call_execution.provider_call_data
+                        ),
+                        is_outbound=SpeakerRoleResolver.detect_is_outbound(
+                            call_execution
+                        ),
+                    )
+
+                call_data: dict[str, Any] = {
                     "call_execution_id": str(call_execution.id),
                     "phone_number": call_execution.phone_number,
                     "status": call_execution.status,
@@ -141,9 +174,7 @@ class TestExecutionTranscriptsView(APIView):
                         if call_execution.scenario
                         else "Unknown"
                     ),
-                    "transcripts": CallTranscriptSerializer(
-                        transcripts, many=True
-                    ).data,
+                    "transcripts": rows,
                     "total_transcripts": len(transcripts),
                 }
                 all_transcripts.append(call_data)
@@ -231,11 +262,13 @@ class CallBranchAnalysisView(APIView):
                     "expected_path": analysis.expected_path,
                     "analysis_summary": analysis.analysis_summary,
                 }
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
+                # An unavailable analysis has no path; do not store it.
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
 
-                call_execution.analysis_data["branch_analysis"] = analysis_data
-                call_execution.save(update_fields=["analysis_data"])
+                    call_execution.analysis_data["branch_analysis"] = analysis_data
+                    call_execution.save(update_fields=["analysis_data"])
 
             # Format response
             response_data = {

@@ -197,6 +197,17 @@ def _create_trace_graph(*, project):
         resource_attributes={"service.name": "annotation-render-test"},
         metadata={"span": "child"},
     )
+    from tracer.tests._ch_seed import (
+        seed_ch_span,
+        seed_ch_trace,
+        seed_ch_trace_sessions,
+    )
+
+    seed_ch_trace_sessions([session])
+    seed_ch_trace(trace)
+    seed_ch_span(root)
+    seed_ch_span(child)
+
     return session, trace, root, child
 
 
@@ -511,15 +522,15 @@ def test_trace_rule_creates_pending_item_with_trace_preview(
     item = _assert_single_item_for_rule(rule, "trace", seed["trace"])
     preview = resolve_source_preview(item)
     assert preview["type"] == "trace"
-    assert preview["name"] == seed["trace"].name
+    assert preview["name"] == seed["root_span"].name
     assert preview["project_id"] == str(seed["project"].id)
     assert "hello" in preview["input_preview"]
 
     detail = _annotate_detail(auth_client, seed["queue"], item)
     content = detail["item"]["source_content"]
+    assert detail["item"]["source_type"] == "trace"
     assert content["trace_id"] == str(seed["trace"].id)
-    assert content["project_source"] == "prototype"
-    assert content["input"] == {"user": "hello"}
+    assert content["input"] == {"message": "hello"}
 
 
 @pytest.mark.django_db
@@ -592,6 +603,33 @@ def test_trace_session_rule_creates_pending_item_with_session_preview(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("seconds", ["1e14", "inf", "nan"])
+def test_a_saved_duration_too_long_to_compare_refuses_the_preview(
+    annotation_render_seed, seconds
+):
+    seed = annotation_render_seed
+    rule = _create_rule(
+        seed,
+        source_type="call_execution",
+        name="unusable duration",
+        conditions={
+            "rules": [
+                {"field": "duration_seconds", "op": "gt", "value": seconds},
+                {"field": "status", "op": "eq", "value": "completed"},
+            ]
+        },
+    )
+
+    # The unusable condition is not applied, so the rule refuses to run rather
+    # than matching more broadly; before, the conversion raised instead.
+    result = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+
+    assert result["matched"] == 0
+    assert "1 of 2 rule conditions could not be applied" in result["error"]
+    assert not QueueItem.objects.filter(queue=seed["queue"]).exists()
+
+
+@pytest.mark.django_db
 def test_call_execution_rule_creates_voice_and_chat_items_with_detail_payloads(
     auth_client, annotation_render_seed
 ):
@@ -636,9 +674,9 @@ def test_call_execution_rule_creates_voice_and_chat_items_with_detail_payloads(
     listed_items = _list_results(response.data)
     listed_by_id = {item["id"]: item for item in listed_items}
     assert listed_by_id[str(voice_item.id)]["source_preview"] == voice_preview
-    assert listed_by_id[str(chat_item.id)]["source_preview"]["simulation_call_type"] == (
-        "text"
-    )
+    assert listed_by_id[str(chat_item.id)]["source_preview"][
+        "simulation_call_type"
+    ] == ("text")
 
     detail = _annotate_detail(auth_client, seed["queue"], voice_item)
     content = detail["item"]["source_content"]
@@ -657,7 +695,9 @@ def test_call_execution_rule_creates_voice_and_chat_items_with_detail_payloads(
         "Your order is being prepared now.",
     ]
 
-    chat_response = auth_client.get(f"/simulate/call-executions/{seed['chat_call'].id}/")
+    chat_response = auth_client.get(
+        f"/simulate/call-executions/{seed['chat_call'].id}/"
+    )
     assert chat_response.status_code == status.HTTP_200_OK, chat_response.data
     assert chat_response.data["simulation_call_type"] == "text"
     assert chat_response.data["transcript"][0]["messages"] == ["Do you have fries?"]

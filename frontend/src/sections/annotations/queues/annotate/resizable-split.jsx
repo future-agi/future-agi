@@ -152,7 +152,10 @@ export default function ResizableSplit({
           flex: { xs: "1 1 auto", md: 1 },
           minWidth: 0,
           overflow: "auto",
-          borderBottom: { xs: 1, md: 0 },
+          // Width and style only: a responsive border shorthand resets the colour to the text colour.
+          borderStyle: "solid",
+          borderWidth: 0,
+          borderBottomWidth: { xs: 1, md: 0 },
           borderColor: "divider",
         }}
       >

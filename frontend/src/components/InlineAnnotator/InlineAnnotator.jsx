@@ -15,7 +15,6 @@ import {
   CircularProgress,
   IconButton,
   Stack,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -24,22 +23,22 @@ import { useScoresForSource, useBulkCreateScores } from "src/api/scores/scores";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { useGetOrCreateDefaultQueue } from "src/api/annotation-queues/annotation-queues";
+import ContentSkeleton from "src/components/content-skeleton";
 
 // ---------------------------------------------------------------------------
 // Score value display (read-only chip for existing scores)
 // ---------------------------------------------------------------------------
 ScoreValueChip.propTypes = {
-  label: PropTypes.object.isRequired,
   score: PropTypes.object.isRequired,
 };
 
-function ScoreValueChip({ label, score }) {
-  const { type } = label;
+function ScoreValueChip({ score }) {
+  const { label_type: type, label_settings: settings } = score;
   const val = score.value;
 
   let display = "—";
   if (type === "star" && val?.rating != null) {
-    display = `${"★".repeat(val.rating)}${"☆".repeat((label.settings?.no_of_stars || 5) - val.rating)}`;
+    display = `${"★".repeat(val.rating)}${"☆".repeat(Math.max(0, (settings?.no_of_stars || 5) - val.rating))}`;
   } else if (type === "categorical" && val?.selected) {
     display = Array.isArray(val.selected)
       ? val.selected.join(", ")
@@ -68,7 +67,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
 ) {
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState({});
-  const [notes, setNotes] = useState("");
+  const [labelNotes, setLabelNotes] = useState({});
   const [addLabelDrawerOpen, setAddLabelDrawerOpen] = useState(false);
   const [queueLabels, setQueueLabels] = useState([]);
   const [labelsFetchKey, setLabelsFetchKey] = useState(0);
@@ -79,7 +78,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     stopEditing: () => {
       setEditing(false);
       setValues({});
-      setNotes("");
+      setLabelNotes({});
     },
   }));
 
@@ -87,7 +86,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   useEffect(() => {
     setEditing(false);
     setValues({});
-    setNotes("");
+    setLabelNotes({});
   }, [sourceId]);
 
   // Allow parent to trigger edit mode via incrementing editTrigger
@@ -142,10 +141,13 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     if (editing && !editInitializedRef.current) {
       editInitializedRef.current = true;
       const initial = {};
+      const initialNotes = {};
       for (const [labelId, score] of Object.entries(scoresByLabel)) {
         initial[labelId] = score.value;
+        if (score.notes) initialNotes[labelId] = score.notes;
       }
       setValues(initial);
+      setLabelNotes(initialNotes);
     }
     if (!editing) {
       editInitializedRef.current = false;
@@ -156,18 +158,23 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     setValues((prev) => ({ ...prev, [labelId]: value }));
   }, []);
 
+  const handleNotesChange = useCallback((labelId, note) => {
+    setLabelNotes((prev) => ({ ...prev, [labelId]: note }));
+  }, []);
+
   const handleSubmit = useCallback(() => {
-    const scores = Object.entries(values)
-      .filter(([_, v]) => v !== null && v !== undefined)
-      .map(([labelId, value]) => ({
-        label_id: labelId,
-        value,
+    const scores = labels
+      .filter(({ id }) => values[id] != null)
+      .map(({ id }) => ({
+        label_id: id,
+        value: values[id],
+        notes: labelNotes[id] || "",
       }));
 
     if (scores.length === 0) return;
 
     bulkCreate(
-      { sourceType, sourceId, scores, notes, spanNotes: notes },
+      { sourceType, sourceId, scores },
       {
         onSuccess: (response) => {
           // Inspect errors[] before exiting edit mode. The mutation hook
@@ -182,34 +189,43 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             return;
           }
           setEditing(false);
-          setNotes("");
+          setLabelNotes({});
           onScoresChanged?.();
         },
       },
     );
-  }, [values, notes, sourceType, sourceId, bulkCreate, onScoresChanged]);
+  }, [
+    labels,
+    values,
+    labelNotes,
+    sourceType,
+    sourceId,
+    bulkCreate,
+    onScoresChanged,
+  ]);
 
   const handleCancel = () => {
     setEditing(false);
     setValues({});
-    setNotes("");
+    setLabelNotes({});
   };
 
-  const hasValues = Object.values(values).some(
-    (v) => v !== null && v !== undefined && v !== "",
+  const hasValues = labels.some(
+    ({ id }) => values[id] != null && values[id] !== "",
   );
+  const hasScores = Boolean(existingScores?.length);
 
   // Loading state
   if (scoresLoading) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
-        <CircularProgress size={20} />
+        <ContentSkeleton variant="panel" />
       </Box>
     );
   }
 
   // No labels configured
-  if (labels.length === 0) {
+  if (labels.length === 0 && !hasScores) {
     return (
       <Box sx={{ textAlign: "center", py: 3 }}>
         <Typography variant="body2" color="text.secondary">
@@ -220,7 +236,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
               onClick={() => setAddLabelDrawerOpen(true)}
               sx={{ mt: 1 }}
             >
@@ -242,7 +258,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   }
 
   // ── Read mode: show existing scores ──────────────────────────────────
-  if (!editing) {
+  if (!editing || labels.length === 0) {
     return (
       <Box>
         {/* Header */}
@@ -260,50 +276,60 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() => setAddLabelDrawerOpen(true)}
               >
                 Add Label
               </Button>
             )}
-            <Button
-              size="small"
-              variant="outlined"
-              data-inline-annotator-edit
-              startIcon={<Iconify icon="eva:edit-2-fill" width={14} />}
-              onClick={() => setEditing(true)}
-            >
-              {Object.keys(scoresByLabel).length > 0 ? "Edit" : "Annotate"}
-            </Button>
+            {labels.length > 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                data-inline-annotator-edit
+                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+                onClick={() => setEditing(true)}
+              >
+                {hasScores ? "Edit" : "Annotate"}
+              </Button>
+            )}
           </Stack>
         </Stack>
 
-        {/* Existing scores */}
-        {Object.keys(scoresByLabel).length > 0 ? (
+        {hasScores ? (
           <Stack spacing={1}>
-            {labels.map((label) => {
-              const score = scoresByLabel[label.id];
-              if (!score) return null;
-              return (
+            {existingScores.map((score) => (
+              <Stack
+                key={score.id}
+                spacing={0.5}
+                sx={{
+                  px: 1.5,
+                  py: 0.75,
+                  borderRadius: "4px",
+                  bgcolor: "background.neutral",
+                }}
+              >
                 <Stack
-                  key={label.id}
                   direction="row"
                   alignItems="center"
                   justifyContent="space-between"
-                  sx={{
-                    px: 1.5,
-                    py: 0.75,
-                    borderRadius: 0.75,
-                    bgcolor: "background.neutral",
-                  }}
                 >
                   <Typography variant="caption" fontWeight={600}>
-                    {label.name}
+                    {score.label_name}
                   </Typography>
-                  <ScoreValueChip label={label} score={score} />
+                  <ScoreValueChip score={score} />
                 </Stack>
-              );
-            })}
+                {score.notes && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+                  >
+                    {score.notes}
+                  </Typography>
+                )}
+              </Stack>
+            ))}
           </Stack>
         ) : (
           <Box
@@ -347,7 +373,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
           Annotate
         </Typography>
         <IconButton size="small" onClick={handleCancel}>
-          <Iconify icon="mingcute:close-line" width={18} />
+          <Iconify icon="solar:close-linear" width={20} />
         </IconButton>
       </Stack>
 
@@ -360,22 +386,15 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
               type: label.type,
               settings: label.settings || {},
               description: label.description,
+              required: label.required,
+              allow_notes: label.allow_notes,
             }}
             value={values[label.id] ?? null}
             onChange={(val) => handleChange(label.id, val)}
+            labelNotes={labelNotes[label.id] || ""}
+            onLabelNotesChange={(note) => handleNotesChange(label.id, note)}
           />
         ))}
-
-        <TextField
-          fullWidth
-          size="small"
-          multiline
-          minRows={1}
-          maxRows={3}
-          placeholder="Notes (optional)"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-        />
 
         <Stack direction="row" justifyContent={"flex-end"} spacing={1}>
           <Button

@@ -9,6 +9,8 @@ Tasks for:
 
 import gc
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import TYPE_CHECKING
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -18,13 +20,27 @@ from django.utils import timezone
 
 from tfc.temporal import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorAnalysis
+from tracer.services.falcon_background_analysis import (
+    BackgroundAnalysisUnavailable,
+    require_background_analysis_ready,
+)
+
+if TYPE_CHECKING:
+    from ai_tools.base import BackgroundExecutionScope
 
 logger = structlog.get_logger(__name__)
 
 
-def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
+def analyze_single_trace(
+    trace_id, task_id, ingest_embeddings: bool = True, *, project_id
+):
     """
     Helper function to analyze a single trace with a deduct-and-refund billing model.
+
+    ``project_id`` is the trace's project as the caller verified it (the
+    analysis task's project, or the feed cluster's project). The trace is
+    read, billed and stored in that project only: the same trace id can exist
+    in another project or organization. Without it nothing is read or billed.
 
     ``ingest_embeddings`` controls whether per-error vectors are pushed to
     ClickHouse after a successful run. The legacy compass clustering
@@ -34,21 +50,27 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
     avoid doing work no one reads (and to sidestep the orphan-rows-on-
     re-run problem).
     """
-    from accounts.models.user import User
     try:
         from ee.agenthub.traceerroragent.traceerror import TraceErrorAnalysisAgent
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.traceerroragent.traceerror", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.traceerroragent.traceerror", exc_info=True
+            )
         return None
-    from tracer.models.observation_span import Trace
-    from tracer.models.trace import TraceErrorAnalysisStatus
+    from tracer.models.project import Project
     from tracer.models.trace_error_analysis import TraceErrorAnalysis
+    from tracer.queries import deep_analysis_state
     from tracer.queries.error_analysis import TraceErrorAnalysisDB
     from tracer.queries.helpers import get_default_workspace_for_project
+    from tracer.services.clickhouse.v2 import get_reader
     from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
     try:
-        from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request, refund_cost_for_api_call
+        from ee.usage.utils.usage_entries import (
+            log_and_deduct_cost_for_api_request,
+            refund_cost_for_api_call,
+        )
     except ImportError:
         log_and_deduct_cost_for_api_request = None
         refund_cost_for_api_call = None
@@ -59,8 +81,19 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
     try:
         close_old_connections()
 
-        # Check if this trace has already been analyzed
-        existing_analysis = TraceErrorAnalysis.objects.filter(trace_id=trace_id).first()
+        if not project_id:
+            logger.error("trace_error_analysis_missing_project", trace_id=str(trace_id))
+            deep_analysis_state.set_failed(str(trace_id))
+            return {
+                "success": False,
+                "trace_id": trace_id,
+                "error": "Trace project not given",
+            }
+
+        # Check if this trace has already been analyzed in this project
+        existing_analysis = TraceErrorAnalysis.objects.filter(
+            trace_id=trace_id, project_id=project_id
+        ).first()
         if existing_analysis:
             logger.warning(f"Trace {trace_id} already analyzed, skipping.")
             return {
@@ -70,16 +103,27 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
                 "skipped": True,
             }
 
-        try:
-            trace = Trace.objects.select_related("project__organization").get(
-                id=trace_id
-            )
-            organization = trace.project.organization
-        except Trace.DoesNotExist:
+        # Trace lives only in CH post-cutover: confirm the verified project
+        # holds its root span, then load the PG Project (org + billing).
+        project = (
+            Project.objects.select_related("organization").filter(id=project_id).first()
+        )
+        root = None
+        if project is not None:
+            with get_reader() as reader:
+                roots = reader.root_ids_by_trace_ids(
+                    [str(trace_id)], project_ids=[str(project.id)]
+                )
+            root = roots.get(str(trace_id))
+        if project is None or root is None:
             logger.warning(f"Trace {trace_id} not found, skipping analysis.")
+            # Release the running claim so the feed reports the failure and a
+            # retry can be dispatched right away.
+            deep_analysis_state.set_failed(str(trace_id))
             return {"success": False, "trace_id": trace_id, "error": "Trace not found"}
+        organization = project.organization
 
-        workspace = get_default_workspace_for_project(trace.project)
+        workspace = get_default_workspace_for_project(project)
 
         # Pre-check usage before the LLM call
         try:
@@ -92,9 +136,7 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
                 str(organization.id), APICallTypeChoices.TRACE_ERROR_ANALYSIS.value
             )
             if not usage_check.allowed:
-                Trace.objects.filter(id=trace_id).update(
-                    error_analysis_status=TraceErrorAnalysisStatus.FAILED
-                )
+                deep_analysis_state.set_failed(str(trace_id))
                 raise ValueError(usage_check.reason or "Usage limit exceeded")
 
         # Log and deduct cost for the analysis upfront.
@@ -107,21 +149,20 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
                 source_id=str(trace_id),
                 config={
                     "trace_id": str(trace_id),
-                    "project_id": str(trace.project.id),
-                    "reference_id": str(trace.project.id),
+                    "project_id": str(project.id),
+                    "reference_id": str(project.id),
                 },
             )
 
             if not api_call_log_row:
                 error_message = "Failed to create API call log for trace analysis."
                 logger.error(error_message)
-                Trace.objects.filter(id=trace_id).update(
-                    error_analysis_status=TraceErrorAnalysisStatus.FAILED
-                )
+                deep_analysis_state.set_failed(str(trace_id))
                 return {"success": False, "trace_id": trace_id, "error": error_message}
 
         agent = TraceErrorAnalysisAgent(
             trace_id=str(trace_id),
+            project_id=str(project.id),
             enable_memory=True,
             save_to_db=True,
             token_budget=500000,
@@ -134,18 +175,21 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
             f"Successfully analyzed trace {trace_id} - found {error_count} errors"
         )
 
-        Trace.objects.filter(id=trace_id).update(
-            error_analysis_status=TraceErrorAnalysisStatus.COMPLETED
-        )
+        # Success is recorded by the TraceErrorAnalysis row the agent wrote
+        # (save_to_db=True) — the feed derives "done" from it. Just release the
+        # transient running marker.
+        deep_analysis_state.clear(str(trace_id))
 
         if error_count > 0 and ingest_embeddings:
             error_analysis_db = TraceErrorAnalysisDB()
-            error_analysis_db.ingest_trace_error_embeddings(trace_id)
+            error_analysis_db.ingest_trace_error_embeddings(
+                trace_id, project_id=str(project.id)
+            )
 
         # Mark the API call as successful
         if api_call_log_row:
             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            api_call_log_row.save(update_fields=["status"])
+            api_call_log_row.save(update_fields=["status", "updated_at"])
 
         # Dual-write: emit usage event for new billing system (cost-based)
         try:
@@ -178,7 +222,11 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
-            if emit is not None and UsageEvent is not None and BillingEventType is not None:
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
@@ -207,12 +255,10 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
             if refund_cost_for_api_call is not None:
                 refund_cost_for_api_call(api_call_log_row, config={"error": str(e)})
             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            api_call_log_row.save(update_fields=["status"])
+            api_call_log_row.save(update_fields=["status", "updated_at"])
 
-        # Mark trace as failed
-        Trace.objects.filter(id=trace_id).update(
-            error_analysis_status=TraceErrorAnalysisStatus.FAILED
-        )
+        # Mark the run failed (transient marker; TTLs back to idle).
+        deep_analysis_state.set_failed(str(trace_id))
 
         return {"success": False, "trace_id": trace_id, "error": str(e)}
     finally:
@@ -225,7 +271,9 @@ def analyze_single_trace(trace_id, task_id, ingest_embeddings: bool = True):
     time_limit=3600,  # 1 hour ceiling; typical run is ~1 minute
     queue="agent_compass",
 )
-def run_deep_analysis_on_demand(trace_id: str, force: bool = False) -> dict:
+def run_deep_analysis_on_demand(
+    trace_id: str, force: bool = False, project_id: str | None = None
+) -> dict:
     """Run deep analysis on a single trace, triggered by a user clicking
     the Error Feed's "Run Deep Analysis" button.
 
@@ -239,23 +287,43 @@ def run_deep_analysis_on_demand(trace_id: str, force: bool = False) -> dict:
       ``TraceErrorAnalysis`` row (cascades to ``TraceErrorDetail`` via
       FK CASCADE) so the downstream agent produces fresh results.
 
-    The view sets ``Trace.error_analysis_status=PROCESSING`` synchronously
-    before dispatching so the first frontend poll sees the running state
-    without racing the Temporal worker. ``analyze_single_trace`` flips it
-    to COMPLETED/FAILED at the end.
+    The dispatcher claims a ``deep_analysis_state`` running marker before
+    dispatching so the first frontend poll sees the running state without
+    racing the Temporal worker; ``analyze_single_trace`` clears it on success
+    (done derives from the ``TraceErrorAnalysis`` row) or marks it failed.
 
     Embeddings are deliberately skipped — the Feed Revamp reads
     ``TraceErrorDetail`` rows directly and has no use for the ClickHouse
     vectors that ``ingest_trace_error_embeddings`` produces. The legacy
     compass clustering pipeline is the only consumer of those vectors
     and it's on death row in Phase 5.
+
+    ``project_id`` is the feed cluster's project, which the dispatcher
+    verified. A job queued without it (before the dispatcher sent it) is
+    marked failed without reading, billing or deleting anything; the user
+    can run it again.
     """
     close_old_connections()
 
-    if force:
-        TraceErrorAnalysis.objects.filter(trace_id=trace_id).delete()
+    if not project_id:
+        from tracer.queries import deep_analysis_state
 
-    return analyze_single_trace(trace_id, None, ingest_embeddings=False)
+        logger.error("deep_analysis_missing_project", trace_id=str(trace_id))
+        deep_analysis_state.set_failed(str(trace_id))
+        return {
+            "success": False,
+            "trace_id": trace_id,
+            "error": "Trace project not given",
+        }
+
+    if force:
+        TraceErrorAnalysis.objects.filter(
+            trace_id=trace_id, project_id=project_id
+        ).delete()
+
+    return analyze_single_trace(
+        trace_id, None, ingest_embeddings=False, project_id=project_id
+    )
 
 
 @temporal_activity(
@@ -341,7 +409,9 @@ def process_trace_error_batch(task_id: str, trace_ids: list):
         close_old_connections()
         with ThreadPoolExecutor(max_workers=10) as executor:
             futures = [
-                executor.submit(analyze_single_trace, trace_id, task_id)
+                executor.submit(
+                    analyze_single_trace, trace_id, task_id, project_id=project_id
+                )
                 for trace_id in trace_ids
             ]
 
@@ -403,275 +473,24 @@ def process_trace_error_batch(task_id: str, trace_ids: list):
         close_old_connections()
 
 
-def _falcon_analyze_single_trace(trace_id: str, project_id: str):
-    """
-    Analyze a single trace using a headless Falcon agent loop with the
-    analyze-trace-errors skill. Replaces TraceErrorAnalysisAgent.
-    """
-    import asyncio
+def _falcon_analyze_single_trace(
+    trace_id: str,
+    project_id: str,
+    *,
+    background_execution_scope: "BackgroundExecutionScope | None" = None,
+    analysis_attempt_id: UUID | None = None,
+):
+    """Refuse background execution, including previously validated assignments."""
 
-    # Falcon is gated on deployment mode (EE / Cloud) AND code presence.
-    # In OSS mode or when ee/falcon_ai/ isn't installed, skip cleanly so
-    # the enclosing task doesn't surface an ImportError.
     try:
-        from ee.usage.deployment import DeploymentMode
-
-        _is_oss = DeploymentMode.is_oss()
-    except ImportError:
-        _is_oss = True
-
-    if _is_oss:
-        logger.warning(
-            "falcon_trace_analysis_skipped_no_ee",
-            trace_id=trace_id,
-            reason="Deployment is OSS — Falcon AI requires EE license or Cloud deployment",
-        )
+        require_background_analysis_ready()
+    except BackgroundAnalysisUnavailable as exc:
         return {
             "success": False,
             "trace_id": trace_id,
-            "error": "Falcon AI not available (requires EE)",
+            "error_code": exc.code,
+            "error": str(exc),
         }
-
-    try:
-        from ee.falcon_ai.agent import AgentLoop
-        from ee.falcon_ai.models import Conversation, Skill
-    except ImportError:
-        logger.warning(
-            "falcon_trace_analysis_skipped_no_ee",
-            trace_id=trace_id,
-            reason="ee.falcon_ai not installed — unexpected for non-OSS deployment",
-        )
-        return {
-            "success": False,
-            "trace_id": trace_id,
-            "error": "Falcon AI not available (requires EE)",
-        }
-
-    from ai_tools.base import ToolContext
-    from tfc.middleware.workspace_context import set_workspace_context
-    from tracer.models.trace import Trace, TraceErrorAnalysisStatus
-    from tracer.queries.error_analysis import TraceErrorAnalysisDB
-
-    close_old_connections()
-
-    try:
-        trace = Trace.objects.select_related("project__organization").get(id=trace_id)
-        org = trace.project.organization
-
-        # Find a user in this org for the conversation
-        from accounts.models.user import User
-
-        user = User.objects.filter(organization=org).first()
-        if not user:
-            logger.error(f"No user found for org {org.id}, skipping trace {trace_id}")
-            return {"success": False, "trace_id": trace_id, "error": "No user"}
-
-        # Get workspace
-        from tracer.queries.helpers import get_default_workspace_for_project
-
-        workspace = get_default_workspace_for_project(trace.project)
-
-        set_workspace_context(workspace=workspace, organization=org, user=user)
-        ctx = ToolContext(user=user, organization=org, workspace=workspace)
-
-        # Load the skill
-        skill = Skill.objects.filter(
-            organization=org, slug="analyze-trace-errors", is_active=True
-        ).first()
-
-        # Create a hidden conversation (filtered out from user's chat list)
-        conversation = Conversation.objects.create(
-            user=user,
-            organization=org,
-            workspace=workspace,
-            title=f"Auto-analysis: {trace_id[:8]}",
-            metadata={"hidden": True, "type": "background_analysis"},
-        )
-
-        agent = AgentLoop(tool_context=ctx, conversation=conversation, headless=True)
-
-        # Collect ALL events for comprehensive logging
-        all_events = []
-        collected_tool_calls = []
-        text_deltas = []
-
-        async def logging_callback(event):
-            etype = event.get("type", "")
-            all_events.append({"type": etype})
-
-            if etype == "tool_call_start":
-                collected_tool_calls.append(
-                    {
-                        "tool_name": event["data"].get("tool_name", ""),
-                        "params": event["data"].get("params", {}),
-                        "step": event["data"].get("step", 0),
-                        "call_id": event["data"].get("call_id", ""),
-                        "status": "started",
-                        "result_summary": "",
-                        "result_full": "",
-                    }
-                )
-            elif etype == "tool_call_result":
-                call_id = event["data"].get("call_id", "")
-                for tc in collected_tool_calls:
-                    if tc.get("call_id") == call_id:
-                        tc["status"] = event["data"].get("status", "")
-                        tc["result_summary"] = event["data"].get("result_summary", "")[
-                            :500
-                        ]
-                        tc["result_full"] = event["data"].get("result_full", "")[:2000]
-                        break
-            elif etype == "text_delta":
-                text_deltas.append(event["data"].get("delta", ""))
-            elif etype == "error":
-                logger.error(
-                    f"Falcon agent error for trace {trace_id}: {event['data']}"
-                )
-
-        import time as _time
-
-        start_time = _time.time()
-
-        async def run():
-            return await agent.run(
-                user_message=f"Analyze trace {trace_id} for errors.",
-                history_messages=[],
-                send_callback=logging_callback,
-                context_page="tracing",
-                skill=skill,
-            )
-
-        loop = asyncio.new_event_loop()
-        try:
-            result = loop.run_until_complete(run())
-        finally:
-            loop.close()
-
-        elapsed = _time.time() - start_time
-
-        # Log what happened in the agent loop
-        event_types = [e["type"] for e in all_events]
-        logger.info(
-            f"Falcon loop for trace {trace_id[:8]}: "
-            f"elapsed={elapsed:.1f}s tools={len(collected_tool_calls)} "
-            f"events={len(all_events)} event_types={event_types} "
-            f"response_len={len(result.get('content', '') or '')} "
-            f"tokens={result.get('input_tokens', 0)}+{result.get('output_tokens', 0)}"
-        )
-
-        # Check if Falcon created an analysis — if not, create a "clean" one
-        from tracer.models.trace_error_analysis import TraceErrorAnalysis
-
-        analysis = (
-            TraceErrorAnalysis.objects.filter(trace_id=trace_id)
-            .order_by("-analysis_date")
-            .first()
-        )
-
-        if not analysis:
-            # Falcon found no errors — create a clean analysis record
-            analysis = TraceErrorAnalysis.objects.create(
-                trace=trace,
-                project=trace.project,
-                overall_score=4.0,
-                total_errors=0,
-                high_impact_errors=0,
-                medium_impact_errors=0,
-                low_impact_errors=0,
-                recommended_priority="LOW",
-                insights="No errors found during analysis.",
-                agent_version="falcon-skill-1.0",
-            )
-        elif analysis.overall_score is None:
-            # Falcon submitted findings but didn't call submit_trace_scores.
-            # Compute fallback scores from the errors found.
-            from tracer.models.trace_error_analysis import TraceErrorDetail
-
-            details = TraceErrorDetail.objects.filter(analysis=analysis)
-            high = details.filter(impact="HIGH").count()
-            medium = details.filter(impact="MEDIUM").count()
-            low = details.filter(impact="LOW").count()
-            total = high + medium + low
-
-            # Score: start at 5, deduct per error severity
-            score = max(1.0, 5.0 - (high * 1.5) - (medium * 0.75) - (low * 0.25))
-            analysis.overall_score = round(score, 1)
-            analysis.factual_grounding_score = max(1.0, 5.0 - high)
-            analysis.factual_grounding_reason = f"Computed from {total} error(s)"
-            analysis.privacy_and_safety_score = 5.0
-            analysis.privacy_and_safety_reason = "No safety issues detected"
-            analysis.instruction_adherence_score = max(1.0, 5.0 - high - (medium * 0.5))
-            analysis.instruction_adherence_reason = f"Computed from {total} error(s)"
-            analysis.optimal_plan_execution_score = max(1.0, 5.0 - high - medium)
-            analysis.optimal_plan_execution_reason = f"Computed from {total} error(s)"
-            analysis.insights = (
-                f"Fallback scores computed from {total} detected error(s)."
-            )
-            analysis.save()
-            logger.info(f"Computed fallback scores for trace {trace_id}: score={score}")
-
-        error_count = analysis.total_errors or 0
-
-        # Always mark trace as completed
-        trace.error_analysis_status = TraceErrorAnalysisStatus.COMPLETED
-        trace.save(update_fields=["error_analysis_status"])
-
-        # Ingest embeddings for clustering if there are errors
-        if error_count > 0:
-            db = TraceErrorAnalysisDB()
-            db.ingest_trace_error_embeddings(trace_id)
-
-        # Log complete results to ClickHouse
-        try:
-            import json as _json
-
-            from tracer.services.clickhouse.client import ClickHouseClient
-
-            ch = ClickHouseClient()
-            ch.insert(
-                "falcon_analysis_log",
-                [
-                    {
-                        "conversation_id": str(conversation.id),
-                        "trace_id": str(trace_id),
-                        "project_id": project_id,
-                        "organization_id": str(org.id),
-                        "model": str(result.get("model_used") or ""),
-                        "mode": str(result.get("mode") or ""),
-                        "skill_slug": "analyze-trace-errors",
-                        "input_tokens": int(result.get("input_tokens") or 0),
-                        "output_tokens": int(result.get("output_tokens") or 0),
-                        "tool_calls": _json.dumps(collected_tool_calls, default=str),
-                        "response": str(result.get("content") or "")[:10000],
-                        "errors_found": int(error_count),
-                        "overall_score": (
-                            float(analysis.overall_score)
-                            if analysis.overall_score is not None
-                            else None
-                        ),
-                        "recommended_priority": str(
-                            analysis.recommended_priority or ""
-                        ),
-                    }
-                ],
-            )
-        except Exception as e:
-            logger.warning(f"Failed to log to ClickHouse: {str(e)}")
-
-        logger.info(
-            f"Falcon analyzed trace {trace_id}: {error_count} errors, "
-            f"score={analysis.overall_score}, elapsed={elapsed:.1f}s"
-        )
-        return {"success": True, "trace_id": trace_id, "error_count": error_count}
-
-    except Exception as e:
-        logger.exception(f"Falcon analysis failed for trace {trace_id}: {str(e)}")
-        Trace.objects.filter(id=trace_id).update(
-            error_analysis_status=TraceErrorAnalysisStatus.FAILED
-        )
-        return {"success": False, "trace_id": trace_id, "error": str(e)}
-    finally:
-        close_old_connections()
 
 
 @temporal_activity(
@@ -680,51 +499,15 @@ def _falcon_analyze_single_trace(trace_id: str, project_id: str):
     queue="agent_compass",
 )
 def analyze_traces_on_demand(project_id: str, trace_ids: list):
-    """
-    On-demand trace analysis triggered by Falcon.
-    Each trace is analyzed by a headless Falcon agent loop with the
-    analyze-trace-errors skill. Runs in parallel via ThreadPoolExecutor.
-    """
+    """Reject previously queued batches; no background work is admitted."""
+    # Jobs already in the queue bypass the tool. Fail the activity itself,
+    # without fan-out or mutating claims (these messages have no owner token).
     try:
-        close_old_connections()
-        successful = 0
-        failed = 0
-        total_errors = 0
+        require_background_analysis_ready()
+    except BackgroundAnalysisUnavailable as exc:
+        from temporalio.exceptions import ApplicationError
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [
-                executor.submit(_falcon_analyze_single_trace, trace_id, project_id)
-                for trace_id in trace_ids
-            ]
-
-            for future in as_completed(futures):
-                try:
-                    result = future.result()
-                    if result.get("success"):
-                        successful += 1
-                        total_errors += result.get("error_count", 0)
-                    else:
-                        failed += 1
-                except Exception as e:
-                    failed += 1
-                    logger.error(f"Error processing future: {str(e)}")
-
-        logger.info(
-            f"On-demand batch complete for project {project_id}: "
-            f"{successful} successful, {failed} failed, "
-            f"{total_errors} total errors found"
-        )
-
-        if successful > 0:
-            cluster_project_errors.delay(project_id)
-
-    except Exception as e:
-        logger.exception(
-            f"Error in on-demand analysis for project {project_id}: {str(e)}"
-        )
-        raise
-    finally:
-        close_old_connections()
+        raise ApplicationError(str(exc), type=exc.code, non_retryable=True) from exc
 
 
 @temporal_activity(

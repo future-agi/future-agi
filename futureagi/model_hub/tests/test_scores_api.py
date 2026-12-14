@@ -18,6 +18,7 @@ from rest_framework import status
 
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
+    AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     ItemAnnotation,
     QueueItem,
@@ -25,6 +26,7 @@ from model_hub.models.annotation_queues import (
 from model_hub.models.choices import (
     AnnotationQueueStatusChoices,
     AnnotationTypeChoices,
+    AnnotatorRole,
     QueueItemSourceType,
     QueueItemStatus,
 )
@@ -59,6 +61,9 @@ def observe_project(db, organization, workspace):
 def trace(db, observe_project):
     from tracer.models.trace import Trace
 
+    # CH-native note: a trace resolves from its CH root span, so tests that annotate
+    # a *bare* trace seed one (via ``observation_span`` or ``seed_ch_span``); this
+    # fixture stays PG-only so it never adds a competing root to another test's span.
     return Trace.objects.create(
         project=observe_project,
         name="Test Trace",
@@ -70,11 +75,15 @@ def trace(db, observe_project):
 @pytest.fixture
 def trace_session(db, observe_project):
     from tracer.models.trace_session import TraceSession
+    from tracer.tests._ch_seed import seed_ch_trace_sessions
 
-    return TraceSession.objects.create(
+    session = TraceSession.objects.create(
         project=observe_project,
         name="Test Session",
     )
+    # CH-native: session resolution reads the CH ``trace_sessions`` table.
+    seed_ch_trace_sessions([session])
+    return session
 
 
 @pytest.fixture
@@ -84,9 +93,10 @@ def observation_span(db, observe_project, trace):
     from django.utils import timezone
 
     from tracer.models.observation_span import ObservationSpan
+    from tracer.tests._ch_seed import seed_ch_span
 
     span_id = f"span_{uuid.uuid4().hex[:16]}"
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id=span_id,
         project=observe_project,
         trace=trace,
@@ -104,6 +114,32 @@ def observation_span(db, observe_project, trace):
         latency_ms=500,
         status="OK",
     )
+    # CH-native: annotation resolves the span from ClickHouse — seed it there.
+    seed_ch_span(span)
+    return span
+
+
+def _seed_ch_trace_root(trace):
+    """Seed a CH root span so a *bare* trace resolves under CH-native annotation
+    (trace resolution reads the trace's root span from CH, not the PG row)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.tests._ch_seed import seed_ch_span
+
+    span = ObservationSpan.objects.create(
+        id=f"chroot_{uuid.uuid4().hex[:16]}",
+        project=trace.project,
+        trace=trace,
+        name="trace root",
+        observation_type="agent",
+        start_time=timezone.now() - timedelta(seconds=1),
+        end_time=timezone.now(),
+        status="OK",
+    )
+    seed_ch_span(span)
 
 
 @pytest.fixture
@@ -232,6 +268,7 @@ class TestCreateScore:
 
     def test_create_score_on_trace(self, auth_client, trace, thumbs_label):
         """Create a score on a trace."""
+        _seed_ch_trace_root(trace)
         payload = {
             "source_type": "trace",
             "source_id": str(trace.id),
@@ -348,6 +385,290 @@ class TestCreateScore:
             is_default=True,
             deleted=False,
         ).exists()
+
+
+@pytest.mark.django_db
+class TestScoreWriteDefaultQueueMembership:
+    def test_score_write_then_archive_then_remove_member_leaves_no_active_membership(
+        self, auth_client, user, observation_span, star_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 4},
+        }
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        # The score write auto-creates the default queue and adds the writer.
+        queue = AnnotationQueue.objects.get(
+            project=observation_span.project, is_default=True, deleted=False
+        )
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+
+        resp = auth_client.delete(f"{queues_url}{queue.pk}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        resp = auth_client.post(
+            f"{queues_url}{queue.pk}/remove-member/",
+            {"member_id": str(membership.pk)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue=queue, deleted=False
+        ).exists()
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
+
+        # Existing behaviour: a later score write that resolves the default
+        # queue (no queue item) restores it and adds the writer back as manager.
+        payload["value"] = {"rating": 5}
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        restored = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+        assert restored.role == AnnotatorRole.MANAGER.value
+        assert AnnotatorRole.MANAGER.value in restored.normalized_roles
+
+    def test_score_write_on_explicit_item_leaves_removed_membership_removed(
+        self, auth_client, user, observation_span, star_label
+    ):
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 4},
+        }
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        queue = AnnotationQueue.objects.get(
+            project=observation_span.project, is_default=True, deleted=False
+        )
+        item_id = Score.objects.get(label=star_label, annotator=user).queue_item_id
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+
+        resp = auth_client.post(
+            f"/model-hub/annotation-queues/{queue.pk}/remove-member/",
+            {"member_id": str(membership.pk)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        # A score on an explicit queue item does not resolve the default
+        # queue, so it does not add the writer back.
+        resp = auth_client.post(
+            SCORE_URL,
+            {**payload, "value": {"rating": 5}, "queue_item_id": str(item_id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = Score.objects.get(label=star_label, annotator=user)
+        assert score.value == {"rating": 5}
+        assert str(score.queue_item_id) == str(item_id)
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user=user, deleted=False
+        ).exists()
+
+
+@pytest.mark.django_db
+class TestArchivedQueueLabels:
+    @pytest.mark.parametrize("read", ["default", "detail", "for-source"])
+    def test_drawer_returns_only_active_labels(
+        self, read, auth_client, observation_span, star_label, thumbs_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        scope = {"project_id": str(observation_span.project_id)}
+        default_url = f"{queues_url}get-or-create-default/"
+        created = auth_client.post(default_url, scope, format="json")
+        assert created.status_code == status.HTTP_200_OK, created.data
+        queue = created.data["result"]["queue"]
+        for label in (star_label, thumbs_label):
+            AnnotationQueueLabel.objects.create(queue_id=queue["id"], label=label)
+        thumbs_label.delete()
+
+        if read == "default":
+            response = auth_client.post(default_url, scope, format="json")
+            entry = response.data["result"]
+        elif read == "detail":
+            response = auth_client.get(f"{queues_url}{queue['id']}/")
+            entry = response.data
+        else:
+            response = auth_client.get(
+                f"{queues_url}for-source/",
+                {"source_type": "observation_span", "source_id": observation_span.id},
+            )
+            (entry,) = response.data["result"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        key = "label_id" if read == "detail" else "id"
+        assert [str(label[key]) for label in entry["labels"]] == [str(star_label.id)]
+
+    def test_settings_round_trip_preserves_archived_membership(
+        self, auth_client, observe_project, star_label, thumbs_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        created = auth_client.post(
+            f"{queues_url}get-or-create-default/",
+            {"project_id": str(observe_project.pk)},
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.data
+        queue_id = created.data["result"]["queue"]["id"]
+        detail_url = f"{queues_url}{queue_id}/"
+        AnnotationQueueLabel.objects.create(queue_id=queue_id, label=star_label)
+        membership = AnnotationQueueLabel.objects.create(
+            queue_id=queue_id, label=thumbs_label, required=True, order=7
+        )
+        thumbs_label.delete()
+
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        label_ids = [str(label["label_id"]) for label in detail.data["labels"]]
+        assert label_ids == [str(star_label.pk)]
+        updated = auth_client.patch(
+            detail_url,
+            {"description": "New description", "label_ids": label_ids},
+            format="json",
+        )
+        assert updated.status_code == status.HTTP_200_OK, updated.data
+        assert updated.data["description"] == "New description"
+
+        restored = auth_client.post(f"{LABEL_URL}{thumbs_label.pk}/restore/")
+        assert restored.status_code == status.HTTP_200_OK, restored.data
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        labels = {str(label["label_id"]): label for label in detail.data["labels"]}
+        assert set(labels) == {str(star_label.pk), str(thumbs_label.pk)}
+        restored_label = labels[str(thumbs_label.pk)]
+        assert restored_label["id"] == str(membership.pk)
+        assert restored_label["required"] is True
+        assert restored_label["order"] == 7
+
+    def test_stale_save_skips_archived_but_reports_unknown_labels(
+        self, auth_client, observation_span, star_label, thumbs_label
+    ):
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        stale = {"label_id": str(thumbs_label.id), "value": {"value": "up"}}
+        previous = auth_client.post(SCORE_URL, {**source, **stale}, format="json")
+        assert previous.status_code == status.HTTP_200_OK, previous.data
+        thumbs_label.delete()
+        unknown = str(uuid.uuid4())
+        scores = [
+            {**stale, "value": {"value": "down"}},
+            {"label_id": unknown, "value": {"rating": 1}},
+            {"label_id": str(star_label.id), "value": {"rating": 4}},
+        ]
+        response = auth_client.post(
+            f"{SCORE_URL}bulk/", {**source, "scores": scores}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == [f"Label not found: {unknown}"]
+        assert [score["label_id"] for score in result["scores"]] == [str(star_label.id)]
+        assert Score.objects.get(label=star_label).value == {"rating": 4}
+        assert Score.objects.get(label=thumbs_label).value == stale["value"]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("revisions_enabled", [False, True])
+    def test_bulk_save_overlapping_archive_preserves_score_history(
+        self,
+        auth_client,
+        observation_span,
+        star_label,
+        thumbs_label,
+        settings,
+        revisions_enabled,
+    ):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from django.db import connection, connections, transaction
+
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        original = {"label_id": str(thumbs_label.pk), "value": {"value": "up"}}
+        previous = auth_client.post(SCORE_URL, {**source, **original}, format="json")
+        assert previous.status_code == status.HTTP_200_OK, previous.data
+        score = Score.objects.get(label=thumbs_label)
+        history = score.value_history
+        active = {"label_id": str(star_label.pk), "value": {"rating": 4}}
+
+        def save_both():
+            try:
+                return auth_client.post(
+                    f"{SCORE_URL}bulk/",
+                    {
+                        **source,
+                        "queue_item_id": str(score.queue_item_id),
+                        "scores": [active, {**original, "value": {"value": "down"}}],
+                    },
+                    format="json",
+                )
+            finally:
+                connections.close_all()
+
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # Without revisions the row is the first lock. With revisions,
+                # pause the archive between taking the writer and taking the row.
+                if not revisions_enabled:
+                    thumbs_label.delete()
+                saving = pool.submit(save_both)
+                deadline = time.monotonic() + 15
+                with connection.cursor() as cursor:
+                    while not saving.done():
+                        cursor.execute(
+                            "SELECT 1 FROM pg_locks WHERE NOT granted "
+                            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                        )
+                        if cursor.fetchone():
+                            break
+                        assert time.monotonic() < deadline, "save did not reach archive"
+                        time.sleep(0.02)
+                    if revisions_enabled:
+                        assert not saving.done(), "save bypassed the revision writer"
+                        # Fail promptly if the waiting save already holds this row.
+                        cursor.execute("SET LOCAL lock_timeout = '2s'")
+                        thumbs_label.delete()
+            response = saving.result(timeout=15)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == []
+        assert [entry["label_id"] for entry in result["scores"]] == [active["label_id"]]
+        assert Score.objects.get(label=star_label).value == active["value"]
+        score.refresh_from_db()
+        assert score.value == original["value"]
+        assert score.value_history == history
+
+    def test_only_archived_labels_do_not_start_a_review(
+        self, auth_client, observation_span, star_label
+    ):
+        star_label.delete()
+        response = auth_client.post(
+            f"{SCORE_URL}bulk/",
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "scores": [{"label_id": str(star_label.id), "value": {"rating": 4}}],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"] == {"scores": [], "errors": []}
+        assert not Score.objects.filter(label=star_label).exists()
+        assert not QueueItem.objects.filter(observation_span=observation_span).exists()
 
 
 @pytest.mark.django_db
@@ -862,6 +1183,55 @@ class TestForSourceEndpoint:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "sourceType" in str(resp.data)
         assert "sourceId" in str(resp.data)
+
+    def test_span_scope_uses_lean_projection(
+        self, mocker, auth_client, observe_project, observation_span, star_label
+    ):
+        """The span-note org-scope check must read only project_id/trace_id via
+        ``scope_by_ids`` — reading the full span row (``reader.get``) OOMs the
+        shared ClickHouse cluster on fat voice spans (code 241). Guard that the
+        wide read is never used, and scores still return.
+        """
+        from unittest.mock import MagicMock
+
+        from tracer.services.clickhouse.v2.span_reader import SpanScope
+
+        auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 4},
+            },
+            format="json",
+        )
+
+        fake_reader = MagicMock()
+        fake_reader.__enter__.return_value = fake_reader
+        fake_reader.__exit__.return_value = False
+        fake_reader.scope_by_ids.return_value = {
+            observation_span.id: SpanScope(
+                project_id=str(observe_project.id), trace_id=None
+            )
+        }
+        fake_reader.get.side_effect = AssertionError(
+            "scores for-source must not read full span rows (OOMs shared ClickHouse)"
+        )
+        mocker.patch(
+            "tracer.services.clickhouse.v2.get_reader", return_value=fake_reader
+        )
+
+        resp = auth_client.get(
+            f"{SCORE_URL}for-source/",
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+            },
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        fake_reader.scope_by_ids.assert_called_once()
+        assert len(resp.data["result"]) == 1
 
 
 @pytest.mark.django_db
@@ -1388,7 +1758,15 @@ class TestScoreOnCollectorOnlySpan:
         )
 
         class _R:
-            def get(self, sid):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get(self, sid, *, project_id=None, project_ids=None):
+                if project_ids is not None and fake.project_id not in project_ids:
+                    return None
                 return fake if str(sid) == ch_span_id else None
 
             def close(self):
@@ -1409,7 +1787,15 @@ class TestScoreOnCollectorOnlySpan:
         )
 
         class _R:
-            def get(self, sid):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get(self, sid, *, project_id=None, project_ids=None):
+                if project_ids is not None and fake.project_id not in project_ids:
+                    return None
                 return fake if str(sid) == ch_span_id else None
 
             def close(self):
@@ -1417,21 +1803,33 @@ class TestScoreOnCollectorOnlySpan:
 
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: _R())
 
-    @pytest.mark.parametrize("foreign_org", ["", str(uuid.uuid4())])
     def test_ch_only_span_denied_cross_org(
         self,
         auth_client,
-        observe_project,
         trace,
         organization,
         star_label,
         monkeypatch,
-        foreign_org,
     ):
-        """CH span with empty/foreign org_id must 404 (the org-scope guard failed OPEN on empty org)."""
+        """A CH span whose PROJECT belongs to another org must 404. The project is
+        the tenant boundary (``_tenant_scoped_project``) — a span is cross-org iff
+        its project is, so seed the span under a foreign-org project."""
+        from accounts.models.organization import Organization
+        from model_hub.models.ai_model import AIModel
+        from tracer.models.project import Project
+
+        foreign_org = Organization.objects.create(
+            name=f"Foreign {uuid.uuid4().hex[:8]}"
+        )
+        foreign_project = Project.objects.create(
+            name="Foreign project",
+            organization=foreign_org,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
         ch_span_id = "ch_" + uuid.uuid4().hex[:16]
         self._fake_reader_with_org(
-            monkeypatch, ch_span_id, observe_project, foreign_org, trace
+            monkeypatch, ch_span_id, foreign_project, str(foreign_org.id), trace
         )
         payload = {
             "source_type": "observation_span",
@@ -1481,3 +1879,70 @@ class TestScoreOnCollectorOnlySpan:
         ).exists()
         # SpanNotes written by id (the FK rejects a CHSpan OBJECT) on the CH span id
         assert SpanNotes.objects.filter(span_id=ch_span_id).exists()
+
+
+@pytest.mark.django_db
+class TestScoreOnCollectorOnlyTrace:
+    """Annotating a collector-only trace (no PG row) resolves via CH, not 404.
+
+    TH-6647: the Observe grid stores a source_type=trace item; scoring it must
+    CH-resolve the trace (via its root span) and attribute the score to a queue.
+    """
+
+    def _fake_trace_reader(self, monkeypatch, trace_id, project):
+        from types import SimpleNamespace
+
+        root_span = SimpleNamespace(
+            id="ch_" + uuid.uuid4().hex[:16],
+            project_id=str(project.id),
+            trace_id=str(trace_id),
+            parent_span_id="",  # root span
+            observation_type="agent",
+            status="OK",  # terminal → not "in progress"
+        )
+
+        class _R:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, *exc):
+                return False
+
+            def list_by_trace(self_inner, tid, *, project_id=None):
+                return [root_span] if str(tid) == str(trace_id) else []
+
+            def roots_by_trace_ids(
+                self_inner,
+                tids,
+                *,
+                include_heavy=False,
+                project_id=None,
+                org_id=None,
+                **_,
+            ):
+                return [root_span] if str(trace_id) in {str(t) for t in tids} else []
+
+            def close(self_inner):
+                pass
+
+        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: _R())
+
+    def test_create_score_on_ch_only_trace(
+        self, auth_client, observe_project, organization, star_label, monkeypatch
+    ):
+        """A collector trace scores end-to-end (200, not the TH-6647 404). Uses the
+        default-queue path, so it also exercises the CH `_resolve_default_queue_scope`
+        project fallback."""
+        trace_id = str(uuid.uuid4())  # collector trace: NO PG row
+        self._fake_trace_reader(monkeypatch, trace_id, observe_project)
+        payload = {
+            "source_type": "trace",
+            "source_id": trace_id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 4},
+        }
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.content  # NOT 404
+        s = Score.objects.get(trace_id=trace_id, deleted=False)
+        assert s.source_type == "trace"
+        assert s.queue_item_id is not None  # attributed to a queue

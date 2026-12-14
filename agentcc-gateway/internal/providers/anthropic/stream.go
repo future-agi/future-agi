@@ -2,18 +2,21 @@ package anthropic
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // streamState tracks accumulated state across stream events.
 type streamState struct {
-	messageID   string
-	model       string
-	inputTokens int
-	created     int64
+	messageID string
+	model     string
+	usage     anthropicUsage
+	created   int64
+	hasOutput bool // set only by message_delta, never by the start placeholder
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -31,19 +34,19 @@ func newStreamState() *streamState {
 
 // Anthropic stream event types.
 type streamEvent struct {
-	Type    string          `json:"type"`
-	Message json.RawMessage `json:"message,omitempty"`
-	Index   int             `json:"index,omitempty"`
-	Delta   json.RawMessage `json:"delta,omitempty"`
-	Usage   *anthropicUsage `json:"usage,omitempty"`
+	Type    string                    `json:"type"`
+	Message json.RawMessage           `json:"message,omitempty"`
+	Index   int                       `json:"index,omitempty"`
+	Delta   json.RawMessage           `json:"delta,omitempty"`
+	Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
 
 	ContentBlock json.RawMessage `json:"content_block,omitempty"`
 }
 
 type messageStartData struct {
-	ID    string         `json:"id"`
-	Model string         `json:"model"`
-	Usage anthropicUsage `json:"usage"`
+	ID    string                   `json:"id"`
+	Model string                   `json:"model"`
+	Usage anthropicfmt.UsageUpdate `json:"usage"`
 }
 
 type textDelta struct {
@@ -61,9 +64,9 @@ type messageDeltaData struct {
 }
 
 type contentBlockStartData struct {
-	Type  string `json:"type"`
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
+	Type string `json:"type"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
@@ -75,7 +78,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 
 	var event streamEvent
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return nil, false, nil // Skip unparseable events.
+		return nil, false, err
 	}
 
 	switch event.Type {
@@ -94,7 +97,10 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	case "ping":
 		return nil, false, nil
 	case "error":
-		return nil, false, nil
+		// The upstream failed mid-stream. Returned as an APIError so the read
+		// loop ends the stream with it; skipped, the stream would read as a
+		// finished one.
+		return nil, false, parseAnthropicError(http.StatusBadGateway, []byte(data))
 	}
 
 	return nil, false, nil
@@ -112,7 +118,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 
 	s.messageID = msg.ID
 	s.model = msg.Model
-	s.inputTokens = msg.Usage.InputTokens
+	msg.Usage.Apply(&s.usage)
 
 	role := "assistant"
 	chunk := &models.StreamChunk{
@@ -128,6 +134,9 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 				},
 			},
 		},
+	}
+	if msg.Usage.HasInput() {
+		chunk.ProvisionalUsage = s.usage.Canonical()
 	}
 	return chunk, false, nil
 }
@@ -164,7 +173,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 								Index: idx,
 								ID:    block.ID,
 								Type:  "function",
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Name:      block.Name,
 									Arguments: "",
 								},
@@ -211,6 +220,15 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 	// Try input_json_delta (tool use arguments streaming).
 	var ijd inputJSONDelta
 	if err := json.Unmarshal(event.Delta, &ijd); err == nil && ijd.Type == "input_json_delta" {
+		// Only a client tool_use block streams arguments the caller must act
+		// on. A server_tool_use block streams its own input the same way — the
+		// web search query — and Anthropic has already run it. Forwarding that
+		// as tool-call arguments either invents a nameless tool call the caller
+		// never saw start, or appends the query onto a real tool call still in
+		// flight and corrupts its arguments into invalid JSON.
+		if !s.blockIsToolUse {
+			return nil, false, nil
+		}
 		// Use the tracked tool call index (0-based among tool_use blocks),
 		// not the Anthropic content block index which counts all block types.
 		tcIdx := s.toolCallIndex - 1
@@ -229,7 +247,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 						ToolCalls: []models.ToolCallDelta{
 							{
 								Index: tcIdx,
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Arguments: ijd.PartialJSON,
 								},
 							},
@@ -245,36 +263,29 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 }
 
 func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk, bool, error) {
-	if event.Delta == nil {
-		return nil, false, nil
-	}
-
-	var delta messageDeltaData
-	if err := json.Unmarshal(event.Delta, &delta); err != nil {
-		return nil, false, nil
-	}
-
-	finishReason := mapStopReason(delta.StopReason)
-
 	chunk := &models.StreamChunk{
 		ID:      s.messageID,
 		Object:  "chat.completion.chunk",
 		Model:   s.model,
 		Created: s.created,
-		Choices: []models.StreamChoice{
-			{
-				Index:        0,
-				FinishReason: &finishReason,
-			},
-		},
+		Choices: []models.StreamChoice{},
+	}
+	var delta messageDeltaData
+	if json.Unmarshal(event.Delta, &delta) == nil && delta.StopReason != "" {
+		reason := mapStopReason(delta.StopReason)
+		chunk.Choices = append(chunk.Choices, models.StreamChoice{Index: 0, FinishReason: &reason})
+	} else if event.Usage == nil {
+		return nil, false, nil
 	}
 
 	// Include usage if available.
 	if event.Usage != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     s.inputTokens,
-			CompletionTokens: event.Usage.OutputTokens,
-			TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
+		event.Usage.Apply(&s.usage)
+		s.hasOutput = s.hasOutput || event.Usage.OutputTokens != nil
+		if s.hasOutput {
+			chunk.Usage = s.usage.Canonical()
+		} else if event.Usage.HasInput() {
+			chunk.ProvisionalUsage = s.usage.Canonical()
 		}
 	}
 

@@ -13,9 +13,11 @@ Tests cover:
 """
 
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -23,6 +25,7 @@ from model_hub.models.choices import DatasetSourceChoices, SourceChoices, Status
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from simulate.models import AgentDefinition, Scenarios
+from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.simulator_agent import SimulatorAgent
 
@@ -41,6 +44,29 @@ def allow_ee_feature_checks():
 @pytest.fixture(autouse=True)
 def _allow_ee_feature_checks_for_scenario_api(allow_ee_feature_checks):
     yield
+
+
+def _register_environment_scenario(scenario, organization, workspace):
+    """Point a live RL environment registration at the scenario."""
+    job = HostedHarnessJob.objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"idem-{uuid.uuid4().hex}",
+        request_digest="sha256:" + "0" * 64,
+        schema_version="1",
+        payload={},
+        state=HostedHarnessJob.State.COMPLETED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+    HostedHarnessScenario.objects.create(
+        job=job, scenario_key="env-scenario", scenario=scenario
+    )
+    return job
 
 
 @pytest.fixture
@@ -380,6 +406,27 @@ class TestScenariosListView:
         data = response.json()
         assert data["count"] >= 1
 
+    @pytest.mark.django_db
+    def test_list_filters_agent_types_before_pagination(
+        self, auth_client, scenario, scenario_text_chat, scenario_prompt
+    ):
+        text, prompt = scenario_text_chat, scenario_prompt
+        older = min((text, prompt), key=lambda item: item.created_at)
+        for params, expected, count in [
+            ({}, [scenario, text, prompt], 3),
+            ({"agent_type": "voice"}, [scenario], 1),
+            ({"agent_type": "text"}, [text, prompt], 2),
+            ({"agent_type": "text", "limit": 1, "page": 2}, [older], 2),
+            ({"agent_type": "text", "search": "chat"}, [text], 1),
+        ]:
+            response = auth_client.get("/simulate/scenarios/", params)
+            assert response.status_code == status.HTTP_200_OK, response.content
+            body = response.json()
+            assert body["count"] == count
+            assert {row["id"] for row in body["results"]} == {
+                str(item.id) for item in expected
+            }
+
     def test_list_scenarios_agent_type_inbound_voice(self, auth_client, scenario):
         """Test that inbound voice agent scenario returns agent_type 'inbound'."""
         response = auth_client.get("/simulate/scenarios/")
@@ -477,6 +524,125 @@ class TestScenarioDetailView:
         assert "graph" in data
         assert "prompts" in data
         assert "dataset_rows" in data
+
+    def test_get_scenario_detail_dataset_column_config_shape_and_null(
+        self, auth_client, scenario, user
+    ):
+        # 1. Test null branch when scenario has no dataset
+        scenario.dataset = None
+        scenario.save()
+        response = auth_client.get(f"/simulate/scenarios/{scenario.id}/")
+        assert response.status_code == 200
+        assert response.json()["dataset_column_config"] is None
+
+        # 2. Test response shape when dataset exists
+        dataset = Dataset.no_workspace_objects.create(
+            name="test",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        col1 = Column.objects.create(
+            name="Age",
+            data_type="integer",
+            dataset=dataset,
+            source=SourceChoices.OTHERS.value,
+        )
+        dataset.column_order = [str(col1.id)]
+        dataset.save()
+        scenario.dataset = dataset
+        scenario.save()
+
+        response = auth_client.get(f"/simulate/scenarios/{scenario.id}/")
+        assert response.status_code == 200
+        config = response.json()["dataset_column_config"]
+        assert isinstance(config, dict)
+        assert str(col1.id) in config
+        assert config[str(col1.id)] == {"name": "Age", "type": "integer"}
+
+    def test_get_scenario_detail_dataset_column_ordering(
+        self, auth_client, scenario, user
+    ):
+        dataset = Dataset.no_workspace_objects.create(
+            name="test",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        col1 = Column.objects.create(
+            name="Col1",
+            data_type="text",
+            dataset=dataset,
+            source=SourceChoices.OTHERS.value,
+        )
+        col2 = Column.objects.create(
+            name="Col2",
+            data_type="text",
+            dataset=dataset,
+            source=SourceChoices.OTHERS.value,
+        )
+
+        # Declare in reverse order of creation
+        dataset.column_order = [str(col2.id), str(col1.id)]
+        dataset.save()
+        scenario.dataset = dataset
+        scenario.save()
+
+        response = auth_client.get(f"/simulate/scenarios/{scenario.id}/")
+        assert response.status_code == 200
+        config = response.json()["dataset_column_config"]
+
+        # dicts preserve insertion order in Python 3.7+
+        keys = list(config.keys())
+        assert keys == [str(col2.id), str(col1.id)]
+
+    def test_get_scenario_detail_dataset_column_isolation(
+        self, auth_client, scenario, user
+    ):
+        dataset = Dataset.no_workspace_objects.create(
+            name="test",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        col1 = Column.objects.create(
+            name="Valid",
+            data_type="text",
+            dataset=dataset,
+            source=SourceChoices.OTHERS.value,
+        )
+
+        # Create a foreign column in another dataset
+        other_dataset = Dataset.no_workspace_objects.create(
+            name="other",
+            organization=scenario.organization,
+            workspace=scenario.workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        col_foreign = Column.objects.create(
+            name="Foreign",
+            data_type="text",
+            dataset=other_dataset,
+            source=SourceChoices.OTHERS.value,
+        )
+
+        # Pollute column_order with foreign column ID
+        dataset.column_order = [str(col1.id), str(col_foreign.id)]
+        dataset.save()
+        scenario.dataset = dataset
+        scenario.save()
+
+        response = auth_client.get(f"/simulate/scenarios/{scenario.id}/")
+        assert response.status_code == 200
+        config = response.json()["dataset_column_config"]
+
+        # Should only contain col1, foreign column should be isolated out
+        assert str(col1.id) in config
+        assert str(col_foreign.id) not in config
 
     def test_get_scenario_detail_unauthenticated(self, api_client, scenario):
         """Test getting scenario without authentication returns 401/403."""
@@ -1179,6 +1345,54 @@ class TestDeleteScenarioView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_delete_environment_owned_scenario_refused(
+        self, auth_client, scenario, organization, workspace
+    ):
+        """A scenario a live environment registration points at is kept."""
+        _register_environment_scenario(scenario, organization, workspace)
+
+        response = auth_client.delete(f"/simulate/scenarios/{scenario.id}/delete/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        scenario.refresh_from_db()
+        assert scenario.deleted is False
+
+    def test_delete_scenario_of_deleted_environment_allowed(
+        self, auth_client, scenario, organization, workspace
+    ):
+        """Leftover scenarios of a deleted environment can still be deleted."""
+        job = _register_environment_scenario(scenario, organization, workspace)
+        job.deleted = True
+        job.save()
+
+        response = auth_client.delete(f"/simulate/scenarios/{scenario.id}/delete/")
+
+        assert response.status_code == status.HTTP_200_OK
+        scenario.refresh_from_db()
+        assert scenario.deleted is True
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestEnvironmentOwnedScenarioEdit:
+    """Tests for PUT /simulate/scenarios/<uuid>/edit/ on environment scenarios"""
+
+    def test_edit_environment_owned_scenario_refused(
+        self, auth_client, scenario, organization, workspace
+    ):
+        original_name = scenario.name
+        _register_environment_scenario(scenario, organization, workspace)
+
+        response = auth_client.put(
+            f"/simulate/scenarios/{scenario.id}/edit/",
+            {"name": "Renamed"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        scenario.refresh_from_db()
+        assert scenario.name == original_name
+
 
 # ============================================================================
 # EditScenarioPromptsView Tests
@@ -1751,3 +1965,220 @@ class TestGetMultiDatasetsColumnConfigs:
         )
 
         assert_unknown_field_error(response, "legacyFilter")
+
+    def _column_config_ids(self, client, *scenarios):
+        import json
+
+        response = client.get(
+            "/simulate/scenarios/get-columns/",
+            {"scenarios": json.dumps([str(item.id) for item in scenarios])},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return {item["id"] for item in response.json()["column_configs"]}
+
+    def test_get_columns_returns_own_scenario(self, auth_client, scenario):
+        assert self._column_config_ids(auth_client, scenario) == {str(scenario.id)}
+
+    def test_get_columns_excludes_other_organization(self, auth_client, scenario, db):
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(name="Other Org")
+        # The workspace stays the caller's, so only the organization filter
+        # can exclude the row.
+        Scenarios.no_workspace_objects.filter(id=scenario.id).update(
+            organization=other_org
+        )
+        scenario.refresh_from_db()
+        assert scenario.workspace_id is not None
+
+        assert self._column_config_ids(auth_client, scenario) == set()
+
+    def test_get_columns_mixed_ids_keep_only_own(
+        self, auth_client, scenario, workspace, db
+    ):
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(name="Other Org")
+        # Same workspace id as the caller, so only the organization filter
+        # can exclude this row.
+        foreign = Scenarios.no_workspace_objects.create(
+            name="Foreign Scenario",
+            description="Belongs to another organization",
+            source="Foreign source",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=other_org,
+            workspace=workspace,
+            status=StatusType.COMPLETED.value,
+        )
+
+        assert self._column_config_ids(auth_client, scenario, foreign) == {
+            str(scenario.id)
+        }
+
+    def test_get_columns_excludes_other_workspace(
+        self, auth_client, scenario, organization, user
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Columns Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        Scenarios.no_workspace_objects.filter(id=scenario.id).update(
+            workspace=other_workspace
+        )
+
+        assert self._column_config_ids(auth_client, scenario) == set()
+
+
+# ============================================================================
+# Cross-workspace 404 scope for Scenarios write endpoints
+# ============================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestScenariosWriteActionWorkspaceScope:
+    """Foreign-workspace Scenarios must be invisible to write endpoints."""
+
+    @pytest.fixture
+    def hidden_scenario(self, db, organization, user):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Scenario Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_agent = AgentDefinition.no_workspace_objects.create(
+            agent_name="Hidden Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            contact_number="+1999999999",
+            inbound=True,
+            description="Hidden agent",
+            organization=organization,
+            workspace=other_workspace,
+            languages=["en"],
+        )
+        other_simulator = SimulatorAgent.no_workspace_objects.create(
+            name="Hidden Simulator",
+            prompt="Hidden simulator prompt.",
+            voice_provider="elevenlabs",
+            voice_name="marissa",
+            model="gpt-4",
+            organization=organization,
+            workspace=other_workspace,
+        )
+        other_dataset = Dataset.no_workspace_objects.create(
+            name="Hidden Dataset",
+            organization=organization,
+            workspace=other_workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        hidden_col = Column.objects.create(
+            dataset=other_dataset,
+            name="hidden_col",
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+        )
+        other_dataset.column_order = [str(hidden_col.id)]
+        other_dataset.save()
+        Row.objects.create(dataset=other_dataset, order=0)
+        return Scenarios.no_workspace_objects.create(
+            name="Hidden Scenario",
+            description="Not visible from the active workspace",
+            source="Hidden source",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=organization,
+            workspace=other_workspace,
+            dataset=other_dataset,
+            agent_definition=other_agent,
+            simulator_agent=other_simulator,
+            status=StatusType.COMPLETED.value,
+        )
+
+    def test_edit_foreign_scenario_returns_404(self, auth_client, hidden_scenario):
+        response = auth_client.put(
+            f"/simulate/scenarios/{hidden_scenario.id}/edit/",
+            {"name": "leaked"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        hidden_scenario.refresh_from_db()
+        assert hidden_scenario.name == "Hidden Scenario"
+
+    def test_delete_foreign_scenario_returns_404(self, auth_client, hidden_scenario):
+        response = auth_client.delete(
+            f"/simulate/scenarios/{hidden_scenario.id}/delete/"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        hidden_scenario.refresh_from_db()
+        assert hidden_scenario.deleted is False
+        assert hidden_scenario.deleted_at is None
+
+    def test_edit_prompts_foreign_scenario_returns_404(
+        self, auth_client, hidden_scenario
+    ):
+        response = auth_client.put(
+            f"/simulate/scenarios/{hidden_scenario.id}/prompts/",
+            {"prompts": "leaked prompt"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        hidden_scenario.simulator_agent.refresh_from_db()
+        assert hidden_scenario.simulator_agent.prompt == "Hidden simulator prompt."
+
+    @patch("simulate.views.scenarios.start_add_scenario_rows_workflow_sync")
+    def test_add_rows_foreign_scenario_returns_404(
+        self, mock_workflow, auth_client, hidden_scenario
+    ):
+        rows_before = Row.objects.filter(
+            dataset=hidden_scenario.dataset, deleted=False
+        ).count()
+
+        response = auth_client.post(
+            f"/simulate/scenarios/{hidden_scenario.id}/add-rows/",
+            {"num_rows": 10, "description": "should not run"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        rows_after = Row.objects.filter(
+            dataset=hidden_scenario.dataset, deleted=False
+        ).count()
+        assert rows_after == rows_before
+        mock_workflow.assert_not_called()
+
+    @patch("simulate.views.scenarios.start_add_columns_workflow_sync")
+    def test_add_columns_foreign_scenario_returns_404(
+        self, mock_workflow, auth_client, hidden_scenario
+    ):
+        cols_before = Column.objects.filter(
+            dataset=hidden_scenario.dataset, deleted=False
+        ).count()
+
+        response = auth_client.post(
+            f"/simulate/scenarios/{hidden_scenario.id}/add-columns/",
+            {
+                "columns": [
+                    {
+                        "name": "leaked_col",
+                        "data_type": "text",
+                        "description": "should not run",
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        cols_after = Column.objects.filter(
+            dataset=hidden_scenario.dataset, deleted=False
+        ).count()
+        assert cols_after == cols_before
+        mock_workflow.assert_not_called()

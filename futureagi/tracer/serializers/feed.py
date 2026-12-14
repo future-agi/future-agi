@@ -7,6 +7,8 @@ Two roles:
    DRF CamelCaseRenderer converts snake_case keys → camelCase automatically.
 """
 
+import uuid
+
 from rest_framework import serializers
 
 from tracer.models.trace_error_analysis import ClusterSource, FeedIssueStatus
@@ -24,6 +26,37 @@ SORT_BY_CHOICES = (
     "severity",
 )
 SORT_DIR_CHOICES = ("asc", "desc")
+MAX_PROJECT_FILTER_IDS = 200
+
+
+class CommaSeparatedUUIDField(serializers.CharField):
+    """Accept a single UUID or comma-separated list of UUIDs."""
+
+    default_error_messages = {
+        "invalid_uuid": "Enter valid UUID values.",
+        "too_many": f"At most {MAX_PROJECT_FILTER_IDS} project IDs may be requested at once.",
+    }
+
+    def to_internal_value(self, data):
+        raw = super().to_internal_value(data)
+        if not raw or not raw.strip():
+            return []
+        parts = [item.strip() for item in raw.split(",")]
+        if any(not part for part in parts):
+            self.fail("invalid_uuid")
+        if len(parts) > MAX_PROJECT_FILTER_IDS:
+            self.fail("too_many")
+        parsed: list[str] = []
+        seen: set[str] = set()
+        for part in parts:
+            try:
+                canonical = str(uuid.UUID(part))
+            except (TypeError, ValueError):
+                self.fail("invalid_uuid")
+            if canonical not in seen:
+                seen.add(canonical)
+                parsed.append(canonical)
+        return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +67,11 @@ SORT_DIR_CHOICES = ("asc", "desc")
 class FeedListQuerySerializer(serializers.Serializer):
     """Query params for GET /tracer/feed/issues/."""
 
-    project_id = serializers.UUIDField(required=False)
+    project_id = CommaSeparatedUUIDField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional project UUID or comma-separated list of project UUIDs.",
+    )
     search = serializers.CharField(required=False, allow_blank=True)
     status = serializers.ChoiceField(choices=FeedIssueStatus.choices, required=False)
     severity = serializers.ChoiceField(choices=SEVERITY_CHOICES, required=False)
@@ -57,7 +94,11 @@ class FeedListQuerySerializer(serializers.Serializer):
 class FeedStatsQuerySerializer(serializers.Serializer):
     """Query params for GET /tracer/feed/issues/stats/."""
 
-    project_id = serializers.UUIDField(required=False)
+    project_id = CommaSeparatedUUIDField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional project UUID or comma-separated list of project UUIDs.",
+    )
     time_range_days = serializers.IntegerField(required=False, min_value=1)
 
 
@@ -92,7 +133,39 @@ class TrendPointSerializer(serializers.Serializer):
     users = serializers.IntegerField()
 
 
+class FeedEscalationSerializer(serializers.Serializer):
+    current_count = serializers.IntegerField()
+    affected_trace_count = serializers.IntegerField()
+    baseline = serializers.FloatField()
+    entry_threshold = serializers.FloatField()
+    recovery_threshold = serializers.FloatField()
+    unit = serializers.ChoiceField(choices=["findings", "failed_evaluations"])
+    window_start = serializers.DateTimeField()
+    window_end = serializers.DateTimeField()
+    evaluated_at = serializers.DateTimeField()
+    algorithm_version = serializers.CharField()
+    policy_revision = serializers.IntegerField()
+    input_revision = serializers.IntegerField()
+    entry_confirmation_minutes = serializers.IntegerField()
+    recovery_confirmation_minutes = serializers.IntegerField()
+
+
 class FeedListRowSerializer(serializers.Serializer):
+    status_origin = serializers.ChoiceField(
+        choices=["system", "manual", "legacy_unknown"], required=False
+    )
+    status_revision = serializers.IntegerField(required=False)
+    status_changed_at = serializers.DateTimeField(allow_null=True, required=False)
+    escalation = FeedEscalationSerializer(allow_null=True, required=False)
+    escalation_error = serializers.ChoiceField(
+        choices=["evidence_unavailable", "calculation_failed"],
+        allow_null=True,
+        required=False,
+        help_text="Why the latest automatic escalation check failed; null when it succeeded.",
+    )
+    severity_assessment_status = serializers.CharField(required=False)
+    severity_source = serializers.CharField(required=False)
+    severity_reason = serializers.CharField(allow_blank=True, required=False)
     cluster_id = serializers.CharField()
     source = serializers.CharField()
     modality = serializers.CharField()
@@ -135,6 +208,7 @@ class FeedStatsSerializer(serializers.Serializer):
     total_errors = serializers.IntegerField()
     escalating = serializers.IntegerField()
     for_review = serializers.IntegerField()
+    reopened = serializers.IntegerField()
     acknowledged = serializers.IntegerField()
     resolved = serializers.IntegerField()
     affected_users = serializers.IntegerField()
@@ -184,6 +258,8 @@ class RcaSummarySerializer(serializers.Serializer):
 class FeedDetailCoreSerializer(serializers.Serializer):
     row = FeedListRowSerializer()
     description = serializers.CharField(allow_null=True)
+    fix_hypothesis = serializers.CharField(allow_null=True)
+    falsifier = serializers.CharField(allow_null=True)
     success_trace = TracePreviewSerializer(allow_null=True)
     representative_trace = TracePreviewSerializer(allow_null=True)
     rca = RcaSummarySerializer(allow_null=True, required=False)
@@ -192,6 +268,16 @@ class FeedDetailCoreSerializer(serializers.Serializer):
 class FeedDetailApiResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = FeedDetailCoreSerializer()
+
+
+class FeedRedirectSerializer(serializers.Serializer):
+    requested_cluster_id = serializers.CharField()
+    resolved_cluster_id = serializers.CharField()
+
+
+class FeedRedirectApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = FeedRedirectSerializer()
 
 
 # ---------------------------------------------------------------------------
@@ -306,10 +392,10 @@ class TracesAggregatesSerializer(serializers.Serializer):
     total_traces = serializers.IntegerField()
     failing_traces = serializers.IntegerField()
     passing_traces = serializers.IntegerField()
-    avg_score = serializers.FloatField()
+    avg_score = serializers.FloatField(allow_null=True)
     p50_latency = serializers.IntegerField()
     p95_latency = serializers.IntegerField()
-    avg_turns = serializers.FloatField()
+    avg_turns = serializers.FloatField(allow_null=True)
 
 
 class TracesListRowSerializer(serializers.Serializer):

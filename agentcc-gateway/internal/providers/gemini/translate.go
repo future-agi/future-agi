@@ -2,7 +2,9 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -45,7 +47,7 @@ type geminiPart struct {
 	FunctionResponse *geminiFuncResponse `json:"functionResponse,omitempty"`
 }
 
-// toolCallIDDelim separates the synthetic tool_call.id ("call_0") from the
+// toolCallIDDelim separates the synthetic tool_call.id ("call_<hex>") from the
 // base64 thoughtSignature Gemini returned on the corresponding part. The
 // signature has to round-trip back to Gemini verbatim on the next request
 // or thinking-enabled tool calling 400s with "missing thought_signature".
@@ -57,7 +59,7 @@ type geminiPart struct {
 // message. Anywhere we read the id we must split it back apart — recover the
 // signature for the assistant turn (see toolCallIDSignature), and strip it off
 // before using the id as a Gemini functionResponse.Name (see toolCallIDName),
-// otherwise the next turn sends "call_0::sig::<sig>" as the function name and
+// otherwise the next turn sends "call_<hex>::sig::<sig>" as the function name and
 // Gemini rejects it because it no longer matches the functionCall name.
 const toolCallIDDelim = "::sig::"
 
@@ -71,7 +73,7 @@ func toolCallIDSignature(id string) string {
 }
 
 // toolCallIDName strips the smuggled thoughtSignature suffix off a tool_call
-// id, yielding the original identifier ("call_0"). Safe on ids that never
+// id, yielding the original identifier ("call_<hex>"). Safe on ids that never
 // carried a signature — they pass through unchanged.
 func toolCallIDName(id string) string {
 	if idx := strings.Index(id, toolCallIDDelim); idx != -1 {
@@ -101,14 +103,14 @@ type geminiFuncResponse struct {
 }
 
 type geminiGenerationConfig struct {
-	Temperature        *float64            `json:"temperature,omitempty"`
-	TopP               *float64            `json:"topP,omitempty"`
-	MaxOutputTokens    *int                `json:"maxOutputTokens,omitempty"`
-	StopSequences      []string            `json:"stopSequences,omitempty"`
-	ResponseMimeType   string              `json:"responseMimeType,omitempty"`
-	ResponseSchema     json.RawMessage     `json:"responseSchema,omitempty"`
-	ResponseModalities []string            `json:"responseModalities,omitempty"`
-	SpeechConfig       *geminiSpeechConfig `json:"speechConfig,omitempty"`
+	Temperature        *float64              `json:"temperature,omitempty"`
+	TopP               *float64              `json:"topP,omitempty"`
+	MaxOutputTokens    *int                  `json:"maxOutputTokens,omitempty"`
+	StopSequences      []string              `json:"stopSequences,omitempty"`
+	ResponseMimeType   string                `json:"responseMimeType,omitempty"`
+	ResponseSchema     json.RawMessage       `json:"responseSchema,omitempty"`
+	ResponseModalities []string              `json:"responseModalities,omitempty"`
+	SpeechConfig       *geminiSpeechConfig   `json:"speechConfig,omitempty"`
 	ThinkingConfig     *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
 }
 
@@ -135,14 +137,127 @@ type geminiPrebuiltVoiceConfig struct {
 	VoiceName string `json:"voiceName"`
 }
 
+// geminiToolDeclarations is one entry of Gemini's tools array. Besides the
+// caller's own functions it carries the tools Gemini runs itself, each as the
+// caller wrote it: googleSearchRetrieval takes a retrieval config, and a
+// re-marshalled empty struct would drop it.
 type geminiToolDeclarations struct {
-	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
+	FunctionDeclarations  []geminiFuncDecl `json:"functionDeclarations,omitempty"`
+	GoogleSearch          json.RawMessage  `json:"googleSearch,omitempty"`
+	GoogleSearchRetrieval json.RawMessage  `json:"googleSearchRetrieval,omitempty"`
+	URLContext            json.RawMessage  `json:"urlContext,omitempty"`
+	CodeExecution         json.RawMessage  `json:"codeExecution,omitempty"`
+}
+
+// geminiServerTools maps the key a caller writes in an OpenAI-shaped tools
+// entry to the field Gemini expects. Both spellings are accepted: the Google
+// SDKs use camelCase and the OpenAI-compatible clients use snake_case, and a
+// caller moving between them should not have to care.
+// Keyed by the canonical name models.Tool.Capability returns, so the spelling
+// a caller used is already resolved before this is consulted — and the policy
+// that approved the request resolved it the same way.
+var geminiServerTools = map[string]func(*geminiToolDeclarations, json.RawMessage){
+	"google_search":           func(d *geminiToolDeclarations, v json.RawMessage) { d.GoogleSearch = v },
+	"google_search_retrieval": func(d *geminiToolDeclarations, v json.RawMessage) { d.GoogleSearchRetrieval = v },
+	"url_context":             func(d *geminiToolDeclarations, v json.RawMessage) { d.URLContext = v },
+	"code_execution":          func(d *geminiToolDeclarations, v json.RawMessage) { d.CodeExecution = v },
+}
+
+// emptyToolConfig is what a tool named by type alone carries: the caller asked
+// for the tool and configured nothing.
+var emptyToolConfig = json.RawMessage(`{}`)
+
+// serverTool reads a provider-executed tool out of one tools entry.
+//
+// The entry's identity comes from models.Tool.Capability, the same answer the
+// tool-policy plugin enforces against. Deriving it here instead is how a
+// policy came to approve one capability while this forwarded another.
+func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) {
+	key = tool.Capability()
+	if _, named := geminiServerTools[key]; !named {
+		return "", nil, false
+	}
+	config = emptyToolConfig
+	if len(tool.Raw) > 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(tool.Raw, &fields) == nil {
+			// The caller wrote one spelling; key is the canonical one.
+			for field, v := range fields {
+				if models.CanonicalCapability(field) == key {
+					config = v
+					break
+				}
+			}
+		}
+	}
+	return key, config, true
+}
+
+// UnsupportedToolError refuses a tool entry this provider cannot serve.
+//
+// The alternative is to drop it, which is what used to happen: the request
+// went upstream without the tool, the model answered as best it could, and the
+// caller was billed for a reply that could not use the capability it asked
+// for. A tool is a capability, not a hint.
+//
+// The message is fixed: it never names the entry's type or key, which the
+// caller chose and the gateway logs although no upstream call was made.
+func UnsupportedToolError() *models.APIError {
+	return models.ErrToolRefusal("unsupported_tool",
+		"gemini does not support an entry in tools. Supported: a function tool, google_search, "+
+			"google_search_retrieval, url_context, code_execution.")
+}
+
+// RejectUnsupportedTools refuses a request that would reach Gemini with no
+// tools at all, and lets one through that keeps some.
+//
+// Refusing every unservable entry would break a configuration the gateway
+// offers: a model alias or a failover group can span providers, and a caller
+// who sends one provider's server tool alongside their own functions would
+// have the whole request fail on whichever member is Gemini. 400 is not a
+// failover status, so there would be no falling through to the next provider
+// either. When something survives, the model still has a tool to work with
+// and the dropped entries are logged.
+//
+// Nothing surviving is the case worth failing on: the request would go
+// upstream with no tools, and the model would answer as if the capability had
+// never been asked for. That is what a caller pays for and cannot see.
+//
+// Kept apart from translateRequest so that function keeps its signature: it
+// has one job and many callers, and a validation error does not belong in its
+// return values.
+func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
+	return rejectUnsupportedTools(tools, true)
+}
+
+func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIError {
+	served := 0
+	for _, tool := range tools {
+		if tool.IsFunction() {
+			served++
+			continue
+		}
+		if _, _, ok := serverTool(tool); ok {
+			served++
+		}
+	}
+
+	switch {
+	case served == len(tools):
+		return nil
+	case served == 0:
+		return UnsupportedToolError()
+	case warnMixed:
+		slog.Warn("gemini: tool entries this provider cannot serve were left out of the request",
+			"dropped", len(tools)-served, "kept", served)
+	}
+	return nil
 }
 
 type geminiFuncDecl struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description,omitempty"`
+	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema,omitempty"`
 }
 
 type geminiResponse struct {
@@ -152,13 +267,82 @@ type geminiResponse struct {
 }
 
 type geminiCandidate struct {
-	Content      geminiContent `json:"content"`
-	FinishReason string        `json:"finishReason,omitempty"`
+	Content           geminiContent            `json:"content"`
+	FinishReason      string                   `json:"finishReason,omitempty"`
+	GroundingMetadata *geminiGroundingMetadata `json:"groundingMetadata,omitempty"`
+}
+
+// geminiGroundingMetadata is what googleSearch returns beside the text: the
+// sources the answer is grounded in. Without it a grounded answer arrives with
+// no way to see where it came from, which is the whole reason for asking.
+type geminiGroundingMetadata struct {
+	GroundingChunks []geminiGroundingChunk `json:"groundingChunks,omitempty"`
+}
+
+type geminiGroundingChunk struct {
+	Web *geminiGroundingWeb `json:"web,omitempty"`
+}
+
+type geminiGroundingWeb struct {
+	URI   string `json:"uri,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+// urlCitation is OpenAI's own annotation shape, which is what its web-search
+// responses use and therefore what a client already knows how to read. The
+// anthropic provider builds the same shape from its web_search citations; a
+// third provider needing it should move this to a shared package.
+type urlCitation struct {
+	Type        string          `json:"type"`
+	URLCitation urlCitationBody `json:"url_citation"`
+}
+
+type urlCitationBody struct {
+	StartIndex int    `json:"start_index"`
+	EndIndex   int    `json:"end_index"`
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+}
+
+// groundingAnnotations maps the grounded sources onto the message text.
+//
+// Gemini reports which span each source supports separately, in
+// groundingSupports. That is not mapped: a source here spans the whole answer,
+// which is true but coarser than Gemini knows. Narrowing it is worth doing
+// when a caller needs the spans.
+func groundingAnnotations(meta *geminiGroundingMetadata, textLen int) json.RawMessage {
+	if meta == nil || len(meta.GroundingChunks) == 0 {
+		return nil
+	}
+	citations := make([]urlCitation, 0, len(meta.GroundingChunks))
+	for _, chunk := range meta.GroundingChunks {
+		if chunk.Web == nil || chunk.Web.URI == "" {
+			continue
+		}
+		citations = append(citations, urlCitation{
+			Type: "url_citation",
+			URLCitation: urlCitationBody{
+				EndIndex: textLen,
+				URL:      chunk.Web.URI,
+				Title:    chunk.Web.Title,
+			},
+		})
+	}
+	if len(citations) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(citations)
+	if err != nil {
+		slog.Warn("gemini: could not encode grounding sources, dropping them", "error", err)
+		return nil
+	}
+	return encoded
 }
 
 type geminiUsageMetadata struct {
-	PromptTokenCount     int `json:"promptTokenCount"`
-	CandidatesTokenCount int `json:"candidatesTokenCount"`
+	CachedContentTokenCount *int `json:"cachedContentTokenCount,omitempty"`
+	PromptTokenCount        int  `json:"promptTokenCount"`
+	CandidatesTokenCount    int  `json:"candidatesTokenCount"`
 	// Gemini reports thinking tokens separately from candidatesTokenCount but
 	// bills them as output. Fold them into CompletionTokens so thinking-on runs
 	// aren't under-billed (OpenAI's completion_tokens includes reasoning too).
@@ -298,28 +482,62 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
-	// Translate tools.
-	if len(req.Tools) > 0 {
-		var decls []geminiFuncDecl
-		for _, t := range req.Tools {
-			if t.Type != "function" {
+	// Preflight has already selected and checked the callable declarations.
+	tools := req.Tools
+
+	// Translate tools. A tool Gemini runs itself goes in its own entry of the
+	// tools array, beside the entry holding the caller's functions.
+	var decls []geminiFuncDecl
+	strictDecls := 0
+	if len(tools) > 0 {
+		var serverTools []geminiToolDeclarations
+		for _, t := range tools {
+			if t.IsFunction() {
+				params := t.Function.Parameters
+				if t.Function.Strict != nil && *t.Function.Strict {
+					// Omitted parameters is Gemini's zero-argument declaration.
+					strictDecls++
+				} else {
+					params = normalizeToolSchema(params)
+				}
+				decls = append(decls, geminiFuncDecl{
+					Name:                 t.Function.Name,
+					Description:          t.Function.Description,
+					ParametersJSONSchema: params,
+				})
 				continue
 			}
-			decls = append(decls, geminiFuncDecl{
-				Name:        t.Function.Name,
-				Description: t.Function.Description,
-				Parameters:  t.Function.Parameters,
-			})
+			// Anything left that is not a tool Gemini runs itself has already
+			// been refused by RejectUnsupportedTools.
+			key, config, ok := serverTool(t)
+			if !ok {
+				continue
+			}
+			var entry geminiToolDeclarations
+			geminiServerTools[key](&entry, config)
+			serverTools = append(serverTools, entry)
 		}
 		if len(decls) > 0 {
-			gr.Tools = []geminiToolDeclarations{{FunctionDeclarations: decls}}
+			gr.Tools = append(gr.Tools, geminiToolDeclarations{FunctionDeclarations: decls})
 		}
+		gr.Tools = append(gr.Tools, serverTools...)
 	}
 
 	// Translate tool_choice → toolConfig.functionCallingConfig.
 	if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
+		}
+	}
+
+	// Gemini has no per-function strict flag; VALIDATED enforces the schemas
+	// of every function, so it is used only when all of them ask for strict.
+	// A mixed set is forwarded as before, without schema enforcement.
+	if len(decls) > 0 && strictDecls == len(decls) {
+		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
+			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
+		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
+			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
 		}
 	}
 
@@ -389,7 +607,7 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 		// look the id up against the function names from the assistant turn's
 		// tool_calls. Only as a last resort fall back to the id stem (with any
 		// smuggled thoughtSignature suffix stripped) so we never emit
-		// "call_0::sig::<sig>" as the name.
+		// "call_<hex>::sig::<sig>" as the name.
 		funcName := msg.Name
 		if funcName == "" {
 			funcName = toolCallNames[msg.ToolCallID]
@@ -637,7 +855,6 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		var imageParts []geminiInlineData
 		var audioParts []geminiInlineData
 		var toolCalls []models.ToolCall
-		toolCallIdx := 0
 
 		for _, part := range candidate.Content.Parts {
 			// Thought summaries (returned when includeThoughts is set) surface
@@ -660,7 +877,9 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 				}
 			}
 			if part.FunctionCall != nil {
-				toolCallID := fmt.Sprintf("call_%d", toolCallIdx)
+				// Random, not the part index: clients keep ids across rounds,
+				// so a per-response "call_1" repeats in the conversation.
+				toolCallID := models.NewToolCallID()
 				// Smuggle thoughtSignature through the id so it survives the
 				// OpenAI SDK round-trip and we can restore it on the next
 				// request — Gemini rejects subsequent turns otherwise.
@@ -675,7 +894,6 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 						Arguments: string(part.FunctionCall.Args),
 					},
 				})
-				toolCallIdx++
 			}
 		}
 
@@ -732,6 +950,9 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		if len(reasoningParts) > 0 {
 			msg.ReasoningContent = strings.Join(reasoningParts, "")
 		}
+		// Sources for a grounded answer, measured against the text the model
+		// produced rather than any multipart wrapper around it.
+		msg.Annotations = groundingAnnotations(candidate.GroundingMetadata, len(strings.Join(textParts, "")))
 
 		result.Choices = []models.Choice{
 			{
@@ -742,13 +963,7 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-	}
+	result.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return result
 }
@@ -773,6 +988,14 @@ func mapGeminiFinishReason(reason string) string {
 	case "SAFETY":
 		return "content_filter"
 	case "RECITATION":
+		return "content_filter"
+	case "BLOCKLIST":
+		return "content_filter"
+	case "PROHIBITED_CONTENT":
+		return "content_filter"
+	case "SPII":
+		return "content_filter"
+	case "IMAGE_SAFETY":
 		return "content_filter"
 	case "OTHER":
 		return "stop"
@@ -850,9 +1073,11 @@ func buildURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, model)
 }
 
-// isVertexAI detects Vertex AI base URLs.
+// isVertexAI detects Vertex AI base URLs: the global and regional
+// *aiplatform.googleapis.com hosts, and the eu/us multi-region
+// aiplatform.{eu|us}.rep.googleapis.com hosts.
 func isVertexAI(baseURL string) bool {
-	return strings.Contains(baseURL, "aiplatform.googleapis.com")
+	return strings.Contains(baseURL, "aiplatform.googleapis.com") || vertexMultiRegionURL(baseURL)
 }
 
 // buildVertexURL constructs the Vertex AI URL format.
@@ -871,40 +1096,88 @@ func buildVertexURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta1/models/%s:%s", baseURL, model, action)
 }
 
-// translateToolChoice maps OpenAI tool_choice to Gemini functionCallingConfig.
-// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
-// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// errUnsupportedToolChoice is constant on purpose: the 400 built from it must not
+// reflect request content.
+var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
+
+// translateToolChoice maps tool_choice to Gemini functionCallingConfig, or nil
+// when there is none to send. The request has already been checked by
+// parseToolChoice (prepareToolRequest), so an unrecognised value only gives nil here.
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
+	tc, _ := parseToolChoice(raw)
+	return tc
+}
+
+// parseToolChoice maps tool_choice to Gemini functionCallingConfig.
+// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
+// (also the Responses-style flat {"type":"function","name":"X"}).
+// Anthropic-native objects sent by older SDKs: {"type":"auto"}, {"type":"none"},
+// {"type":"any"} and {"type":"tool","name":"X"}.
+// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// A missing or null value and an allowed_tools object (handled by the caller)
+// return nil, nil; any other value is an error, never silently dropped, since
+// that would turn a forced tool call into an optional one.
+func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
 	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
 		case "none":
-			return &geminiFunctionCallingConfig{Mode: "NONE"}
+			return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
 		case "auto":
-			return &geminiFunctionCallingConfig{Mode: "AUTO"}
+			return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
 		case "required":
-			return &geminiFunctionCallingConfig{Mode: "ANY"}
+			return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
 		}
-		return nil
+		return nil, errUnsupportedToolChoice
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
+	// disable_parallel_tool_use is decoded with the object, so a value that is
+	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		// ANY mode with allowedFunctionNames restricts to the named function.
-		return &geminiFunctionCallingConfig{
-			Mode:                 "ANY",
-			AllowedFunctionNames: []string{obj.Function.Name},
-		}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, errUnsupportedToolChoice
 	}
-
-	return nil
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return nil, errUnsupportedToolChoice
+	}
+	// ANY mode with allowedFunctionNames restricts to the named function.
+	named := func(name string) (*geminiFunctionCallingConfig, error) {
+		return &geminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{name}}, nil
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return named(obj.Function.Name)
+		}
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "tool":
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "auto":
+		return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
+	case "none":
+		return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
+	case "any":
+		return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
+	case "allowed_tools":
+		return nil, nil
+	}
+	return nil, errUnsupportedToolChoice
 }
 
 // --- Helpers ---
@@ -1003,4 +1276,25 @@ func audioMimeToFormat(mimeType string) string {
 	default:
 		return "pcm16" // Gemini default
 	}
+}
+
+// usageFromMetadata builds the gateway's usage from Gemini's usage metadata,
+// for the streamed and the non-streamed reply alike. The prompt count stays
+// whole; a cached count Gemini sent, zero included, is kept as
+// prompt_tokens_details.cached_tokens.
+func usageFromMetadata(m *geminiUsageMetadata) *models.Usage {
+	if m == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     m.PromptTokenCount,
+		CompletionTokens: m.CandidatesTokenCount + m.ThoughtsTokenCount,
+		TotalTokens:      m.TotalTokenCount,
+	}
+	if cached := m.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }

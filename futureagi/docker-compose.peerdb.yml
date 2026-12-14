@@ -62,7 +62,7 @@ services:
 
   # PeerDB's own Temporal (separate from app Temporal)
   peerdb-temporal:
-    image: temporalio/auto-setup:1.29
+    image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     restart: unless-stopped
     depends_on:
       peerdb-catalog:
@@ -85,7 +85,7 @@ services:
 
   # PeerDB Flow API
   peerdb-flow-api:
-    image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9
+    image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9@sha256:0dc5710227823ab04504f884be9e963bf04f7f267e7f577fc5e66fa9760414d7
     restart: unless-stopped
     environment:
       <<: [*peerdb-catalog-config, *peerdb-flow-env, *peerdb-minio-config]
@@ -96,7 +96,7 @@ services:
 
   # PeerDB Flow Worker
   peerdb-flow-worker:
-    image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9
+    image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9@sha256:385ab58efa204816535d7c2a16432ea7df0ea44ec259f9d83346f457a0a53301
     restart: unless-stopped
     environment:
       <<: [*peerdb-catalog-config, *peerdb-flow-env, *peerdb-minio-config]
@@ -106,7 +106,7 @@ services:
 
   # PeerDB Server (SQL interface)
   peerdb-server:
-    image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9
+    image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9@sha256:df4c89d01b744971c71475fc359f1a627f686642691095481896a228ce9ac3b3
     stop_signal: SIGINT
     restart: unless-stopped
     environment:
@@ -115,17 +115,17 @@ services:
       PEERDB_FLOW_SERVER_ADDRESS: grpc://peerdb-flow-api:8112
       RUST_LOG: info
     ports:
-      - "${PEERDB_PORT:-9900}:9900"
+      - "127.0.0.1:${PEERDB_PORT:-9900}:9900"
     depends_on:
       peerdb-catalog:
         condition: service_healthy
 
   # PeerDB UI
   peerdb-ui:
-    image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9
+    image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9@sha256:a4e8caae1c2d2bd50c4b998ce1669793f4099eb4ae84d272fcd2f28ecf521a96
     restart: unless-stopped
     ports:
-      - "${PEERDB_UI_PORT:-3001}:3000"
+      - "127.0.0.1:${PEERDB_UI_PORT:-3001}:3000"
     environment:
       <<: *peerdb-catalog-config
       PEERDB_FLOW_SERVER_HTTP: http://peerdb-flow-api:8113
@@ -138,7 +138,8 @@ services:
 
   # PeerDB MinIO (staging area for CH ingestion)
   peerdb-minio:
-    image: minio/minio:latest
+    # Frozen build of the last community MinIO release (see docker-compose.yml).
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
     restart: unless-stopped
     volumes:
       - peerdb-minio-data:/data
