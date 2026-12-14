@@ -1210,6 +1210,37 @@ class TestSuiteEdits:
         assert updated["binding_proof"] == proof
         assert [one["scenario_key"] for one in personas] == ["kept"]
 
+    @pytest.mark.parametrize("scoped", [True, False], ids=["workspace", "org-wide"])
+    def test_an_edited_suite_stays_in_its_environments_workspace(
+        self, edit, organization, user, scoped
+    ):
+        from accounts.models.workspace import Workspace
+
+        environment = HarnessEnvironmentRelease.no_workspace_objects.get(
+            organization=organization, digest=_sha("e")
+        )
+        workspace = None
+        if scoped:
+            workspace = Workspace.objects.create(
+                name="Workspace A",
+                organization=organization,
+                is_default=False,
+                is_active=True,
+                created_by=user,
+            )
+        HarnessEnvironmentRelease.no_workspace_objects.filter(id=environment.id).update(
+            workspace=workspace
+        )
+
+        (updated, _, _), _ = edit()
+
+        stored = HarnessSuiteRelease.no_workspace_objects.get(
+            organization=organization, digest=updated["suite"]["digest"]
+        )
+        # The edited suite is the environment's: a composition chat in workspace A
+        # never seals a suite another workspace can build on by id.
+        assert stored.workspace_id == (workspace.id if workspace else None)
+
     @pytest.mark.parametrize(
         "sealed",
         [None, {}, "x", {"digest": _sha("0")}],

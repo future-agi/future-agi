@@ -2,6 +2,9 @@
 
 from django.db import migrations, models
 
+# `reviewer` and `review` are left out until a reviewer has reviewed this file: they must
+# name that person's GitHub login and their review-comment URL on it
+# (deploy/update/UPDATE_SAFETY.md). The update-safety gate refuses the migration until then.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -11,13 +14,20 @@ UPDATE_SAFETY = {
         "postgres:simulate_harness_suite_release",
     ],
     "mitigation": (
-        "Idempotently backfills nullable workspace_id on design and customization "
-        "environment/suite releases in a non-atomic migration separate from DDL, "
-        "reading only design_result and customization_result JSON paths in 500-row "
-        "iterator chunks and leaving multi-workspace or unmatched releases org-wide."
+        "Runs after 0174, which only adds the two nullable workspace_id columns, so no "
+        "DDL lock (including the FK's SHARE ROW EXCLUSIVE on accounts_workspace) is held "
+        "during the scan. atomic=False: no transaction spans the migration. "
+        "simulate_hosted_harness_job is only read: jobs with a workspace and a design or "
+        "customization result, four values each (organization_id, workspace_id and the "
+        "two result JSON paths, never the full payload), streamed 500 rows at a time. "
+        "Each release row is then written by its own single-row UPDATE, guarded by "
+        "organization_id and workspace_id IS NULL, so a rerun after an interruption only "
+        "fills what is still empty and never overwrites. A release built from jobs in "
+        "more than one workspace, or with no surviving job, stays NULL (organization-wide, "
+        "today's behaviour). The reverse is a noop. None of the three tables is a "
+        "registered high-volume table; the work is one pass over design and customize "
+        "jobs plus one UPDATE per designed release."
     ),
-    "reviewer": "hadarishav",
-    "review": "https://github.com/future-agi/future-agi/pull/9763#pullrequestreview-6313317651",
     "large_volume_rehearsal": True,
 }
 
