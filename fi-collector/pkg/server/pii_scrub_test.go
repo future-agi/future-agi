@@ -38,6 +38,8 @@ const piiSecret = "sk-live-abcdefghij0123456789XY"
 const (
 	piiOnProject      = "aaaaaaaa-0000-4000-8000-000000000001"
 	piiOffProject     = "aaaaaaaa-0000-4000-8000-000000000002"
+	piiSecondProject  = "aaaaaaaa-0000-4000-8000-000000000005"
+	piiNoKeyProject   = "aaaaaaaa-0000-4000-8000-000000000006"
 	piiUnknownProject = "aaaaaaaa-0000-4000-8000-000000000003"
 	piiDeletedProject = "aaaaaaaa-0000-4000-8000-000000000004"
 )
@@ -68,6 +70,10 @@ func (r *piiTestResolver) GetOrCreateProject(_ context.Context, _, _, name, _ st
 		return piiOnProject, nil
 	case "pii-off":
 		return piiOffProject, nil
+	case "pii-second":
+		return piiSecondProject, nil
+	case "pii-no-key":
+		return piiNoKeyProject, nil
 	case "pii-unknown":
 		return piiUnknownProject, nil
 	case "pii-deleted":
@@ -84,7 +90,7 @@ func (r *piiTestResolver) ReadProjectPIIRedaction(_ context.Context, ids []strin
 	out := make(map[string]auth.PIIRead, len(ids))
 	for _, id := range ids {
 		switch id {
-		case piiOnProject:
+		case piiOnProject, piiSecondProject, piiNoKeyProject:
 			out[id] = auth.PIIRead{Enabled: true, Known: true}
 		case piiOffProject:
 			out[id] = auth.PIIRead{Known: true}
@@ -355,6 +361,202 @@ func TestPIIScrubOffProjectIsNotWalked(t *testing.T) {
 	piiAssertRawRow(t, rows[piiOffProject][0])
 	if r.reads.Load() == 0 {
 		t.Fatal("the setting was never read")
+	}
+}
+
+// piiModel is a model name holding the test secret, so the scrub masks it.
+const piiModel = "ft:acme:" + piiSecret
+
+// piiModelCost is what piiPricer charges for piiModel.
+const piiModelCost = 0.5
+
+// piiAddWholeValueKeys gives the first span of every resource whole-value
+// attributes holding the test secret, and token counts for pricing.
+func piiAddWholeValueKeys(td ptrace.Traces) {
+	for i := 0; i < td.ResourceSpans().Len(); i++ {
+		attrs := td.ResourceSpans().At(i).ScopeSpans().At(0).Spans().At(0).Attributes()
+		attrs.PutStr("gen_ai.request.model", piiModel)
+		attrs.PutStr("gen_ai.provider.name", "acme "+piiSecret)
+		attrs.PutStr("metadata", `{"note": "`+piiText()+`"}`)
+		attrs.PutEmptySlice("tag.tags").AppendEmpty().SetStr(piiText())
+		attrs.PutStr("Langfuse.Observation.Model.Name", piiModel)
+		attrs.PutInt("llm.token_count.prompt", 100)
+		attrs.PutInt("llm.token_count.completion", 50)
+	}
+}
+
+// piiPricer prices only piiModel and records every model it is asked about.
+type piiPricer struct {
+	mu     sync.Mutex
+	models []string
+}
+
+func (p *piiPricer) price(model string) (float64, bool) {
+	p.mu.Lock()
+	p.models = append(p.models, model)
+	p.mu.Unlock()
+	if model == piiModel {
+		return piiModelCost, true
+	}
+	return 0, false
+}
+
+func (p *piiPricer) TokenCost(_ context.Context, _, model string, _, _ int32, _ string) (float64, bool) {
+	return p.price(model)
+}
+
+func (p *piiPricer) OpenRouterTokenCost(_ context.Context, _, model string, _, _ int32, _ string) (float64, bool) {
+	return p.price(model)
+}
+
+// askedOnly reports whether every model the pricer was asked about is
+// piiModel, and it was asked n times.
+func (p *piiPricer) askedOnly(n int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.models) != n {
+		return false
+	}
+	for _, model := range p.models {
+		if model != piiModel {
+			return false
+		}
+	}
+	return true
+}
+
+// A project whose redaction is off keeps its whole-value attributes as sent,
+// and its spans are priced from them.
+func TestPIIScrubOffProjectKeepsWholeValueKeys(t *testing.T) {
+	pr := &piiPricer{}
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithPricer(pr))
+	w := &piiCountingWalk{}
+	s.pii.walk = w.walk
+	td := piiTraces("pii-off")
+	piiAddWholeValueKeys(td)
+	ct := "application/x-protobuf"
+	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	rows := piiRows(s)[piiOffProject]
+	if len(rows) != 1 || len(w.walked()) != 0 {
+		t.Fatalf("non-redacting project rows = %d, walks = %d; want one row and no walk", len(rows), len(w.walked()))
+	}
+	row := rows[0]
+	piiAssertRawRow(t, row)
+	attrs, _ := row["attrs_string"].(map[string]string)
+	extra, _ := row["attributes_extra"].(map[string]any)
+	tags, _ := extra["tag.tags"].([]any)
+	if row["model"] != piiModel || row["provider"] != "acme "+piiSecret ||
+		attrs["gen_ai.request.model"] != piiModel || attrs["Langfuse.Observation.Model.Name"] != piiModel ||
+		attrs["gen_ai.provider.name"] != "acme "+piiSecret || attrs["metadata"] != `{"note": "`+piiText()+`"}` ||
+		len(tags) != 1 || tags[0] != piiText() {
+		t.Fatal("a project without redaction did not keep its whole-value attributes as sent")
+	}
+	if row["cost"] != piiModelCost || !pr.askedOnly(1) {
+		t.Fatal("a project without redaction was not priced from its model attribute")
+	}
+}
+
+// A redacting project's whole-value attributes hold tokens, and its masked
+// model is priced from the name it was sent with. The pricer is never asked
+// about a token.
+func TestPIIScrubPricesFromSavedName(t *testing.T) {
+	for _, ct := range []string{"application/x-protobuf", "application/json"} {
+		t.Run(ct, func(t *testing.T) {
+			pr := &piiPricer{}
+			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithPricer(pr))
+			td := piiTraces("pii-on", "pii-off")
+			piiAddWholeValueKeys(td)
+			piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+			rows := piiRows(s)
+			if len(rows[piiOnProject]) != 1 || len(rows[piiOffProject]) != 1 {
+				t.Fatal("want one row per project")
+			}
+			on := rows[piiOnProject][0]
+			piiAssertScrubbedRow(t, on)
+			model, _ := on["model"].(string)
+			provider, _ := on["provider"].(string)
+			if !strings.Contains(model, "<API_KEY>") || !strings.Contains(provider, "<API_KEY>") {
+				t.Fatal("the model and provider columns do not hold the scrubbed values")
+			}
+			if on["cost"] != piiModelCost || rows[piiOffProject][0]["cost"] != piiModelCost || !pr.askedOnly(2) {
+				t.Fatal("spans were not priced from the model name they were sent with")
+			}
+		})
+	}
+}
+
+// Dead letters of a redacting project carry the tokens and the cost priced
+// from the saved name, never the name itself.
+func TestPIIScrubDeadLetterCarriesNoSavedName(t *testing.T) {
+	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "refused", http.StatusBadRequest)
+	}))
+	defer ch.Close()
+	dir := t.TempDir()
+	dl := filepath.Join(dir, "dl.jsonl")
+	writer := newSpanTestWriter(t, ch.URL, dl)
+	defer writer.Close()
+	pr := &piiPricer{}
+	s := New(Config{}, writer, piiTestAuth(t, &piiTestResolver{}), NoopUsageEmitter{}, NoopMetering{}, WithPIIScrub(piiEnforce), WithPricer(pr))
+	td := piiTraces("pii-on")
+	piiAddWholeValueKeys(td)
+	ct := "application/x-protobuf"
+	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	s.drainNow(context.Background())
+
+	b, err := os.ReadFile(dl)
+	if err != nil {
+		t.Fatal("could not read the dead-letter file")
+	}
+	if bytes.Contains(b, []byte(piiSecret)) || !bytes.Contains(b, []byte("API_KEY")) {
+		t.Fatal("dead letters contained the saved name or lost the redaction token")
+	}
+	lines := bytes.Split(bytes.TrimSpace(b), []byte{'\n'})
+	var row struct {
+		Model string
+		Cost  float64
+	}
+	if len(lines) != 1 || json.Unmarshal(lines[0], &row) != nil {
+		t.Fatal("want one valid dead-letter row")
+	}
+	if !strings.Contains(row.Model, "<API_KEY>") || row.Cost != piiModelCost || !pr.askedOnly(1) {
+		t.Fatal("the dead-letter row does not hold the scrubbed model and the saved name's cost")
+	}
+	if curated, err := os.ReadFile(filepath.Join(dir, "curated_dl.jsonl")); err == nil && bytes.Contains(curated, []byte(piiSecret)) {
+		t.Fatal("curated dead letters contained the saved name")
+	}
+}
+
+// An authentication restart scrubs a fresh copy of the request; its spans
+// are still priced from the names saved before the first scrub, never from
+// a token.
+func TestPIIRestartPricesFromSavedName(t *testing.T) {
+	pr := &piiPricer{}
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithPricer(pr))
+	td := piiTraces("pii-on")
+	piiAddWholeValueKeys(td)
+	walks := 0
+	s.pii.walk = func(rs ptrace.ResourceSpans, c *piiscrub.Cache) (piiscrub.ResourceStats, error) {
+		walks++
+		st, err := piiscrub.ScrubResourceSpansWithStats(rs, c)
+		if walks == 1 {
+			s.auth.InvalidateKey(auth.CacheKey("k", "s"))
+		}
+		return st, err
+	}
+	const ct = "application/x-protobuf"
+	partial := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td))).PartialSuccess()
+	if walks != 2 || partial.RejectedSpans() != 0 {
+		t.Fatal("expected one restart and no rejected spans")
+	}
+	rows := piiRows(s)[piiOnProject]
+	if len(rows) != 1 {
+		t.Fatalf("redacting project rows = %d, want one", len(rows))
+	}
+	piiAssertScrubbedRow(t, rows[0])
+	if rows[0]["cost"] != piiModelCost || !pr.askedOnly(1) {
+		t.Fatal("the restarted request was not priced from the saved name")
 	}
 }
 
@@ -1432,6 +1634,42 @@ func piiCheckBudgetExport(t *testing.T, s *Server, resp ptraceotlp.ExportRespons
 	}
 	if event, _ := rows[1]["span_events"].(string); !strings.Contains(event, "new clean text") {
 		t.Fatal("uncached clean event value was not retained after exhaustion")
+	}
+}
+
+func TestPIILargeAttributeMapDropsOnlyChangedMetadataNames(t *testing.T) {
+	var logs bytes.Buffer
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	td := piiTraces("pii-on", "pii-second")
+	attrs := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("user.metadata.first@example.org", "first-omitted-value")
+	attrs.PutStr("user.metadata.note", "reader@example.org")
+	for i := 0; attrs.Len() < 4096; i++ {
+		attrs.PutStr("label."+strconv.Itoa(i), "kept")
+	}
+	attrs.PutStr("user.metadata.last@example.org", "last-omitted-value")
+	const ct = "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	rows := piiRows(s)
+	if resp.PartialSuccess().RejectedSpans() != 0 || len(rows[piiOnProject]) != 1 || len(rows[piiSecondProject]) != 1 {
+		t.Fatal("a metadata rename must not reject either project's span")
+	}
+	stored, _ := rows[piiOnProject][0]["attrs_string"].(map[string]string)
+	if stored["label.0"] != "kept" || stored["user.metadata.note"] != "<EMAIL_ADDRESS>" {
+		t.Error("unchanged names must retain their scrubbed values")
+	}
+	for key, value := range stored {
+		if (strings.HasPrefix(key, "user.metadata.") && key != "user.metadata.note") || strings.Contains(value, "omitted-value") {
+			t.Fatal("stored an entry that needed a rename")
+		}
+	}
+	log := logs.String()
+	if !strings.Contains(log, "event=pii_metadata_name_limit dropped_entries=2") || strings.Contains(log, "@example.org") || strings.Contains(log, "omitted-value") {
+		t.Error("expected a counted metadata drop log without attribute names or values")
+	}
+	// The count is also kept in the scrub stats, not only in a sampled log.
+	if got := s.PIIScrubProjectStats(piiOnProject).DroppedMetadata; got != 2 || s.PIIScrubStats().DroppedMetadata != 2 {
+		t.Errorf("dropped metadata stats = %d, want 2", got)
 	}
 }
 

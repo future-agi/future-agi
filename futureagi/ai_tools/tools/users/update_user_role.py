@@ -224,12 +224,16 @@ class UpdateUserRoleTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        if (
-            membership_level(target_user, org) >= Level.OWNER
-            and membership_level(actor, org) < Level.OWNER
-        ):
+        target_org_level = membership_level(target_user, org)
+        actor_org_level = membership_level(actor, org)
+        if actor_org_level < Level.OWNER and target_org_level >= actor_org_level:
+            if target_org_level >= Level.OWNER:
+                return ToolResult.error(
+                    "Only Owners can modify another Owner's role.",
+                    error_code="PERMISSION_DENIED",
+                )
             return ToolResult.error(
-                "Only Owners can modify another Owner's role.",
+                "Only Owners can modify another Admin's role.",
                 error_code="PERMISSION_DENIED",
             )
 
