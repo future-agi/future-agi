@@ -340,3 +340,69 @@ test("concurrent first calls on one cold API key pay one key exchange and are th
     `refused calls paid key exchanges: ${gateway.calls.exchange.length}`,
   );
 });
+
+test("a token taken on cached API-key claims is refunded when the exchange or the fresh claims refuse the call", async (t) => {
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const keyAssertion = (sandboxes) =>
+    new Response(
+      JSON.stringify({
+        accessToken: mintKeyAssertion({
+          sub: IDENTITY.sub,
+          org_id: IDENTITY.orgId,
+          workspace_id: IDENTITY.workspaceId,
+          role: "member",
+          products: { sandboxes },
+        }),
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  // What the key exchange answers next: the key is valid, then revoked, then its workspace's
+  // sandboxes are paused, then valid again.
+  let next = "active";
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        next === "revoked"
+          ? new Response(JSON.stringify({ code: "invalid_api_key" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            })
+          : keyAssertion(next),
+    },
+  });
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "test-api-key-refund",
+        "x-secret-key": "test-secret-key-refund",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Spends one of the two tokens and caches the key's claims.
+  assert.equal((await call()).status, 200);
+  // The cached claims admit the call, so it is pre-limited; the exchange then refuses it.
+  next = "revoked";
+  assert.equal((await call()).status, 401);
+  // The cached claims still admit; the fresh claims close the product to new work.
+  next = "paused";
+  assert.equal((await call()).status, 503);
+  // Both refused calls gave their token back, so one token is left for this call...
+  next = "active";
+  assert.equal((await call()).status, 200);
+  // ...and none after it.
+  assert.equal((await call()).status, 429);
+  assert.equal(gateway.calls.upstream.length, 2);
+});
