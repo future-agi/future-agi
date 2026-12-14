@@ -394,6 +394,46 @@ def test_the_ruleset_adds_forward_input_and_nat_chains(executor):
     }
 
 
+# nft statement and expression keywords; a chain with one of these names does
+# not parse ("chain fwd" kept the whole table from loading). The fake
+# evaluator above reads any name, so this list guards the real parser.
+NFT_KEYWORDS = set(
+    "accept continue counter ct dnat drop dup flow fwd goto icmp ip ip6 jump"
+    " limit log map masquerade meta meter notrack queue quota redirect reject"
+    " return set snat tcp udp".split()
+)
+
+
+def test_no_chain_is_named_after_an_nft_keyword(executor):
+    assert not set(executor.NFT_CHAINS) & NFT_KEYWORDS
+
+
+def test_real_nft_parses_the_ruleset(executor):
+    """`nft -c` parses and checks the ruleset without loading it. It needs the
+    nft binary and CAP_NET_ADMIN, so it is skipped where those are missing."""
+    nft = shutil.which("nft")
+    if nft is None:
+        pytest.skip("nft is not installed")
+    probe = subprocess.run(
+        [nft, "-c", "-f", "-"],
+        input="table inet codeexec_probe { }\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        pytest.skip(f"nft cannot check rulesets here: {probe.stderr.strip()}")
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    result = subprocess.run(
+        [nft, "-c", "-f", "-"],
+        input=ruleset,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [
