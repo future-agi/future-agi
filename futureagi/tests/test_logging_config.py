@@ -35,6 +35,7 @@ def test_an_opentelemetry_error_is_not_left_to_the_last_resort(monkeypatch, tmp_
     config = {
         "version": 1,
         "disable_existing_loggers": False,
+        "filters": full.get("filters", {}),
         "formatters": {"structured": full["formatters"]["structured"]},
         "handlers": {"console": full["handlers"]["console"]},
         "loggers": {"opentelemetry": full["loggers"]["opentelemetry"]},
