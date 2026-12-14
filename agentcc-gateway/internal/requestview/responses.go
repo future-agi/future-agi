@@ -219,13 +219,26 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 		b.add(m)
 		switch kind {
 		case "mcp_call":
-			// The MCP server's output is read as the call's result.
+			// The MCP server's output and error are read as the call's result.
 			tm := &message{role: "tool", toolCallID: id}
-			out, err := stringField(o, at, "output")
-			if err != nil {
-				return err
+			if rawOut := o["output"]; !absent(rawOut) {
+				if s, ok := asString(rawOut); ok {
+					tm.addText(text{at: at.to("output"), value: s})
+				} else if first(rawOut) == '[' || first(rawOut) == '{' {
+					d.pickText(tm, rawOut, at.to("output"))
+				} else {
+					return readError(at.to("output"), "is not a string or structured output")
+				}
 			}
-			tm.addText(text{at: at.to("output"), value: out})
+			if rawErr := o["error"]; !absent(rawErr) {
+				if s, ok := asString(rawErr); ok {
+					tm.addText(text{at: at.to("error"), value: s})
+				} else if first(rawErr) == '[' || first(rawErr) == '{' {
+					d.pickText(tm, rawErr, at.to("error"))
+				} else {
+					return readError(at.to("error"), "is not a string or structured error")
+				}
+			}
 			b.add(tm)
 		case "code_interpreter_call":
 			// Its outputs are read as the call's result: the logs (an image

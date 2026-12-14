@@ -110,6 +110,7 @@ unavailable rather than served.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -1573,34 +1574,6 @@ def _ev_element_sql() -> str:
     return f"if(ev_cand, {element}, {empty})"
 
 
-def _candidate_expressions() -> list[tuple[str, str]]:
-    key_test = _named("ev_key")
-    text_tokens = _sql_array(_TEXT_TOKENS)
-    path_test = _named("ev_path")
-    return [
-        (
-            "ev_c_keys",
-            " OR ".join(
-                f"arrayExists(ev_key -> {key_test}, mapKeys({column}))"
-                for column in ("attrs_string", "attrs_number", "attrs_bool")
-            ),
-        ),
-        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})"),
-        (
-            "ev_c_s_eval",
-            f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
-            f"{text_tokens})",
-        ),
-        (
-            "ev_c_s_meta",
-            f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
-        ),
-        ("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"),
-        ("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))"),
-        ("ev_c_r", recording_resource_path_sql()),
-    ]
-
-
 def _select_stage(columns: Sequence[str], source: str) -> str:
     projected = ",\n    ".join(columns)
     return "\n".join(("SELECT", f"    {projected}", source))
@@ -1619,14 +1592,28 @@ def evidence_row_select_sql(source_sql: str) -> str:
         "attributes_extra",
     )
     container_flags = ("ev_c_x", "ev_c_s_eval", "ev_c_s_meta", "ev_c_s_raw")
-    a_cand_expr = "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw"
+    candidates = evidence_candidate_aliases()
+    candidate_map = dict(candidates)
+    leaf_candidates = [
+        (name, expr)
+        for name, expr in candidates
+        if name not in ("ev_a_cand", "ev_cand")
+    ]
+    cand_expr = candidate_map["ev_cand"]
+    a_cand_expr = candidate_map.get("ev_a_cand", cand_expr)
+    cand_carry = [
+        name
+        for name, _ in leaf_candidates
+        if name not in container_flags
+        and re.search(rf"\b{re.escape(name)}\b", cand_expr)
+    ]
 
     stage = _select_stage(
         [
             *base_cols,
             "metadata",
             "resource_attrs",
-            *(f"{expr} AS {name}" for name, expr in _candidate_expressions()),
+            *(f"{expr} AS {name}" for name, expr in leaf_candidates),
         ],
         source_sql,
     )
@@ -1634,8 +1621,8 @@ def evidence_row_select_sql(source_sql: str) -> str:
         [
             *base_cols,
             *container_flags,
+            *cand_carry,
             f"toUInt8({a_cand_expr}) AS ev_a_cand",
-            f"toUInt8({a_cand_expr} OR ev_c_m OR ev_c_r) AS ev_cand",
             f"if({a_cand_expr}, {_trim_json_sql('attributes_extra')}, '') AS ev_x",
             "if(ev_c_m, toJSONString(metadata), '{}') AS ev_m",
             "if(ev_c_r, toJSONString(resource_attrs), '{}') AS ev_r",
@@ -1647,7 +1634,7 @@ def evidence_row_select_sql(source_sql: str) -> str:
             *base_cols,
             *container_flags,
             "ev_a_cand",
-            "ev_cand",
+            f"toUInt8({cand_expr}) AS ev_cand",
             "ev_m",
             "ev_r",
             f"{_ev_x_dec_sql()} AS ev_x_dec",
@@ -1792,9 +1779,10 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
     ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
     ``resource_attrs`` path is one; ``attributes_extra``, or the
     ``eval_attributes`` or ``metadata`` attribute text, holds a token; or it
-    has a ``raw_log`` attribute. The one source of the test: the evidence
-    statement (``evidence_aliases_sql``) and the detail's candidate probe
-    (``candidate_probe_statement``) are both built from it.
+    has a ``raw_log`` attribute. The one source of the test: the staged
+    evidence statement (``evidence_row_select_sql``), the alias form
+    (``evidence_aliases_sql``), and the detail's candidate probe
+    (``candidate_probe_statement``) are all built from it.
     """
     key_test = _named("ev_key")
     text_tokens = _sql_array(_TEXT_TOKENS)

@@ -20,13 +20,16 @@ import pytest
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.agenthub.cluster_rca import falcon_bridge
 from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
 from ee.agenthub.cluster_rca.constants import Confidence
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ClusterSource, TraceErrorGroup
@@ -80,18 +83,35 @@ def _create_tenant_and_cluster(
     config: dict | None = None,
 ):
     suffix = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(name=f"RCA Eval Gate Org {suffix}")
     user = User.objects.create_user(
         email=f"rca-eval-gate-{suffix}@futureagi.com",
         password="x",
         name="RCA Eval Gate",
+        organization=org,
+        is_active=True,
     )
-    org = Organization.objects.create(name=f"RCA Eval Gate Org {suffix}")
+    membership = OrganizationMembership._base_manager.create(
+        user=user,
+        organization=org,
+        is_active=True,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+    )
     workspace = Workspace.objects.create(
         name=f"RCA Eval Gate WS {suffix}",
         organization=org,
         created_by=user,
         is_default=True,
         is_active=True,
+    )
+    WorkspaceMembership._base_manager.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        is_active=True,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
     )
     project = Project.objects.create(
         name=f"RCA Eval Gate Project {suffix}",
@@ -154,7 +174,9 @@ def _run_through_bridge(org, workspace, project, cluster, replies):
         )
         return queue.pop(0)
 
-    tool_context = SimpleNamespace(organization=org, workspace=workspace)
+    tool_context = SimpleNamespace(
+        user=workspace.created_by, organization=org, workspace=workspace
+    )
     with (
         patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=fake_llm),
         patch(
