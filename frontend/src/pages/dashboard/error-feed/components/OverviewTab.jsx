@@ -35,6 +35,7 @@ import VoiceEvalPanel from "./VoiceEvalPanel";
 import EvidenceRichBody from "./EvidenceRichBody";
 import { buildGraphDiff, comparisonGraphForMode } from "./buildGraphDiff";
 import { useErrorFeedStore } from "../store";
+import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { TRACE_STATUS } from "../constants";
 
 const formatDur = (ms) => {
@@ -2791,6 +2792,7 @@ export default function OverviewTab({
     useErrorFeedOverview(shared ? null : clusterId);
   const overview = shared ? shared.overview : fetchedOverview;
   const isOverviewLoading = shared ? false : isFetchingOverview;
+  useEndErrorFeedTabTimer(isOverviewLoading);
   const traces = useMemo(
     () => overview?.representative_traces ?? [],
     [overview],
