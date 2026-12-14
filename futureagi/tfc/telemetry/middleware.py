@@ -96,6 +96,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/tracer/why/explanations/",
     # A change explanation's example pair quotes two runs' transcripts.
     "/tracer/why/behaviour/",
+    # Span and trace tag update routes carry user-defined tag payloads and responses.
+    "/tracer/observation-span/update-tags/",
+    "/tracer/trace/*/tags/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.

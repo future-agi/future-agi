@@ -302,7 +302,7 @@ class TestUserAlertMonitorCreateAPI:
                 "threshold_type": "static",
                 "critical_threshold_value": 5000,
                 "alert_frequency": 60,
-                "slack_webhook_url": "https://hooks.slack.com/services/xxx",
+                "slack_webhook_url": "https://hooks.slack.com/services/T0/B0/fixture",
             },
             format="json",
         )

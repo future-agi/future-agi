@@ -2939,6 +2939,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "caller already read; the project only narrows the read"
             ),
         ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
     },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
@@ -3222,6 +3229,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 

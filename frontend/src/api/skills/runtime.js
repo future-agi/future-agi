@@ -61,6 +61,12 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
   };
 }
 
+const DENIED_STATUSES = new Set([401, 403]);
+
+// An axios error carries `response.status`; the app's axios instance rejects
+// with the response body plus `statusCode` instead.
+const httpStatus = (error) => error?.response?.status ?? error?.statusCode;
+
 /**
  * The kind of failure, for the §7.6 and §7.7 states:
  *   'denied'       no readable project (403 project_not_readable)
@@ -71,10 +77,8 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
  */
 export function runtimeErrorKind(error) {
   const code = error?.response?.data?.code || error?.code;
-  // src/utils/axios rejects with a plain object that carries the HTTP status
-  // as `statusCode`; a raw Axios error carries it as `response.status`.
-  const status = error?.statusCode ?? error?.response?.status;
-  if (code === 'project_not_readable' || status === 403) return 'denied';
+  const status = httpStatus(error);
+  if (code === 'project_not_readable' || DENIED_STATUSES.has(status)) return 'denied';
   if (code === 'runtime_read_budget_exceeded') return 'slow';
   if (code === 'runtime_read_unavailable' || code === 'runtime_read_too_large' || code === RUNTIME_ROUTE_PENDING) return 'unavailable';
   if (code === 'invalid_runtime_query' || status === 400) return 'invalid';
@@ -89,7 +93,12 @@ export function runtimeErrorKind(error) {
  */
 export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
   const projects = projectParam(projectIds);
-  const bounds = useMemo(() => runtimeWindow(windowValue), [windowValue]);
+  // A paused read holds no window. Enabling it starts one, which then stays
+  // fixed for the first read, the panel that shows it and every cursor page.
+  const bounds = useMemo(() => {
+    if (!enabled) return null;
+    return runtimeWindow(windowValue);
+  }, [enabled, windowValue]);
   return useSkillV11Query({
     parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', groupBy, ...bounds, cursor: cursor || null }],
     load: runtimeRead({

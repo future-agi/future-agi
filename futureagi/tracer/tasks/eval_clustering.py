@@ -5,8 +5,11 @@ Mirrors trace_scanner tasks — cluster failing eval results into
 TraceErrorGroup rows with source="eval".
 """
 
+from datetime import timedelta
+
 import structlog
 from django.db import close_old_connections
+from django.utils import timezone
 
 from tfc.temporal import temporal_activity
 
@@ -19,8 +22,13 @@ logger = structlog.get_logger(__name__)
 # genuinely larger than the loop can drain in one dispatch.
 _MAX_DRAIN_BATCHES = 60
 
+# Lookback window for the periodic safety-net sweep. Every dispatch goes
+# through the per-project coalescing gate and a drained project is a no-op, so
+# a 24-hour window safely covers transient failures and drain-cap exhaustion.
+_SWEEP_LOOKBACK_HOURS = 24
 
-def dispatch_eval_clustering(project_id) -> None:
+
+def dispatch_eval_clustering(project_id) -> bool:
     """Dispatch a project's clustering drain, coalesced per project.
 
     The single place that knows the dispatch contract, because there are two
@@ -43,12 +51,64 @@ def dispatch_eval_clustering(project_id) -> None:
             task_id=f"eval-cluster-{project_id}",
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         )
+        return True
     except Exception:
         logger.warning(
             "eval_clustering_dispatch_failed",
             project_id=str(project_id),
             exc_info=True,
         )
+        return False
+
+
+@temporal_activity(time_limit=300, queue="tasks_s", max_retries=0)
+def sweep_eval_clustering(
+    lookback_hours: int = _SWEEP_LOOKBACK_HOURS,
+) -> dict[str, int]:
+    """Periodic safety-net sweep that dispatches coalesced clustering drains.
+
+    Recovers projects left with unclustered failing eval results after a drain
+    activity hard-failure, drain-cap exhaustion, or a missed trigger.
+
+    Discovery keys on ``EvalTask.updated_at`` rather than scanning
+    ``EvalLogger``, clears ``EvalTask.Meta.ordering`` before ``.distinct()`` so
+    each project is dispatched at most once, and always routes through
+    ``dispatch_eval_clustering`` (never calling ``cluster_eval_results``
+    inline) so the sweep cannot race an in-flight drain.
+    """
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+    close_old_connections()
+
+    since = timezone.now() - timedelta(hours=lookback_hours)
+    project_ids = list(
+        EvalTask.objects.filter(updated_at__gte=since)
+        .exclude(status=EvalTaskStatus.DELETED)
+        .order_by()
+        .values_list("project_id", flat=True)
+        .distinct()
+    )
+
+    dispatched = 0
+    failed = 0
+    for project_id in project_ids:
+        if dispatch_eval_clustering(project_id):
+            dispatched += 1
+        else:
+            failed += 1
+
+    logger.info(
+        "sweep_eval_clustering_completed",
+        lookback_hours=lookback_hours,
+        projects=len(project_ids),
+        dispatched=dispatched,
+        failed=failed,
+    )
+    return {
+        "projects": len(project_ids),
+        "dispatched": dispatched,
+        "failed": failed,
+    }
 
 
 @temporal_activity(time_limit=3600, queue="agent_compass", max_retries=1)
