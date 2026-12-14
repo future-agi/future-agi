@@ -26,7 +26,6 @@ import {
   Button,
   Chip,
   Divider,
-  Drawer,
   IconButton,
   Switch,
   FormControlLabel,
@@ -46,6 +45,7 @@ import {
   Tooltip,
 } from "@mui/material";
 import Section from "src/components/section";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
@@ -1873,11 +1873,11 @@ export default function PricingPage() {
       </CustomDialog>
 
       {/* All usage rates drawer (OME-1838) */}
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={ratesDrawerOpen}
         onClose={() => setRatesDrawerOpen(false)}
-        PaperProps={{ sx: { width: { xs: "100%", sm: 560 }, p: 3 } }}
+        PaperProps={{ sx: { p: 3 } }}
       >
         <Stack
           direction="row"
@@ -1928,7 +1928,7 @@ export default function PricingPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      </Drawer>
+      </SideDrawer>
 
       {/* Add / Remove add-on confirmation dialog */}
       <CustomDialog
