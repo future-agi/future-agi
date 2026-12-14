@@ -3864,6 +3864,18 @@
             "type": "string",
             "format": "uuid",
             "description": "Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read."
+          },
+          "cluster_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3887,7 +3899,8 @@
           "query": [
             "test_execution_id",
             "call_execution_id",
-            "project_id"
+            "project_id",
+            "cluster_id"
           ],
           "body": []
         }
@@ -6301,7 +6314,7 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "Optional project UUID or comma-separated list of project UUIDs."
           },
           "search": {
             "type": "string"
@@ -7672,6 +7685,7 @@
             ]
           },
           "user_eval_template_ids": {
+            "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
             "type": "array",
             "items": {
               "type": "string",
@@ -7986,7 +8000,7 @@
     },
     {
       "name": "create_agent",
-      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body.",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build's agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9280,13 +9294,71 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "files": {
+            "description": "Credential files staged through secret-files/, by their refs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SecretReference"
+            },
+            "maxItems": 10
           }
         },
         "additionalProperties": false,
         "required": [
           "kind",
           "name"
-        ]
+        ],
+        "definitions": {
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -9316,7 +9388,8 @@
             "commit_sha",
             "subfolder",
             "entry",
-            "env_values"
+            "env_values",
+            "files"
           ]
         }
       },
@@ -9608,7 +9681,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10718,7 +10793,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -10942,7 +11017,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11052,6 +11128,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11147,10 +11226,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11195,7 +11371,7 @@
     },
     {
       "name": "create_environment_build",
-      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent's version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
+      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a version of an agent connected with connect_agent (a code agent) or with create_agent (a Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent), its later versions from change_agent_version included, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -11405,7 +11581,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -11629,7 +11805,8 @@
                   "archive",
                   "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11739,6 +11916,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11834,10 +12014,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18682,6 +18959,29 @@
             "maximum": 20,
             "minimum": 1
           },
+          "lock_id": {
+            "anyOf": [
+              {
+                "title": "Lock id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_digest": {
+            "anyOf": [
+              {
+                "title": "Release digest",
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "parallelism": {
             "anyOf": [
               {
@@ -18764,6 +19064,8 @@
             "env_name",
             "task_specs",
             "trials",
+            "lock_id",
+            "release_digest",
             "parallelism",
             "policy"
           ],
@@ -19786,7 +20088,7 @@
           "state": {
             "type": "string",
             "minLength": 1,
-            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases."
+            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases."
           }
         },
         "additionalProperties": false
@@ -19864,7 +20166,7 @@
     },
     {
       "name": "launch_epoch",
-      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.",
+      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -19960,6 +20262,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -19998,6 +20313,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me"
           ]
         }
@@ -20749,6 +21065,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -20808,6 +21137,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me",
             "case_ids",
             "diagnosis_override"
@@ -21682,7 +22012,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21771,7 +22101,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21952,6 +22282,15 @@
               "month"
             ],
             "default": "day"
+          },
+          "query_mode": {
+            "title": "Query mode",
+            "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+            "type": "string",
+            "enum": [
+              "time_series",
+              "distribution"
+            ]
           },
           "metrics": {
             "type": "array",
@@ -22446,6 +22785,7 @@
             "project_ids",
             "time_range",
             "granularity",
+            "query_mode",
             "metrics",
             "filters",
             "breakdowns",
@@ -22977,7 +23317,7 @@
     },
     {
       "name": "publish_skill",
-      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence.",
+      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -23033,6 +23373,36 @@
             "title": "Acknowledge warnings",
             "type": "boolean",
             "default": false
+          },
+          "expected_head_version": {
+            "anyOf": [
+              {
+                "title": "Expected head version",
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_head_digest": {
+            "anyOf": [
+              {
+                "title": "Expected head digest",
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dry_run": {
+            "title": "Dry run",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -23079,7 +23449,10 @@
             "note",
             "labels",
             "tags",
-            "acknowledge_warnings"
+            "acknowledge_warnings",
+            "expected_head_version",
+            "expected_head_digest",
+            "dry_run"
           ]
         }
       },

@@ -19,6 +19,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/2fa/verify/totp/": ["post"],
       "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
       "/accounts/activate/{uidb64}/{token}/": ["get"],
+      "/accounts/aws-marketplace/launch-claim/": ["post"],
       "/accounts/aws-marketplace/launch-software/": ["post"],
       "/accounts/aws-marketplace/signup/": ["post"],
       "/accounts/aws-marketplace/verify-token/": ["post"],
@@ -508,6 +509,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
       "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
       "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+      "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
       "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
@@ -648,8 +650,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/kb/{id}/download-file/": ["get"],
       "/model-hub/knowledge-base/": ["delete", "get", "patch", "post"],
       "/model-hub/knowledge-base/files/": ["delete", "post"],
+      "/model-hub/knowledge-base/files/retry/": ["post"],
       "/model-hub/knowledge-base/get/": ["get"],
       "/model-hub/knowledge-base/list/": ["get"],
+      "/model-hub/knowledge-base/readiness/": ["get"],
       "/model-hub/metrics/by-column/": ["get"],
       "/model-hub/optimisation/": ["get"],
       "/model-hub/optimisation/create/": ["post", "put"],
@@ -870,6 +874,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
+      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -932,6 +938,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+        "delete",
+      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -1946,6 +1955,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/2fa/verify/totp/": ["post"],
   "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
   "/accounts/activate/{uidb64}/{token}/": ["get"],
+  "/accounts/aws-marketplace/launch-claim/": ["post"],
   "/accounts/aws-marketplace/launch-software/": ["post"],
   "/accounts/aws-marketplace/signup/": ["post"],
   "/accounts/aws-marketplace/verify-token/": ["post"],
@@ -2404,6 +2414,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
   "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
   "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+  "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
   "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_template_eval/{eval_id}/": [
@@ -2538,8 +2549,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/kb/{id}/download-file/": ["get"],
   "/model-hub/knowledge-base/": ["delete", "get", "patch", "post"],
   "/model-hub/knowledge-base/files/": ["delete", "post"],
+  "/model-hub/knowledge-base/files/retry/": ["post"],
   "/model-hub/knowledge-base/get/": ["get"],
   "/model-hub/knowledge-base/list/": ["get"],
+  "/model-hub/knowledge-base/readiness/": ["get"],
   "/model-hub/metrics/by-column/": ["get"],
   "/model-hub/optimisation/": ["get"],
   "/model-hub/optimisation/create/": ["post", "put"],
@@ -2742,6 +2755,8 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
+  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2799,6 +2814,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+    "delete",
+  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [

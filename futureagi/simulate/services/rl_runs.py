@@ -43,6 +43,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -52,7 +53,10 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v1"
+REWARD_DEFINITION = "futureagi.reward.v2"
+# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
+# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
+KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -157,9 +161,27 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
-    """The latest active lock of the caller's environment named ``env_name``. Path B runs the
-    environment itself, from its source, so its lock needs no sealed release."""
+def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
+    env_digest = lock.environment_version.hash
+    suite_digest = lock.suite_version.hash
+    return release_digest in (
+        env_digest,
+        suite_digest,
+        f"{env_digest}:{suite_digest}",
+    )
+
+
+def _authored_lock(
+    request,
+    env_name: str | None,
+    *,
+    lock_id: str | None = None,
+    release_digest: str | None = None,
+    from_headers: bool = True,
+) -> HarnessLockedVersion:
+    """The matching active lock of the caller's environment named ``env_name`` (newest when no
+    pin is sent). Path B runs the environment itself, from its source, so its lock needs no
+    sealed release."""
     not_found = _refuse(
         "environment_not_found",
         f"No locked environment named {env_name!r}.",
@@ -191,6 +213,50 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
+    if from_headers:
+        header_lock_id, header_digest = rl_sessions.pin_from_request(request)
+        lock_id = _resolve_pin_value(header_lock_id, lock_id, "lock_id")
+        release_digest = _resolve_pin_value(
+            header_digest, release_digest, "release_digest"
+        )
+    if lock_id is not None:
+        normalized_lock_id = rl_sessions.normalize_lock_id(lock_id)
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == normalized_lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        if release_digest is not None and not _lock_matches_digest(
+            match, release_digest
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Lock {match.id} is not on release digest {release_digest!r}.",
+                409,
+            )
+        return match
+    if release_digest is not None:
+        matches = [lock for lock in named if _lock_matches_digest(lock, release_digest)]
+        if not matches:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on release digest {release_digest!r}.",
+                409,
+            )
+        if len(matches) > 1:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} has multiple active locks for release digest"
+                f" {release_digest!r}; pass"
+                " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                409,
+            )
+        return matches[0]
     return named[0]
 
 
@@ -207,6 +273,19 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     HostedHarnessSecret.no_workspace_objects.filter(
         organization_id=organization_id, name=name
     ).delete()
+
+
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
 
 
 def start_run(
@@ -227,8 +306,16 @@ def start_run(
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
+    )
+    body_digest = (body.get("release_digest") or "").strip() or None
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        lock_id=body_lock_id,
+        release_digest=body_digest,
     )
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
@@ -237,6 +324,7 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    platform_base_url = public_base_url(request, error_status=503)
     task_count = (
         len(task_specs)
         if task_specs
@@ -316,10 +404,7 @@ def start_run(
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -492,7 +577,10 @@ def reward(
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
     zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
     mapping does not know, so it earns none; one naming none predates the stamp."""
-    if reward_definition not in (None, REWARD_DEFINITION):
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
         return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED

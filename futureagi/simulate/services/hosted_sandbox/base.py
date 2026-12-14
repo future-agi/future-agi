@@ -96,6 +96,20 @@ class SandboxConflictError(SandboxProviderError):
     pass
 
 
+class SandboxProviderRetryableError(SandboxProviderError):
+    """Transient provider capacity/rate-limit (429) or 5xx error safe to retry."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
+        self.retry_after = retry_after
+
+
 SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
 
 
@@ -135,6 +149,8 @@ class SandboxRuntimeProvider(ABC):
     create_timeout_seconds = 300
     supports_adjustments = False
     supports_public_ingress = False
+    # False when renew_ttl cannot extend a sandbox that already exists.
+    supports_lease_renewal = True
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.

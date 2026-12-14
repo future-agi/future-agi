@@ -3,9 +3,13 @@
 import unittest
 
 from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
     RUNNER_RESERVED_ENVIRONMENT,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    is_reserved_environment_name,
+    user_agent_env_names,
 )
 
 
@@ -31,6 +35,21 @@ class CredentialValidationTests(unittest.TestCase):
         self.assertEqual(check_variable_values({"SIMULATOR_TOKEN": ""}), [])
         self.assertTrue(check_credential_values({"SIMULATOR_TOKEN": ""}))
 
+    def test_platform_managed_names_are_refused_as_credentials(self):
+        self.assertEqual(
+            check_credential_values({"ALK_HARNESS_MODEL": "x", "SIMULATOR_TOKEN": ""}),
+            [
+                "SIMULATOR_ and ALK_ names are reserved for platform-managed"
+                " credentials: ALK_HARNESS_MODEL, SIMULATOR_TOKEN"
+            ],
+        )
+
+    def test_the_runner_webhook_address_is_reserved(self):
+        for name in ("HARNESS_WEBHOOK_HOST", "HARNESS_WEBHOOK_PORT"):
+            with self.subTest(name=name):
+                self.assertTrue(is_reserved_environment_name(name))
+                self.assertTrue(check_credential_values({name: "x"}))
+
     def test_count_limit(self):
         values = {f"TOKEN_{number}": "" for number in range(100)}
         self.assertEqual(check_credential_values(values), [])
@@ -52,6 +71,50 @@ class CredentialValidationTests(unittest.TestCase):
             check_credential_values({"TOKEN": object(), "OTHER": None}),
             ["values must be strings: OTHER, TOKEN"],
         )
+
+    def test_reserved_environment_helpers(self):
+        for name in (
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "FI_BASE_URL",
+            "HARNESS_PLATFORM_API_KEY",
+            "SIMULATOR_OPENAI_API_KEY",
+            "ALK_SCAN_MAX_SECONDS",
+            "PATH",
+        ):
+            self.assertTrue(is_reserved_environment_name(name))
+        for name in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "DB_URL",
+            "FI_PROJECT_NAME",
+        ):
+            self.assertFalse(is_reserved_environment_name(name))
+        self.assertEqual(
+            filter_user_environment_names(
+                [
+                    "OPENAI_API_KEY",
+                    "FI_API_KEY",
+                    "FI_SECRET_KEY",
+                    "SIMULATOR_TOKEN",
+                    "ALK_HARNESS",
+                    "DB_URL",
+                ]
+            ),
+            ["OPENAI_API_KEY", "DB_URL"],
+        )
+
+    def test_agent_env_names_keep_required_names_inside_the_cap(self):
+        env_names = [f"ENV_{i}" for i in range(MAX_AGENT_ENV_NAMES)]
+
+        merged, required = user_agent_env_names(
+            [*env_names, "FI_API_KEY"], ["MUST_HAVE_KEY", "SIMULATOR_TOKEN"]
+        )
+
+        self.assertEqual(required, ["MUST_HAVE_KEY"])
+        self.assertEqual(len(merged), MAX_AGENT_ENV_NAMES)
+        self.assertEqual(merged[0], "MUST_HAVE_KEY")
+        self.assertNotIn("FI_API_KEY", merged)
 
 
 if __name__ == "__main__":

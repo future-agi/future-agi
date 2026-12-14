@@ -4,6 +4,7 @@ import {
   heldBackNote,
   testSplitKeys,
   countsLine,
+  excludedWithoutSubGoalNote,
   reviewSentence,
   budgetSteps,
   minuteSteps,
@@ -135,8 +136,9 @@ describe("variations", () => {
       "5 failing, and up to 15 variations of them · 1 must-pass",
     );
     expect(variationsNote(7, FLOOR)).toBe(
-      "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails.",
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 21 variations (3 each) first, spending builder credits and time. At least 5 of 21 variations must also fail or the epoch stops without proposing candidates.",
     );
+    expect(variationsNote(2, FLOOR)).toBeNull();
     expect(variationsNote(12, FLOOR)).toBeNull();
     expect(
       launchError({
@@ -148,15 +150,23 @@ describe("variations", () => {
     ).toBeNull();
   });
 
-  it("says a fix from too few cases can end with Limited validation at best", () => {
+  it("shows exact variation fail math across 3 to 11 cases and separates the 6-case verification floor", () => {
+    expect(variationsNote(3, FLOOR, "archive")).toBe(
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 9 variations (3 each) first, spending builder credits and time. At least 9 of 9 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best, even if it reaches 12.",
+    );
+    expect(variationsNote(11, FLOOR, "github")).toBe(
+      "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 33 variations (3 each) first, spending builder credits and time. At least 1 of 33 variations must also fail or the epoch stops without proposing candidates.",
+    );
     // Nothing held back ends weaker still: Proven on the targets only.
     const tail =
-      "With fewer than 6 failing cases it can end with Limited validation at best";
+      "With fewer than 6 starting failing cases it ends with Limited validation at best";
     expect(variationsNote(5, FLOOR, "archive")).toMatch(
-      new RegExp(`${tail}\\.$`),
+      new RegExp(`${tail}, even if it reaches 12\\.$`),
     );
     expect(variationsNote(5, FLOOR, "github")).toMatch(
-      new RegExp(`${tail} and opens a draft pull request\\.$`),
+      new RegExp(
+        `${tail} and opens a draft pull request, even if it reaches 12\\.$`,
+      ),
     );
     expect(variationsNote(6, FLOOR, "github")).not.toMatch(
       /Limited validation/,
@@ -371,5 +381,18 @@ describe("constraints", () => {
     expect(
       mustPassSummaryLine({ total: 0, rerun_with_candidate: 0 }, 0),
     ).toBeNull();
+  });
+
+  it("formats excludedWithoutSubGoalNote for 0, 1, and multiple scenarios", () => {
+    expect(excludedWithoutSubGoalNote(0)).toBeNull();
+    expect(excludedWithoutSubGoalNote(-1)).toBeNull();
+    expect(excludedWithoutSubGoalNote(null)).toBeNull();
+    expect(excludedWithoutSubGoalNote(undefined)).toBeNull();
+    expect(excludedWithoutSubGoalNote(1)).toBe(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    expect(excludedWithoutSubGoalNote(3)).toBe(
+      "3 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
   });
 });

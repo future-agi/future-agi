@@ -519,12 +519,18 @@ def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> Launch
     and protected cases, and the list of the cases an Epoch would hold back (empty, as on
     a hidden Epoch read)."""
     suggested = options.suggested
+    visible = [one for one in options.scenarios if one.key not in held_back]
     return options.model_copy(
         update={
             "held_back_scenario_keys": (
                 None if options.held_back_scenario_keys is None else []
             ),
-            "scenarios": [one for one in options.scenarios if one.key not in held_back],
+            "scenarios": visible,
+            "excluded_without_sub_goal_count": sum(
+                1
+                for one in visible
+                if one.passed is False and not one.failing_sub_goals
+            ),
             "suggested": suggested.model_copy(
                 update={
                     "target_scenario_keys": [

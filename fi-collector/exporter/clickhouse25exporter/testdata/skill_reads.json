@@ -1,0 +1,93 @@
+[
+  {
+    "name": "Read", "status": "OK", "skill": "refund", "tool": "Read",
+    "attributes": {
+      "langfuse.observation.type": "tool",
+      "langfuse.observation.input": "{\"file_path\":\".agents/skills/refund/references/skills/rates/table.md\"}",
+      "langfuse.observation.output": "text"
+    }
+  },
+  {
+    "name": "Read", "status": "OK",
+    "attributes": {
+      "langfuse.observation.type": "tool", "langfuse.observation.level": false,
+      "langfuse.observation.input": "{\"file_path\":\"skills/refund/SKILL.md\"}",
+      "langfuse.observation.output": "text"
+    }
+  },
+  {
+    "name": "Read", "status": "OK", "skill": "refund", "tool": "Read",
+    "attributes": {
+      "langfuse.observation.type": "tool", "langfuse.observation.level": "",
+      "langfuse.observation.input": "{\"file_path\":\"skills/refund/SKILL.md\"}",
+      "langfuse.observation.output": "text"
+    }
+  },
+  {
+    "name": "execute_tool Read", "status": "UNSET", "skill": "true", "tool": "Read",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "Read",
+      "gen_ai.tool.call.arguments": {"file_path": "skills/true/SKILL.md"},
+      "langfuse.observation.skills_available": "[{\"name\":\"true\"}]"
+    }
+  },
+  {
+    "name": "execute_tool Skill", "status": "OK", "skill": "billing", "tool": "Skill",
+    "attributes": {
+      "fi.span.kind": "TOOL", "gen_ai.tool.name": "Skill",
+      "gen_ai.tool.call.arguments": "{\"skill\":\"billing\"}"
+    }
+  },
+  {
+    "name": "loadSkill", "status": "UNSET", "skill": "billing", "tool": "loadSkill",
+    "attributes": {
+      "langfuse.observation.type": "tool", "langfuse.observation.level": "WARNING",
+      "langfuse.observation.input": {"name": "billing"}, "langfuse.observation.output": true
+    }
+  },
+  {
+    "name": "execute_tool Read", "status": "ERROR",
+    "attributes": {
+      "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "Read",
+      "gen_ai.tool.call.arguments": {"file_path": "skills/refund/file"}
+    }
+  },
+  {
+    "name": "Read", "status": "UNSET",
+    "attributes": {
+      "langfuse.observation.type": "tool", "error.type": "tool_error",
+      "langfuse.observation.input": {"file_path": "skills/refund/file"},
+      "langfuse.observation.output": "tool failed"
+    }
+  },
+  {
+    "name": "ordinary", "status": "UNSET",
+    "attributes": {
+      "fi.external.skill_read.evidence": "placeholder",
+      "fi.external.skill_read.name": "placeholder",
+      "fi.external.skill_read.tool": false,
+      "fi.external.skill_read.count": 3,
+      "fi.external.skill_read.details": ["placeholder"]
+    }
+  },
+  {
+    "name": "skill.load", "status": "OK", "verified": true,
+    "attributes": {
+      "fi.span.kind": "TOOL", "gen_ai.tool.name": "Skill",
+      "gen_ai.tool.call.arguments": {"skill": "refund"},
+      "fi.skill.id": "22222222-2222-4222-8222-222222222222",
+      "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+      "fi.skill.digest": "9999999999999999999999999999999999999999999999999999999999999999"
+    }
+  },
+  {
+    "name": "skill.load", "status": "OK",
+    "attributes": {
+      "fi.span.kind": "TOOL", "gen_ai.tool.name": "Skill",
+      "gen_ai.tool.call.arguments": {"skill": "refund"},
+      "fi.skill.id": "22222222-2222-4222-8222-222222222222",
+      "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+      "fi.skill.digest": "wrong"
+    }
+  }
+]

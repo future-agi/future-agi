@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -57,9 +58,10 @@ const { default: EpochEnding } = await import("../improvements/EpochEnding");
 const { default: FixFinishedView } = await import(
   "../improvements/FixFinishedView"
 );
-const { FoundAgents } = await import(
+const { AgentDetails, FoundAgents } = await import(
   "src/sections/agent-playground/connect/ConnectAgentSteps"
 );
+const { default: SideDrawer } = await import("../../components/SideDrawer");
 const { PreflightReport } = await import("../agents/PreflightStatus");
 
 function sampleLog(overrides = {}) {
@@ -491,6 +493,57 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
     expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
   });
 
+  it("returns from the scan logs to the connect drawer with the name still filled", async () => {
+    const user = userEvent.setup();
+    logHooks.scan.mockReturnValue({
+      data: sampleLog({ kind: "scan", title: "Code scan" }),
+      isLoading: false,
+      error: null,
+    });
+    function ConnectDrawer() {
+      const [name, setName] = useState("");
+      return (
+        <SideDrawer open onClose={vi.fn()} hideClose>
+          <AgentDetails
+            name={name}
+            onName={setName}
+            envNames={[]}
+            values={{}}
+            onValue={vi.fn()}
+            extra={[]}
+            onExtra={vi.fn()}
+          />
+          <FoundAgents
+            scan={{ status: "running" }}
+            scanId="scan-123"
+            sourceLabel="Uploaded folder"
+            picked={null}
+            onPick={vi.fn()}
+            onManual={vi.fn()}
+          />
+        </SideDrawer>
+      );
+    }
+    render(<ConnectDrawer />);
+
+    await user.type(screen.getByPlaceholderText("Support agent"), "Billing");
+    await user.click(screen.getByRole("button", { name: "Logs" }));
+
+    const header = await screen.findByTestId("logs-drawer-header");
+    expect(within(header).getByText("Code scan")).toBeInTheDocument();
+    expect(
+      within(header).getByRole("button", { name: "Close logs" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(header).getByRole("button", { name: "Back to connect agent" }),
+    );
+
+    expect(screen.queryByTestId("logs-drawer-header")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("Billing");
+    expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
+  });
+
   it("renders Logs button and failure LogExcerpt in PreflightReport when agentId and versionId are provided", async () => {
     const user = userEvent.setup();
     logHooks.agentVersion.mockReturnValue({
@@ -585,6 +638,11 @@ describe("Epoch / Improvements wiring", () => {
       />,
     );
     expect(screen.getByTestId("log-excerpt")).toHaveTextContent(
+      "Error in this trial",
+    );
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show error" }));
+    expect(screen.getByTestId("log-excerpt-detail")).toHaveTextContent(
       "RuntimeError: tool timeout",
     );
     await user.click(screen.getByRole("button", { name: "View full log" }));

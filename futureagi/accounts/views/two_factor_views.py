@@ -13,6 +13,7 @@ from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
 from accounts.permissions import (
+    RefusesSupportSession,
     RequiresIndependentAuth,
     RequiresPersonalSignIn,
     RequiresUserSignIn,
@@ -58,6 +59,7 @@ from accounts.services.totp_service import (
 )
 from accounts.services.two_factor_challenge import (
     consume_challenge,
+    hashed_user_id,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
@@ -65,7 +67,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -86,11 +88,9 @@ class TOTPRateThrottle(UserRateThrottle):
     rate = "5/min"
 
     def get_ident(self, request):
-        # Anonymous requests are keyed on the client address: through the
-        # configured proxies when AUTH_TRUSTED_PROXY_CIDRS is set.
-        if trusted_proxies_configured():
-            return get_client_ip(request)[0]
-        return super().get_ident(request)
+        # Anonymous requests are keyed on the client address: the connection's
+        # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
+        return get_client_ip(request)[0]
 
 
 class TwoFactorStatusView(APIView):
@@ -162,7 +162,7 @@ class TOTPSetupView(APIView):
                 return self._gm.bad_request(setup_error)
             logger.warning(
                 "totp_setup_failed",
-                user_id=str(request.user.id),
+                user_id_hash=hashed_user_id(request.user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Could not complete the two-factor step.")
@@ -428,7 +428,7 @@ class TwoFactorVerifyPasskeyView(APIView):
         except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
             logger.warning(
                 "passkey_2fa_verification_failed",
-                user_id=str(user.id),
+                user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Passkey verification failed.")
@@ -529,6 +529,7 @@ class OrgTwoFactorPolicyView(APIView):
         if self.request.method == "PUT":
             # Changing the policy needs the admin's own sign-in.
             permission_classes.append(RequiresUserSignIn)
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     @validated_request(

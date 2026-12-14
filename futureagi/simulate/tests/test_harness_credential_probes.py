@@ -2340,3 +2340,46 @@ def test_probe_all_stops_at_budget_and_does_not_reject_slow_provider():
     assert results[1].retryable is True
     assert results[1].aliases == ("ANTHROPIC_API_KEY",)
     assert results[1].message == "Anthropic did not answer in time; try again"
+
+
+def test_an_elevenlabs_key_under_its_alternate_name_is_probed():
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=401, content=b'{"detail":"invalid"}'),
+    ) as direct:
+        (result,) = probe_all({"ELEVEN_API_KEY": "k"})
+
+    assert direct.call_args.args[:2] == ("GET", "https://api.elevenlabs.io/v1/user")
+    assert direct.call_args.kwargs["headers"]["xi-api-key"] == "k"
+    assert result.provider == "elevenlabs"
+    assert result.aliases == ("ELEVEN_API_KEY",)
+    assert result.rejected is True
+    assert "ELEVEN_API_KEY" in result.message
+    assert "ELEVENLABS_API_KEY" not in result.message
+
+
+def test_the_elevenlabs_name_wins_when_both_names_are_given():
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=200, content=b"{}"),
+    ) as direct:
+        (result,) = probe_all({"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"})
+
+    assert direct.call_args.kwargs["headers"]["xi-api-key"] == "main"
+    assert result.aliases == ("ELEVENLABS_API_KEY",)
+    assert result.ok is True
+
+
+def test_a_rejected_alternate_elevenlabs_name_is_named(monkeypatch):
+    from simulate.services import harness_agent_versions
+
+    monkeypatch.setattr(harness_agent_versions, "_probe_values", probe_all)
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=401, content=b'{"detail":"invalid"}'),
+    ):
+        rejected = rejected_value_names(
+            {"ELEVEN_API_KEY": "k"}, among=["ELEVEN_API_KEY"]
+        )
+
+    assert rejected == ["ELEVEN_API_KEY"]

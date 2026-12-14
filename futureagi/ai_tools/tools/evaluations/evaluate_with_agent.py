@@ -375,6 +375,7 @@ class EvaluateWithAgentTool(BaseTool):
                 available_resources=available_resources,
                 organization_id=str(context.organization_id),
                 workspace=context.workspace,
+                user=context.user,
             )
 
             # Run the orchestrator (agentic loop)

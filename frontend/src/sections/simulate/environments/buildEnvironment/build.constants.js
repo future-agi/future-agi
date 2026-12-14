@@ -65,6 +65,8 @@ export const CONSOLE_COPY = {
   jumpWorking: "Still working. Jump to latest",
   jumpNewMessage: "New message. Jump to latest",
   frozen: "Environment is still being built",
+  blockedWhileBuilding:
+    "You can't send messages while the environment is building.",
   stopped: "Build stopped. Retry the build to continue.",
   stop: "Stop the current turn",
   collapse: "Collapse chat",

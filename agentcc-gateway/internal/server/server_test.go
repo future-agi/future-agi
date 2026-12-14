@@ -466,6 +466,7 @@ func TestAdminBearerComparesBothCandidates(t *testing.T) {
 		{"previous match", "new", "old", "Bearer old", true},
 		{"no match", "new", "old", "Bearer other", false},
 		{"empty configuration", "", "", "Bearer ", false},
+		{"empty previous slot never matches", "new", "", "Bearer ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var candidates []string
@@ -485,6 +486,42 @@ func TestAdminBearerComparesBothCandidates(t *testing.T) {
 				t.Error("expected one comparison with each configured slot")
 			}
 		})
+	}
+}
+
+// sourceFuncBody returns the text of the named function in a package source
+// file, from its declaration to the next top-level declaration.
+func sourceFuncBody(t *testing.T, file, decl string) string {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	src := string(raw)
+	start := strings.Index(src, decl)
+	if start < 0 {
+		t.Fatalf("%s: declaration %q not found", file, decl)
+	}
+	body := src[start+len(decl):]
+	if end := strings.Index(body, "\nfunc "); end >= 0 {
+		body = body[:end]
+	}
+	return body
+}
+
+func TestAdminConfigReadsUseLockedGetter(t *testing.T) {
+	for _, tc := range []struct{ file, decl string }{
+		{"server.go", "func (s *Server) configHandler("},
+		{"server.go", "func (s *Server) matchAdminBearer("},
+		{"admin_video.go", "func (s *Server) emitVideoAudit("},
+	} {
+		body := sourceFuncBody(t, tc.file, tc.decl)
+		if strings.Contains(body, "s.cfg") {
+			t.Errorf("%s reads s.cfg directly; use currentConfig()", tc.decl)
+		}
+		if !strings.Contains(body, "s.currentConfig()") {
+			t.Errorf("%s must read the config through currentConfig()", tc.decl)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ import structlog
 from django.core.cache import cache
 
 from tfc.utils import client_ip
+from tfc.utils.path_redaction import redact_request_path
 
 logger = structlog.get_logger(__name__)
 
@@ -22,11 +23,12 @@ class AuthMonitoringMiddleware:
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
-            logger.warning(
-                f"Auth failure: {request.path} - "
+            message = (
+                f"Auth failure: {redact_request_path(request)} - "
                 f"User: {getattr(request.user, 'username', 'anonymous')} - "
                 f"IP: {self.get_client_ip(request)}"
             )
+            logger.warning(message)
 
         return response
 
@@ -46,11 +48,6 @@ class AuthMonitoringMiddleware:
         _cache_outage_logged = False
 
     def get_client_ip(self, request):
-        if client_ip.trusted_proxies_configured():
-            return client_ip.get_client_ip(request)[0]
-        x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-        return (
-            x_forwarded_for.split(",")[0]
-            if x_forwarded_for
-            else request.META.get("REMOTE_ADDR")
-        )
+        # The connection's address, or the client's behind a proxy listed in
+        # AUTH_TRUSTED_PROXY_CIDRS.
+        return client_ip.get_client_ip(request)[0]

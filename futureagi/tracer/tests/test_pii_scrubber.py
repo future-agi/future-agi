@@ -436,6 +436,15 @@ class TestIsContentKey:
             arguments_key: json.dumps({"to": "<EMAIL_ADDRESS>"}),
         }
 
+    def test_unverified_skill_read_name_is_content(self):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        # The name comes from tool arguments, so it is scanned like them, even
+        # though it ends in ".name". The other marker keys hold fixed values.
+        assert _is_content_key("fi.external.skill_read.name") is True
+        assert _is_content_key("fi.external.skill_read.evidence") is False
+        assert _is_content_key("fi.external.skill_read.tool") is False
+
     @pytest.mark.parametrize(
         "arguments_key",
         [

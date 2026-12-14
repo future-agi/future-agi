@@ -136,7 +136,12 @@ export default function TraceTable({
     zIndex: 4,
   };
   const showSubGoalEvals = show("subGoalEvals");
-  const scoredColumns = [...(showSubGoalEvals ? subGoalEvals : []), ...evals];
+  const scoredColumns = [
+    ...(showSubGoalEvals
+      ? subGoalEvals.map((column) => ({ ...column, kind: "sub_goal" }))
+      : []),
+    ...evals,
+  ];
   // The band above the head row: one segment per run of columns sharing a
   // group, in column order, then the scored columns under their own names.
   const bandSegments = TRACE_COLUMNS.filter(

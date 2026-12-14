@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
 
@@ -230,14 +231,23 @@ class TurnSummary(TypedDict):
 SubGoalUnscored = Literal["not_applicable", "inconclusive", "unmeasured"]
 
 
+class SubGoalVerdict(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    PENDING = "pending"
+
+
 class SubGoalEntry(TypedDict):
     """One sub-goal of a call as the results list it; `worker_id` names the worker whose own check it is."""
 
     name: str
     passed: bool | None
+    verdict: NotRequired[SubGoalVerdict]
     result: NotRequired[SubGoalUnscored]
     reason: NotRequired[str]
     evidence: NotRequired[list[str]]
+    cited_turn: NotRequired[int]
     subject: NotRequired[str]
     subject_kind: SubjectKind
     worker_id: NotRequired[str]

@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -312,6 +316,135 @@ class ComposeContractTests(unittest.TestCase):
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
                 self.assertNotIn("property-catalog-sequencer-data", config["volumes"])
 
+    def test_property_catalog_kafka_uses_standard_broker_image_and_metadata_healthcheck(
+        self,
+    ):
+        def duration_seconds(value):
+            if isinstance(value, (int, float)):
+                return value / 1_000_000_000
+            total = 0.0
+            for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(value)):
+                scale = {
+                    "ns": 1e-9,
+                    "us": 1e-6,
+                    "µs": 1e-6,
+                    "ms": 1e-3,
+                    "s": 1.0,
+                    "m": 60.0,
+                    "h": 3600.0,
+                }[unit]
+                total += float(amount) * scale
+            return total
+
+        services = compose()["services"]
+        topic_init_image = services["property-catalog-topic-init"]["image"]
+        self.assertNotIn("kafka-native", topic_init_image)
+        for name in ("property-catalog-kafka-volume-init", "property-catalog-kafka"):
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["image"], topic_init_image)
+        hc = services["property-catalog-kafka"]["healthcheck"]
+        probe = " ".join(hc["test"])
+        # The probe runs inside the broker's own CPU limit, so it must not
+        # start a JVM: a kafka-topics.sh probe timed out on a ready broker
+        # below about 0.22 CPU. A bare port check is not readiness either.
+        self.assertEqual(hc["test"][:3], ["CMD", "bash", "-c"])
+        self.assertNotIn("/opt/kafka/bin/", probe)
+        self.assertNotIn("java", probe)
+        self.assertNotIn("nc -z", probe)
+        self.assertIn("/dev/tcp/127.0.0.1/9092", probe)
+        self.assertGreaterEqual(duration_seconds(hc["timeout"]), 10.0)
+        self.assertGreaterEqual(duration_seconds(hc["start_period"]), 30.0)
+        self.assertGreaterEqual(hc["retries"], 30)
+
+    def test_property_catalog_kafka_healthcheck_needs_a_metadata_reply(self):
+        """Run the rendered probe against a fake broker on a free port."""
+        hc = compose()["services"]["property-catalog-kafka"]["healthcheck"]
+        # 'config' keeps Compose's $$ escape; the container receives a single $.
+        script = hc["test"][3].replace("$$", "$")
+        self.assertIn("timeout 10 ", script)
+        # A short client timeout keeps the silent-listener case fast.
+        script = script.replace("timeout 10 ", "timeout 2 ")
+
+        def metadata_reply(correlation_id: int, brokers: int) -> bytes:
+            body = struct.pack(">ii", correlation_id, 0) + struct.pack(">i", brokers)
+            for node in range(brokers):
+                host = b"property-catalog-kafka"
+                body += struct.pack(">ih", node + 1, len(host)) + host
+                body += struct.pack(">ih", 9092, -1)
+            body += struct.pack(">h", -1) + struct.pack(">ii", 1, 0)
+            return struct.pack(">i", len(body)) + body
+
+        def run_probe(reply=None, *, silent=False, listen=True):
+            requests = []
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            port = server.getsockname()[1]
+            stop = threading.Event()
+
+            def serve():
+                server.settimeout(5)
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.settimeout(5)
+                    data = b""
+                    while len(data) < 4 or len(data) < 4 + struct.unpack(">i", data[:4])[0]:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    requests.append(data)
+                    if not silent and reply is not None:
+                        conn.sendall(reply)
+                    stop.wait(5)
+
+            if listen:
+                server.listen(1)
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+            else:
+                server.close()
+            try:
+                result = subprocess.run(
+                    ["bash", "-c", script.replace("127.0.0.1/9092", f"127.0.0.1/{port}")],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            finally:
+                stop.set()
+                if listen:
+                    thread.join(10)
+                    server.close()
+            return result.returncode, requests
+
+        rc, requests = run_probe(metadata_reply(0x2A, 1))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(requests), 1)
+        size, api_key, api_version, correlation_id = struct.unpack(">ihhi", requests[0][:12])
+        self.assertEqual(size, len(requests[0]) - 4)
+        self.assertEqual((api_key, correlation_id), (3, 0x2A))
+        # Metadata v4 is the oldest version Kafka 4.x still serves (KIP-896)
+        # and is not a flexible version, so the fixed byte layout holds.
+        self.assertEqual(api_version, 4)
+        client_len = struct.unpack(">h", requests[0][12:14])[0]
+        topics, allow_create = struct.unpack(">ib", requests[0][14 + client_len:])
+        self.assertEqual((topics, allow_create), (0, 0))
+
+        for label, kwargs in (
+            ("no live broker", {"reply": metadata_reply(0x2A, 0)}),
+            ("wrong correlation id", {"reply": metadata_reply(7, 1)}),
+            ("short reply", {"reply": metadata_reply(0x2A, 1)[:10]}),
+            ("accepts but never answers", {"reply": None, "silent": True}),
+            ("nothing listening", {"listen": False}),
+        ):
+            with self.subTest(case=label):
+                rc, _ = run_probe(**kwargs)
+                self.assertNotEqual(rc, 0)
+
     def test_old_topic_overrides_do_not_change_observation_namespace(self):
         config = compose(
             PROPERTY_CATALOG_KAFKA_TOPIC="old-ordered",
@@ -337,6 +470,20 @@ class ComposeContractTests(unittest.TestCase):
                     for word in ("EPOCH", "REVISION", "PROJECTION", "LEDGER", "DEV_ACK")
                 )
             )
+
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
 
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(

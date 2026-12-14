@@ -338,3 +338,34 @@ def test_compressed_body_is_decoded_once_and_size_cap_applies(url_network, size)
         assert result == "[URL: https://public.example/gzip]\n" + "x" * 10
     else:
         assert "URL body exceeds 1048576 byte limit" in result
+
+
+def test_fetch_failure_log_omits_query_userinfo_and_raw_exception(monkeypatch):
+    """Failure logs retain scheme/host/path and error_type without query strings or userinfo."""
+    captured = []
+
+    def fake_warning(event, **kwargs):
+        captured.append((event, kwargs))
+
+    signed_url = "https://user:pass-val@files.example.com/assets/report.pdf?X-Amz-Signature=sig987&token=tok654#frag"
+
+    def fail_fetch(*args, **kwargs):
+        raise RuntimeError(f"failed fetching {signed_url}")
+
+    monkeypatch.setattr("ee.falcon_ai.url_fetcher.safe_fetch", fail_fetch)
+    monkeypatch.setattr("ee.falcon_ai.url_fetcher.logger.warning", fake_warning)
+
+    fetch_url_content(signed_url)
+
+    assert len(captured) == 1
+    event, kwargs = captured[0]
+    assert event == "url_fetch_failed"
+    assert kwargs == {
+        "url": "https://files.example.com/assets/report.pdf",
+        "error_type": "RuntimeError",
+    }
+    serialized = str(kwargs)
+    assert "sig987" not in serialized
+    assert "tok654" not in serialized
+    assert "pass-val" not in serialized
+    assert "#frag" not in serialized
