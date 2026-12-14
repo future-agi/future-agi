@@ -1778,6 +1778,70 @@ class ResendInviteAPIView(APIView):
         return self._gm.success_response(response_data)
 
 
+def _delete_org_account_guarded(
+    actor_id,
+    target_id,
+    organization,
+    *,
+    deactivate_ws_deleted: bool,
+) -> tuple[int, str] | None:
+    """Apply locked rank, last-owner, cross-org, and dependents checks before deleting an account."""
+    from functools import partial
+
+    from accounts import key_cache
+    from accounts.models import OrgApiKey
+    from accounts.views.signup import _account_deletion_error
+
+    with transaction.atomic():
+        rows = (
+            User.objects.select_for_update()
+            .filter(Q(pk=actor_id) | Q(pk=target_id, organization=organization))
+            .order_by("pk")
+        )
+        accounts = {str(row.pk): row for row in rows}
+        actor = accounts.get(str(actor_id))
+        if actor is None or not actor.is_active:
+            return (403, get_error_message("UNAUTHORIZED_ACCESS"))
+        target = accounts.get(str(target_id))
+        if target is None:
+            return (404, "User not found in organization")
+
+        # Prevent deleting the last owner, counted from membership rows before writes.
+        if is_last_active_owner(target, organization):
+            return (400, "Cannot delete the last owner")
+
+        error = _account_deletion_error(actor, target, organization)
+        if error:
+            if error == "You cannot delete a user at or above your own level.":
+                return (403, error)
+            return (400, error)
+
+        keys = list(
+            OrgApiKey._base_manager.select_for_update()
+            .filter(Q(user=target) | Q(minted_by=target))
+            .order_by("pk")
+            .values_list("api_key", "secret_key")
+        )
+
+        # Clear Redis cache for immediate logout
+        clear_user_redis_cache(target.pk)
+
+        # Remove from all workspaces in this organization
+        ws_updates = {"is_active": False}
+        if deactivate_ws_deleted:
+            ws_updates["deleted"] = True
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=target, workspace__organization=organization
+        ).update(**ws_updates)
+
+        target.delete()
+        for api_key, secret_key in keys:
+            transaction.on_commit(
+                partial(key_cache.publish_key_revocation, api_key, secret_key)
+            )
+    return None
+
+
 class DeleteUserAPIView(APIView):
     """API for deleting users or removing invites at both organization and workspace levels"""
 
@@ -1866,22 +1930,19 @@ class DeleteUserAPIView(APIView):
                     )
             else:
                 # Organization-level deletion - remove from all workspaces and delete user
-                with transaction.atomic():
-                    # Prevent deleting the last owner, counted from the
-                    # membership rows before anything is written.
-                    if is_last_active_owner(target_user, organization):
-                        return self._gm.bad_request("Cannot delete the last owner")
-
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
-
-                    # Remove from all workspaces
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=target_user, workspace__organization=organization
-                    ).update(is_active=False, deleted=True)
-
-                    # Delete user
-                    target_user.delete()
+                refusal = _delete_org_account_guarded(
+                    user.pk,
+                    target_user.pk,
+                    organization,
+                    deactivate_ws_deleted=True,
+                )
+                if refusal is not None:
+                    code, message = refusal
+                    if code == 403:
+                        return self._gm.forbidden_response(message)
+                    if code == 404:
+                        return self._gm.not_found(message)
+                    return self._gm.bad_request(message)
 
                 return self._gm.success_response(
                     {
@@ -2796,14 +2857,19 @@ class ManageTeamView(APIView):
                     )
             else:
                 # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
-
-                # Clear Redis cache for immediate logout before deleting user
-                clear_user_redis_cache(member.id)
-
-                member.delete()
+                refusal = _delete_org_account_guarded(
+                    user.pk,
+                    member.pk,
+                    organization,
+                    deactivate_ws_deleted=False,
+                )
+                if refusal is not None:
+                    code, message = refusal
+                    if code == 403:
+                        return self._gm.forbidden_response(message)
+                    if code == 404:
+                        return self._gm.not_found(message)
+                    return self._gm.bad_request(message)
                 return self._gm.success_response(
                     {
                         "message": "Member removed from all workspaces and organization successfully.",
