@@ -166,16 +166,16 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             )
             for org_key, (ids_list, ws_set) in invalidation_groups.items()
         ]
-        transaction.on_commit(
-            lambda: [
+
+        def _publish_invalidation_batches() -> None:
+            for batch_ids, batch_org_id, batch_ws_id in batches:
                 publish_project_invalidation(
                     batch_ids,
                     organization_id=batch_org_id,
                     workspace_id=batch_ws_id,
                 )
-                for batch_ids, batch_org_id, batch_ws_id in batches
-            ]
-        )
+
+        transaction.on_commit(_publish_invalidation_batches)
     else:
         transaction.on_commit(lambda: publish_project_invalidation(project_ids))
     # A setting cached for a deleted project's name must not apply to the next
