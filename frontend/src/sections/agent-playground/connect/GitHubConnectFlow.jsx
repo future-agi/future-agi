@@ -987,6 +987,7 @@ export default function GitHubConnectFlow({
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const connectable = check.keys ? check.keys.proceed : check.ready;
+  const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -1318,7 +1319,7 @@ export default function GitHubConnectFlow({
               status: check.status,
               result: check.result,
               error: check.error,
-              readyToSubmit: check.ready,
+              readyToSubmit: readyToConnect,
             }}
             canRun={!!name.trim() && !entryProblem && canConnect}
             blockedReason={
@@ -1333,7 +1334,7 @@ export default function GitHubConnectFlow({
             }}
             readyTitle="Ready to connect"
           />
-          {!check.ready &&
+          {!readyToConnect &&
             check.keys?.proceed &&
             check.keys.unchecked.length > 0 && (
               <KeysNotChecked names={check.keys.unchecked} />

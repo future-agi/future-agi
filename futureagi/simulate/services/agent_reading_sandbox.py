@@ -159,7 +159,13 @@ _PREBUILD_SHORT_CIRCUIT_CODES = frozenset(
     }
 )
 _PREBUILD_ERROR_CODES = frozenset(
-    {"source_too_large", "security_violation", "subfolder_not_found"}
+    {
+        "source_too_large",
+        "security_violation",
+        "subfolder_not_found",
+        "unsupported_runtime",
+        "source_inaccessible",
+    }
 )
 _PREBUILD_GATE_FAULT_ERRORS = (
     OSError,
@@ -549,19 +555,9 @@ def _save_runtime_prebuild_gate(
         prebuild_gate=gate,
         picked_entry=picked_entry,
         bypassed_no_agent=bypassed_no_agent,
+        secret_values=_process_reading_secrets(),
     )
     if not tiers:
-        return
-    if not callable(
-        getattr(
-            HarnessAgentVersionRuntime.no_workspace_objects,
-            "select_for_update",
-            None,
-        )
-    ):
-        current = getattr(runtime, "preflight_report", None)
-        if isinstance(current, Mapping):
-            runtime.preflight_report = {**current, **tiers}
         return
     try:
         with transaction.atomic():
@@ -578,18 +574,11 @@ def _save_runtime_prebuild_gate(
                 preflight_report=report, updated_at=timezone.now()
             )
             runtime.preflight_report = report
-    except (
-        DatabaseError,
-        InterfaceError,
-        AttributeError,
-        TypeError,
-        ValueError,
-        RuntimeError,
-    ) as exc:
+    except (DatabaseError, InterfaceError):
         logger.warning(
             "runtime_prebuild_gate_not_saved",
             runtime_id=str(runtime.id),
-            error_type=type(exc).__name__,
+            exc_info=True,
         )
 
 
@@ -913,7 +902,7 @@ def read_version(
                         first_block.get("message")
                         or "Source blocked by pre-build static check."
                     )[:2000],
-                    retryable=block_code == "no_agent",
+                    retryable=False,
                     details=details,
                 )
     if subfolder:
@@ -1613,6 +1602,9 @@ def scan_source(scan_id: UUID | str) -> None:
             gate, bypass_no_agent=bypass_scan_no_agent
         )
         if block_code:
+            from simulate.serializers.agent_reading import AgentScanSerializer
+            from simulate.services.harness_agent_versions import summarize_prebuild_gate
+
             logger.info(
                 "agent_scan_prebuild_gate_skipped_sandbox",
                 scan_id=str(scan.id),
@@ -1624,6 +1616,14 @@ def scan_source(scan_id: UUID | str) -> None:
             )
             is_error = block_code in _PREBUILD_ERROR_CODES
             scan_status = AgentScan.Status.ERROR if is_error else AgentScan.Status.NONE
+            gate_summary = summarize_prebuild_gate(
+                gate,
+                picked_entry=scan_entry,
+                bypassed_no_agent=(
+                    bypass_scan_no_agent and _has_prebuild_block(gate, "no_agent")
+                ),
+                secret_values=_process_reading_secrets(),
+            )
             report_error = (
                 {
                     "code": block_code,
@@ -1635,24 +1635,51 @@ def scan_source(scan_id: UUID | str) -> None:
                 if is_error
                 else None
             )
-            short_report = {
+            raw_commit = str(commit or source.get("commit_sha") or "").strip().lower()
+            valid_commit = (
+                raw_commit
+                if len(raw_commit) == 40
+                and all(ch in "0123456789abcdef" for ch in raw_commit)
+                else None
+            )
+            short_report: dict[str, Any] = {
                 "schema_version": AGENT_SCAN_SCHEMA,
                 "status": "error" if is_error else "none",
-                "commit_sha": commit or source.get("commit_sha") or None,
+                "commit_sha": valid_commit,
                 "agents": [],
                 "truncated": bool(gate.get("truncated")),
                 "error": report_error,
                 "verdict": "block",
-                "blocks": gate.get("blocks") or [],
-                "warnings": gate.get("warnings") or [],
+                "blocks": (
+                    list(gate_summary["blocks"])[:20]
+                    if gate_summary is not None
+                    else []
+                ),
+                "warnings": (
+                    list(gate_summary["warnings"])[:50]
+                    if gate_summary is not None
+                    else []
+                ),
                 "confidence": gate.get("confidence") or {},
                 "evidence": gate.get("evidence") or [],
-                "prebuild_gate": gate,
+                "prebuild_gate": gate_summary,
                 "prebuild_gate_skipped_sandbox": True,
-                "estimated_compute_saved": gate.get("estimated_compute_saved"),
+                "estimated_compute_saved": (
+                    gate_summary.get("estimated_compute_saved")
+                    if gate_summary is not None
+                    else None
+                ),
             }
-            _finish_scan(scan, scan_status, report=short_report)
-            return
+            serializer = AgentScanSerializer(data=short_report)
+            if serializer.is_valid():
+                _finish_scan(scan, scan_status, report=dict(serializer.validated_data))
+                return
+            logger.warning(
+                "agent_scan_prebuild_short_report_invalid",
+                scan_id=str(scan.id),
+                block_code=block_code,
+                errors=str(serializer.errors)[:2000],
+            )
 
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 

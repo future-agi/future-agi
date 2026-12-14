@@ -129,6 +129,7 @@ _SOURCE_ARCHIVE_DETAIL = (
 )
 _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
+# Multipart framing and one `paths` field per file, on top of the files themselves.
 _SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
 
 
@@ -183,6 +184,7 @@ def declared_length_over(request, max_bytes: int) -> bool:
 
 
 def _oversized_upload(request) -> Response | None:
+    """Refuse on the declared length, before Django reads the body."""
     if declared_length_over(
         request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
     ):
@@ -193,12 +195,15 @@ def _oversized_upload(request) -> Response | None:
     return None
 
 
+# The code the frontend matches to name the file-count limit.
 _SOURCE_FILE_LIMIT_CODE = "source_file_limit_exceeded"
 
 
 def _unparsable_upload(request) -> Response | None:
+    """Parse the multipart body here, so a request over Django's part limits gets
+    the API's JSON error instead of Django's HTML 400."""
     try:
-        _ = request.FILES
+        _ = request.FILES  # parses the whole body, its fields included
     except (TooManyFilesSent, TooManyFieldsSent):
         return Response(
             build_error_envelope(
@@ -2033,13 +2038,14 @@ def _merge_required_env_detectors(
     hard_source = source_required - source_nullable
     conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
     effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
-    merged_scan_and_gate_required = effective_scan_required | gate_required
+    effective_gate_required = gate_required - (conditional_keys - model_provider_keys)
+    merged_scan_and_gate_required = effective_scan_required | effective_gate_required
     merged_required = (source_required & recognized_source_keys) | (
         merged_scan_and_gate_required - family_aliases
     )
     strict_model_keys = (
         (hard_source & verifiable)
-        | (gate_required - family_aliases)
+        | ((effective_gate_required - family_aliases) - conditional_keys)
         | ((effective_scan_required - family_aliases) - conditional_keys)
     ) & model_provider_keys
     merged_optional = (gate_optional - family_aliases) - merged_required
@@ -2069,6 +2075,14 @@ def _connector_credential_readiness(
     gate_optional_envs=(),
     gate_either_or_groups=(),
 ):
+    """Readiness report the create form renders: which target aliases are still missing.
+
+    Same rule as the authoring gate (``missing_provider_credentials``), expressed as
+    requirements so preflight can name them instead of refusing before the user knows. For
+    ``auto`` only the families the source scan detected are required; the rest stay
+    ``optional`` so a chat agent, or a repository the scan could not classify, is not shown a
+    wall of credentials it may never need.
+    """
     from simulate.serializers.harness_job import (
         CONNECTOR_ALIASES,
         complete_provider_families,
@@ -2095,6 +2109,11 @@ def _connector_credential_readiness(
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
+    # Static code reads stay bounded to verifiable provider keys (avoiding noise from
+    # heuristic regexes). How the code reads a verifiable key decides whether it is
+    # required, over `scan_required_envs`, except a model key the scan requires;
+    # other scan names are always required.
+    # Runner-reserved names are stripped so preflight never asks for platform keys.
     recognized_source_keys = verifiable | (
         _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
     )
@@ -2123,7 +2142,8 @@ def _connector_credential_readiness(
         family_aliases=family_aliases,
     )
     safe_scan_choices = user_env_choices(
-        [*scan_required_choices, *gate_either_or_groups], safe_scan_required
+        [*scan_required_choices, *gate_either_or_groups],
+        merged_required - conditional_keys,
     )
     file_aliases = (
         set()
@@ -2155,12 +2175,18 @@ def _connector_credential_readiness(
     other_choice_groups: list[list[str]] = []
     if not remote:
         for choice in safe_scan_choices:
-            if any(name in MODEL_PROVIDER_API_KEYS for name in choice):
+            is_pure_model_choice = all(
+                name in MODEL_PROVIDER_API_KEYS for name in choice
+            )
+            has_model_key = any(name in MODEL_PROVIDER_API_KEYS for name in choice)
+            if is_pure_model_choice or (has_model_key and not strict_model_keys):
                 continue
             filtered_choice = sorted(
                 name
                 for name in choice
-                if name not in required_files and name not in family_aliases
+                if name not in required_files
+                and name not in file_aliases
+                and name not in family_aliases
             )
             if len(filtered_choice) >= 2:
                 other_choice_groups.append(filtered_choice)
@@ -2231,10 +2257,13 @@ def _connector_credential_readiness(
     ]
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
+        # A complete family of any kind satisfies the run (see missing_provider_credentials),
+        # so nothing else is required once one is present.
         required = (
             set() if remote or complete_provider_families(agent) else set(detected)
         )
     else:
+        # ``get`` -- a phone target has no credential family, so it asks for nothing.
         families = {connector: CONNECTOR_ALIASES.get(connector, ())}
         required = set() if remote else {connector}
 
@@ -2324,11 +2353,22 @@ def _connector_credential_readiness(
                 "options": [[name] for name in grp],
             }
         )
-    choice_member_set = set(llm_options) | other_choice_names
+    multi_auto_connectors = connector == "auto" and len(required) > 1
+    strict_connector_aliases = (
+        set()
+        if multi_auto_connectors
+        else {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+    )
+    auto_connector_aliases = (
+        {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+        if multi_auto_connectors
+        else set()
+    )
+    choice_member_set = set(llm_options) | other_choice_names | auto_connector_aliases
     all_required_prompt = sorted(
         (required_api_keys - choice_member_set)
         | required_files
-        | {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+        | strict_connector_aliases
     )
     missing_required_prompt = sorted(
         name for name in all_required_prompt if name not in provided
@@ -2340,6 +2380,8 @@ def _connector_credential_readiness(
     unsatisfied_prompt_groups = [
         grp for grp in either_or_prompt if not any(name in provided for name in grp)
     ]
+    if multi_auto_connectors and auto_connector_aliases:
+        unsatisfied_prompt_groups.append(sorted(auto_connector_aliases))
     all_optional_prompt = sorted(
         ((conditional_keys - required_files) | optional_extra | safe_optional_keys)
         - set(all_required_prompt)
@@ -2816,7 +2858,15 @@ def _check(
     return item
 
 
-def _probe_check(check_id, label, results, skipped_detail, fix_template):
+def _probe_check(
+    check_id,
+    label,
+    results,
+    skipped_detail,
+    fix_template,
+    *,
+    allow_transient_warn: bool = False,
+):
     if not results:
         return _check(check_id, label, "skipped", skipped_detail)
     failed = [item for item in results if not item.get("ok")]
@@ -2824,6 +2874,7 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         detail = "; ".join(str(item.get("message") or "") for item in results)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
+    # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
     refused = sorted(
         {
             alias
@@ -2844,14 +2895,14 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
     )
     if not reason_code and not non_retryable:
         reason_code = "unreachable"
-    transient_only = all(
+    transient_only = allow_transient_warn and all(
         (item.get("retryable") or item.get("unverified")) and not item.get("rejected")
         for item in failed
     )
     return _check(
         check_id,
         label,
-        "warning" if transient_only else "failed",
+        "warn" if transient_only else "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
@@ -2896,6 +2947,45 @@ def _dialer_check(connector):
     )
 
 
+def _is_low_confidence_gate(gate: Mapping[str, Any]) -> bool:
+    agent_conf = str(gate.get("agent_confidence") or "").strip().lower()
+    if agent_conf == "low":
+        return True
+    conf = gate.get("confidence")
+    if isinstance(conf, Mapping):
+        return str(conf.get("overall") or "").strip().lower() == "low"
+    if isinstance(conf, str):
+        return conf.strip().lower() == "low"
+    return False
+
+
+def _partition_prebuild_gate_blocks(
+    prebuild_gate: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not isinstance(prebuild_gate, Mapping) or not prebuild_gate.get(
+        "archive_inspected"
+    ):
+        return [], []
+    bypass_no_agent = (
+        bool(picked_entry)
+        or bool(prebuild_gate.get("picked_entry_exists"))
+        or _is_low_confidence_gate(prebuild_gate)
+    )
+    effective: list[dict[str, Any]] = []
+    bypassed: list[dict[str, Any]] = []
+    for item in prebuild_gate.get("blocks") or ():
+        if not isinstance(item, Mapping):
+            continue
+        entry_dict = dict(item)
+        if bypass_no_agent and str(entry_dict.get("code") or "") == "no_agent":
+            bypassed.append(entry_dict)
+            continue
+        effective.append(entry_dict)
+    return effective, bypassed
+
+
 def _preflight_checks(
     source_kind,
     source_error,
@@ -2909,6 +2999,7 @@ def _preflight_checks(
     prebuild_gate: Mapping[str, Any] | None = None,
     *,
     block_missing_credentials: bool = False,
+    picked_entry: str = "",
 ):
     from simulate.services.agent_version_steps import format_missing_credentials
 
@@ -3030,6 +3121,7 @@ def _preflight_checks(
             key_probes,
             "no credential values were submitted to verify",
             "Replace {aliases} with a value the provider accepts",
+            allow_transient_warn=not block_missing_credentials,
         )
     )
     checks.append(
@@ -3065,9 +3157,12 @@ def _preflight_checks(
         )
     checks.append(_dialer_check(connector))
     if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
+        effective_blocks, bypassed_blocks = _partition_prebuild_gate_blocks(
+            prebuild_gate, picked_entry=picked_entry
+        )
         gate_verdict = str(prebuild_gate.get("verdict") or "warn")
-        if gate_verdict == "block":
-            first = (prebuild_gate.get("blocks") or [{}])[0]
+        if effective_blocks:
+            first = effective_blocks[0]
             checks.append(
                 _check(
                     "prebuild_gate",
@@ -3080,13 +3175,15 @@ def _preflight_checks(
                     reason_code=str(first.get("code") or "prebuild_blocked"),
                 )
             )
-        elif gate_verdict == "warn":
-            first = (prebuild_gate.get("warnings") or [{}])[0]
+        elif gate_verdict == "warn" or bypassed_blocks:
+            first = ((prebuild_gate.get("warnings") or []) or bypassed_blocks or [{}])[
+                0
+            ]
             checks.append(
                 _check(
                     "prebuild_gate",
                     "Pre-build static check",
-                    "warning",
+                    "warn",
                     str(
                         first.get("message")
                         or "Review detected configuration before building"
@@ -3117,6 +3214,8 @@ def _resolve_preflight_verdict(
     prebuild_gate: Mapping[str, Any] | None,
     rejected: Sequence[str],
     missing_env_prompt: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     blocks: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -3155,18 +3254,30 @@ def _resolve_preflight_verdict(
             ),
         )
 
+    effective_gate_blocks, bypassed_gate_blocks = _partition_prebuild_gate_blocks(
+        prebuild_gate, picked_entry=picked_entry
+    )
     if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
-        for item in prebuild_gate.get("blocks") or []:
-            if isinstance(item, Mapping):
-                add_issue(
-                    blocks,
-                    seen_blocks,
-                    item.get("code") or "prebuild_blocked",
-                    item.get("message") or "Source cannot be built as an agent.",
-                    item.get("fix_suggestion")
-                    or "Select a valid agent repository or subfolder.",
-                    item.get("evidence") or [],
-                )
+        for item in effective_gate_blocks:
+            add_issue(
+                blocks,
+                seen_blocks,
+                item.get("code") or "prebuild_blocked",
+                item.get("message") or "Source cannot be built as an agent.",
+                item.get("fix_suggestion")
+                or "Select a valid agent repository or subfolder.",
+                item.get("evidence") or [],
+            )
+        for item in bypassed_gate_blocks:
+            add_issue(
+                warnings,
+                seen_warnings,
+                item.get("code") or "prebuild_warning",
+                item.get("message") or "Review detected configuration before building.",
+                item.get("fix_suggestion")
+                or "Review detected configuration before building.",
+                item.get("evidence") or [],
+            )
         for item in prebuild_gate.get("warnings") or []:
             if isinstance(item, Mapping):
                 add_issue(
@@ -3193,6 +3304,7 @@ def _resolve_preflight_verdict(
                 )
 
     rejected_list = sorted({str(name) for name in (rejected or []) if str(name)})
+    rejected_set = set(rejected_list)
     if rejected_list:
         add_issue(
             blocks,
@@ -3203,30 +3315,52 @@ def _resolve_preflight_verdict(
             rejected_list,
         )
 
-    for item in probe or ():
+    failed_key_probes = [
+        item
+        for item in (probe or ())
+        if isinstance(item, Mapping) and is_key_probe(item) and not item.get("ok")
+    ]
+    all_failed_key_probes_rejected = (
+        bool(rejected_list)
+        and bool(failed_key_probes)
+        and all(
+            bool(item.get("rejected"))
+            and bool(item.get("aliases"))
+            and all(str(alias) in rejected_set for alias in (item.get("aliases") or ()))
+            for item in failed_key_probes
+        )
+    )
+
+    for probe_item in probe or ():
         if (
-            isinstance(item, Mapping)
-            and not item.get("ok")
-            and not item.get("rejected")
-            and (item.get("retryable") or item.get("unverified"))
+            isinstance(probe_item, Mapping)
+            and is_key_probe(probe_item)
+            and not probe_item.get("ok")
+            and not probe_item.get("rejected")
+            and (probe_item.get("retryable") or probe_item.get("unverified"))
         ):
-            aliases = [str(a) for a in (item.get("aliases") or []) if str(a)]
+            aliases = [str(a) for a in (probe_item.get("aliases") or []) if str(a)]
             add_issue(
                 warnings,
                 seen_warnings,
                 "credentials_unverified",
                 str(
-                    item.get("message")
+                    probe_item.get("message")
                     or f"Could not verify {', '.join(aliases)} with the provider."
                 ),
                 "Retry verification or proceed if you have confirmed the key is valid.",
                 aliases,
             )
 
+    creds_check_blocking = any(
+        str(check.get("id") or "") == "credentials_present"
+        and check.get("status") in ("failed", "block")
+        for check in (checks or ())
+    )
     prompt_data = missing_env_prompt if isinstance(missing_env_prompt, Mapping) else {}
     missing_req = list(prompt_data.get("required") or [])
     unsat_groups = list(prompt_data.get("either_or_groups") or [])
-    if missing_req or unsat_groups:
+    if not creds_check_blocking and (missing_req or unsat_groups):
         parts = list(missing_req[:4])
         for grp in unsat_groups[:2]:
             parts.append(" or ".join(str(k) for k in grp))
@@ -3254,15 +3388,16 @@ def _resolve_preflight_verdict(
             continue
         if check_status not in ("failed", "block"):
             continue
-        if cid in {
-            "source",
-            "prebuild_gate",
-            "credentials_present",
-            "credential_files",
-        }:
+        if cid == "source" and source_error is not None:
             continue
-        if cid in {"credentials_valid", "connected_agent_keys"} and rejected_list:
+        if cid == "prebuild_gate" and effective_gate_blocks:
             continue
+        if cid == "credentials_valid" and all_failed_key_probes_rejected:
+            continue
+        if cid == "connected_agent_keys" and rejected_list:
+            check_missing = [str(m) for m in (check.get("missing") or ()) if str(m)]
+            if not check_missing or all(m in rejected_set for m in check_missing):
+                continue
         add_issue(
             blocks,
             seen_blocks,
@@ -3517,6 +3652,13 @@ def run_preflight_checks(
     scan_required_choices: list[list[str]] | None = None,
     block_missing_credentials: bool = False,
 ):
+    """The build preflight's checks of a payload; ``analysis`` (detected connectors,
+    required files, scanned files) stands for scanning its source again, and
+    ``scan_required_envs`` / ``scan_required_choices`` for looking up the agent scan again.
+
+    Returns the checks, the credential readiness, the probe, any source error and the
+    analysis used.
+    """
     from simulate.services.hosted_harness import HostedHarnessError
 
     source_error = None
@@ -3619,6 +3761,7 @@ def run_preflight_checks(
         secret_readiness["source_inspection"] = source_inspection
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
+    picked_entry = _picked_entry_text(secret_payload)
     secret_checks = _preflight_checks(
         secret_payload["source"]["kind"],
         source_error,
@@ -3631,8 +3774,8 @@ def run_preflight_checks(
         unverifiable_keys=secret_readiness.get("unverifiable") or (),
         prebuild_gate=prebuild_gate,
         block_missing_credentials=block_missing_credentials,
+        picked_entry=picked_entry,
     )
-    picked_entry = _picked_entry_text(secret_payload)
     if (
         picked_entry
         and source_inspection is None
@@ -3654,6 +3797,7 @@ def run_preflight_checks(
         prebuild_gate,
         rejected,
         secret_readiness.get("missing_env_prompt"),
+        picked_entry=picked_entry,
     )
     secret_readiness["verdict"] = verdict
     secret_readiness["warnings"] = warnings
@@ -5979,12 +6123,18 @@ class HostedHarnessProvider:
             prebuild_gate,
             rejected,
             missing_env_prompt,
+            picked_entry=_picked_entry_text(payload),
         )
         blocked = verdict == "block"
         failed = blocked or any(
             check["status"] in ("failed", "block") for check in checks
         )
         runtime_name, runtime_digest = sandbox_runtime_reference()
+        # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``
+        # reflects the same flag-AND-digest state the register_attempt guard
+        # enforces; the ``effective_parallelism`` echo reflects the clamped value
+        # (never the requested value) whenever admission would clamp, so the FE
+        # is never promised a W the platform will refuse.
         from simulate.services.harness_capacity import (
             InsufficientSandboxResourcesError,
             configured_capacity,
@@ -6000,6 +6150,7 @@ class HostedHarnessProvider:
                 }
             )
         except InsufficientSandboxResourcesError as exc:
+            # The caller's own sizing is the cause, not a platform outage.
             return Response(
                 build_error_envelope(str(exc), status_code=400),
                 status=400,
@@ -8171,6 +8322,7 @@ class HostedHarnessProvider:
         rejected = _rejected_archive_upload(files)
         if rejected is not None:
             return rejected
+        # _unparsable_upload refused more than DATA_UPLOAD_MAX_NUMBER_FILES files.
         filtered_pairs = [
             (uploaded, raw_path)
             for uploaded, raw_path in zip(files, paths, strict=True)
@@ -8180,15 +8332,20 @@ class HostedHarnessProvider:
         ]
         if not filtered_pairs:
             return Response(
-                {
-                    "detail": "no uploadable source files remained after skipping ignored directories"
-                },
+                build_error_envelope(
+                    "no uploadable source files remained after skipping ignored directories",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="empty_source_upload",
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if len(filtered_pairs) > _SOURCE_UPLOAD_MAX_FILES:
+        max_multipart_files = int(
+            getattr(settings, "DATA_UPLOAD_MAX_NUMBER_FILES", 0) or 1000
+        )
+        if len(filtered_pairs) > max_multipart_files:
             return Response(
                 build_error_envelope(
-                    f"uploads support at most {_SOURCE_UPLOAD_MAX_FILES} "
+                    f"uploads support at most {max_multipart_files} "
                     "files; trim the folder to the agent's own source",
                     status_code=status.HTTP_400_BAD_REQUEST,
                     code=_SOURCE_FILE_LIMIT_CODE,

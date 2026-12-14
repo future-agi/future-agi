@@ -2332,6 +2332,20 @@ _PROBE_ISSUE_SAFE_MESSAGES: dict[str, str] = {
     "worker_not_joined": "Target worker did not join the verification room.",
     "preflight_failed": "Preflight check failed.",
 }
+_PROBE_ISSUE_SAFE_FIXES: dict[str, str] = {
+    "credentials_unverified": "Retry verification or confirm the credentials with the provider.",
+    "credentials_valid": "Replace the credentials with valid values and run preflight again.",
+    "connected_agent_keys": "Replace the credentials with valid values and run preflight again.",
+    "credentials_rejected": "Replace the rejected API key(s) with valid values and run preflight again.",
+    "provider_target": "Check the target agent configuration and credentials on the provider.",
+    "phone_routing": "Verify the phone number, trunk, and dispatch rule on the provider.",
+    "unreachable": "Retry preflight once the provider is reachable.",
+    "provider_error": "Check provider status and credentials, then retry preflight.",
+    "auth_rejected": "Replace the rejected API key(s) with valid values and run preflight again.",
+    "not_found": "Verify the target agent ID and provider account.",
+    "worker_not_joined": "Confirm the target worker is running and matches the agent name.",
+    "preflight_failed": "Resolve the failing preflight check and retry.",
+}
 
 
 def _scrub_secret_text(text: str, tokens: tuple[str, ...]) -> str:
@@ -2387,13 +2401,14 @@ def _sanitize_gate_issues(
                 message = f"Provider rejected credentials: {', '.join(safe_names)}."
             else:
                 message = _PROBE_ISSUE_SAFE_MESSAGES[code]
+            fix = _PROBE_ISSUE_SAFE_FIXES[code]
         else:
             message = _scrub_secret_text(
                 str(item.get("message") or code), secret_tokens
             )[:500]
-        fix = _scrub_secret_text(
-            str(item.get("fix_suggestion") or item.get("fix") or ""), secret_tokens
-        )[:500]
+            fix = _scrub_secret_text(
+                str(item.get("fix_suggestion") or item.get("fix") or ""), secret_tokens
+            )[:500]
         result.append(
             {
                 "code": code,
@@ -2480,9 +2495,11 @@ def summarize_prebuild_gate(
     missing_env_prompt = _sanitize_missing_env_prompt(gate.get("missing_env_prompt"))
     raw_entrypoints = gate.get("entrypoints")
     entrypoints = (
-        [str(ep)[:300] for ep in raw_entrypoints if str(ep or "").strip()][
-            :_MAX_GATE_ENTRYPOINTS
-        ]
+        [
+            _scrub_secret_text(str(ep), tokens)[:300]
+            for ep in raw_entrypoints
+            if str(ep or "").strip()
+        ][:_MAX_GATE_ENTRYPOINTS]
         if isinstance(raw_entrypoints, (list, tuple))
         else []
     )
@@ -2503,9 +2520,13 @@ def summarize_prebuild_gate(
         ),
         "entrypoints": entrypoints,
         "run_mode": str(gate.get("run_mode") or "")[:64],
-        "install_command": str(gate.get("install_command") or "")[:500],
+        "install_command": _scrub_secret_text(
+            str(gate.get("install_command") or ""), tokens
+        )[:500],
         "install_family": str(gate.get("install_family") or "none")[:64],
-        "start_command": str(gate.get("start_command") or "")[:500],
+        "start_command": _scrub_secret_text(
+            str(gate.get("start_command") or ""), tokens
+        )[:500],
         "blocks": blocks,
         "warnings": warnings,
         "info_notes": info_notes,
@@ -2519,7 +2540,7 @@ def summarize_prebuild_gate(
             "estimated_credits": float(saved.get("estimated_credits") or 0.0),
         }
     if picked_entry:
-        summary["picked_entry"] = picked_entry[:512]
+        summary["picked_entry"] = _scrub_secret_text(picked_entry, tokens)[:512]
     if "picked_entry_exists" in gate:
         summary["picked_entry_exists"] = bool(gate.get("picked_entry_exists"))
     if bypassed_no_agent:
@@ -2611,7 +2632,7 @@ def _report(
     credential_choices: Iterable[Mapping[str, Any]] = (),
     gate_tiers: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
+    """Secret-safe preflight report: check statuses, closed-set reason codes, and sanitized gate tiers without raw probe text or credential values."""
     probe_items = list(probe)
     failed_probes = [item for item in probe_items if not item.get("ok")]
     all_probes_retryable = bool(failed_probes) and all(
@@ -2718,10 +2739,17 @@ def _run_preflight(
     """Check the source and the credentials; a ``scan`` already made of this source
     stands for acquiring it again. ``allow_unchecked_keys`` passes a check whose only
     failure is keys the provider could not be asked about."""
-    from simulate.services.harness_provider import run_preflight_checks
+    from simulate.services.harness_provider import (
+        _SourceAnalysis,
+        run_preflight_checks,
+    )
 
-    analysis = (
-        (
+    analysis: Any = None
+    scan_gate_req: list[str] = []
+    scan_gate_opt: list[str] = []
+    scan_gate_groups: list[list[str]] = []
+    if scan is not None:
+        parts = (
             list(scan.get("detected_connectors") or []),
             list(scan.get("required_files") or []),
             int(scan.get("scanned_files") or 0),
@@ -2729,9 +2757,31 @@ def _run_preflight(
             list(scan.get("optional_api_keys") or []),
             list(scan.get("nullable_api_keys") or []),
         )
-        if scan is not None
-        else None
-    )
+        scan_gate = scan.get("prebuild_gate")
+        scan_gate_req = list(scan.get("gate_required_envs") or ())
+        scan_gate_opt = list(scan.get("gate_optional_envs") or ())
+        scan_gate_groups = [
+            list(grp)
+            for grp in (scan.get("gate_either_or_groups") or ())
+            if isinstance(grp, (list, tuple)) and len(grp) >= 2
+        ]
+        if (
+            isinstance(scan_gate, Mapping)
+            or scan_gate_req
+            or scan_gate_opt
+            or scan_gate_groups
+        ):
+            analysis = _SourceAnalysis(
+                parts,
+                prebuild_gate=(
+                    dict(scan_gate) if isinstance(scan_gate, Mapping) else None
+                ),
+                gate_required_envs=scan_gate_req,
+                gate_optional_envs=scan_gate_opt,
+                gate_either_or_groups=scan_gate_groups,
+            )
+        else:
+            analysis = parts
     secret_checks, secret_readiness, secret_probe, source_error, analysis = (
         run_preflight_checks(
             organization,
@@ -2760,6 +2810,37 @@ def _run_preflight(
         )
     )
     error = source_error.code if source_error is not None else None
+    returned_gate = secret_readiness.get("prebuild_gate")
+    raw_gate_env = (
+        returned_gate.get("env_vars") if isinstance(returned_gate, Mapping) else None
+    )
+    returned_gate_env: Mapping[str, Any] = (
+        raw_gate_env if isinstance(raw_gate_env, Mapping) else {}
+    )
+    found_gate_req = sorted(
+        {
+            str(name)
+            for name in (scan_gate_req or list(returned_gate_env.get("required") or ()))
+            if str(name)
+        }
+    )
+    found_gate_opt = sorted(
+        {
+            str(name)
+            for name in (scan_gate_opt or list(returned_gate_env.get("optional") or ()))
+            if str(name)
+        }
+    )
+    raw_found_groups = scan_gate_groups or [
+        list(grp)
+        for grp in (returned_gate_env.get("either_or_groups") or ())
+        if isinstance(grp, (list, tuple)) and len(grp) >= 2
+    ]
+    found_gate_groups = [
+        sorted({str(name) for name in grp if str(name)})
+        for grp in raw_found_groups
+        if len(grp) >= 2
+    ]
     found = (
         {
             "detected_connectors": sorted(str(name) for name in detected),
@@ -2770,6 +2851,13 @@ def _run_preflight(
             **(
                 {"nullable_api_keys": sorted(str(name) for name in nullable_api_keys)}
                 if nullable_api_keys
+                else {}
+            ),
+            **({"gate_required_envs": found_gate_req} if found_gate_req else {}),
+            **({"gate_optional_envs": found_gate_opt} if found_gate_opt else {}),
+            **(
+                {"gate_either_or_groups": found_gate_groups}
+                if found_gate_groups
                 else {}
             ),
         }
@@ -4741,7 +4829,15 @@ def check_creation_credentials(
         and len(source_analysis) in (3, 4, 5, 6)
         else ([], [], 0, [], [], [])
     )
-    scan = {
+    prebuild_gate = getattr(source_analysis, "prebuild_gate", None)
+    gate_required_envs = list(getattr(source_analysis, "gate_required_envs", ()) or ())
+    gate_optional_envs = list(getattr(source_analysis, "gate_optional_envs", ()) or ())
+    gate_either_or_groups = [
+        list(grp)
+        for grp in (getattr(source_analysis, "gate_either_or_groups", ()) or ())
+        if isinstance(grp, (list, tuple)) and len(grp) >= 2
+    ]
+    scan: dict[str, Any] = {
         "detected_connectors": sorted(str(name) for name in detected or []),
         "required_files": sorted(str(name) for name in required_files or []),
         "scanned_files": int(scanned or 0),
@@ -4752,7 +4848,31 @@ def check_creation_credentials(
             if nullable_api_keys
             else {}
         ),
+        **(
+            {"gate_required_envs": sorted(str(name) for name in gate_required_envs)}
+            if gate_required_envs
+            else {}
+        ),
+        **(
+            {"gate_optional_envs": sorted(str(name) for name in gate_optional_envs)}
+            if gate_optional_envs
+            else {}
+        ),
+        **(
+            {
+                "gate_either_or_groups": [
+                    sorted(str(name) for name in grp) for grp in gate_either_or_groups
+                ]
+            }
+            if gate_either_or_groups
+            else {}
+        ),
     }
+    preflight_scan = (
+        {**scan, "prebuild_gate": dict(prebuild_gate)}
+        if isinstance(prebuild_gate, Mapping)
+        else scan
+    )
     submitted_values = {
         **submitted.secret_set.env,
         **submitted.provider_secrets,
@@ -4767,7 +4887,7 @@ def check_creation_credentials(
                 **payload,
                 "credential_values": submitted_values,
             },
-            scan=scan,
+            scan=preflight_scan,
             workspace_id=workspace_id,
             scan_required_envs=scan_required_envs,
             scan_required_choices=scan_required_choices,
@@ -4796,6 +4916,9 @@ def check_creation_credentials(
         values=submitted_values,
         scan_required_envs=scan_required_envs,
         scan_required_choices=scan_required_choices,
+        gate_required_envs=gate_required_envs,
+        gate_optional_envs=gate_optional_envs,
+        gate_either_or_groups=gate_either_or_groups,
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

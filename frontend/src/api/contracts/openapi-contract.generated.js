@@ -103081,6 +103081,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["connected", "failed"],
         },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "warn", "block"],
+          "x-nullable": true,
+        },
+        warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessPreflightIssue",
+          },
+        },
+        blocks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessPreflightIssue",
+          },
+        },
+        info_notes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessPreflightIssue",
+          },
+        },
+        missing_env_prompt: {
+          $ref: "#/definitions/HarnessPreflightMissingEnvPrompt",
+        },
+        prebuild_gate: {
+          $ref: "#/definitions/HarnessPreflightPrebuildGate",
+        },
         checks: {
           type: "array",
           items: {
@@ -163278,7 +163308,230 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "object",
           },
         },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "warn", "block"],
+          "x-nullable": true,
+        },
       },
+    },
+    HarnessPreflightIssue: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+        fix_suggestion: {
+          title: "Fix suggestion",
+          type: "string",
+          "x-nullable": true,
+        },
+        evidence: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: [],
+        },
+      },
+    },
+    HarnessPreflightMissingEnvPrompt: {
+      type: "object",
+      properties: {
+        required: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        either_or_groups: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          default: [],
+        },
+        optional: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        missing_required: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        unsatisfied_groups: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          default: [],
+        },
+        all_required: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        all_optional: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPreflightPrebuildGate: {
+      required: ["verdict"],
+      type: "object",
+      properties: {
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "warn", "block"],
+        },
+        should_start_sandbox: {
+          title: "Should start sandbox",
+          type: "boolean",
+        },
+        agent_found: {
+          title: "Agent found",
+          type: "boolean",
+        },
+        entrypoints: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        framework: {
+          title: "Framework",
+          type: "string",
+          "x-nullable": true,
+        },
+        framework_version: {
+          title: "Framework version",
+          type: "string",
+          "x-nullable": true,
+        },
+        secondary_frameworks: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: [],
+        },
+        tool_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        prompt: {
+          $ref: "#/definitions/HarnessPreflightGatePrompt",
+        },
+        env_vars: {
+          $ref: "#/definitions/HarnessPreflightGateEnvVars",
+        },
+        run_mode: {
+          title: "Run mode",
+          type: "string",
+          "x-nullable": true,
+        },
+        install_command: {
+          title: "Install command",
+          type: "string",
+          "x-nullable": true,
+        },
+        install_family: {
+          title: "Install family",
+          type: "string",
+          "x-nullable": true,
+        },
+        start_command: {
+          title: "Start command",
+          type: "string",
+          "x-nullable": true,
+        },
+        confidence: {
+          $ref: "#/definitions/HarnessPreflightGateConfidence",
+        },
+        evidence: {
+          title: "Evidence",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        suggested_subfolders: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        source_stats: {
+          $ref: "#/definitions/HarnessPreflightGateSourceStats",
+        },
+        estimated_compute_saved: {
+          $ref: "#/definitions/HarnessPreflightGateComputeSaved",
+        },
+        elapsed_ms: {
+          title: "Elapsed ms",
+          type: "number",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessPreflightSource: {
       type: "object",
@@ -192768,11 +193021,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Tools",
           type: "integer",
           readOnly: true,
+          minimum: 0,
+          "x-nullable": true,
         },
         prompt_files: {
           title: "Prompt files",
           type: "integer",
           readOnly: true,
+          minimum: 0,
+        },
+        tools_counted: {
+          title: "Tools counted",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -202896,6 +203158,206 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: 1,
         },
       },
+    },
+    HarnessPreflightGateComputeSaved: {
+      type: "object",
+      properties: {
+        sandbox_skipped: {
+          title: "Sandbox skipped",
+          type: "boolean",
+        },
+        sandbox_seconds: {
+          title: "Sandbox seconds",
+          type: "number",
+          minimum: 0,
+        },
+        estimated_credits: {
+          title: "Estimated credits",
+          type: "number",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPreflightGateConfidence: {
+      type: "object",
+      properties: {
+        overall: {
+          title: "Overall",
+          type: "string",
+          "x-nullable": true,
+        },
+        framework: {
+          title: "Framework",
+          type: "string",
+          "x-nullable": true,
+        },
+        tools: {
+          title: "Tools",
+          type: "string",
+          "x-nullable": true,
+        },
+        prompt: {
+          title: "Prompt",
+          type: "string",
+          "x-nullable": true,
+        },
+        env_vars: {
+          title: "Env vars",
+          type: "string",
+          "x-nullable": true,
+        },
+        run_mode: {
+          title: "Run mode",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPreflightGateEnvVars: {
+      type: "object",
+      properties: {
+        required: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        optional: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        either_or_groups: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          default: [],
+        },
+        all_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        evidence: {
+          title: "Evidence",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: {},
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPreflightGatePrompt: {
+      type: "object",
+      properties: {
+        has_prompt: {
+          title: "Has prompt",
+          type: "boolean",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          "x-nullable": true,
+        },
+        prompt_text: {
+          title: "Prompt text",
+          type: "string",
+          "x-nullable": true,
+        },
+        files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        prompt_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        prompt_source: {
+          title: "Prompt source",
+          type: "string",
+          "x-nullable": true,
+        },
+        evidence: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: [],
+        },
+        confidence: {
+          title: "Confidence",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPreflightGateSourceStats: {
+      type: "object",
+      properties: {
+        total_files: {
+          title: "Total files",
+          type: "integer",
+          minimum: 0,
+        },
+        total_bytes: {
+          title: "Total bytes",
+          type: "integer",
+          minimum: 0,
+        },
+        code_or_config_files: {
+          title: "Code or config files",
+          type: "integer",
+          minimum: 0,
+        },
+        skipped_oversized_files: {
+          title: "Skipped oversized files",
+          type: "integer",
+          minimum: 0,
+        },
+        subfolder: {
+          title: "Subfolder",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessReadinessFixError: {
       required: ["code", "message"],

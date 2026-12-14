@@ -3,10 +3,10 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
-import logging
 import os
 import posixpath
 import re
+import selectors
 import shutil
 import stat
 import struct
@@ -16,9 +16,11 @@ import tempfile
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypedDict
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as CompressionError
+
+import structlog
 
 tomllib: Any
 try:
@@ -41,7 +43,78 @@ try:
 except ModuleNotFoundError:
     yaml = None
 
-logger = logging.getLogger("simulate.prebuild_gate")
+logger = structlog.get_logger(__name__)
+
+
+class PrebuildGateIssue(TypedDict):
+    code: str
+    message: str
+    fix_suggestion: str
+    evidence: list[Any]
+
+
+class PrebuildSourceStats(TypedDict):
+    total_files: int
+    total_bytes: int
+    code_or_config_files: int
+    skipped_oversized_files: int
+    subfolder: str
+
+
+class PrebuildMissingEnvPrompt(TypedDict):
+    required: list[str]
+    either_or_groups: list[list[str]]
+    optional: list[str]
+    all_required: list[str]
+    all_optional: list[str]
+    missing_required: list[str]
+    unsatisfied_groups: list[list[str]]
+
+
+class PrebuildComputeSaved(TypedDict):
+    sandbox_skipped: bool
+    sandbox_seconds: float
+    estimated_credits: float
+
+
+class PrebuildGateResult(TypedDict, total=False):
+    verdict: str
+    should_start_sandbox: bool
+    archive_inspected: bool
+    agent_found: bool
+    picked_entry_exists: bool
+    agent_confidence: str
+    has_llm_or_agent_signals: bool
+    structural_negative_reason: str
+    borderline_agent: bool
+    entrypoints: list[str]
+    framework: str
+    framework_version: str | None
+    secondary_frameworks: list[str]
+    tools: list[dict[str, Any]]
+    tool_names: list[str]
+    prompt: dict[str, Any]
+    env_vars: dict[str, Any]
+    run_mode: str
+    install_command: str
+    install_family: str
+    start_command: str
+    run_mode_details: dict[str, Any]
+    warnings: list[PrebuildGateIssue]
+    blocks: list[PrebuildGateIssue]
+    info_notes: list[PrebuildGateIssue]
+    missing_env_prompt: PrebuildMissingEnvPrompt
+    confidence: dict[str, Any]
+    evidence: list[Any]
+    agents: list[Any]
+    suggested_subfolders: list[str]
+    truncated: bool
+    source_stats: PrebuildSourceStats
+    estimated_compute_saved: PrebuildComputeSaved
+    elapsed_ms: float
+    llm_fallback: Any
+    llm_usage: Any
+
 
 _ANALYZER_FAULT_ERRORS = (
     OSError,
@@ -56,9 +129,15 @@ _ANALYZER_FAULT_ERRORS = (
     SyntaxError,
     UnicodeError,
 )
-_ALK_SUBPROCESS_TIMEOUT_SECONDS = 15.0
+_ALK_SUBPROCESS_TIMEOUT_SECONDS = 30.0
 _ALK_SUBPROCESS_MAX_STDOUT_BYTES = 4 * 1024 * 1024
+_ALK_SUBPROCESS_MAX_STDERR_BYTES = 4096
 _ALK_SUBPROCESS_GUARD_ENV = "_FA_PREBUILD_SUBPROCESS"
+_ALK_RUNNER_CANDIDATE_PATHS = ("/opt/alk-venv/bin/python",)
+_ARCHIVE_READ_CHUNK_BYTES = 64 * 1024
+_CANDIDATE_SUBFOLDER_MARKERS = frozenset(
+    {"pyproject.toml", "requirements.txt", "package.json", "langgraph.json"}
+)
 _ALK_SUBPROCESS_SCRIPT = (
     "import json, sys\n"
     "from pathlib import Path\n"
@@ -567,7 +646,7 @@ def _make_issue(
     message: str,
     fix_suggestion: str,
     evidence: Sequence[Any] | None = None,
-) -> dict[str, Any]:
+) -> PrebuildGateIssue:
     return {
         "code": str(code),
         "message": str(message),
@@ -576,13 +655,30 @@ def _make_issue(
     }
 
 
-def _compute_saved(blocked: bool) -> dict[str, Any]:
+def _compute_saved(blocked: bool) -> PrebuildComputeSaved:
     if not blocked:
-        return dict(_DEFAULT_ESTIMATED_SAVED)
+        return {
+            "sandbox_skipped": False,
+            "sandbox_seconds": 0.0,
+            "estimated_credits": 0.0,
+        }
     return {
         "sandbox_skipped": True,
         "sandbox_seconds": PREBUILD_ESTIMATED_SANDBOX_SECONDS,
         "estimated_credits": PREBUILD_ESTIMATED_CREDITS_SAVED,
+    }
+
+
+def _coerce_source_stats(
+    source_stats: Mapping[str, Any] | None, subfolder: str
+) -> PrebuildSourceStats:
+    raw = source_stats or {}
+    return {
+        "total_files": int(raw.get("total_files") or 0),
+        "total_bytes": int(raw.get("total_bytes") or 0),
+        "code_or_config_files": int(raw.get("code_or_config_files") or 0),
+        "skipped_oversized_files": int(raw.get("skipped_oversized_files") or 0),
+        "subfolder": str(raw.get("subfolder") if "subfolder" in raw else subfolder),
     }
 
 
@@ -597,7 +693,7 @@ def _blocked_result(
     evidence: Sequence[Any] | None = None,
     source_stats: Mapping[str, Any] | None = None,
     suggested_subfolders: Sequence[str] | None = None,
-) -> dict[str, Any]:
+) -> PrebuildGateResult:
     block = _make_issue(code, message, fix_suggestion, evidence)
     return {
         "verdict": "block",
@@ -654,6 +750,8 @@ def _blocked_result(
             "required": [],
             "either_or_groups": [],
             "optional": [],
+            "all_required": [],
+            "all_optional": [],
             "missing_required": [],
             "unsatisfied_groups": [],
         },
@@ -662,23 +760,14 @@ def _blocked_result(
         "agents": [],
         "suggested_subfolders": list(suggested_subfolders or []),
         "truncated": False,
-        "source_stats": dict(
-            source_stats
-            or {
-                "total_files": 0,
-                "total_bytes": 0,
-                "code_or_config_files": 0,
-                "skipped_oversized_files": 0,
-                "subfolder": subfolder,
-            }
-        ),
+        "source_stats": _coerce_source_stats(source_stats, subfolder),
         "estimated_compute_saved": _compute_saved(True),
         "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
         "llm_usage": None,
     }
 
 
-def _unreadable_archive_result(*, t0: float, subfolder: str = "") -> dict[str, Any]:
+def _unreadable_archive_result(*, t0: float, subfolder: str = "") -> PrebuildGateResult:
     warning = _make_issue(
         "archive_not_inspected",
         "Source archive format could not be unpacked for in-process pre-build inspection.",
@@ -739,6 +828,8 @@ def _unreadable_archive_result(*, t0: float, subfolder: str = "") -> dict[str, A
             "required": [],
             "either_or_groups": [],
             "optional": [],
+            "all_required": [],
+            "all_optional": [],
             "missing_required": [],
             "unsatisfied_groups": [],
         },
@@ -806,24 +897,156 @@ def _safe_rel_parts(raw_name: str) -> tuple[tuple[str, ...] | None, bool]:
     return parts, True
 
 
+def _is_ancestor_manifest_or_lockfile(filename: str) -> bool:
+    low = filename.lower()
+    return (
+        low in _PY_MANIFEST_NAMES
+        or low in _JS_MANIFEST_NAMES
+        or low in _ALL_LOCKFILES
+        or (low.startswith("requirements") and low.endswith(".txt"))
+    )
+
+
+def _record_archive_candidate_subfolder(
+    parts: tuple[str, ...],
+    depth1: set[str],
+    depth2: set[str],
+) -> None:
+    if (
+        len(parts) == 2
+        and parts[0] not in PREBUILD_SKIP_DIRS
+        and not parts[0].startswith(".")
+        and parts[1] in _CANDIDATE_SUBFOLDER_MARKERS
+    ):
+        depth1.add(parts[0])
+    elif (
+        len(parts) == 3
+        and parts[0] not in PREBUILD_SKIP_DIRS
+        and parts[1] not in PREBUILD_SKIP_DIRS
+        and not parts[0].startswith(".")
+        and not parts[1].startswith(".")
+        and parts[2] in _CANDIDATE_SUBFOLDER_MARKERS
+    ):
+        depth2.add(f"{parts[0]}/{parts[1]}")
+
+
+def _finalize_candidate_subfolders(
+    depth1: set[str],
+    depth2: set[str],
+    limit: int = 5,
+) -> list[str]:
+    if depth1:
+        return sorted(depth1, key=str.lower)[:limit]
+    return sorted(depth2, key=str.lower)[:limit]
+
+
+def _read_bounded_stream(
+    stream: Any,
+    *,
+    max_file_bytes: int,
+    remaining_total_bytes: int,
+) -> tuple[bytes | None, int, bool, bool]:
+    buf = bytearray()
+    total_read = 0
+    while True:
+        chunk_limit = min(
+            _ARCHIVE_READ_CHUNK_BYTES,
+            max(1, min(max_file_bytes, remaining_total_bytes) - total_read + 1),
+        )
+        chunk = stream.read(chunk_limit)
+        if not chunk:
+            return bytes(buf), total_read, False, False
+        total_read += len(chunk)
+        if total_read > remaining_total_bytes:
+            return None, total_read, False, True
+        if total_read > max_file_bytes:
+            return None, total_read, True, False
+        buf.extend(chunk)
+
+
+def _validate_tar_link(
+    parts: tuple[str, ...],
+    linkname: str,
+    *,
+    is_sym: bool,
+    raw_name: str,
+    stripped_source: bool,
+) -> tuple[str, str, str] | None:
+    cleaned_link = linkname.replace("\\", "/")
+    if cleaned_link.startswith("/") or "\x00" in cleaned_link:
+        return (
+            "security_violation",
+            f"Archive contains escaping symlink: {raw_name!r}.",
+            "Remove symlinks pointing outside the repository root.",
+        )
+    if is_sym:
+        eff_parts = (
+            parts[1:]
+            if stripped_source and parts and parts[0] == "source" and len(parts) > 1
+            else parts
+        )
+        base_dir = "/".join(eff_parts[:-1])
+        joined = (
+            posixpath.normpath(posixpath.join(base_dir, cleaned_link))
+            if base_dir
+            else posixpath.normpath(cleaned_link)
+        )
+        if joined == ".." or joined.startswith("../"):
+            return (
+                "security_violation",
+                f"Archive contains symlink escaping repository root: {raw_name!r}.",
+                "Remove symlinks pointing outside the repository root.",
+            )
+        return None
+    link_parts, valid = _safe_rel_parts(cleaned_link)
+    if not valid or not link_parts:
+        return (
+            "security_violation",
+            f"Archive contains escaping hardlink: {raw_name!r}.",
+            "Remove links pointing outside the repository root.",
+        )
+    if stripped_source and not (link_parts[0] == "source" and len(link_parts) > 1):
+        return (
+            "security_violation",
+            f"Archive contains hardlink escaping repository root: {raw_name!r}.",
+            "Remove links pointing outside the repository root.",
+        )
+    return None
+
+
+def _move_dir_contents(src_dir: Path, dest_dir: Path) -> None:
+    if not src_dir.is_dir():
+        return
+    for child in src_dir.iterdir():
+        shutil.move(str(child), str(dest_dir / child.name))
+
+
 def _extract_zip_to_dir(
     data: bytes,
     dest_dir: Path,
     subfolder: str,
-) -> tuple[dict[str, Any] | None, tuple[str, str, str] | None]:
+) -> tuple[PrebuildSourceStats | None, list[str], tuple[str, str, str] | None]:
     if len(data) > PREBUILD_MAX_BYTES:
-        return None, (
-            "source_too_large",
-            f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
-            "Remove large assets, dependencies, or build artifacts and retry.",
+        return (
+            None,
+            [],
+            (
+                "source_too_large",
+                f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
+                "Remove large assets, dependencies, or build artifacts and retry.",
+            ),
         )
     ok, err_msg = _check_zip_eocd(data)
     if not ok:
         code = "source_too_large" if "limits" in err_msg else "security_violation"
-        return None, (
-            code,
-            err_msg,
-            "Re-pack the repository as a standard unencrypted ZIP or tar.gz archive.",
+        return (
+            None,
+            [],
+            (
+                code,
+                err_msg,
+                "Re-pack the repository as a standard unencrypted ZIP or tar.gz archive.",
+            ),
         )
     try:
         with ZipFile(io.BytesIO(data)) as zf:
@@ -832,10 +1055,14 @@ def _extract_zip_to_dir(
             for info in infos:
                 parts, valid = _safe_rel_parts(info.orig_filename)
                 if not valid or parts is None:
-                    return None, (
-                        "security_violation",
-                        f"Archive contains unsafe path: {info.orig_filename!r}.",
-                        "Remove parent-directory or absolute paths from the archive.",
+                    return (
+                        None,
+                        [],
+                        (
+                            "security_violation",
+                            f"Archive contains unsafe path: {info.orig_filename!r}.",
+                            "Remove parent-directory or absolute paths from the archive.",
+                        ),
                     )
                 if not parts:
                     continue
@@ -845,17 +1072,25 @@ def _extract_zip_to_dir(
                     ZIP_STORED,
                     ZIP_DEFLATED,
                 ):
-                    return None, (
-                        "security_violation",
-                        "Archive contains encrypted or unsupported compressed entries.",
-                        "Create a standard unencrypted ZIP archive.",
+                    return (
+                        None,
+                        [],
+                        (
+                            "security_violation",
+                            "Archive contains encrypted or unsupported compressed entries.",
+                            "Create a standard unencrypted ZIP archive.",
+                        ),
                     )
                 mode = stat.S_IFMT(info.external_attr >> 16)
                 if mode not in (0, stat.S_IFREG):
-                    return None, (
-                        "security_violation",
-                        f"Archive contains non-regular file or symlink: {info.orig_filename!r}.",
-                        "Replace symlinks with regular files before uploading.",
+                    return (
+                        None,
+                        [],
+                        (
+                            "security_violation",
+                            f"Archive contains non-regular file or symlink: {info.orig_filename!r}.",
+                            "Replace symlinks with regular files before uploading.",
+                        ),
                     )
                 if (
                     _is_ignored_parts(parts)
@@ -872,59 +1107,124 @@ def _extract_zip_to_dir(
                 parsed = [(info, parts[1:]) for info, parts in parsed]
 
             sub_parts = tuple(subfolder.split("/")) if subfolder else ()
+            accounted_files = 0
+            accounted_bytes = 0
             total_files = 0
             total_bytes = 0
             code_files = 0
             skipped_oversized = 0
             extracted_root = dest_dir.resolve()
+            cand_d1: set[str] = set()
+            cand_d2: set[str] = set()
 
             for info, parts in parsed:
+                _record_archive_candidate_subfolder(parts, cand_d1, cand_d2)
                 in_scope = not sub_parts or parts[: len(sub_parts)] == sub_parts
                 is_ancestor_file = (
                     bool(sub_parts)
                     and len(parts) <= len(sub_parts)
                     and parts[:-1] == sub_parts[: len(parts) - 1]
+                    and _is_ancestor_manifest_or_lockfile(parts[-1])
                 )
-                if in_scope:
-                    total_files += 1
-                    total_bytes += int(info.file_size or 0)
-                    if total_files > PREBUILD_MAX_FILES:
-                        return None, (
+                if not (in_scope or is_ancestor_file):
+                    continue
+                accounted_files += 1
+                if accounted_files > PREBUILD_MAX_FILES:
+                    return (
+                        None,
+                        [],
+                        (
                             "source_too_large",
                             f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
                             "Trim generated files or select a narrower subfolder.",
+                        ),
+                    )
+                if in_scope:
+                    total_files += 1
+                declared_size = int(info.file_size or 0)
+                if declared_size > PREBUILD_MAX_FILE_BYTES:
+                    accounted_bytes += declared_size
+                    if accounted_bytes > PREBUILD_MAX_BYTES:
+                        return (
+                            None,
+                            [],
+                            (
+                                "source_too_large",
+                                f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                "Remove large assets or binaries and retry.",
+                            ),
                         )
-                    if total_bytes > PREBUILD_MAX_BYTES:
-                        return None, (
-                            "source_too_large",
-                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
-                            "Remove large assets or binaries and retry.",
-                        )
-                    if _is_code_or_config(parts[-1]):
-                        code_files += 1
-                if not (in_scope or is_ancestor_file):
-                    continue
-                if int(info.file_size or 0) > PREBUILD_MAX_FILE_BYTES:
                     if in_scope:
+                        total_bytes += declared_size
                         skipped_oversized += 1
+                        if _is_code_or_config(parts[-1]):
+                            code_files += 1
                     continue
                 target_path = (dest_dir / Path(*parts)).resolve()
                 if not target_path.is_relative_to(extracted_root):
-                    return None, (
-                        "security_violation",
-                        "Archive entry resolves outside the destination directory.",
-                        "Remove escaping paths from the archive.",
+                    return (
+                        None,
+                        [],
+                        (
+                            "security_violation",
+                            "Archive entry resolves outside the destination directory.",
+                            "Remove escaping paths from the archive.",
+                        ),
                     )
+                with zf.open(info, "r") as src:
+                    payload, read_bytes, hit_file_limit, hit_total_limit = (
+                        _read_bounded_stream(
+                            src,
+                            max_file_bytes=PREBUILD_MAX_FILE_BYTES,
+                            remaining_total_bytes=PREBUILD_MAX_BYTES - accounted_bytes,
+                        )
+                    )
+                if hit_total_limit:
+                    return (
+                        None,
+                        [],
+                        (
+                            "source_too_large",
+                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                            "Remove large assets or binaries and retry.",
+                        ),
+                    )
+                accounted_bytes += read_bytes
+                if accounted_bytes > PREBUILD_MAX_BYTES:
+                    return (
+                        None,
+                        [],
+                        (
+                            "source_too_large",
+                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                            "Remove large assets or binaries and retry.",
+                        ),
+                    )
+                if in_scope:
+                    total_bytes += read_bytes
+                if hit_file_limit or payload is None:
+                    if in_scope:
+                        skipped_oversized += 1
+                        if _is_code_or_config(parts[-1]):
+                            code_files += 1
+                    continue
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info, "r") as src, target_path.open("wb") as dst:
-                    chunk = src.read(PREBUILD_MAX_FILE_BYTES + 1)
-                    if len(chunk) > PREBUILD_MAX_FILE_BYTES:
-                        if in_scope:
-                            skipped_oversized += 1
-                        continue
-                    dst.write(chunk)
-    except (BadZipFile, EOFError, NotImplementedError, CompressionError, OSError):
-        return None, None
+                target_path.write_bytes(payload)
+                if in_scope and _is_code_or_config(parts[-1]):
+                    code_files += 1
+    except (
+        BadZipFile,
+        EOFError,
+        NotImplementedError,
+        CompressionError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "prebuild_gate_zip_extract_failed",
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
+        return None, [], None
     return (
         {
             "total_files": total_files,
@@ -933,6 +1233,7 @@ def _extract_zip_to_dir(
             "skipped_oversized_files": skipped_oversized,
             "subfolder": subfolder,
         },
+        _finalize_candidate_subfolders(cand_d1, cand_d2),
         None,
     )
 
@@ -941,129 +1242,463 @@ def _extract_tar_to_dir(
     data: bytes,
     dest_dir: Path,
     subfolder: str,
-) -> tuple[dict[str, Any] | None, tuple[str, str, str] | None]:
+) -> tuple[PrebuildSourceStats | None, list[str], tuple[str, str, str] | None]:
     if len(data) > PREBUILD_MAX_BYTES:
-        return None, (
-            "source_too_large",
-            f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
-            "Remove large assets, dependencies, or build artifacts and retry.",
+        return (
+            None,
+            [],
+            (
+                "source_too_large",
+                f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
+                "Remove large assets, dependencies, or build artifacts and retry.",
+            ),
         )
+    sub_parts = tuple(subfolder.split("/")) if subfolder else ()
+    raw_d1: set[str] = set()
+    raw_d2: set[str] = set()
+    stripped_d1: set[str] = set()
+    stripped_d2: set[str] = set()
+    recorded_links: list[tuple[tuple[str, ...], str, bool, str]] = []
+    saw_file = False
+    all_under_source = True
+    raw_entries = 0
+    raw_accounted_files = 0
+    raw_accounted_bytes = 0
+    raw_total_files = 0
+    raw_total_bytes = 0
+    raw_code_files = 0
+    raw_skipped_oversized = 0
+    raw_err: tuple[str, str, str] | None = None
+    stripped_accounted_files = 0
+    stripped_accounted_bytes = 0
+    stripped_total_files = 0
+    stripped_total_bytes = 0
+    stripped_code_files = 0
+    stripped_skipped_oversized = 0
+    stripped_err: tuple[str, str, str] | None = None
+
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
-            members = tf.getmembers()
-            parsed: list[tuple[tarfile.TarInfo, tuple[str, ...]]] = []
-            for member in members:
-                parts, valid = _safe_rel_parts(member.name)
-                if not valid or parts is None:
-                    return None, (
-                        "security_violation",
-                        f"Archive contains unsafe path: {member.name!r}.",
-                        "Remove parent-directory or absolute paths from the archive.",
-                    )
-                if not parts:
-                    continue
-                if _is_ignored_parts(parts):
-                    continue
-                if member.issym() or member.islnk():
-                    linkname = str(member.linkname or "").replace("\\", "/")
-                    if linkname.startswith("/") or "\x00" in linkname:
-                        return None, (
-                            "security_violation",
-                            f"Archive contains escaping symlink: {member.name!r}.",
-                            "Remove symlinks pointing outside the repository root.",
+        with tempfile.TemporaryDirectory(prefix="fa-prebuild-stage-") as stage_str:
+            stage_root = Path(stage_str)
+            stage_raw = stage_root / "raw"
+            stage_raw.mkdir()
+            stage_raw_resolved = stage_raw.resolve()
+            stage_stripped = stage_root / "stripped"
+            stage_stripped.mkdir()
+            stage_stripped_resolved = stage_stripped.resolve()
+
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+                for member in tf:
+                    raw_entries += 1
+                    if raw_entries > PREBUILD_MAX_FILES * 4:
+                        return (
+                            None,
+                            [],
+                            (
+                                "source_too_large",
+                                f"Archive contains more than {PREBUILD_MAX_FILES * 4:,} entries.",
+                                "Trim generated files or select a narrower subfolder.",
+                            ),
                         )
-                    base_dir = "/".join(parts[:-1]) if member.issym() else ""
-                    joined = (
-                        posixpath.normpath(posixpath.join(base_dir, linkname))
-                        if base_dir
-                        else posixpath.normpath(linkname)
-                    )
-                    if joined == ".." or joined.startswith("../"):
-                        return None, (
-                            "security_violation",
-                            f"Archive contains symlink escaping repository root: {member.name!r}.",
-                            "Remove symlinks pointing outside the repository root.",
+                    parts, valid = _safe_rel_parts(member.name)
+                    if not valid or parts is None:
+                        return (
+                            None,
+                            [],
+                            (
+                                "security_violation",
+                                f"Archive contains unsafe path: {member.name!r}.",
+                                "Remove parent-directory or absolute paths from the archive.",
+                            ),
                         )
-                    continue
-                if not member.isfile():
-                    continue
-                if _is_raw_env_file(parts[-1]) or parts[-1].lower() == ".ds_store":
-                    continue
-                parsed.append((member, parts))
+                    if not parts:
+                        continue
+                    if member.issym() or member.islnk():
+                        linkname = str(member.linkname or "")
+                        link_err = _validate_tar_link(
+                            parts,
+                            linkname,
+                            is_sym=member.issym(),
+                            raw_name=member.name,
+                            stripped_source=False,
+                        )
+                        if link_err is not None:
+                            return None, [], link_err
+                        recorded_links.append(
+                            (parts, linkname, member.issym(), member.name)
+                        )
+                        continue
+                    if member.isdir():
+                        continue
+                    if not member.isfile():
+                        return (
+                            None,
+                            [],
+                            (
+                                "security_violation",
+                                f"Archive contains non-regular file: {member.name!r}.",
+                                "Remove special device or FIFO entries from the archive.",
+                            ),
+                        )
+                    if (
+                        _is_ignored_parts(parts)
+                        or _is_raw_env_file(parts[-1])
+                        or parts[-1].lower() == ".ds_store"
+                    ):
+                        continue
 
-            strip_source = bool(parsed) and all(
-                parts[0] == "source" and len(parts) > 1 for _, parts in parsed
-            )
-            if strip_source:
-                parsed = [(member, parts[1:]) for member, parts in parsed]
+                    saw_file = True
+                    can_strip = parts[0] == "source" and len(parts) > 1
+                    if not can_strip:
+                        all_under_source = False
 
-            sub_parts = tuple(subfolder.split("/")) if subfolder else ()
-            total_files = 0
-            total_bytes = 0
-            code_files = 0
-            skipped_oversized = 0
-            extracted_root = dest_dir.resolve()
+                    _record_archive_candidate_subfolder(parts, raw_d1, raw_d2)
+                    if all_under_source and can_strip:
+                        _record_archive_candidate_subfolder(
+                            parts[1:], stripped_d1, stripped_d2
+                        )
 
-            for member, parts in parsed:
-                in_scope = not sub_parts or parts[: len(sub_parts)] == sub_parts
-                is_ancestor_file = (
-                    bool(sub_parts)
-                    and len(parts) <= len(sub_parts)
-                    and parts[:-1] == sub_parts[: len(parts) - 1]
+                    if not sub_parts:
+                        raw_accounted_files += 1
+                        if raw_accounted_files > PREBUILD_MAX_FILES:
+                            return (
+                                None,
+                                [],
+                                (
+                                    "source_too_large",
+                                    f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                                    "Trim generated files or select a narrower subfolder.",
+                                ),
+                            )
+                        raw_total_files += 1
+                        declared_size = int(member.size or 0)
+                        if declared_size > PREBUILD_MAX_FILE_BYTES:
+                            raw_accounted_bytes += declared_size
+                            if raw_accounted_bytes > PREBUILD_MAX_BYTES:
+                                return (
+                                    None,
+                                    [],
+                                    (
+                                        "source_too_large",
+                                        f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                        "Remove large assets or binaries and retry.",
+                                    ),
+                                )
+                            raw_total_bytes += declared_size
+                            raw_skipped_oversized += 1
+                            if _is_code_or_config(parts[-1]):
+                                raw_code_files += 1
+                            continue
+                        handle = tf.extractfile(member)
+                        if handle is None:
+                            continue
+                        target_path = (stage_raw / Path(*parts)).resolve()
+                        if not target_path.is_relative_to(stage_raw_resolved):
+                            return (
+                                None,
+                                [],
+                                (
+                                    "security_violation",
+                                    "Archive entry resolves outside the destination directory.",
+                                    "Remove escaping paths from the archive.",
+                                ),
+                            )
+                        payload, read_bytes, hit_file_limit, hit_total_limit = (
+                            _read_bounded_stream(
+                                handle,
+                                max_file_bytes=PREBUILD_MAX_FILE_BYTES,
+                                remaining_total_bytes=PREBUILD_MAX_BYTES
+                                - raw_accounted_bytes,
+                            )
+                        )
+                        if hit_total_limit:
+                            return (
+                                None,
+                                [],
+                                (
+                                    "source_too_large",
+                                    f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                    "Remove large assets or binaries and retry.",
+                                ),
+                            )
+                        raw_accounted_bytes += read_bytes
+                        if raw_accounted_bytes > PREBUILD_MAX_BYTES:
+                            return (
+                                None,
+                                [],
+                                (
+                                    "source_too_large",
+                                    f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                    "Remove large assets or binaries and retry.",
+                                ),
+                            )
+                        raw_total_bytes += read_bytes
+                        if hit_file_limit or payload is None:
+                            raw_skipped_oversized += 1
+                            if _is_code_or_config(parts[-1]):
+                                raw_code_files += 1
+                            continue
+                        target_path.parent.mkdir(parents=True, exist_ok=True)
+                        target_path.write_bytes(payload)
+                        if _is_code_or_config(parts[-1]):
+                            raw_code_files += 1
+                        continue
+
+                    raw_in_scope = parts[: len(sub_parts)] == sub_parts
+                    raw_is_ancestor = (
+                        len(parts) <= len(sub_parts)
+                        and parts[:-1] == sub_parts[: len(parts) - 1]
+                        and _is_ancestor_manifest_or_lockfile(parts[-1])
+                    )
+                    need_raw = raw_err is None and (raw_in_scope or raw_is_ancestor)
+
+                    stripped_parts = parts[1:] if can_strip else ()
+                    stripped_in_scope = (
+                        all_under_source
+                        and can_strip
+                        and stripped_parts[: len(sub_parts)] == sub_parts
+                    )
+                    stripped_is_ancestor = (
+                        all_under_source
+                        and can_strip
+                        and len(stripped_parts) <= len(sub_parts)
+                        and stripped_parts[:-1] == sub_parts[: len(stripped_parts) - 1]
+                        and _is_ancestor_manifest_or_lockfile(stripped_parts[-1])
+                    )
+                    need_stripped = (
+                        all_under_source
+                        and stripped_err is None
+                        and (stripped_in_scope or stripped_is_ancestor)
+                    )
+
+                    if not need_raw and not need_stripped:
+                        continue
+
+                    declared_size = int(member.size or 0)
+                    if need_raw:
+                        raw_accounted_files += 1
+                        if raw_accounted_files > PREBUILD_MAX_FILES:
+                            raw_err = (
+                                "source_too_large",
+                                f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                                "Trim generated files or select a narrower subfolder.",
+                            )
+                            need_raw = False
+                        elif raw_in_scope:
+                            raw_total_files += 1
+
+                    if need_stripped:
+                        stripped_accounted_files += 1
+                        if stripped_accounted_files > PREBUILD_MAX_FILES:
+                            stripped_err = (
+                                "source_too_large",
+                                f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                                "Trim generated files or select a narrower subfolder.",
+                            )
+                            need_stripped = False
+                        elif stripped_in_scope:
+                            stripped_total_files += 1
+
+                    if declared_size > PREBUILD_MAX_FILE_BYTES:
+                        if need_raw:
+                            raw_accounted_bytes += declared_size
+                            if raw_accounted_bytes > PREBUILD_MAX_BYTES:
+                                raw_err = (
+                                    "source_too_large",
+                                    f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                    "Remove large assets or binaries and retry.",
+                                )
+                            elif raw_in_scope:
+                                raw_total_bytes += declared_size
+                                raw_skipped_oversized += 1
+                                if _is_code_or_config(parts[-1]):
+                                    raw_code_files += 1
+                        if need_stripped:
+                            stripped_accounted_bytes += declared_size
+                            if stripped_accounted_bytes > PREBUILD_MAX_BYTES:
+                                stripped_err = (
+                                    "source_too_large",
+                                    f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                    "Remove large assets or binaries and retry.",
+                                )
+                            elif stripped_in_scope:
+                                stripped_total_bytes += declared_size
+                                stripped_skipped_oversized += 1
+                                if _is_code_or_config(stripped_parts[-1]):
+                                    stripped_code_files += 1
+                        continue
+
+                    if not need_raw and not need_stripped:
+                        continue
+
+                    handle = tf.extractfile(member)
+                    if handle is None:
+                        continue
+                    remaining_budget = max(
+                        (PREBUILD_MAX_BYTES - raw_accounted_bytes) if need_raw else 0,
+                        (PREBUILD_MAX_BYTES - stripped_accounted_bytes)
+                        if need_stripped
+                        else 0,
+                    )
+                    payload, read_bytes, hit_file_limit, hit_total_limit = (
+                        _read_bounded_stream(
+                            handle,
+                            max_file_bytes=PREBUILD_MAX_FILE_BYTES,
+                            remaining_total_bytes=remaining_budget,
+                        )
+                    )
+                    if need_raw:
+                        raw_accounted_bytes += read_bytes
+                        if hit_total_limit or raw_accounted_bytes > PREBUILD_MAX_BYTES:
+                            raw_err = (
+                                "source_too_large",
+                                f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                "Remove large assets or binaries and retry.",
+                            )
+                        else:
+                            if raw_in_scope:
+                                raw_total_bytes += read_bytes
+                            if hit_file_limit or payload is None:
+                                if raw_in_scope:
+                                    raw_skipped_oversized += 1
+                                    if _is_code_or_config(parts[-1]):
+                                        raw_code_files += 1
+                            else:
+                                raw_target = (stage_raw / Path(*parts)).resolve()
+                                if not raw_target.is_relative_to(stage_raw_resolved):
+                                    return (
+                                        None,
+                                        [],
+                                        (
+                                            "security_violation",
+                                            "Archive entry resolves outside the destination directory.",
+                                            "Remove escaping paths from the archive.",
+                                        ),
+                                    )
+                                raw_target.parent.mkdir(parents=True, exist_ok=True)
+                                raw_target.write_bytes(payload)
+                                if raw_in_scope and _is_code_or_config(parts[-1]):
+                                    raw_code_files += 1
+
+                    if need_stripped:
+                        stripped_accounted_bytes += read_bytes
+                        if (
+                            hit_total_limit
+                            or stripped_accounted_bytes > PREBUILD_MAX_BYTES
+                        ):
+                            stripped_err = (
+                                "source_too_large",
+                                f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                                "Remove large assets or binaries and retry.",
+                            )
+                        else:
+                            if stripped_in_scope:
+                                stripped_total_bytes += read_bytes
+                            if hit_file_limit or payload is None:
+                                if stripped_in_scope:
+                                    stripped_skipped_oversized += 1
+                                    if _is_code_or_config(stripped_parts[-1]):
+                                        stripped_code_files += 1
+                            else:
+                                stripped_target = (
+                                    stage_stripped / Path(*stripped_parts)
+                                ).resolve()
+                                if not stripped_target.is_relative_to(
+                                    stage_stripped_resolved
+                                ):
+                                    return (
+                                        None,
+                                        [],
+                                        (
+                                            "security_violation",
+                                            "Archive entry resolves outside the destination directory.",
+                                            "Remove escaping paths from the archive.",
+                                        ),
+                                    )
+                                stripped_target.parent.mkdir(
+                                    parents=True, exist_ok=True
+                                )
+                                stripped_target.write_bytes(payload)
+                                if stripped_in_scope and _is_code_or_config(
+                                    stripped_parts[-1]
+                                ):
+                                    stripped_code_files += 1
+
+            strip_source = saw_file and all_under_source
+            for link_parts, linkname, is_sym, raw_name in recorded_links:
+                link_err = _validate_tar_link(
+                    link_parts,
+                    linkname,
+                    is_sym=is_sym,
+                    raw_name=raw_name,
+                    stripped_source=strip_source,
                 )
-                if in_scope:
-                    total_files += 1
-                    total_bytes += int(member.size or 0)
-                    if total_files > PREBUILD_MAX_FILES:
-                        return None, (
-                            "source_too_large",
-                            f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
-                            "Trim generated files or select a narrower subfolder.",
-                        )
-                    if total_bytes > PREBUILD_MAX_BYTES:
-                        return None, (
-                            "source_too_large",
-                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
-                            "Remove large assets or binaries and retry.",
-                        )
-                    if _is_code_or_config(parts[-1]):
-                        code_files += 1
-                if not (in_scope or is_ancestor_file):
-                    continue
-                if int(member.size or 0) > PREBUILD_MAX_FILE_BYTES:
-                    if in_scope:
-                        skipped_oversized += 1
-                    continue
-                handle = tf.extractfile(member)
-                if handle is None:
-                    continue
-                target_path = (dest_dir / Path(*parts)).resolve()
-                if not target_path.is_relative_to(extracted_root):
-                    return None, (
-                        "security_violation",
-                        "Archive entry resolves outside the destination directory.",
-                        "Remove escaping paths from the archive.",
+                if link_err is not None:
+                    return None, [], link_err
+
+            if not sub_parts:
+                if strip_source and (stage_raw / "source").is_dir():
+                    _move_dir_contents(stage_raw / "source", dest_dir)
+                    suggestions = _finalize_candidate_subfolders(
+                        stripped_d1, stripped_d2
                     )
-                target_path.parent.mkdir(parents=True, exist_ok=True)
-                target_path.write_bytes(handle.read(PREBUILD_MAX_FILE_BYTES))
-    except (tarfile.TarError, EOFError, OSError, ValueError):
-        return None, None
-    return (
-        {
-            "total_files": total_files,
-            "total_bytes": total_bytes,
-            "code_or_config_files": code_files,
-            "skipped_oversized_files": skipped_oversized,
-            "subfolder": subfolder,
-        },
-        None,
-    )
+                else:
+                    _move_dir_contents(stage_raw, dest_dir)
+                    suggestions = _finalize_candidate_subfolders(raw_d1, raw_d2)
+                return (
+                    {
+                        "total_files": raw_total_files,
+                        "total_bytes": raw_total_bytes,
+                        "code_or_config_files": raw_code_files,
+                        "skipped_oversized_files": raw_skipped_oversized,
+                        "subfolder": subfolder,
+                    },
+                    suggestions,
+                    None,
+                )
+
+            if strip_source:
+                if stripped_err is not None:
+                    return None, [], stripped_err
+                _move_dir_contents(stage_stripped, dest_dir)
+                return (
+                    {
+                        "total_files": stripped_total_files,
+                        "total_bytes": stripped_total_bytes,
+                        "code_or_config_files": stripped_code_files,
+                        "skipped_oversized_files": stripped_skipped_oversized,
+                        "subfolder": subfolder,
+                    },
+                    _finalize_candidate_subfolders(stripped_d1, stripped_d2),
+                    None,
+                )
+            if raw_err is not None:
+                return None, [], raw_err
+            _move_dir_contents(stage_raw, dest_dir)
+            return (
+                {
+                    "total_files": raw_total_files,
+                    "total_bytes": raw_total_bytes,
+                    "code_or_config_files": raw_code_files,
+                    "skipped_oversized_files": raw_skipped_oversized,
+                    "subfolder": subfolder,
+                },
+                _finalize_candidate_subfolders(raw_d1, raw_d2),
+                None,
+            )
+    except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
+        logger.warning(
+            "prebuild_gate_tar_extract_failed",
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
+        return None, [], None
 
 
 def _inventory_directory(
     target_dir: Path,
     subfolder: str,
-) -> tuple[dict[str, Any], tuple[str, str, str] | None]:
+) -> tuple[PrebuildSourceStats, tuple[str, str, str] | None]:
     total_files = 0
     total_bytes = 0
     code_files = 0
@@ -1805,10 +2440,11 @@ _JS_ENV_DESTRUCT_RE = re.compile(
     r"""(?<![\w$])(?:const|let|var)\s*\{([^{}]{1,2000})\}\s*=\s*(?:(?:globalThis|global)\.)?process\.env\b"""
 )
 _JS_ENV_DESTRUCT_ENTRY_RE = re.compile(
-    r"""\s*([A-Z][A-Z0-9_]{1,127})\s*(?::\s*[A-Za-z_$][\w$]*\s*)?(=)?"""
+    r"""\s*([A-Z][A-Z0-9_]{1,127})\s*(?::\s*([A-Za-z_$][\w$]*)\s*)?(=)?"""
 )
 _JS_EMPTY_STRING_FALLBACK_RE = re.compile(r"""^\s*(?:\?\?|\|\|)\s*(?:""|''|``)""")
 _JS_FALLBACK_OP_RE = re.compile(r"""^\s*(?:\?\?|\|\||\?(?!\?|\.))""")
+_JS_COMPARE_OP_RE = re.compile(r"""^\s*(?:===?|!==?|[<>]=?|\bin\b)""")
 _JS_ASSERT_OP_RE = re.compile(r"""^!(?!=)""")
 _JS_IF_COND_BEFORE_RE = re.compile(r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!?\s*\Z""")
 _JS_NEGATED_IF_BEFORE_RE = re.compile(
@@ -1898,18 +2534,34 @@ _JS_PRIMARY_ENTRY_NAMES = frozenset(
 )
 
 
-def _alk_runner_python() -> str:
-    raw = os.getenv("ALK_RUNNER_PYTHON", "").strip()
-    if raw:
-        return raw
+def _read_setting_or_env(name: str) -> str:
     try:
         from django.conf import settings as django_settings
 
         if django_settings.configured:
-            return str(getattr(django_settings, "ALK_RUNNER_PYTHON", "") or "").strip()
+            val = getattr(django_settings, name, None)
+            if val is not None:
+                text = str(val).strip()
+                if text:
+                    return text
     except (ImportError, RuntimeError):
-        return ""
+        pass
+    return os.getenv(name, "").strip()
+
+
+def _discover_alk_runner_python() -> str:
+    for candidate in _ALK_RUNNER_CANDIDATE_PATHS:
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
     return ""
+
+
+def _alk_runner_python() -> str:
+    configured = _read_setting_or_env("ALK_RUNNER_PYTHON")
+    if configured:
+        return configured
+    return _discover_alk_runner_python()
 
 
 def _has_tree_sitter() -> bool:
@@ -1945,7 +2597,10 @@ def _run_alk_static_analysis_subprocess(
             return None
         executable = resolved
 
-    child_env: dict[str, str] = {_ALK_SUBPROCESS_GUARD_ENV: "1"}
+    child_env: dict[str, str] = {
+        _ALK_SUBPROCESS_GUARD_ENV: "1",
+        "PYTHONSAFEPATH": "1",
+    }
     for key in (
         "PATH",
         "HOME",
@@ -1960,40 +2615,145 @@ def _run_alk_static_analysis_subprocess(
             child_env[key] = val
     if use_llm_fallback:
         for key in ("ANTHROPIC_API_KEY", "AGENTCC_BASE_URL", "AGENTCC_API_KEY"):
-            val = os.environ.get(key)
+            val = _read_setting_or_env(key)
             if val:
                 child_env[key] = val
 
-    req_payload = {
-        "target_dir": str(target_dir),
-        "repo_root": str(repo_root),
-        "subfolder": subfolder,
-        "use_llm_fallback": bool(use_llm_fallback),
-        "llm_model": llm_model,
-    }
-    try:
-        proc = subprocess.run(
-            [executable, "-c", _ALK_SUBPROCESS_SCRIPT],
-            input=json.dumps(req_payload),
-            text=True,
-            capture_output=True,
-            timeout=_ALK_SUBPROCESS_TIMEOUT_SECONDS,
-            env=child_env,
-            cwd=tempfile.gettempdir(),
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
+    req_bytes = json.dumps(
+        {
+            "target_dir": str(target_dir),
+            "repo_root": str(repo_root),
+            "subfolder": subfolder,
+            "use_llm_fallback": bool(use_llm_fallback),
+            "llm_model": llm_model,
+        }
+    ).encode("utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="fa-alk-cwd-") as safe_cwd:
+        try:
+            proc = subprocess.Popen(
+                [executable, "-P", "-c", _ALK_SUBPROCESS_SCRIPT],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=child_env,
+                cwd=safe_cwd,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning(
+                "prebuild_gate_alk_subprocess_spawn_failed",
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+            return None
+
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        stdout_bytes = 0
+        stderr_bytes = 0
+        timed_out = False
+        stdout_overflow = False
+        deadline = time.monotonic() + _ALK_SUBPROCESS_TIMEOUT_SECONDS
+        sel = selectors.DefaultSelector()
+
+        try:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write(req_bytes)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+
+            if proc.stdout is not None:
+                sel.register(proc.stdout, selectors.EVENT_READ, data="stdout")
+            if proc.stderr is not None:
+                sel.register(proc.stderr, selectors.EVENT_READ, data="stderr")
+
+            while sel.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                events = sel.select(timeout=remaining)
+                if not events:
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
+                    continue
+                for key_obj, _mask in events:
+                    stream_fd = key_obj.fd
+                    try:
+                        chunk = os.read(stream_fd, _ARCHIVE_READ_CHUNK_BYTES)
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        sel.unregister(key_obj.fileobj)
+                        continue
+                    if key_obj.data == "stdout":
+                        stdout_bytes += len(chunk)
+                        if stdout_bytes > _ALK_SUBPROCESS_MAX_STDOUT_BYTES:
+                            stdout_overflow = True
+                            break
+                        stdout_chunks.append(chunk)
+                    elif stderr_bytes < _ALK_SUBPROCESS_MAX_STDERR_BYTES:
+                        keep = chunk[: _ALK_SUBPROCESS_MAX_STDERR_BYTES - stderr_bytes]
+                        stderr_chunks.append(keep)
+                        stderr_bytes += len(keep)
+                if stdout_overflow:
+                    break
+
+            if not timed_out and not stdout_overflow:
+                remaining = max(0.0, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+        finally:
+            sel.close()
+            if proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+    if timed_out:
         logger.warning(
-            "prebuild_gate_alk_subprocess_failed error=%s", type(exc).__name__
+            "prebuild_gate_alk_subprocess_timeout",
+            timeout_seconds=_ALK_SUBPROCESS_TIMEOUT_SECONDS,
         )
         return None
-    if proc.returncode != 0 or not proc.stdout:
+    if stdout_overflow:
+        logger.warning(
+            "prebuild_gate_alk_subprocess_stdout_overflow",
+            max_bytes=_ALK_SUBPROCESS_MAX_STDOUT_BYTES,
+        )
         return None
-    if len(proc.stdout) > _ALK_SUBPROCESS_MAX_STDOUT_BYTES:
+    if proc.returncode != 0:
+        logger.warning(
+            "prebuild_gate_alk_subprocess_nonzero",
+            returncode=proc.returncode,
+            stderr=b"".join(stderr_chunks).decode("utf-8", errors="replace").strip(),
+        )
+        return None
+    if not stdout_chunks:
+        logger.warning("prebuild_gate_alk_subprocess_empty_stdout")
         return None
     try:
-        parsed = json.loads(proc.stdout)
-    except ValueError:
+        parsed = json.loads(b"".join(stdout_chunks).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "prebuild_gate_alk_subprocess_invalid_json",
+            error_type=type(exc).__name__,
+        )
         return None
     return dict(parsed) if isinstance(parsed, Mapping) else None
 
@@ -2103,7 +2863,10 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             else:
                 optional.add(name)
         elif _JS_EMPTY_STRING_FALLBACK_RE.match(after):
-            if _JS_CRED_KEY_BEFORE_RE.search(before):
+            bind_m = _JS_BIND_BEFORE_RE.search(before)
+            if _JS_CRED_KEY_BEFORE_RE.search(before) or (
+                bind_m is not None and bind_m.group(1) in var_guards
+            ):
                 required.add(name)
             else:
                 optional.add(name)
@@ -2111,12 +2874,16 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             optional.add(name)
         elif _JS_IF_COND_BEFORE_RE.search(before):
             optional.add(name)
+        elif _JS_COMPARE_OP_RE.match(after):
+            optional.add(name)
+        elif _JS_CRED_KEY_BEFORE_RE.search(before):
+            required.add(name)
         else:
             bind_m = _JS_BIND_BEFORE_RE.search(before)
             if bind_m is not None and bind_m.group(1) in var_guards:
                 required.add(name)
             else:
-                required.add(name)
+                optional.add(name)
 
     for dmatch in _JS_ENV_DESTRUCT_RE.finditer(code):
         for item in dmatch.group(1).split(","):
@@ -2126,10 +2893,13 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             key = entry_m.group(1)
             if _is_ignored_js_env(key):
                 continue
-            if entry_m.group(2):
+            bound_name = entry_m.group(2) or key
+            if entry_m.group(3):
                 optional.add(key)
-            else:
+            elif bound_name in var_guards:
                 required.add(key)
+            else:
+                optional.add(key)
     return required, optional - required
 
 
@@ -2404,7 +3174,11 @@ def _run_alk_static_analysis(
                 raw_result = dict(raw)
         except _ANALYZER_FAULT_ERRORS as exc:
             fault_code = type(exc).__name__
-            logger.warning("prebuild_gate_alk_analyzer_fault error=%s", fault_code)
+            logger.warning(
+                "prebuild_gate_alk_analyzer_fault",
+                error_type=fault_code,
+                exc_info=True,
+            )
 
     if raw_result is None and not fault_code:
         try:
@@ -2432,7 +3206,13 @@ def _run_alk_static_analysis(
                     )
                     fw = _framework(fw_raw)
                     finished = True
-                except _ANALYZER_FAULT_ERRORS:
+                except _ANALYZER_FAULT_ERRORS as exc:
+                    logger.warning(
+                        "prebuild_gate_framework_detect_fault",
+                        subfolder=cand.subfolder,
+                        error_type=type(exc).__name__,
+                        exc_info=True,
+                    )
                     fw = _unknown()
                     finished = False
                 rows.append(Row(cand, fw, finished, False))
@@ -2525,7 +3305,11 @@ def _run_alk_static_analysis(
             raw_result = _unavailable_analysis_result()
         except _ANALYZER_FAULT_ERRORS as exc:
             fault_code = type(exc).__name__
-            logger.warning("prebuild_gate_alk_walk_fault error=%s", fault_code)
+            logger.warning(
+                "prebuild_gate_alk_walk_fault",
+                error_type=fault_code,
+                exc_info=True,
+            )
             raw_result = _unavailable_analysis_result(fault_code=fault_code)
 
     if raw_result is None:
@@ -2561,9 +3345,12 @@ def _normalize_analysis(
             str(ep).strip() for ep in (raw_entries or []) if str(ep or "").strip()
         )
     )
-    ov_entry = str(
+    raw_ov_entry = str(
         ov.get("entrypoint") or ov.get("entry") or ov.get("agent_entry") or ""
     ).strip()
+    ov_entry, ov_entry_valid = _normalize_subfolder(raw_ov_entry)
+    if not ov_entry_valid:
+        ov_entry = ""
     if ov_entry:
         entrypoints = [ov_entry, *[ep for ep in entrypoints if ep != ov_entry]]
 
@@ -2874,7 +3661,7 @@ def _normalize_analysis(
 def _build_missing_env_prompt(
     env_vars: Mapping[str, Any],
     provided_env_names: Iterable[str],
-) -> dict[str, Any]:
+) -> PrebuildMissingEnvPrompt:
     provided = {
         str(n).strip().upper() for n in provided_env_names if str(n or "").strip()
     }
@@ -2882,21 +3669,24 @@ def _build_missing_env_prompt(
     optional = list(env_vars.get("optional") or [])
     groups = [list(g) for g in (env_vars.get("either_or_groups") or []) if len(g) >= 2]
     missing_required = [name for name in required if name not in provided]
+    missing_optional = [name for name in optional if name not in provided]
     unsatisfied_groups = [
         grp for grp in groups if not any(name in provided for name in grp)
     ]
     return {
-        "required": required,
-        "either_or_groups": groups,
-        "optional": optional,
+        "required": missing_required,
+        "either_or_groups": unsatisfied_groups,
+        "optional": missing_optional,
+        "all_required": required,
+        "all_optional": optional,
         "missing_required": missing_required,
         "unsatisfied_groups": unsatisfied_groups,
     }
 
 
-def _dedupe_issues(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _dedupe_issues(items: Sequence[Mapping[str, Any]]) -> list[PrebuildGateIssue]:
     seen: set[str] = set()
-    out: list[dict[str, Any]] = []
+    out: list[PrebuildGateIssue] = []
     for item in items:
         code = str(item.get("code") or "warning")
         if code in seen:
@@ -2930,10 +3720,12 @@ def _resolve_picked_entry(
     resolved_target = target_dir.resolve()
     for base in (resolved_target, resolved_root):
         candidate = (base / clean_entry).resolve()
-        if candidate.is_relative_to(resolved_root) and candidate.is_file():
-            if candidate.is_relative_to(resolved_target):
-                return candidate.relative_to(resolved_target).as_posix(), True
-            return candidate.relative_to(resolved_root).as_posix(), True
+        if (
+            candidate.is_relative_to(resolved_root)
+            and candidate.is_relative_to(resolved_target)
+            and candidate.is_file()
+        ):
+            return candidate.relative_to(resolved_target).as_posix(), True
     return None, False
 
 
@@ -2952,7 +3744,8 @@ def _evaluate_directory(
     overrides: Mapping[str, Any] | None,
     t0: float,
     archive_inspected: bool,
-) -> dict[str, Any]:
+    archive_suggested_subfolders: Sequence[str] = (),
+) -> PrebuildGateResult:
     if int(source_stats.get("code_or_config_files") or 0) == 0:
         return _blocked_result(
             "empty_source",
@@ -2962,17 +3755,27 @@ def _evaluate_directory(
             subfolder=subfolder,
             archive_inspected=archive_inspected,
             source_stats=source_stats,
+            suggested_subfolders=[
+                sub for sub in archive_suggested_subfolders if sub != subfolder
+            ][:5],
         )
 
+    effective_overrides: dict[str, Any] = {
+        key: val
+        for key, val in (overrides or {}).items()
+        if key not in ("entrypoint", "entry", "agent_entry")
+    }
+    raw_entry_candidate = entry
+    if not str(raw_entry_candidate or "").strip() and overrides:
+        for key in ("entrypoint", "entry", "agent_entry"):
+            if str(overrides.get(key) or "").strip():
+                raw_entry_candidate = str(overrides[key])
+                break
     picked_entry, picked_entry_exists = _resolve_picked_entry(
-        entry, target_dir=target_dir, repo_root=repo_root
+        raw_entry_candidate, target_dir=target_dir, repo_root=repo_root
     )
-    effective_overrides: dict[str, Any] = dict(overrides or {})
     if picked_entry_exists and picked_entry:
-        if not any(
-            effective_overrides.get(k) for k in ("entrypoint", "entry", "agent_entry")
-        ):
-            effective_overrides["entrypoint"] = picked_entry
+        effective_overrides["entrypoint"] = picked_entry
 
     raw_analysis = _run_alk_static_analysis(
         target_dir,
@@ -2984,9 +3787,9 @@ def _evaluate_directory(
     norm = _normalize_analysis(raw_analysis, effective_overrides or None)
     pkg = _inspect_packaging_signals(target_dir, repo_root, subfolder)
 
-    blocks: list[dict[str, Any]] = []
-    warnings: list[dict[str, Any]] = []
-    info_notes: list[dict[str, Any]] = []
+    blocks: list[PrebuildGateIssue] = []
+    warnings: list[PrebuildGateIssue] = []
+    info_notes: list[PrebuildGateIssue] = []
 
     rejected_aliases = sorted(
         {
@@ -3012,6 +3815,23 @@ def _evaluate_directory(
         for item in (rm_details.get("runtime_blocks") or [])
         if isinstance(item, Mapping)
     ]
+    for rb in runtime_blocks:
+        blocks.append(
+            _make_issue(
+                str(rb.get("code") or "unsupported_runtime"),
+                str(
+                    rb.get("message")
+                    or "Repository runtime is not supported for hosted execution."
+                ),
+                str(
+                    rb.get("fix_suggestion")
+                    or rb.get("fix")
+                    or "Select a repository or subfolder that contains a Python or JS/TS AI agent."
+                ),
+                rb.get("evidence") or [],
+            )
+        )
+
     llm_signals = bool(norm["has_llm_or_agent_signals"]) or pkg["has_llm_sdk_signals"]
     llm_meta = norm["llm_fallback"] if isinstance(norm["llm_fallback"], Mapping) else {}
     refined_fields = [str(f) for f in (llm_meta.get("fields_refined") or [])]
@@ -3029,34 +3849,23 @@ def _evaluate_directory(
         and llm_neg_reason in _EXPLICIT_LLM_NEGATIVE_REASONS
     )
     structural_neg = norm["structural_negative_reason"]
+    archive_alt_subs = [
+        sub for sub in archive_suggested_subfolders if sub and sub != subfolder
+    ][:5]
 
     if (
-        not norm["analyzer_unavailable"]
+        not runtime_blocks
+        and not norm["analyzer_unavailable"]
         and not norm["agent_found"]
         and norm["framework"] in ("none", "", "unknown")
         and not norm["entrypoints"]
     ):
-        candidate_subs = norm["raw_suggested_subfolders"] or _list_candidate_subfolders(
-            repo_root
+        candidate_subs = (
+            norm["raw_suggested_subfolders"]
+            or _list_candidate_subfolders(repo_root)
+            or archive_alt_subs
         )
-        if runtime_blocks:
-            first_rb = runtime_blocks[0]
-            blocks.append(
-                _make_issue(
-                    str(first_rb.get("code") or "no_agent"),
-                    str(
-                        first_rb.get("message")
-                        or "No runnable AI agent was detected in this repository."
-                    ),
-                    str(
-                        first_rb.get("fix_suggestion")
-                        or first_rb.get("fix")
-                        or "Select a repository or subfolder that contains a Python or JS/TS AI agent."
-                    ),
-                    first_rb.get("evidence") or [],
-                )
-            )
-        elif structural_neg:
+        if structural_neg:
             neg_msg, neg_fix = _STRUCTURAL_NEGATIVE_MESSAGES.get(
                 structural_neg,
                 (
@@ -3143,6 +3952,7 @@ def _evaluate_directory(
         or agent_subfolders
         or pkg["workspace_packages"][:5]
         or pkg["subproject_dirs"][:5]
+        or archive_alt_subs
     )
 
     if norm["agent_found"]:
@@ -3569,7 +4379,7 @@ def _evaluate_directory(
         "agents": norm["agents"],
         "suggested_subfolders": suggested_subfolders,
         "truncated": norm["truncated"],
-        "source_stats": dict(source_stats),
+        "source_stats": _coerce_source_stats(source_stats, subfolder),
         "estimated_compute_saved": _compute_saved(verdict == "block"),
         "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
         "llm_fallback": norm["llm_fallback"],
@@ -3589,7 +4399,7 @@ def evaluate_prebuild_gate(
     browser_disabled: bool = False,
     provided_env_names: Iterable[str] = (),
     overrides: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> PrebuildGateResult:
     t0 = time.monotonic()
     clean_subfolder, sub_valid = _normalize_subfolder(subfolder)
     if not sub_valid:
@@ -3619,9 +4429,13 @@ def evaluate_prebuild_gate(
         with tempfile.TemporaryDirectory(prefix="fa-prebuild-") as tmp_str:
             tmp_root = Path(tmp_str)
             if is_zip:
-                stats, err = _extract_zip_to_dir(raw_bytes, tmp_root, clean_subfolder)
+                stats, archive_subfolders, err = _extract_zip_to_dir(
+                    raw_bytes, tmp_root, clean_subfolder
+                )
             else:
-                stats, err = _extract_tar_to_dir(raw_bytes, tmp_root, clean_subfolder)
+                stats, archive_subfolders, err = _extract_tar_to_dir(
+                    raw_bytes, tmp_root, clean_subfolder
+                )
             if err is not None:
                 return _blocked_result(
                     err[0],
@@ -3635,7 +4449,7 @@ def evaluate_prebuild_gate(
 
             target_dir = tmp_root / clean_subfolder if clean_subfolder else tmp_root
             if clean_subfolder and not target_dir.is_dir():
-                suggestions = _list_candidate_subfolders(tmp_root)
+                suggestions = _list_candidate_subfolders(tmp_root) or archive_subfolders
                 fix = (
                     f"Choose an existing subfolder such as `{suggestions[0]}`."
                     if suggestions
@@ -3664,6 +4478,7 @@ def evaluate_prebuild_gate(
                 overrides=overrides,
                 t0=t0,
                 archive_inspected=True,
+                archive_suggested_subfolders=archive_subfolders,
             )
 
     source_path = Path(source)
@@ -3721,15 +4536,15 @@ def evaluate_prebuild_gate(
             suggested_subfolders=suggestions,
         )
 
-    stats, err = _inventory_directory(target_dir, clean_subfolder)
-    if err is not None:
+    dir_stats, dir_err = _inventory_directory(target_dir, clean_subfolder)
+    if dir_err is not None:
         return _blocked_result(
-            err[0],
-            err[1],
-            err[2],
+            dir_err[0],
+            dir_err[1],
+            dir_err[2],
             t0=t0,
             subfolder=clean_subfolder,
-            source_stats=stats,
+            source_stats=dir_stats,
         )
 
     return _evaluate_directory(
@@ -3737,7 +4552,7 @@ def evaluate_prebuild_gate(
         repo_root=resolved_root,
         subfolder=clean_subfolder,
         entry=entry,
-        source_stats=stats,
+        source_stats=dir_stats,
         use_llm_fallback=use_llm_fallback,
         llm_model=llm_model,
         probe_results=probe_results,
@@ -3746,29 +4561,4 @@ def evaluate_prebuild_gate(
         overrides=overrides,
         t0=t0,
         archive_inspected=True,
-    )
-
-
-def evaluate_prebuild_gate_from_archive(
-    archive: bytes,
-    *,
-    subfolder: str = "",
-    entry: str | None = None,
-    use_llm_fallback: bool = False,
-    llm_model: str | None = None,
-    probe_results: Sequence[Mapping[str, Any]] = (),
-    browser_disabled: bool = False,
-    provided_env_names: Iterable[str] = (),
-    overrides: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    return evaluate_prebuild_gate(
-        archive,
-        subfolder=subfolder,
-        entry=entry,
-        use_llm_fallback=use_llm_fallback,
-        llm_model=llm_model,
-        probe_results=probe_results,
-        browser_disabled=browser_disabled,
-        provided_env_names=provided_env_names,
-        overrides=overrides,
     )

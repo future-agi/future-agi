@@ -2271,6 +2271,8 @@ _SOURCE_SCAN_SKIP_DIRS = (
 )
 _SOURCE_SCAN_MAX_FILE_BYTES = PREBUILD_MAX_FILE_BYTES
 _SOURCE_SCAN_MAX_FILES = PREBUILD_MAX_FILES
+_SOURCE_SCAN_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+_SOURCE_SCAN_DEFAULT_MAX_ELAPSED_SECONDS = 15.0
 
 
 class _ConnectorSignature(NamedTuple):
@@ -2481,7 +2483,8 @@ def _source_texts(
     extra_suffixes: tuple[str, ...] = (),
     extra_names: AbstractSet[str] = frozenset(),
     member_observer: Callable[[str, int], None] | None = None,
-    max_elapsed_seconds: float | None = None,
+    max_elapsed_seconds: float | None = _SOURCE_SCAN_DEFAULT_MAX_ELAPSED_SECONDS,
+    max_total_bytes: int = _SOURCE_SCAN_MAX_TOTAL_BYTES,
     truncated_out: list[bool] | None = None,
     skip_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
@@ -2499,6 +2502,7 @@ def _source_texts(
     folder = (subfolder or "").strip("/")
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
+        total_bytes = 0
         for member in tar:
             if deadline is not None and time.monotonic() >= deadline:
                 if truncated_out is not None:
@@ -2529,16 +2533,29 @@ def _source_texts(
                 continue
             if skip_name is not None and skip_name(name):
                 continue
-            if scanned >= _SOURCE_SCAN_MAX_FILES:
+            if scanned >= _SOURCE_SCAN_MAX_FILES or total_bytes >= max_total_bytes:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            remaining = max_total_bytes - total_bytes
+            if member.size > remaining:
                 if truncated_out is not None:
                     truncated_out.append(True)
                 return
             handle = tar.extractfile(member)
             if handle is None:
                 continue
+            raw = handle.read()
+            if len(raw) > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if len(raw) > remaining:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            total_bytes += len(raw)
             scanned += 1
             label = rel_path if relative else name
-            yield label, handle.read().decode("utf-8", "ignore")
+            yield label, raw.decode("utf-8", "ignore")
 
 
 def detect_source_credentials(
@@ -3340,6 +3357,8 @@ def _prebuild_gate_fault_result(
             "required": [],
             "either_or_groups": [],
             "optional": [],
+            "all_required": [],
+            "all_optional": [],
             "missing_required": [],
             "unsatisfied_groups": [],
         },
@@ -3379,71 +3398,29 @@ def detect_source_prebuild_gate(
 ) -> dict[str, Any]:
     clean_subfolder = str(subfolder or "")
     try:
-        return evaluate_prebuild_gate(
-            archive,
-            subfolder=clean_subfolder,
-            entry=entry,
-            use_llm_fallback=use_llm_fallback,
-            llm_model=llm_model,
-            probe_results=list(probe_results),
-            browser_disabled=browser_disabled,
-            provided_env_names=provided_env_names,
-            overrides=overrides,
+        return dict(
+            evaluate_prebuild_gate(
+                archive,
+                subfolder=clean_subfolder,
+                entry=entry,
+                use_llm_fallback=use_llm_fallback,
+                llm_model=llm_model,
+                probe_results=list(probe_results),
+                browser_disabled=browser_disabled,
+                provided_env_names=provided_env_names,
+                overrides=overrides,
+            )
         )
     except (*_ANALYZER_FAULT_ERRORS, tarfile.TarError, zlib.error) as exc:
         fault_name = type(exc).__name__
-        logger.warning("detect_source_prebuild_gate_fault error=%s", fault_name)
+        logger.warning(
+            "detect_source_prebuild_gate_fault error=%s",
+            fault_name,
+            exc_info=True,
+        )
         return _prebuild_gate_fault_result(
             subfolder=clean_subfolder, fault_name=fault_name
         )
-
-
-def detect_source_env_reads(
-    archive: bytes,
-    *,
-    subfolder: str | None = None,
-    use_llm_fallback: bool = False,
-    llm_model: str | None = None,
-) -> tuple[list[str], list[str], list[list[str]], dict[str, Any]]:
-    gate = detect_source_prebuild_gate(
-        archive,
-        subfolder=subfolder,
-        use_llm_fallback=use_llm_fallback,
-        llm_model=llm_model,
-    )
-    env_vars = gate.get("env_vars") or {}
-    return (
-        list(env_vars.get("required") or []),
-        list(env_vars.get("optional") or []),
-        [
-            list(grp)
-            for grp in (env_vars.get("either_or_groups") or [])
-            if len(grp) >= 2
-        ],
-        gate,
-    )
-
-
-def detect_source_runtime_and_gate(
-    archive: bytes,
-    *,
-    subfolder: str | None = None,
-    scan_doc: Mapping[str, Any] | None = None,
-    use_llm_fallback: bool = False,
-    llm_model: str | None = None,
-) -> dict[str, Any]:
-    gate = detect_source_prebuild_gate(
-        archive,
-        subfolder=subfolder,
-        use_llm_fallback=use_llm_fallback,
-        llm_model=llm_model,
-    )
-    return {
-        **gate,
-        "preflight_verdict": gate["verdict"],
-        "install_cmd": gate.get("install_command") or "",
-        "start_cmd": gate.get("start_command") or "",
-    }
 
 
 # How much of the guest's entrypoint log a failure keeps, from its end.

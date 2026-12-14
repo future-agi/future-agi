@@ -161,6 +161,33 @@ describe("FoundAgents tool count display", () => {
     expect(uncountedCard).not.toHaveTextContent("0 tools");
   });
 
+  it("renders tools not counted yet when tools is 0 on other or custom_loop frameworks", () => {
+    const { unmount } = renderCard(
+      makeAgent({
+        framework: { name: "other", version: null, label: "Omega" },
+        confidence: "high",
+        estimates: { tools: 0, prompt_files: 1 },
+      }),
+    );
+
+    const otherCard = screen.getByTestId("found-agent-support-agent");
+    expect(otherCard).toHaveTextContent("tools not counted yet");
+    expect(otherCard).not.toHaveTextContent("0 tools");
+    unmount();
+
+    renderCard(
+      makeAgent({
+        framework: { name: "custom_loop", version: null, label: null },
+        confidence: "high",
+        estimates: { tools: 0, prompt_files: 1 },
+      }),
+    );
+
+    const customLoopCard = screen.getByTestId("found-agent-support-agent");
+    expect(customLoopCard).toHaveTextContent("tools not counted yet");
+    expect(customLoopCard).not.toHaveTextContent("0 tools");
+  });
+
   it("keeps a real zero meaningful on a high-confidence recognised framework", () => {
     renderCard(
       makeAgent({

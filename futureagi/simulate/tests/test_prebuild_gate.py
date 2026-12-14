@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import tarfile
+import zipfile
 from unittest.mock import patch
 
 from simulate.services import prebuild_gate
@@ -286,7 +287,8 @@ def test_js_ts_fallback_covers_langgraph_mastra_openai_and_anthropic_and_skips_s
             "mastra",
             'import { Agent } from "@mastra/core/agent";\n'
             "export const a = new Agent({ name: 'a' });\n"
-            'const k = process.env["ANTHROPIC_API_KEY"];\n',
+            'const k = process.env["ANTHROPIC_API_KEY"];\n'
+            "if (!k) { throw new Error('missing key'); }\n",
             ["ANTHROPIC_API_KEY"],
         ),
         (
@@ -339,3 +341,336 @@ def test_js_ts_fallback_covers_langgraph_mastra_openai_and_anthropic_and_skips_s
         encoding="utf-8",
     )
     assert _detect_js_ts_agent_fallback(sdk_dir) is None
+
+
+def test_js_ts_fallback_defaults_boolean_and_bare_env_reads_to_optional(tmp_path):
+    (tmp_path / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "js-env-test",
+                "private": True,
+                "scripts": {"start": "node index.ts"},
+                "dependencies": {"ai": "^6.0.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "index.ts").write_text(
+        'import { generateText } from "ai";\n'
+        'const t = process.env.ENABLE_TRACING === "true";\n'
+        "const bare = process.env.SOME_FEATURE_FLAG;\n"
+        'const { UNGUARDED_OPT, DEFAULTED_OPT = "x", GUARDED_REQ } = process.env;\n'
+        "if (!GUARDED_REQ) { throw new Error('missing'); }\n"
+        "const exaKey = process.env.EXA_API_KEY;\n"
+        "if (!exaKey) { throw new Error('missing exa'); }\n"
+        "const openAiKey = process.env.OPENAI_API_KEY!;\n"
+        "export const run = () => generateText({ apiKey: process.env.OPENROUTER_API_KEY || '' });\n",
+        encoding="utf-8",
+    )
+
+    res = _detect_js_ts_agent_fallback(tmp_path)
+    assert res is not None
+    assert res["env_vars"]["required"] == [
+        "EXA_API_KEY",
+        "GUARDED_REQ",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+    ]
+    for opt_name in (
+        "ENABLE_TRACING",
+        "SOME_FEATURE_FLAG",
+        "UNGUARDED_OPT",
+        "DEFAULTED_OPT",
+    ):
+        assert opt_name in res["env_vars"]["optional"]
+        assert opt_name not in res["env_vars"]["required"]
+
+
+def test_alk_runner_subprocess_uses_safepath_private_cwd_and_caps_stdout(
+    monkeypatch, tmp_path
+):
+    stub_root = tmp_path / "stub_safe"
+    stub_mod = stub_root / "fi" / "alk" / "harness"
+    stub_mod.mkdir(parents=True)
+    for pkg_dir in (stub_root / "fi", stub_root / "fi" / "alk", stub_mod):
+        (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (stub_mod / "static_analyzer.py").write_text(
+        "import os, sys, tempfile\n"
+        "from pathlib import Path\n"
+        "def analyze_target(target_dir, *, repo_root=None, subfolder='', use_llm_fallback=False, llm_model=None):\n"
+        "    cwd = Path.cwd().resolve()\n"
+        "    assert cwd != Path(tempfile.gettempdir()).resolve()\n"
+        "    assert list(cwd.iterdir()) == []\n"
+        "    assert '' not in sys.path\n"
+        "    assert Path(sys.path[0]).resolve() != Path(tempfile.gettempdir()).resolve()\n"
+        "    assert os.environ.get('PYTHONSAFEPATH') == '1'\n"
+        "    if os.environ.get('TRIGGER_OVERFLOW') == '1':\n"
+        "        return {'agent_found': True, 'blob': 'x' * 4096}\n"
+        "    return {\n"
+        "        'agent_found': True,\n"
+        "        'entrypoints': ['agent.py'],\n"
+        "        'framework': 'langgraph',\n"
+        "        'env_vars': {'required': [], 'optional': [], 'either_or_groups': [], 'all_names': []},\n"
+        "        'run_mode': {'mode': 'cli', 'language': 'python', 'runtime_supported': True},\n"
+        "        'confidence': {'overall': 'high'},\n"
+        "    }\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setitem(sys.modules, "fi.alk.harness.static_analyzer", None)
+    monkeypatch.setenv("PYTHONPATH", str(stub_root))
+    monkeypatch.delenv("ALK_RUNNER_PYTHON", raising=False)
+    monkeypatch.setattr(prebuild_gate, "_ALK_RUNNER_CANDIDATE_PATHS", (sys.executable,))
+
+    agent_dir = tmp_path / "repo"
+    agent_dir.mkdir()
+    (agent_dir / "agent.py").write_text("print('ok')\n", encoding="utf-8")
+
+    result = prebuild_gate._run_alk_static_analysis_subprocess(
+        agent_dir,
+        repo_root=agent_dir,
+        subfolder="",
+        use_llm_fallback=False,
+    )
+    assert result is not None
+    assert result["agent_found"] is True
+
+    monkeypatch.setattr(prebuild_gate, "_ALK_SUBPROCESS_MAX_STDOUT_BYTES", 512)
+    monkeypatch.setattr(
+        prebuild_gate,
+        "_ALK_SUBPROCESS_SCRIPT",
+        "import sys; sys.stdout.write('x' * 2048)\n",
+    )
+    overflowed = prebuild_gate._run_alk_static_analysis_subprocess(
+        agent_dir,
+        repo_root=agent_dir,
+        subfolder="",
+        use_llm_fallback=False,
+    )
+    assert overflowed is None
+
+
+def _zip_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, raw in files.items():
+            zf.writestr(name, raw)
+    return buf.getvalue()
+
+
+def test_zip_extraction_whitelists_ancestors_accounts_actual_bytes_and_suggests_subfolders(
+    monkeypatch, tmp_path
+):
+    archive = _zip_bytes(
+        {
+            "source/README.md": b"not a manifest\n",
+            "source/pyproject.toml": b"[project]\nname='root'\n",
+            "source/agent_a/pyproject.toml": b"[project]\nname='a'\n",
+            "source/agent_a/main.py": b"print('a')\n",
+            "source/agent_b/requirements.txt": b"openai\n",
+        }
+    )
+    dest = tmp_path / "out"
+    dest.mkdir()
+    stats, suggestions, err = prebuild_gate._extract_zip_to_dir(
+        archive, dest, "agent_a"
+    )
+    assert err is None
+    assert stats is not None
+    assert (dest / "pyproject.toml").is_file()
+    assert not (dest / "README.md").exists()
+    assert (dest / "agent_a" / "main.py").is_file()
+    assert suggestions == ["agent_a", "agent_b"]
+
+    missing_sub = evaluate_prebuild_gate(archive, subfolder="missing_sub")
+    assert missing_sub["verdict"] == "block"
+    assert missing_sub["blocks"][0]["code"] == "subfolder_not_found"
+    assert missing_sub["suggested_subfolders"] == ["agent_a", "agent_b"]
+
+    quota_archive = _zip_bytes(
+        {
+            "source/pyproject.toml": b"a" * 600,
+            "source/agent_a/main.py": b"b" * 600,
+        }
+    )
+    monkeypatch.setattr(prebuild_gate, "PREBUILD_MAX_BYTES", 1024)
+    blocked = evaluate_prebuild_gate(quota_archive, subfolder="agent_a")
+    assert blocked["verdict"] == "block"
+    assert blocked["blocks"][0]["code"] == "source_too_large"
+
+    spoof_zip = _zip_bytes({"agent.py": b"x" * 10})
+    with patch.object(
+        zipfile.ZipFile,
+        "open",
+        side_effect=lambda *_args, **_kwargs: io.BytesIO(b"x" * 1500),
+    ):
+        spoof_blocked = evaluate_prebuild_gate(spoof_zip)
+    assert spoof_blocked["verdict"] == "block"
+    assert spoof_blocked["blocks"][0]["code"] == "source_too_large"
+
+
+def test_tar_extraction_streams_without_getmembers_validates_symlinks_and_accounts_ancestors(
+    monkeypatch, tmp_path
+):
+    def _forbid_getmembers(*_args, **_kwargs):
+        raise AssertionError("getmembers must not be called")
+
+    monkeypatch.setattr(tarfile.TarFile, "getmembers", _forbid_getmembers)
+
+    archive = _tarball(
+        {
+            "README.md": "ignore ancestor\n",
+            "pyproject.toml": "[project]\nname='root'\n",
+            "svc_a/pyproject.toml": "[project]\nname='a'\n",
+            "svc_a/agent.py": "print('a')\n",
+            "svc_b/requirements.txt": "openai\n",
+        }
+    )
+    dest = tmp_path / "tar_out"
+    dest.mkdir()
+    stats, suggestions, err = prebuild_gate._extract_tar_to_dir(archive, dest, "svc_a")
+    assert err is None
+    assert stats is not None
+    assert (dest / "pyproject.toml").is_file()
+    assert not (dest / "README.md").exists()
+    assert suggestions == ["svc_a", "svc_b"]
+
+    missing_sub = evaluate_prebuild_gate(archive, subfolder="does_not_exist")
+    assert missing_sub["verdict"] == "block"
+    assert missing_sub["blocks"][0]["code"] == "subfolder_not_found"
+    assert missing_sub["suggested_subfolders"] == ["svc_a", "svc_b"]
+
+    def _tar_with_symlink(link_path: str, link_target: str) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            raw = b"print('ok')\n"
+            reg = tarfile.TarInfo("source/agent.py")
+            reg.size = len(raw)
+            tar.addfile(reg, io.BytesIO(raw))
+            sym = tarfile.TarInfo(link_path)
+            sym.type = tarfile.SYMTYPE
+            sym.linkname = link_target
+            tar.addfile(sym)
+        return buf.getvalue()
+
+    ignored_escape = evaluate_prebuild_gate(
+        _tar_with_symlink("source/node_modules/evil", "../../etc/passwd")
+    )
+    assert ignored_escape["verdict"] == "block"
+    assert ignored_escape["blocks"][0]["code"] == "security_violation"
+
+    post_strip_escape = evaluate_prebuild_gate(
+        _tar_with_symlink("source/evil", "../outside")
+    )
+    assert post_strip_escape["verdict"] == "block"
+    assert post_strip_escape["blocks"][0]["code"] == "security_violation"
+
+    quota_tar = _tarball(
+        {
+            "pyproject.toml": "a" * 600,
+            "svc_a/agent.py": "b" * 600,
+        }
+    )
+    monkeypatch.setattr(prebuild_gate, "PREBUILD_MAX_BYTES", 1024)
+    quota_blocked = evaluate_prebuild_gate(quota_tar, subfolder="svc_a")
+    assert quota_blocked["verdict"] == "block"
+    assert quota_blocked["blocks"][0]["code"] == "source_too_large"
+
+
+def test_overrides_entrypoint_traversal_blocked_and_runtime_blocks_enforced(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "README.md").write_text("root file\n", encoding="utf-8")
+    sub = tmp_path / "agents" / "support"
+    sub.mkdir(parents=True)
+    (sub / "app.py").write_text("print('hi')\n", encoding="utf-8")
+
+    class _NoAgentMod:
+        @staticmethod
+        def analyze_target(*_args, **_kwargs):
+            return {
+                "agent_found": False,
+                "entrypoints": [],
+                "framework": "none",
+                "env_vars": {
+                    "required": [],
+                    "optional": [],
+                    "either_or_groups": [],
+                    "all_names": [],
+                },
+                "run_mode": {
+                    "mode": "none",
+                    "language": "python",
+                    "runtime_supported": True,
+                },
+                "confidence": {"overall": "high"},
+            }
+
+    monkeypatch.setitem(sys.modules, "fi.alk.harness.static_analyzer", _NoAgentMod())
+
+    traversal_ov = evaluate_prebuild_gate(
+        sub,
+        repo_root=tmp_path,
+        subfolder="agents/support",
+        overrides={"entrypoint": "../escape.py"},
+    )
+    assert traversal_ov["picked_entry_exists"] is False
+    assert traversal_ov["agent_found"] is False
+    assert traversal_ov["entrypoints"] == []
+    assert traversal_ov["verdict"] == "block"
+
+    outside_sub = evaluate_prebuild_gate(
+        sub,
+        repo_root=tmp_path,
+        subfolder="agents/support",
+        entry="README.md",
+    )
+    assert outside_sub["picked_entry_exists"] is False
+    assert outside_sub["agent_found"] is False
+
+    class _RuntimeBlockedAgentMod:
+        @staticmethod
+        def analyze_target(*_args, **_kwargs):
+            return {
+                "agent_found": True,
+                "entrypoints": ["app.py"],
+                "framework": "langgraph",
+                "env_vars": {
+                    "required": ["OPENAI_API_KEY", "TAVILY_API_KEY"],
+                    "optional": ["LOG_LEVEL"],
+                    "either_or_groups": [],
+                    "all_names": ["OPENAI_API_KEY", "TAVILY_API_KEY", "LOG_LEVEL"],
+                },
+                "run_mode": {
+                    "mode": "cli",
+                    "language": "rust",
+                    "runtime_supported": False,
+                    "runtime_blocks": [
+                        {
+                            "code": "unsupported_runtime",
+                            "message": "Rust runtime is unsupported.",
+                            "fix_suggestion": "Use Python or JS/TS.",
+                        }
+                    ],
+                },
+                "confidence": {"overall": "high"},
+            }
+
+    monkeypatch.setitem(
+        sys.modules, "fi.alk.harness.static_analyzer", _RuntimeBlockedAgentMod()
+    )
+    blocked = evaluate_prebuild_gate(
+        sub,
+        repo_root=tmp_path,
+        subfolder="agents/support",
+        provided_env_names=["OPENAI_API_KEY"],
+    )
+    assert blocked["agent_found"] is True
+    assert blocked["verdict"] == "block"
+    assert blocked["blocks"][0]["code"] == "unsupported_runtime"
+    assert blocked["missing_env_prompt"]["required"] == ["TAVILY_API_KEY"]
+    assert blocked["missing_env_prompt"]["all_required"] == [
+        "OPENAI_API_KEY",
+        "TAVILY_API_KEY",
+    ]
+    assert blocked["missing_env_prompt"]["all_optional"] == ["LOG_LEVEL"]

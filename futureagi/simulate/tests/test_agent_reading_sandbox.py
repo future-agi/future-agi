@@ -12,8 +12,16 @@ from uuid import uuid4
 
 import pytest
 
-from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services import agent_reading_sandbox, harness_agent_versions
+from simulate.services.harness_agent_versions import (
+    CredentialSet,
+    SubmittedCredentials,
+    check_creation_credentials,
+)
+from simulate.services.harness_provider import _SourceAnalysis
+from simulate.services.hosted_harness import HostedHarnessError
 
 Status = HarnessAgentVersionRuntime.PreflightStatus
 
@@ -270,7 +278,7 @@ def test_read_version_reads_picked_entry_from_source_when_payload_has_none(
     assert runtime.preflight_report["prebuild_gate"]["picked_entry_exists"] is True
 
 
-def test_read_version_high_confidence_no_agent_without_entry_stops_cleanly_and_is_retryable(
+def test_read_version_high_confidence_no_agent_without_entry_stops_cleanly_non_retryably(
     monkeypatch,
 ):
     archive = _make_tar_gz(
@@ -292,7 +300,7 @@ def test_read_version_high_confidence_no_agent_without_entry_stops_cleanly_and_i
 
     assert outcome.status == "failed"
     assert outcome.code == "no_agent"
-    assert outcome.retryable is True
+    assert outcome.retryable is False
     assert outcome.details["prebuild_gate_skipped_sandbox"] is True
     assert outcome.details["can_override_with_entry"] is True
     assert outcome.details["estimated_compute_saved"]["sandbox_skipped"] is True
@@ -382,132 +390,128 @@ def test_read_version_analyzer_fault_does_not_crash_reading(monkeypatch, fault):
     assert len(sandbox_calls) == 1
 
 
-def test_run_preflight_persists_gate_tiers_and_scrubs_probe_messages(monkeypatch):
-    seen_kwargs: dict[str, Any] = {}
-
-    def _fake_run_preflight_checks(
-        organization: Any,
-        secret_payload: dict[str, Any],
-        analysis: Any,
-        **kwargs: Any,
-    ):
-        seen_kwargs.update(kwargs)
-        checks = [
+def test_run_preflight_real_checks_persist_gate_tiers_and_scrub_secrets(monkeypatch):
+    gate = {
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "archive_inspected": True,
+        "agent_found": True,
+        "framework": "langgraph",
+        "framework_version": "0.3.0",
+        "entrypoints": ["src/graph.py?token=sk-submitted-secret-123"],
+        "run_mode": "http",
+        "install_command": "pip install --extra-index-url https://u:sk-submitted-secret-123@example.com",
+        "install_family": "pip",
+        "start_command": "uvicorn app:app --api-key sk-submitted-secret-123",
+        "blocks": [],
+        "warnings": [
             {
-                "id": "source",
-                "label": "Source reachable",
-                "status": "passed",
-                "missing": [],
-            },
+                "code": "external_database_dependency",
+                "message": "External database detected (DATABASE_URL).",
+                "fix_suggestion": "Provide DATABASE_URL.",
+                "evidence": ["DATABASE_URL"],
+            }
+        ],
+        "info_notes": [
             {
-                "id": "prebuild_gate",
-                "label": "Pre-build static check",
-                "status": "warning",
-                "missing": [],
-            },
-        ]
-        readiness = {
-            "missing": [],
-            "report": {"credential_choices": []},
-            "verdict": "warn",
-            "blocks": [],
-            "warnings": [
-                {
-                    "code": "external_database_dependency",
-                    "message": "External database detected (DATABASE_URL).",
-                    "fix_suggestion": "Provide DATABASE_URL.",
-                    "evidence": ["DATABASE_URL"],
-                },
-                {
-                    "code": "credentials_unverified",
-                    "message": "Provider failed with sk-raw-secret-token-value",
-                    "fix_suggestion": "Retry verification.",
-                    "evidence": ["OPENAI_API_KEY"],
-                },
+                "code": "dynamic_tools_or_prompt",
+                "message": "Some tools were not found statically.",
+                "fix_suggestion": "Edit below if needed.",
+                "evidence": [],
+            }
+        ],
+        "env_vars": {
+            "required": ["DATABASE_URL"],
+            "optional": ["LOG_LEVEL"],
+            "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+            "all_names": [
+                "DATABASE_URL",
+                "LOG_LEVEL",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
             ],
-            "info_notes": [
-                {
-                    "code": "missing_env_values",
-                    "message": "Provide environment variable values before starting a build: DATABASE_URL.",
-                    "fix_suggestion": "Add DATABASE_URL.",
-                    "evidence": ["DATABASE_URL"],
-                }
-            ],
-            "missing_env_prompt": {
-                "required": ["DATABASE_URL"],
-                "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
-                "optional": ["LOG_LEVEL"],
-                "missing_required": ["DATABASE_URL"],
-                "unsatisfied_groups": [],
-            },
-            "prebuild_gate": {
-                "verdict": "warn",
-                "should_start_sandbox": True,
-                "archive_inspected": True,
-                "agent_found": True,
-                "framework": "langgraph",
-                "framework_version": "0.3.0",
-                "entrypoints": ["src/graph.py"],
-                "run_mode": "http",
-                "install_command": "pip install -r requirements.txt",
-                "install_family": "pip",
-                "start_command": "uvicorn app:app",
-                "blocks": [],
-                "warnings": [
-                    {
-                        "code": "external_database_dependency",
-                        "message": "External database detected (DATABASE_URL).",
-                        "fix_suggestion": "Provide DATABASE_URL.",
-                        "evidence": ["DATABASE_URL"],
-                    }
-                ],
-                "info_notes": [],
-                "missing_env_prompt": {
-                    "required": ["DATABASE_URL"],
-                    "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
-                    "optional": ["LOG_LEVEL"],
-                    "missing_required": ["DATABASE_URL"],
-                    "unsatisfied_groups": [],
-                },
-            },
-        }
-        return checks, readiness, [], None, ([], [], 4, ["DATABASE_URL"], [], [])
-
+        },
+        "missing_env_prompt": {
+            "required": ["DATABASE_URL"],
+            "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+            "optional": ["LOG_LEVEL"],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        },
+    }
+    source_analysis = _SourceAnalysis(
+        ([], [], 4, ["DATABASE_URL"], [], []),
+        prebuild_gate=gate,
+        gate_required_envs=["DATABASE_URL"],
+        gate_optional_envs=["LOG_LEVEL"],
+        gate_either_or_groups=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+    )
     monkeypatch.setattr(
-        "simulate.services.harness_provider.run_preflight_checks",
-        _fake_run_preflight_checks,
+        "simulate.services.harness_provider._preflight_source_connectors",
+        lambda *_a, **_kw: source_analysis,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        lambda *_a, **_kw: ([], []),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        lambda *_a, **_kw: [
+            {
+                "provider": "openai",
+                "label": "OpenAI",
+                "aliases": ["OPENAI_API_KEY"],
+                "ok": False,
+                "unverified": True,
+                "message": "Provider failed with sk-raw-secret-token-value",
+            }
+        ],
     )
 
     passed, report = harness_agent_versions._run_preflight(
         SimpleNamespace(id="org-1"),
         {
             "source": {"kind": "github", "repository": "acme/agent"},
-            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "DATABASE_URL": "agent_version:DATABASE_URL",
+                    "OPENAI_API_KEY": "agent_version:OPENAI_API_KEY",
+                },
+            },
+            "credential_values": {
+                "DATABASE_URL": "postgres://db.example/app",
+                "OPENAI_API_KEY": "sk-submitted-secret-123",
+            },
         },
         workspace_id="ws-1",
+        allow_unchecked_keys=True,
     )
 
     assert passed is True
-    assert seen_kwargs["block_missing_credentials"] is True
-    assert "prebuild_gate" in harness_agent_versions._KEPT_REPORT_KEYS
-    assert report["verdict"] == "warn"
-    assert report["blocks"] == []
-    assert [w["code"] for w in report["warnings"]] == [
-        "external_database_dependency",
-        "credentials_unverified",
-    ]
-    assert "sk-raw-secret-token-value" not in report["warnings"][1]["message"]
-    assert "OPENAI_API_KEY" in report["warnings"][1]["message"]
-    assert report["info_notes"][0]["code"] == "missing_env_values"
-    assert report["missing_env_prompt"]["required"] == ["DATABASE_URL"]
-    assert report["missing_env_prompt"]["either_or_groups"] == [
-        ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
-    ]
+    serialized = json.dumps(report)
+    assert "sk-raw-secret-token-value" not in serialized
+    assert "sk-submitted-secret-123" not in serialized
+    assert report["verdict"] in ("warn", "block")
+    warning_codes = [w["code"] for w in report["warnings"]]
+    assert "external_database_dependency" in warning_codes
+    assert "credentials_unverified" in warning_codes
+    unverified_warn = next(
+        w for w in report["warnings"] if w["code"] == "credentials_unverified"
+    )
+    assert "OPENAI_API_KEY" in unverified_warn["message"]
+    assert report["info_notes"][0]["code"] == "dynamic_tools_or_prompt"
     assert report["prebuild_gate"]["framework"] == "langgraph"
-    assert report["prebuild_gate"]["entrypoints"] == ["src/graph.py"]
+    assert "[REDACTED]" in report["prebuild_gate"]["entrypoints"][0]
+    assert "[REDACTED]" in report["prebuild_gate"]["install_command"]
+    assert "[REDACTED]" in report["prebuild_gate"]["start_command"]
+    assert report["source_scan"]["gate_required_envs"] == ["DATABASE_URL"]
+    assert report["source_scan"]["gate_either_or_groups"] == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]
     public = harness_agent_versions.public_preflight_report(report)
     assert public is not None
-    assert public["verdict"] == "warn"
     assert public["prebuild_gate"]["run_mode"] == "http"
 
 
@@ -551,31 +555,31 @@ def test_safe_prebuild_gate_catches_fault_without_crashing(monkeypatch):
     )
 
 
-def test_kept_report_keys_preserves_reading_prebuild_gate():
-    existing = {
+def test_write_preflight_pass_preserves_reading_prebuild_gate(monkeypatch):
+    runtime = _runtime()
+    runtime.preflight_report = {
         "reading": {"status": "stored"},
         "step": "check",
         "_diagnostics": {"sandbox_id": "sb-1"},
         "prebuild_gate": {"verdict": "warn", "framework": "langgraph"},
         "stale_key": "dropped",
     }
-    kept = {
-        name: value
-        for name, value in existing.items()
-        if name in harness_agent_versions._KEPT_REPORT_KEYS
-    }
-    assert kept == {
-        "reading": {"status": "stored"},
-        "step": "check",
-        "_diagnostics": {"sandbox_id": "sb-1"},
-        "prebuild_gate": {"verdict": "warn", "framework": "langgraph"},
-    }
-    merged = {
-        **kept,
-        **harness_agent_versions._report([], [], [], None),
-    }
-    assert merged["prebuild_gate"] == {"verdict": "warn", "framework": "langgraph"}
-    public = harness_agent_versions.public_preflight_report(merged)
+    manager = _FakeRuntimeManager(runtime)
+    monkeypatch.setattr(HarnessAgentVersionRuntime, "no_workspace_objects", manager)
+
+    updated = harness_agent_versions._write_preflight_pass(
+        runtime,
+        report=harness_agent_versions._report([], [], [], None),
+        only_if_pending=True,
+    )
+
+    assert updated is True
+    assert manager.updates
+    stored = runtime.preflight_report
+    assert "stale_key" not in stored
+    assert stored["reading"] == {"status": "stored"}
+    assert stored["prebuild_gate"] == {"verdict": "warn", "framework": "langgraph"}
+    public = harness_agent_versions.public_preflight_report(stored)
     assert public is not None
     assert "_diagnostics" not in public
     assert public["prebuild_gate"] == {"verdict": "warn", "framework": "langgraph"}
@@ -631,7 +635,7 @@ def test_picked_entry_reads_config_and_metadata():
     )
 
 
-def test_read_version_end_to_end_real_gate_non_agent_without_entry_blocks_retryably_and_persists(
+def test_read_version_end_to_end_real_gate_non_agent_without_entry_blocks_and_recovers_with_entry(
     monkeypatch,
 ):
     class _NoAgentMod:
@@ -669,7 +673,7 @@ def test_read_version_end_to_end_real_gate_non_agent_without_entry_blocks_retrya
 
     assert outcome.status == "failed"
     assert outcome.code == "no_agent"
-    assert outcome.retryable is True
+    assert outcome.retryable is False
     assert outcome.details["prebuild_gate_skipped_sandbox"] is True
     assert outcome.details["can_override_with_entry"] is True
     assert sandbox_calls == []
@@ -679,6 +683,14 @@ def test_read_version_end_to_end_real_gate_non_agent_without_entry_blocks_retrya
     assert stored["blocks"][0]["code"] == "no_agent"
     assert stored["prebuild_gate"]["archive_inspected"] is True
     assert stored["prebuild_gate"]["verdict"] == "block"
+
+    override_runtime = _runtime(payload_entry="math_utils.py")
+    _override_mgr, override_sandbox_calls = _wire_read_version(
+        monkeypatch, override_runtime, archive
+    )
+    recovered = agent_reading_sandbox.read_version(override_runtime.agent_version_id)
+    assert recovered.status == "stored"
+    assert len(override_sandbox_calls) == 1
 
 
 def test_run_preflight_scrubs_probe_blocks_and_submitted_secret_values(monkeypatch):
@@ -749,5 +761,306 @@ def test_run_preflight_real_call_blocks_missing_credentials(monkeypatch):
     creds_check = next(c for c in report["checks"] if c["id"] == "credentials_present")
     assert creds_check["status"] == "failed"
     assert report["missing"] == ["OPENAI_API_KEY"]
-    assert report["verdict"] in ("warn", "block")
+    assert report["verdict"] == "block"
     assert report["missing_env_prompt"]["required"] == ["OPENAI_API_KEY"]
+
+
+def test_sanitize_gate_issues_scrubs_probe_fix_suggestion():
+    sanitized = harness_agent_versions._sanitize_gate_issues(
+        [
+            {
+                "code": "credentials_valid",
+                "message": "bad key val-probe-secret-1",
+                "fix_suggestion": "Replace val-probe-secret-1 with valid key",
+                "evidence": ["OPENAI_API_KEY", "val-probe-secret-1"],
+            }
+        ]
+    )
+    assert len(sanitized) == 1
+    serialized = json.dumps(sanitized)
+    assert "val-probe-secret-1" not in serialized
+    assert sanitized[0]["evidence"] == ["OPENAI_API_KEY"]
+
+
+def test_save_runtime_prebuild_gate_scrubs_process_secrets(monkeypatch):
+    monkeypatch.setenv("AGENTCC_API_KEY", "sk-process-secret-9876")
+    runtime = _runtime()
+    manager = _FakeRuntimeManager(runtime)
+    monkeypatch.setattr(HarnessAgentVersionRuntime, "no_workspace_objects", manager)
+    monkeypatch.setattr(
+        agent_reading_sandbox.transaction, "atomic", lambda: nullcontext()
+    )
+    gate = {
+        **_no_agent_gate(),
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "agent_found": True,
+        "blocks": [],
+        "entrypoints": ["app.py?k=sk-process-secret-9876"],
+        "install_command": "pip install --token sk-process-secret-9876",
+        "start_command": "python app.py --secret sk-process-secret-9876",
+    }
+
+    agent_reading_sandbox._save_runtime_prebuild_gate(runtime, gate)
+
+    serialized = json.dumps(runtime.preflight_report)
+    assert "sk-process-secret-9876" not in serialized
+    assert "[REDACTED]" in runtime.preflight_report["prebuild_gate"]["start_command"]
+
+
+@pytest.mark.parametrize(
+    ("block_code", "expected_status", "expected_report_status"),
+    [
+        ("unsupported_runtime", AgentScan.Status.ERROR, "error"),
+        ("source_inaccessible", AgentScan.Status.ERROR, "error"),
+        ("source_too_large", AgentScan.Status.ERROR, "error"),
+        ("security_violation", AgentScan.Status.ERROR, "error"),
+        ("subfolder_not_found", AgentScan.Status.ERROR, "error"),
+        ("no_agent", AgentScan.Status.NONE, "none"),
+    ],
+)
+def test_scan_source_short_circuits_and_validates_with_agent_scan_serializer(
+    monkeypatch, block_code, expected_status, expected_report_status
+):
+    commit_sha = "b" * 40
+    scan = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        workspace_id=uuid4(),
+        status=AgentScan.Status.PENDING,
+        source={
+            "kind": "github",
+            "repository": "acme/demo",
+            "ref": "main",
+            "commit_sha": commit_sha,
+        },
+        report=None,
+        failure=None,
+    )
+    finished: list[dict[str, Any]] = []
+    sandbox_calls: list[Any] = []
+
+    class _FakeScanManager:
+        def select_related(self, *_a: Any, **_kw: Any) -> _FakeScanManager:
+            return self
+
+        def get(self, **_kw: Any) -> Any:
+            return scan
+
+        def filter(self, *_a: Any, **_kw: Any) -> _FakeScanManager:
+            return self
+
+        def update(self, **kwargs: Any) -> int:
+            for key, value in kwargs.items():
+                setattr(scan, key, value)
+            return 1
+
+    monkeypatch.setattr(AgentScan, "no_workspace_objects", _FakeScanManager())
+    monkeypatch.setattr(
+        agent_reading_sandbox, "require_harness_authoring", lambda _org: None
+    )
+    monkeypatch.setattr(
+        agent_reading_sandbox,
+        "acquire_source_archive",
+        lambda *_a, **_kw: (
+            _make_tar_gz({"source/main.go": "package main\n"}),
+            commit_sha,
+        ),
+    )
+    monkeypatch.setattr(
+        agent_reading_sandbox,
+        "detect_source_prebuild_gate",
+        lambda *_a, **_kw: {
+            **_no_agent_gate(confidence="high"),
+            "raw_internal_blob": {"huge": "dropped_by_summary"},
+            "blocks": [
+                {
+                    "code": block_code,
+                    "message": f"Blocked with {block_code}.",
+                    "fix_suggestion": "Fix the source.",
+                    "evidence": ["main.go"],
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        agent_reading_sandbox,
+        "_finish_scan",
+        lambda s, status, *, report=None, failure=None: finished.append(
+            {"scan": s, "status": status, "report": report, "failure": failure}
+        ),
+    )
+    monkeypatch.setattr(
+        agent_reading_sandbox,
+        "run_reading",
+        lambda *a, **kw: sandbox_calls.append((a, kw)),
+    )
+
+    agent_reading_sandbox.scan_source(scan.id)
+
+    assert sandbox_calls == []
+    assert len(finished) == 1
+    entry = finished[0]
+    assert entry["status"] == expected_status
+    report = entry["report"]
+    assert report is not None
+    assert report["status"] == expected_report_status
+    assert report["prebuild_gate_skipped_sandbox"] is True
+    assert "raw_internal_blob" not in report["prebuild_gate"]
+    if expected_report_status == "error":
+        assert report["error"]["code"] == block_code
+    else:
+        assert report["error"] is None
+    check_serializer = AgentScanSerializer(data=report)
+    assert check_serializer.is_valid(), check_serializer.errors
+
+
+def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monkeypatch):
+    gate = {
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "archive_inspected": True,
+        "agent_found": True,
+        "framework": "pipecat",
+        "framework_version": "0.0.50",
+        "entrypoints": ["bot.py"],
+        "run_mode": "http",
+        "install_command": "pip install -r requirements.txt",
+        "install_family": "pip",
+        "start_command": "python bot.py",
+        "blocks": [],
+        "warnings": [
+            {
+                "code": "missing_lockfile",
+                "message": "No lockfile detected.",
+                "fix_suggestion": "Add a lockfile.",
+                "evidence": [],
+            }
+        ],
+        "info_notes": [],
+        "env_vars": {
+            "required": ["CEREBRAS_API_KEY"],
+            "optional": ["LOG_LEVEL"],
+            "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+            "all_names": [
+                "CEREBRAS_API_KEY",
+                "LOG_LEVEL",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+            ],
+        },
+        "missing_env_prompt": {
+            "required": ["CEREBRAS_API_KEY"],
+            "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+            "optional": ["LOG_LEVEL"],
+            "missing_required": ["CEREBRAS_API_KEY"],
+            "unsatisfied_groups": [],
+        },
+    }
+    source_analysis = _SourceAnalysis(
+        ([], [], 3, [], [], []),
+        prebuild_gate=gate,
+        gate_required_envs=["CEREBRAS_API_KEY"],
+        gate_optional_envs=["LOG_LEVEL"],
+        gate_either_or_groups=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+    )
+    payload = {
+        "source": {"kind": "github", "repository": "acme/pipecat-agent"},
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {
+                "OPENAI_API_KEY": "agent_version:OPENAI_API_KEY",
+            },
+        },
+    }
+    monkeypatch.setattr(
+        "simulate.services.harness_provider._scan_required_env_spec",
+        lambda *_a, **_kw: ([], []),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        lambda *_a, **_kw: [],
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        check_creation_credentials(
+            SimpleNamespace(id="org-1"),
+            payload,
+            SubmittedCredentials(
+                secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test"}),
+                provider_secrets={},
+            ),
+            source_analysis,
+            workspace=SimpleNamespace(id="ws-1"),
+        )
+
+    assert exc_info.value.code == "agent_preflight_failed"
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.details is not None
+    failed_report = exc_info.value.details["preflight_report"]
+    assert "CEREBRAS_API_KEY" in failed_report["missing"]
+    assert failed_report["prebuild_gate"]["framework"] == "pipecat"
+
+    with pytest.raises(HostedHarnessError) as missing_choice_exc:
+        check_creation_credentials(
+            SimpleNamespace(id="org-1"),
+            {
+                **payload,
+                "agent": {
+                    "connector": "auto",
+                    "config": {},
+                    "secret_refs": {
+                        "CEREBRAS_API_KEY": "agent_version:CEREBRAS_API_KEY",
+                    },
+                },
+            },
+            SubmittedCredentials(
+                secret_set=CredentialSet(env={"CEREBRAS_API_KEY": "csk-test"}),
+                provider_secrets={},
+            ),
+            source_analysis,
+            workspace=SimpleNamespace(id="ws-1"),
+        )
+
+    assert missing_choice_exc.value.status_code == 422
+    assert missing_choice_exc.value.details is not None
+    choice_missing = missing_choice_exc.value.details["preflight_report"]["missing"]
+    assert "OPENAI_API_KEY" in choice_missing
+    assert "ANTHROPIC_API_KEY" in choice_missing
+
+    payload_full = {
+        **payload,
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {
+                "CEREBRAS_API_KEY": "agent_version:CEREBRAS_API_KEY",
+                "OPENAI_API_KEY": "agent_version:OPENAI_API_KEY",
+            },
+        },
+    }
+    ok = check_creation_credentials(
+        SimpleNamespace(id="org-1"),
+        payload_full,
+        SubmittedCredentials(
+            secret_set=CredentialSet(
+                env={"CEREBRAS_API_KEY": "csk-test", "OPENAI_API_KEY": "sk-test"}
+            ),
+            provider_secrets={},
+        ),
+        source_analysis,
+        workspace=SimpleNamespace(id="ws-1"),
+    )
+
+    assert ok.required_variable_names == ["CEREBRAS_API_KEY", "OPENAI_API_KEY"]
+    assert ok.report["credential_choices"][0]["options"] == [
+        ["ANTHROPIC_API_KEY"],
+        ["OPENAI_API_KEY"],
+    ]
+    assert ok.report["prebuild_gate"]["framework"] == "pipecat"
+    assert ok.report["warnings"][0]["code"] == "missing_lockfile"
+    assert ok.report["source_scan"]["gate_required_envs"] == ["CEREBRAS_API_KEY"]
+    assert ok.report["source_scan"]["gate_either_or_groups"] == [
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    ]

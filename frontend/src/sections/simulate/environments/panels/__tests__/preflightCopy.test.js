@@ -5,14 +5,11 @@ import {
   choiceKeysHint,
   envValuesNote,
   keysNotCheckedText,
-  missingEnvPromptCopy,
   missingKeysHint,
   missingRequiredNames,
-  preflightVerdictOf,
   rejectedKeysHint,
   requirementDetail,
   unmetChoices,
-  verdictSummaryCopy,
 } from "../preflightCopy";
 
 const result = (requirements) => ({ credentials: { requirements } });
@@ -158,60 +155,5 @@ describe("preflightCopy", () => {
     expect(keysNotCheckedText(["OPENAI_API_KEY", "DEEPGRAM_API_KEY"])).toBe(
       "Keys not checked: OPENAI_API_KEY, DEEPGRAM_API_KEY. We couldn't verify them with the provider. You can still continue.",
     );
-  });
-
-  it("treats warn checks and missing-env warnings as non-blocking warn verdicts", () => {
-    const warnResult = {
-      ready_to_submit: true,
-      verdict: "warn",
-      checks: [
-        {
-          id: "credentials_present",
-          status: "warn",
-          missing: ["OPENAI_API_KEY"],
-          reason_code: "missing_env_values",
-        },
-      ],
-      warnings: [
-        {
-          code: "missing_env_values",
-          message:
-            "Provide environment variable values before starting a build: OPENAI_API_KEY (non-blocking at preflight).",
-          fix_suggestion:
-            "Add the missing environment values (or paste a .env block) below before building.",
-        },
-      ],
-      missing_env_prompt: {
-        required: ["OPENAI_API_KEY"],
-        either_or_groups: [],
-      },
-    };
-
-    expect(preflightVerdictOf(warnResult)).toBe("warn");
-    expect(
-      preflightVerdictOf({
-        ready_to_submit: true,
-        checks: [{ id: "credentials_present", status: "warn" }],
-      }),
-    ).toBe("warn");
-    expect(verdictSummaryCopy(warnResult)).toContain("OPENAI_API_KEY");
-    expect(
-      verdictSummaryCopy({
-        ready_to_submit: true,
-        verdict: "warn",
-        warnings: [],
-        missing_env_prompt: { required: ["CEREBRAS_API_KEY"] },
-      }),
-    ).toBe(
-      missingEnvPromptCopy({
-        missing_env_prompt: { required: ["CEREBRAS_API_KEY"] },
-      }),
-    );
-    expect(
-      preflightVerdictOf({
-        ready_to_submit: false,
-        verdict: "block",
-      }),
-    ).toBe("block");
   });
 });

@@ -28,17 +28,22 @@ const searchText = (agent) =>
     .join(" ")
     .toLowerCase();
 
+const UNCOUNTED_TOOL_FRAMEWORKS = new Set([
+  "unknown",
+  "none",
+  "other",
+  "custom_loop",
+]);
+
 const hasUncountedTools = (agent) => {
   const tools = agent?.estimates?.tools;
-  if (tools == null) return true;
+  if (tools == null || agent?.estimates?.tools_counted === false) return true;
   if (tools !== 0) return false;
   const frameworkName = agent?.framework?.name;
   return (
     !frameworkName ||
-    frameworkName === "unknown" ||
-    frameworkName === "none" ||
-    agent.confidence === "low" ||
-    agent.estimates.tools_counted === false
+    UNCOUNTED_TOOL_FRAMEWORKS.has(frameworkName) ||
+    agent.confidence === "low"
   );
 };
 
