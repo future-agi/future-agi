@@ -99,12 +99,14 @@ from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -171,6 +173,13 @@ def clear_user_redis_cache(user_id):
 
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
+
+        # Once this commits, every open socket of the user rechecks its token,
+        # whichever organization it is bound to, and one opened with a retired
+        # token closes.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(user_id)
 
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
@@ -262,6 +271,12 @@ class WorkspaceListAPIView(APIView):
                     id__in=user_workspace_ids, organization=organization, is_active=True
                 )
 
+            # A bound key lists only its own workspace.
+            if _is_workspace_bound_key(request):
+                if bound_key_names_other_workspace(request, None):
+                    return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+                workspaces = workspaces.filter(id=request.org_api_key.workspace_id)
+
             # Apply search filter
             if search_query:
                 workspaces = workspaces.filter(
@@ -349,6 +364,27 @@ class WorkspaceListAPIView(APIView):
         except Exception as e:
             logger.exception(f"Error while fetching workspace list: {str(e)}")
             return self._gm.bad_request("Error while fetching workspace list")
+
+
+def _restore_invited_workspace_membership(workspace, member, role, inviter):
+    seat = (
+        WorkspaceMembership._base_manager.select_for_update()
+        .filter(workspace=workspace, user=member, deleted=True)
+        .first()
+    )
+    if seat is None:
+        return False
+    seat.deleted = False
+    seat.deleted_at = None
+    seat.is_active = True
+    seat.role = role
+    seat.level = Level.from_string(role)
+    seat.invited_by = inviter
+    seat.organization_membership = resolve_org_membership(
+        member, workspace.organization
+    )
+    seat.save()
+    return True
 
 
 class WorkspaceInviteAPIView(APIView):
@@ -551,27 +587,10 @@ class WorkspaceInviteAPIView(APIView):
 
                     # Add user to workspaces
                     for workspace in workspaces:
-                        # Check if there's a soft-deleted membership that we should reactivate
-                        existing_deleted_membership = (
-                            WorkspaceMembership.all_objects.filter(
-                                workspace=workspace,
-                                user=target_user,
-                                deleted=True,
-                            ).first()
-                        )
-
-                        if existing_deleted_membership:
-                            # Reactivate the soft-deleted membership
-                            existing_deleted_membership.deleted = False
-                            existing_deleted_membership.is_active = True
-                            existing_deleted_membership.role = workspace_role
-                            existing_deleted_membership.level = Level.from_string(
-                                workspace_role
-                            )
-                            existing_deleted_membership.invited_by = user
-                            existing_deleted_membership.save()
+                        if _restore_invited_workspace_membership(
+                            workspace, target_user, workspace_role, user
+                        ):
                             created = False
-                            membership = existing_deleted_membership
                         else:
                             # No soft-deleted membership exists, create or get existing active one
                             membership, created = (
@@ -628,7 +647,8 @@ class WorkspaceInviteAPIView(APIView):
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            # Generate password for new user
+                            # Temporary password for the new user, mailed in
+                            # the invite email below
                             password = generate_password()
 
                             # Use first workspace as default workspace for user config
@@ -668,26 +688,9 @@ class WorkspaceInviteAPIView(APIView):
 
                             # Add user to ALL selected workspaces
                             for workspace in workspaces:
-                                # Check if there's a soft-deleted membership first (unlikely for new user, but handle it)
-                                existing_deleted_membership = (
-                                    WorkspaceMembership.all_objects.filter(
-                                        workspace=workspace,
-                                        user=new_member,
-                                        deleted=True,
-                                    ).first()
-                                )
-
-                                if existing_deleted_membership:
-                                    # Reactivate the soft-deleted membership
-                                    existing_deleted_membership.deleted = False
-                                    existing_deleted_membership.is_active = True
-                                    existing_deleted_membership.role = workspace_role
-                                    existing_deleted_membership.level = (
-                                        Level.from_string(workspace_role)
-                                    )
-                                    existing_deleted_membership.invited_by = user
-                                    existing_deleted_membership.save()
-                                else:
+                                if not _restore_invited_workspace_membership(
+                                    workspace, new_member, workspace_role, user
+                                ):
                                     create_workspace_membership(
                                         workspace=workspace,
                                         user=new_member,
@@ -704,7 +707,8 @@ class WorkspaceInviteAPIView(APIView):
                                 invited_by=user,
                             )
 
-                            # Send invitation email with credentials
+                            # Send invitation email: member_invite.html shows the
+                            # temporary password and the accept-invite link
                             # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             token = invite_token_generator.make_token(new_member)
@@ -800,6 +804,8 @@ class UserListAPIView(APIView):
 
             # Resolve workspace context: prefer explicit query param, else request-global, else org default
             workspace_id = query.get("workspace_id")
+            if bound_key_names_other_workspace(request, workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:
@@ -812,7 +818,9 @@ class UserListAPIView(APIView):
                     )
             else:
                 current_workspace = get_current_workspace()
-                if not current_workspace:
+                # A request authentication marked (no seat in any workspace)
+                # is never placed in the default workspace.
+                if not current_workspace and not has_no_workspace_access(request):
                     try:
                         current_workspace = Workspace.objects.get(
                             organization=organization, is_default=True, is_active=True
@@ -1703,7 +1711,7 @@ class ResendInviteAPIView(APIView):
             # path behaves the same as InviteResendAPIView (#2437).
             refresh_pending_invite_expiration(organization, target_user.email)
 
-            # Generate new password and send email
+            # Rotate the password; the new one is mailed in the resend email
             new_password = generate_password()
             target_user.set_password(new_password)
             target_user.save()
@@ -2008,6 +2016,8 @@ class SwitchWorkspaceAPIView(APIView):
                 )
 
             new_workspace_id = data["new_workspace_id"]
+            if bound_key_names_other_workspace(request, new_workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             try:
                 workspace = Workspace.objects.get(
@@ -2123,6 +2133,18 @@ class ManageTeamView(APIView):
             Q(organization=organization) | Q(invited_organizations=organization),
             is_active=is_active,
         )
+        if is_active:
+            # Leave out members whose membership here was removed or
+            # deactivated. Kept: accounts with an active row and accounts with
+            # no row at all (legacy). Invitees who have not joined yet are
+            # inactive accounts, listed with is_active=false.
+            org_rows = OrganizationMembership._base_manager.filter(
+                user_id=OuterRef("pk"), organization=organization
+            )
+            live_rows = org_rows.filter(deleted=False)
+            team_members_qs = team_members_qs.filter(
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
+            )
         if search_query:
             team_members_qs = team_members_qs.filter(
                 Q(name__icontains=search_query) | Q(email__icontains=search_query)

@@ -13,6 +13,7 @@ new is computed at read time, and no field is invented when its source is absent
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -43,7 +44,9 @@ from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
+    AGENT_TYPE_BROWSER,
     AGENT_TYPE_CHAT,
+    AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
@@ -83,6 +86,7 @@ from simulate.selectors.runs import (
     user_runs,
 )
 from simulate.selectors.stage_outputs import stage_output
+from simulate.services.browser_sites import needs_browser, needs_computer
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -238,6 +242,7 @@ def _contract_facts(document: Any) -> Func:
             "THEN jsonb_build_object("
             "'one_liner', doc -> 'one_liner', "
             "'modality', doc -> 'modality', "
+            "'environment_needs', doc -> 'environment_needs', "
             "'tools', CASE WHEN jsonb_typeof(doc -> 'tools') = 'array' "
             "THEN jsonb_array_length(doc -> 'tools') END, "
             "'empty', doc = '{}'::jsonb"
@@ -346,6 +351,8 @@ def _with_agent_type(
             # Any design object, even an empty one, owns its modality.
             When(payload__metadata__design__contains={}, then=Value(None)),
             When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            When(_needs_computer_q(), then=Value(AGENT_TYPE_COMPUTER)),
+            When(_needs_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
             default=Value(AGENT_TYPE_CHAT),
             output_field=TextField(),
         )
@@ -507,6 +514,75 @@ def _voice_q() -> Q:
     )
 
 
+# How the contract says an agent needs a browser or desktop/computer-use environment.
+_NEEDS_BROWSER = {"environment_needs": ["browser"]}
+_NEEDS_DESKTOP = {"environment_needs": ["desktop"]}
+_NEEDS_COMPUTER = {"environment_needs": ["computer"]}
+
+
+def _contract_contains_q(need: dict[str, Any]) -> Q:
+    """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
+    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    )
+    snapshot_matches = Exists(contracts.filter(data__contains=need)) | (
+        ~Exists(contracts)
+        & Q(stage_outputs__contains=[{"kind": "contract", "data": need}])
+    )
+    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    return (has_version_contract & Q(version_contract__contains=need)) | (
+        ~has_version_contract & snapshot_matches
+    )
+
+
+def _payload_has_desktop(payload: dict[str, Any] | None) -> bool:
+    from simulate.services.browser_surface import detect_surface_kind
+
+    return detect_surface_kind(payload, is_payload=True) == "desktop"
+
+
+def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
+    from simulate.services.browser_surface import detect_surface_kind
+
+    return detect_surface_kind(payload, is_payload=True) == "browser"
+
+
+def _needs_browser_q() -> Q:
+    """Whether the contract or surface payload says a row needs a browser."""
+    payload_browser = (
+        Q(payload__metadata__surface_works_by="page")
+        | Q(payload__metadata__browser_local_world=True)
+        | (
+            Q(payload__metadata__browser_allowed_sites__isnull=False)
+            & ~Q(payload__metadata__browser_allowed_sites=[])
+        )
+        | (
+            Q(payload__metadata__simulated_sites__isnull=False)
+            & ~Q(payload__metadata__simulated_sites=[])
+        )
+        | (
+            Q(payload__browser__allowed_sites__isnull=False)
+            & ~Q(payload__browser__allowed_sites=[])
+        )
+    )
+    return _contract_contains_q(_NEEDS_BROWSER) | payload_browser
+
+
+def _needs_computer_q() -> Q:
+    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
+    payload_desktop = Q(payload__metadata__surface_works_by="screen") | (
+        Q(payload__metadata__desktop_environment__isnull=False)
+        & ~Q(payload__metadata__desktop_environment=False)
+        & ~Q(payload__metadata__desktop_environment={})
+        & ~Q(payload__metadata__desktop_environment__enabled=False)
+    )
+    return (
+        _contract_contains_q(_NEEDS_DESKTOP)
+        | _contract_contains_q(_NEEDS_COMPUTER)
+        | payload_desktop
+    )
+
+
 def with_version_contract(
     queryset: QuerySet[HostedHarnessJob],
 ) -> QuerySet[HostedHarnessJob]:
@@ -558,6 +634,7 @@ def _listed_version_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
     return {
         "one_liner": facts.get("one_liner"),
         "modality": facts.get("modality"),
+        "environment_needs": facts.get("environment_needs"),
     }
 
 
@@ -585,6 +662,7 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
         contract = {
             "one_liner": version_facts.get("one_liner"),
             "modality": version_facts.get("modality"),
+            "environment_needs": version_facts.get("environment_needs"),
         }
         tools = version_facts.get("tools")
     elif hasattr(job, "listed_live_contract"):
@@ -598,6 +676,7 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
             contract = {
                 "one_liner": facts.get("one_liner"),
                 "modality": facts.get("modality"),
+                "environment_needs": facts.get("environment_needs"),
             }
             tools = facts.get("tools")
         else:
@@ -841,6 +920,23 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     )
 
 
+_RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)
+
+
+def _display_agent_name(
+    raw_name: str | None, job: HostedHarnessJob | None = None
+) -> str | None:
+    if raw_name and not _RAW_SIMULATION_SLUG_RE.match(raw_name.strip()):
+        return raw_name
+    if job is not None and isinstance(job.payload, dict):
+        meta = job.payload.get("metadata")
+        if isinstance(meta, dict):
+            meta_name = str(meta.get("agent_name") or "").strip()
+            if meta_name and not _RAW_SIMULATION_SLUG_RE.match(meta_name):
+                return meta_name
+    return raw_name or None
+
+
 def _parse_uuid(value: Any) -> uuid.UUID | None:
     if isinstance(value, uuid.UUID):
         return value
@@ -881,8 +977,9 @@ def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
 def _agents_by_run_test(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
+    jobs_by_run_test = {job.run_test_id: job for job in jobs if job.run_test_id}
     run_tests = RunTest.no_workspace_objects.filter(
-        id__in=[job.run_test_id for job in jobs if job.run_test_id],
+        id__in=list(jobs_by_run_test),
         deleted=False,
         agent_definition__isnull=False,
         agent_definition__deleted=False,
@@ -893,7 +990,9 @@ def _agents_by_run_test(
         if agent is not None:
             agents[run_test.id] = {
                 "id": str(agent.id),
-                "name": agent.agent_name or None,
+                "name": _display_agent_name(
+                    agent.agent_name or None, jobs_by_run_test.get(run_test.id)
+                ),
             }
     return agents
 
@@ -1218,16 +1317,19 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
 def agent_type(
     job: HostedHarnessJob, contract: dict[str, Any] | None = None
 ) -> str | None:
-    """Voice or chat, from the strongest evidence available; ``None`` for a design whose
-    builder has not decided yet.
+    """Voice, chat, browser, or computer, from the strongest evidence available; ``None``
+    for a design whose builder has not decided yet.
 
     A design (or copy) records its type in ``metadata.design.modality``: set at creation or
     approved by the builder.
 
-    The user's explicit connector wins. Under ``auto`` it is genuinely unknown
-    until authoring reports a modality, and chat is the safe default: a chat run
-    rendered as chat merely looks plainer, whereas a voice run rendered as chat
-    loses its recordings.
+    The user's explicit connector wins for voice. Under ``auto`` it is genuinely
+    unknown until authoring reports a modality, and chat is the safe default: a
+    chat run rendered as chat merely looks plainer, whereas a voice run rendered
+    as chat loses its recordings. A chat agent whose contract needs a browser is
+    a browser agent. A caller that gives no contract, for an agent whose
+    connector names chat, reads chat without a contract read: those callers ask
+    only whether it is voice.
     """
     design = ((job.payload or {}).get("metadata") or {}).get("design")
     if isinstance(design, dict):
@@ -1237,12 +1339,23 @@ def agent_type(
     connector = str(agent.get("connector") or "").strip().lower()
     if connector in _VOICE_CONNECTORS:
         return AGENT_TYPE_VOICE
-    if connector and connector != "auto":
+    if _payload_has_desktop(job.payload):
+        return AGENT_TYPE_COMPUTER
+    if _payload_has_browser(job.payload):
+        return AGENT_TYPE_BROWSER
+    explicit = bool(connector) and connector != "auto"
+    if explicit and contract is None:
         return AGENT_TYPE_CHAT
     if contract is None:
         contract = contract_data(job)
     modality = str((contract or {}).get("modality") or "").strip().lower()
-    return AGENT_TYPE_VOICE if modality == AGENT_TYPE_VOICE else AGENT_TYPE_CHAT
+    if modality == AGENT_TYPE_VOICE and not explicit:
+        return AGENT_TYPE_VOICE
+    if needs_computer(contract):
+        return AGENT_TYPE_COMPUTER
+    if needs_browser(contract):
+        return AGENT_TYPE_BROWSER
+    return AGENT_TYPE_CHAT
 
 
 def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
@@ -1315,17 +1428,18 @@ def _isoformat(value) -> str | None:
     return value.isoformat() if value else None
 
 
-_AUTHORING_STAGES = frozenset(
-    {
-        "acquiring_source",
-        "understanding_agent",
-        "generating_environment",
-        "building_environment",
-        "generating_data",
-        "generating_scenarios",
-        "validating_environment",
-        "validating_scenarios",
-    }
+_AUTHORING_STAGES: tuple[str, ...] = (
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+    "generating_environment",
+    "building_environment",
+    "generating_data",
+    "generating_scenarios",
+    "validating_environment",
+    "validating_scenarios",
 )
 
 _CONTRACT_FIELDS = (
@@ -1471,8 +1585,8 @@ def environment_detail(
         "id": str(job.id),
         "overview": overview,
         "contract": contract_section,
-        "world": _world_section(
-            environment, personas, stores, contract=contract, rules=rules
+        "world": _world_section_with_surface(
+            job, environment, personas, stores, contract=contract, rules=rules
         ),
         "scenarios": scenarios,
         "evaluations": {
@@ -1497,13 +1611,25 @@ def environment_detail(
 
 
 def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
-    """Container-image provenance when this environment's composition release was sealed from an image."""
+    """Container-image provenance when this environment (design or composition) came from an image."""
     from simulate.models import HarnessEnvironmentRelease
+    from simulate.services.harness_designs import is_design
     from simulate.services.harness_releases import (
         _visible,
         composition_of,
         container_image_provenance,
     )
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    if is_design(metadata):
+        ref = (metadata.get("design") or {}).get("container_image")
+        if isinstance(ref, dict):
+            return {
+                "image_ref": ref.get("image_ref"),
+                "resolved_image_digest": ref.get("resolved_image_digest"),
+                "runtime": ref.get("runtime"),
+                "inspected_at": ref.get("inspected_at"),
+            }
 
     composition = composition_of(job)
     if composition is not None:
@@ -1769,6 +1895,44 @@ def _persona_of(cells: dict[str, str]) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def normalize_scenario_persona(raw: Any) -> dict[str, Any] | None:
+    """Normalize an authored scenario persona (dict or string) to a dict."""
+    if isinstance(raw, dict):
+        return raw or None
+    if isinstance(raw, str):
+        text = raw.strip()
+        return {"name": text} if text else None
+    return None
+
+
+def scenario_stage_docs_by_key(job: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """Index authored scenario docs from a job stage output by normalized scenario_key."""
+    docs: Any = None
+    for entry in job.stage_outputs or []:
+        if isinstance(entry, dict) and entry.get("kind") == "scenarios":
+            docs = entry.get("data")
+            if isinstance(docs, list) and docs:
+                break
+    if not (isinstance(docs, list) and docs):
+        from simulate.models import HostedHarnessStageOutput
+
+        docs = (
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="scenarios"
+            )
+            .values_list("data", flat=True)
+            .first()
+        )
+    by_key: dict[str, dict[str, Any]] = {}
+    for doc in docs if isinstance(docs, list) else []:
+        if isinstance(doc, dict):
+            for key in (doc.get("scenario_key"), doc.get("name")):
+                normalized = registration_key(key)
+                if normalized:
+                    by_key.setdefault(normalized, doc)
+    return by_key
+
+
 def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
     """Each sub-goal by name: what it checks and whether code or a judge settles it."""
     entries = catalogue.get("sub_goals") if isinstance(catalogue, dict) else None
@@ -1929,12 +2093,19 @@ def _scenarios(
                 "door_problem": door_problem(
                     faults=doc.get("faults"), actors=actors, targets=targets
                 ),
-                "persona": _persona_of(cells),
+                "persona": _persona_of(cells)
+                or normalize_scenario_persona(doc.get("persona")),
                 "situation": cells.get("situation") or None,
                 "outcome": cells.get("outcome") or None,
                 "status": _status_of(reg, receipts.get(str(reg.id))),
                 "call_execution_id": (
                     str(reg.call_execution_id) if reg.call_execution_id else None
+                ),
+                **(
+                    {"surface_task": doc["surface_task"]}
+                    if isinstance(doc.get("surface_task"), dict)
+                    and doc.get("surface_task")
+                    else {}
                 ),
             }
         )
@@ -2570,7 +2741,7 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         version = definition.active_version
     return {
         "id": str(definition.id),
-        "name": definition.agent_name or None,
+        "name": _display_agent_name(definition.agent_name or None, job),
         "provider": definition.provider or None,
         "versions_count": definition.version_count,
         "active_version": f"v{version.version_number}" if version else None,
@@ -2644,3 +2815,176 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     )
     settings["workspace_id"] = str(job.workspace_id) if job.workspace_id else None
     return settings
+
+
+def _world_section_with_surface(
+    job: HostedHarnessJob,
+    environment: Any,
+    personas: list[dict[str, Any]],
+    stores: Any,
+    *,
+    contract: dict[str, Any],
+    rules: Any,
+) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
+    from simulate.services.hosted_harness import stage_output_data
+
+    base = _world_section(environment, personas, stores, contract=contract, rules=rules)
+    surface = surface_summary_from_metadata(
+        effective_surface_metadata(job.payload),
+        contract if isinstance(contract, dict) else None,
+        certification=stage_output_data(job, "cua_certification"),
+        coverage=stage_output_data(job, "procedural_coverage"),
+    )
+    if surface is None:
+        return base
+    section = (
+        dict(base)
+        if isinstance(base, dict)
+        else {
+            "runtime": {},
+            "personas": personas,
+            "stores": stores if isinstance(stores, list) else [],
+            "tables": [],
+            "total_rows": 0,
+        }
+    )
+    section["surface"] = surface
+    return section
+
+
+def update_environment_surface_sites(
+    job: HostedHarnessJob,
+    updates: dict[str, Any],
+    *,
+    user: Any = None,
+) -> dict[str, Any] | None:
+    """Atomically update editable Browser/CUA surface settings through the single strict validator.
+
+    Routes allowed sites through ``browser_sites._in_one_form`` and writes canonical
+    ``payload["browser"]["allowed_sites"]`` (clearing legacy site override keys), validates
+    resolved sandbox egress before saving, and enforces ``assert_benchmark_mutable``.
+    Leaves ``environment_version`` and its content hash untouched so cached bundles remain
+    valid; prior runs preserve their own snapshot on their run payload for reruns.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from simulate.services.browser_sites import _in_one_form, browser_sites_at_pin
+    from simulate.services.browser_surface import (
+        SurfaceValidationError,
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+        validate_surface_metadata,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_gateway import (
+        _known_simulator_egress_inputs,
+        _resolved_egress_domains,
+        _validate_resolved_egress_domains,
+    )
+    from simulate.services.hosted_sandbox import sandbox_egress_domain_limit
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            pk=job.pk
+        )
+        assert_benchmark_mutable(locked)
+
+        payload = dict(locked.payload or {})
+        existing_overrides = dict(payload.get("surface_overrides") or {})
+        incoming = dict(updates)
+
+        # Canonicalize allowed sites via the single strict browser_sites validator.
+        canonical_sites: list[str] | None = None
+        if "browser_allowed_sites" in incoming or "allowed_sites" in incoming:
+            raw_sites = (
+                incoming.pop("browser_allowed_sites")
+                if "browser_allowed_sites" in incoming
+                else incoming.pop("allowed_sites")
+            )
+            try:
+                canonical_sites = _in_one_form(raw_sites)
+            except HostedHarnessError as exc:
+                raise SurfaceValidationError(
+                    {"browser_allowed_sites": exc.message}
+                ) from exc
+            existing_overrides.pop("browser_allowed_sites", None)
+            existing_overrides.pop("allowed_sites", None)
+            browser_block = (
+                dict(payload["browser"])
+                if isinstance(payload.get("browser"), dict)
+                else {}
+            )
+            browser_block["allowed_sites"] = canonical_sites
+            payload["browser"] = browser_block
+        else:
+            canonical_sites = browser_sites_at_pin(payload)
+
+        new_overrides = {**existing_overrides, **incoming}
+        if new_overrides:
+            payload["surface_overrides"] = new_overrides
+        else:
+            payload.pop("surface_overrides", None)
+
+        merged = effective_surface_metadata(payload)
+        validate_surface_metadata(merged, allowed_sites=canonical_sites)
+
+        # Validate that the updated sites fit within the sandbox provider's egress limit.
+        effective_sites = browser_sites_at_pin(payload)
+        agent_block = payload.get("agent") or {}
+        secret_refs = (
+            agent_block.get("secret_refs") if isinstance(agent_block, dict) else None
+        ) or {}
+        target_inputs = {str(alias): "" for alias in secret_refs}
+        try:
+            resolved_domains = _resolved_egress_domains(
+                payload,
+                target_inputs,
+                _known_simulator_egress_inputs(),
+                None,
+                browser_sites=effective_sites,
+            )
+            _validate_resolved_egress_domains(
+                resolved_domains, max_domains=sandbox_egress_domain_limit()
+            )
+        except HostedHarnessError as exc:
+            raise SurfaceValidationError(
+                {"browser_allowed_sites": exc.message}
+            ) from exc
+
+        from simulate.services.browser_surface import has_live_sites
+        from simulate.services.hosted_harness import authored_contract_data
+
+        meta_block = (
+            dict(payload["metadata"])
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
+        if has_live_sites(payload, authored_contract_data(locked), is_payload=True):
+            meta_block["rl_blocked_reason"] = "live_site"
+            payload["metadata"] = meta_block
+        elif meta_block.get("rl_blocked_reason") == "live_site":
+            meta_block.pop("rl_blocked_reason", None)
+            payload["metadata"] = meta_block
+
+        locked.payload = payload
+        locked.content_updated_at = timezone.now()
+        locked.save(update_fields=["payload", "content_updated_at", "updated_at"])
+
+    detail = environment_detail(locked)
+    world = detail.get("world") if isinstance(detail, dict) else None
+    if isinstance(world, dict) and "surface" in world:
+        surface = world["surface"]
+        return surface if isinstance(surface, dict) else None
+    from simulate.services.hosted_harness import stage_output_data
+
+    return surface_summary_from_metadata(
+        merged,
+        certification=stage_output_data(locked, "cua_certification"),
+        coverage=stage_output_data(locked, "procedural_coverage"),
+    )

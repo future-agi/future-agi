@@ -12,7 +12,7 @@ import FolderUploadField from "src/sections/agent-playground/connect/FolderUploa
  * one archive, then the version is made from it and read. The same archive
  * again makes no version.
  */
-export default function UploadVersionDialog({ agent, open, onClose }) {
+export default function UploadVersionDialog({ agent, open, onClose, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   const change = useChangeVersion(agent.id);
   const [folder, setFolder] = useState(null);
@@ -26,6 +26,7 @@ export default function UploadVersionDialog({ agent, open, onClose }) {
       {
         onSuccess: (data) => {
           onClose();
+          if (!data.up_to_date) onMade?.(data.version.id);
           const label = data.version.version_name_display;
           enqueueSnackbar(
             data.up_to_date
@@ -78,4 +79,5 @@ UploadVersionDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  onMade: PropTypes.func,
 };

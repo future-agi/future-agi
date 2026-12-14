@@ -83,7 +83,6 @@ SERVICES = {
     "update_error_feed_alert_rule": (rules, "update_rule"),
     "delete_error_feed_alert_rule": (rules, "delete_rule"),
     "test_error_feed_alert_rule": (rules, "test_rule"),
-    "start_slack_alert_install": (slack_oauth, "start_slack_install"),
 }
 
 
@@ -124,6 +123,7 @@ def targets(tool_context, monkeypatch, settings):
     settings.SLACK_CLIENT_ID = "test-client-id"
     settings.SLACK_CLIENT_SECRET = "test-client-value"
     settings.SLACK_REDIRECT_URI = "https://app.example.test/slack/callback/"
+    settings.APP_BASE_URL = "https://app.example.test"
     issue_state = Mock(return_value="signed-state")
     monkeypatch.setattr(slack_oauth, "issue_state", issue_state)
 
@@ -251,11 +251,13 @@ def _assert_written(tool_name, result, targets, caller):
         targets.post.assert_called_once()
         assert targets.post.call_args.args[1] == CHANNEL_ID
     else:
-        targets.issue_state.assert_called_once()
-        state = targets.issue_state.call_args.args[0]
-        assert state["user_id"] == str(caller.user.pk)
-        assert state["workspace_id"] == str(caller.workspace.pk)
-        assert "state=signed-state" in result.data["authorization_url"]
+        # No install is started: only the in-app page is returned.
+        targets.issue_state.assert_not_called()
+        url = result.data["integrations_url"]
+        assert url == "https://app.example.test/dashboard/settings/integrations"
+        assert set(result.data) == {"integrations_url"}
+        assert url in result.content
+        assert "state=" not in result.content
 
 
 @pytest.mark.parametrize("entry", ["run", "execute"])

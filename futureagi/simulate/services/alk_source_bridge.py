@@ -7,11 +7,29 @@ from django.conf import settings
 from httpx import HTTPError
 
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_harness_gateway import _alk_source_overlay
 from simulate.services.hosted_sandbox import SandboxLaunchSpec, get_sandbox_provider
 
 MAX_RESPONSE_BYTES = 512 * 1024 * 1024
 RESPONSE_VERSION = "environment-sources.response.v1"
+# How much of the processor's stderr a failure log keeps, from the end.
+STDERR_TAIL_CHARS = 1000
+
+logger = logging.getLogger(__name__)
+
+
+def _log_processor_failure(run: object, reason: str) -> None:
+    """Log why the source processor gave no usable response: the reason, its
+    exit code and a short, redacted tail of its stderr. The request and the
+    response, which hold the sources, are never logged."""
+    stderr = str(getattr(run, "stderr", "") or "")[-STDERR_TAIL_CHARS:]
+    logger.warning(
+        "Environment source processor failed: %s (exit code %s); stderr tail: %s",
+        reason,
+        getattr(run, "exit_code", None),
+        redact_log_text(stderr) or "<empty>",
+    )
 
 
 def _validated_response(response: object, operation: object) -> dict:
@@ -95,11 +113,22 @@ def execute_source_request(payload: dict) -> dict:
             env=env,
             timeout=240,
         )
+        # The exit code is read first: a processor that died writes no answer.
+        if run.exit_code not in {0, 1}:
+            _log_processor_failure(run, "the processor exited with an error")
+            raise ValueError("source processor exited with an error")
         body = sandbox.fs.download_file("/work/source-response.json", 30)
+        if not body or not body.strip():
+            _log_processor_failure(run, "the processor wrote no response")
+            raise ValueError("empty response")
         if len(body) > MAX_RESPONSE_BYTES:
             raise ValueError("response too large")
-        response = json.loads(body)
-        if run.exit_code not in {0, 1} or not isinstance(response, dict):
+        try:
+            response = json.loads(body)
+        except ValueError:
+            _log_processor_failure(run, "the processor wrote an unreadable response")
+            raise
+        if not isinstance(response, dict):
             raise ValueError("invalid response")
         return _validated_response(response, operation)
     except HostedHarnessError:

@@ -65,6 +65,7 @@ def spans_table(ch_client):
             attrs_bool Map(String, UInt8),
             attributes_extra String,
             metadata Map(String, String),
+            resource_attrs JSON(max_dynamic_paths=512),
             is_deleted UInt8,
             _version UInt64
         )

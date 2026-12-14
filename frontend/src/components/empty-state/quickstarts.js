@@ -7,13 +7,16 @@
   else null. The SDKs default to Future AGI Cloud, so off it the keys block
   also names this install's API and, for tracing, its collector.
 */
-const KEYS = 'export FI_API_KEY="your-api-key"\nexport FI_SECRET_KEY="your-secret-key"';
+const KEYS =
+  'export FI_API_KEY="your-api-key"\nexport FI_SECRET_KEY="your-secret-key"';
 
 const keysFor = (sdkUrls, { traces = false } = {}) => {
   const lines = [KEYS];
   if (sdkUrls) {
     lines.push(`export FI_BASE_URL="${sdkUrls.apiUrl}"`);
-    if (traces) lines.push(`export FI_TRACES_URL="${sdkUrls.tracesUrl}"`);
+    if (traces && sdkUrls.tracesUrl) {
+      lines.push(`export FI_TRACES_URL="${sdkUrls.tracesUrl}"`);
+    }
   }
   return lines.join("\n");
 };

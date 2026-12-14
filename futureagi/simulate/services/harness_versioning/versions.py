@@ -87,6 +87,8 @@ MEMBER_FIELDS = (
     "negative_controls",
     # A must-pass case gates its run's verdict.
     "must_pass",
+    # Browser/desktop surface task specification (display + replay).
+    "surface_task",
 )
 
 
@@ -768,6 +770,7 @@ OPTIONAL_MEMBER_FIELDS = (
     "sources",
     "negative_controls",
     "must_pass",
+    "surface_task",
 )
 
 
@@ -1480,6 +1483,13 @@ def record_authoring(
         locked.suite_version = suite_version
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=update_fields)
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -2092,6 +2102,14 @@ def set_defaults(
     locked.payload = payload
     locked.content_updated_at = timezone.now()
     locked.save(update_fields=update_fields)
+    if "environment" in pieces or "suite" in pieces:
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
     if agent_moved and locked.agent_version is not None:
         from simulate.services.harness_agent_versions import mirror_default_status
 

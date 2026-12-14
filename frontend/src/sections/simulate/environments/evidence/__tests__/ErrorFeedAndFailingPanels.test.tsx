@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import { rowSourceLabel } from "../../workspace/scenarios/scenarios.constants";
 import {
   ENV,
@@ -154,6 +162,28 @@ const FAILING_RESPONSE = {
   ],
 };
 
+const timeoutError = () =>
+  Object.assign(new Error("timeout of 30000ms exceeded"), {
+    statusCode: undefined,
+    transportCode: "ECONNABORTED",
+  });
+
+const httpError = (statusCode = 500) =>
+  Object.assign(new Error(`Request failed with status code ${statusCode}`), {
+    statusCode,
+    transportCode: undefined,
+  });
+
+function deferred<T = unknown>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 beforeEach(() => {
   vi.restoreAllMocks();
   navigate.mockReset();
@@ -272,6 +302,91 @@ describe("ErrorFeedPanel", () => {
     expect(
       await screen.findByRole("button", { name: "Continue with 1 situation" }),
     ).toBeEnabled();
+  });
+
+  it("clears skeleton on timeout, shows Retry, and recovers when retried", async () => {
+    let attempt = 0;
+    const { get } = serve(axios, {
+      [`GET ${EF_URL}`]: () => {
+        attempt += 1;
+        return attempt === 1 ? timeoutError() : ISSUES_RESPONSE;
+      },
+    });
+
+    renderWithQuery(
+      <ErrorFeedPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Couldn't load Error Feed issues."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The request timed out. Try again."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(get).toHaveBeenCalledWith(EF_URL, {
+      params: expect.objectContaining({ status: "open" }),
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(
+      await screen.findByText("Agent skipped refund verification"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("does not show timeout copy on a non-timeout HTTP error and offers Retry", async () => {
+    serve(axios, {
+      [`GET ${EF_URL}`]: httpError(500),
+    });
+
+    renderWithQuery(
+      <ErrorFeedPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Couldn't load Error Feed issues."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("The request timed out. Try again.")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("aborts in-flight error-feed request when unmounted", async () => {
+    const pending = deferred();
+    const get = vi.spyOn(axios, "get").mockReturnValueOnce(pending.promise);
+
+    const { unmount } = renderWithQuery(
+      <ErrorFeedPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const signal = (get.mock.calls[0][1] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(false);
+
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 });
 
@@ -429,6 +544,251 @@ describe("FailingCasesPanel", () => {
       }),
       undefined,
     );
+  });
+
+  it("forwards signal and timeout, clears skeleton on timeout, and recovers on Retry", async () => {
+    let attempt = 0;
+    const { get } = serve(axios, {
+      [`GET ${FC_URL}`]: () => {
+        attempt += 1;
+        return attempt === 1 ? timeoutError() : FAILING_RESPONSE;
+      },
+    });
+
+    renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Couldn't load failing cases."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The request timed out. Try again."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(get).toHaveBeenCalledWith(FC_URL, {
+      params: { run_id: undefined, limit: 20 },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(
+      await screen.findByText("Refund cancelled order"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("does not show timeout copy on a non-timeout HTTP error and offers Retry", async () => {
+    serve(axios, {
+      [`GET ${FC_URL}`]: httpError(500),
+    });
+
+    renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Couldn't load failing cases."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("The request timed out. Try again.")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("renders empty state when a completed run has 0 failing cases", async () => {
+    serve(axios, {
+      [`GET ${FC_URL}`]: {
+        runs: FAILING_RESPONSE.runs,
+        selected_run_id: "exec-1",
+        cases: [],
+      },
+    });
+
+    renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Nothing failed in this run"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  const multiRunPayloads = () => {
+    const run4 = FAILING_RESPONSE.runs[0];
+    const run3 = {
+      ...run4,
+      test_execution_id: "exec-3",
+      run_number: 3,
+      outcome_failed: 1,
+    };
+    return {
+      run4Response: {
+        runs: [run4, run3],
+        selected_run_id: "exec-1",
+        cases: FAILING_RESPONSE.cases,
+      },
+      run3Response: {
+        runs: [run4, run3],
+        selected_run_id: "exec-3",
+        cases: [
+          {
+            ...FAILING_RESPONSE.cases[0],
+            scenario: "Wrong billing total",
+            scenario_key: "wrong-billing",
+          },
+        ],
+      },
+    };
+  };
+
+  it("hides stale run rows during run switch and clears into Retry on failure", async () => {
+    const { run4Response, run3Response } = multiRunPayloads();
+    const switchFetch = deferred<{ data: typeof run3Response }>();
+    const retryFetch = deferred<{ data: typeof run3Response }>();
+    let run3Calls = 0;
+
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) => {
+      if (url !== FC_URL) return Promise.reject(new Error(`Unexpected ${url}`));
+      const runId = (config as { params?: { run_id?: string } })?.params
+        ?.run_id;
+      if (!runId) return Promise.resolve({ data: run4Response });
+      run3Calls += 1;
+      return run3Calls === 1 ? switchFetch.promise : retryFetch.promise;
+    });
+
+    renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      await screen.findByText("Refund cancelled order"),
+    ).toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: /Run #3/ }));
+
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByText("Refund cancelled order")).toBeNull();
+    expect(screen.getByRole("button", { name: "Select all" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Pick failing cases" }),
+    ).toBeDisabled();
+
+    switchFetch.reject(timeoutError());
+    expect(
+      await screen.findByText("Couldn't load failing cases."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByText("Refund cancelled order")).toBeNull();
+
+    retryFetch.resolve({ data: run3Response });
+    expect(await screen.findByText("Wrong billing total")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it("aborts in-flight failing-cases request when unmounted", async () => {
+    const pending = deferred();
+    const get = vi.spyOn(axios, "get").mockReturnValueOnce(pending.promise);
+
+    const { unmount } = renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const signal = (get.mock.calls[0][1] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(false);
+
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("shows ErrorState instead of stale Run #4 rows when switching runs offline", async () => {
+    const { run4Response, run3Response } = multiRunPayloads();
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) => {
+      if (url !== FC_URL) return Promise.reject(new Error(`Unexpected ${url}`));
+      const runId = (config as { params?: { run_id?: string } })?.params
+        ?.run_id;
+      return Promise.resolve({
+        data: runId === "exec-3" ? run3Response : run4Response,
+      });
+    });
+
+    try {
+      renderWithQuery(
+        <FailingCasesPanel
+          env={ENV}
+          onCreated={vi.fn()}
+          onSelectSource={vi.fn()}
+          onClose={vi.fn()}
+          footer={document.body}
+        />,
+      );
+
+      expect(
+        await screen.findByText("Refund cancelled order"),
+      ).toBeInTheDocument();
+
+      onlineManager.setOnline(false);
+      fireEvent.mouseDown(screen.getByRole("combobox"));
+      fireEvent.click(await screen.findByRole("option", { name: /Run #3/ }));
+
+      expect(
+        await screen.findByText("Couldn't load failing cases."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(
+        screen.queryByText("The request timed out. Try again."),
+      ).toBeNull();
+      expect(screen.queryByText("Refund cancelled order")).toBeNull();
+      expect(get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      expect(
+        await screen.findByText("Wrong billing total"),
+      ).toBeInTheDocument();
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 });
 
