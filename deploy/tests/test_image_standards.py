@@ -2743,6 +2743,10 @@ class Workflows(unittest.TestCase):
         self.assertEqual(
             manifest["uses"], "./.github/workflows/release-update-manifest.yml"
         )
+        # OME-1646: the release gate runs the full backend suite at the tag
+        # (test_image_release_backend_gate.py); it builds no image.
+        gate = jobs.pop("backend_tests")
+        self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
         for name, job in jobs.items():
             if "uses" in job:
                 with self.subTest(job=name):
@@ -2870,6 +2874,7 @@ class Workflows(unittest.TestCase):
             [
                 "guard",
                 "approve",
+                "backend_tests",
                 "build",
                 "serving-gpu",
                 "code-executor-base",
@@ -2994,7 +2999,7 @@ class Workflows(unittest.TestCase):
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],
-            ["guard", "approve", "build", "backend-slim"],
+            ["guard", "approve", "backend_tests", "build", "backend-slim"],
         )
         pin = jobs["standalone-inputs"]["steps"][-1]["run"]
         self.assertIn('pin BACKEND_IMAGE futureagi/future-agi "${VERSION}-slim"', pin)
