@@ -222,7 +222,11 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 			rec.RetryAfterSec = min(d.RetryAfterSec, ratelimit.MaxRetryAfterSec)
 		}
 		if mode != meter.ModeNone {
-			rec.ErrorMessage = meter.ErrorMessage(d.Message, errorScrubber(redactor))
+			message := d.Message
+			if d.telemetryMessage != "" {
+				message = d.telemetryMessage
+			}
+			rec.ErrorMessage = meter.ErrorMessage(message, errorScrubber(redactor))
 		}
 	}
 	setRecordEvidence(&rec, cc)

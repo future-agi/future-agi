@@ -32,7 +32,7 @@ func (s *Server) spendGuard() SpendGuardAdmin {
 
 // registerSpendGuardRoutes registers the managed spend guard's admin route.
 func (s *Server) registerSpendGuardRoutes(router *Router) {
-	router.Handle("DELETE", "/-/orgs/{org_id}/credits/pause", s.managedRoute(s.handleSpendGuardUnpause))
+	s.adminRoutes(router).Handle("DELETE", "/-/orgs/{org_id}/credits/pause", s.managedRoute(s.handleSpendGuardUnpause))
 }
 
 // spendGuardPauseView is the unpause response: the org's managed requests

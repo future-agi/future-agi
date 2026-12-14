@@ -1359,8 +1359,9 @@ func denialOf(t *testing.T, resp *Message) (meta map[string]json.RawMessage, obj
 
 // TestUpstreamErrorCodeKept: an upstream's JSON-RPC error answers the call
 // in band as upstream_error, its code kept in metadata.upstream_code and in
-// _meta["io.futureagi/upstream_error"] {code, message}, attributed upstream;
-// a dead upstream is attributed network and a slow one timeout.
+// _meta["io.futureagi/upstream_error"] {code}, attributed upstream; the
+// upstream's message never reaches the client. A dead upstream is attributed
+// network and a slow one timeout.
 func TestUpstreamErrorCodeKept(t *testing.T) {
 	f := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) {
 		f.onCall = func(fakeRequest, func(any)) (any, *RPCError) {
@@ -1373,11 +1374,14 @@ func TestUpstreamErrorCodeKept(t *testing.T) {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	if err := json.Unmarshal(meta[MetaKeyUpstreamError], &kept); err != nil || kept.Code != -32099 || !strings.Contains(kept.Message, "quota exceeded") {
-		t.Errorf("_meta[%s] = %s, want the upstream's code and message", MetaKeyUpstreamError, meta[MetaKeyUpstreamError])
+	if err := json.Unmarshal(meta[MetaKeyUpstreamError], &kept); err != nil || kept.Code != -32099 || kept.Message != "" {
+		t.Errorf("_meta[%s] = %s, want the upstream's code and no message", MetaKeyUpstreamError, meta[MetaKeyUpstreamError])
 	}
-	if strings.Contains(kept.Message, "k-123456789") || strings.Contains(obj.Message, "k-123456789") {
-		t.Errorf("a credential in the upstream message reached the client: %q / %q", kept.Message, obj.Message)
+	if strings.Contains(obj.Message, "quota exceeded") || strings.Contains(obj.Message, "k-123456789") {
+		t.Errorf("the upstream's message reached the client: %q", obj.Message)
+	}
+	if obj.Message != "tool call failed: "+upstreamFailureDetail {
+		t.Errorf("error message = %q, want the fixed upstream failure", obj.Message)
 	}
 	md, _ := obj.Metadata.(map[string]any)
 	if obj.Code != "upstream_error" || md["attribution"] != "upstream" || md["upstream_code"] != float64(-32099) {

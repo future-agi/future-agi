@@ -1059,10 +1059,14 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 
 // syncFromList is SyncFromHashes for a set fetched at fetchedAt.
 func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states ...KeySyncState) int {
-	return ks.syncFromListWithGrace(keys, fetchedAt, true, states...)
+	return ks.syncFromListWithGrace(keys, fetchedAt, true, nil, states...)
 }
 
-func (ks *KeyStore) syncFromListWithGrace(keys []SyncedKey, fetchedAt time.Time, keepMintGrace bool, states ...KeySyncState) int {
+// syncFromListWithGrace is syncFromList. A non-nil pull also keeps each synced
+// key the set does not list that was added after the pull started, or within
+// the new-key grace before it (keptThroughPullLocked): the control plane may
+// not have stored it yet when it answered.
+func (ks *KeyStore) syncFromListWithGrace(keys []SyncedKey, fetchedAt time.Time, keepMintGrace bool, pull *KeySyncPull, states ...KeySyncState) int {
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
@@ -1158,6 +1162,9 @@ func (ks *KeyStore) syncFromListWithGrace(keys []SyncedKey, fetchedAt time.Time,
 		}
 		if key.createdExpiresAt != nil {
 			createdExpiry[hash] = *key.createdExpiresAt
+		}
+		if pull != nil && !listedHash[hash] && !listedID[key.ID] && ks.keptThroughPullLocked(key, *pull) {
+			continue
 		}
 		if keepMintGrace && !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
 			age := fetchedAt.Sub(key.mintedAt)
@@ -1422,7 +1429,15 @@ func (ks *KeyStore) applyPulledKeysWithState(p KeySyncPull, keys []SyncedKey, fe
 	guardRefused := len(keys) == 0 && !state.authoritative() && ks.holdsSyncedKeyLocked()
 	ks.mu.Unlock()
 
-	loaded = ks.syncFromListWithGrace(keys, fetchedAt, !skipMintGrace, states...)
+	// Without the mint grace (ApplyPulledKeys), a key added after the pull
+	// started, or within the new-key grace before it, still survives the set
+	// (keptThroughPullLocked). With it (the control-plane sync), the mint grace
+	// already keeps every key made here that the set may predate.
+	var pull *KeySyncPull
+	if skipMintGrace {
+		pull = &p
+	}
+	loaded = ks.syncFromListWithGrace(keys, fetchedAt, !skipMintGrace, pull, states...)
 
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
@@ -1449,7 +1464,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 	}
 
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {
+		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)
 		}
 	}
@@ -1457,7 +1472,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		if key.Source != "sync" {
 			continue
 		}
-		if ks.keptThroughEmptyPullLocked(key, p) {
+		if ks.keptThroughPullLocked(key, p) {
 			kept++
 			continue
 		}
@@ -1467,10 +1482,11 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 	return removed, kept, true
 }
 
-// keptThroughEmptyPullLocked reports whether a synced key stays through pull
-// p's complete, empty response. A key with no add mark came from the control
-// plane, which no longer lists it. The caller holds ks.mu.
-func (ks *KeyStore) keptThroughEmptyPullLocked(key *APIKey, p KeySyncPull) bool {
+// keptThroughPullLocked reports whether a synced key the response of pull p
+// does not list stays: one added while the pull's request was out, or within
+// the new-key grace before it started. A key with no add mark came from the
+// control plane, which no longer lists it. The caller holds ks.mu.
+func (ks *KeyStore) keptThroughPullLocked(key *APIKey, p KeySyncPull) bool {
 	if key.Status == "revoked" || key.addedSeq == 0 {
 		return false
 	}

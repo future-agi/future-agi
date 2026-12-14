@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -227,7 +229,10 @@ func upstreamError(message, attribution string) *Denial {
 // upstreamFailure is the in-band upstream_error for a call that failed:
 // an upstream JSON-RPC error keeps its code in metadata.upstream_code and in
 // _meta["io.futureagi/upstream_error"]; anything else is attributed to the
-// network or a timeout. Messages are scrubbed of credentials.
+// network or a timeout. The caller is told only what failed and
+// upstreamFailureDetail: the upstream's own text (or the transport error's)
+// is never sent back. It is kept, credential scrubbed, only for the tool call
+// record, which scrubs it again and applies the org's redactor.
 func upstreamFailure(cc *CallContext, what string, err error) *Denial {
 	var denial *Denial
 	if errors.As(err, &denial) {
@@ -239,14 +244,34 @@ func upstreamFailure(cc *CallContext, what string, err error) *Denial {
 	}
 	attribution := upstreamAttribution(err)
 	meta := map[string]any{"attribution": attribution}
-	message := what + ": " + scrubbed(err)
+	detail := what + ": " + scrubbed(err)
 	var ue *UpstreamError
 	if errors.As(err, &ue) {
 		meta["upstream_code"] = ue.Code
-		message = "upstream error " + strconv.Itoa(ue.Code) + ": " + privacy.RedactCredentials(ue.Message, scrubMarker)
-		cc.SetResponseMeta(MetaKeyUpstreamError, map[string]any{"code": ue.Code, "message": privacy.RedactCredentials(ue.Message, scrubMarker)})
+		detail = "upstream error " + strconv.Itoa(ue.Code) + ": " + privacy.RedactCredentials(ue.Message, scrubMarker)
+		cc.SetResponseMeta(MetaKeyUpstreamError, map[string]any{"code": ue.Code})
 	}
-	return &Denial{Type: models.ErrTypeUpstream, Code: "upstream_error", Message: message, Metadata: meta}
+	message := what + ": " + upstreamFailureDetail
+	if code := gatewayRefusalCode(err); code != "" {
+		message += " (" + code + ")"
+	}
+	return &Denial{Type: models.ErrTypeUpstream, Code: "upstream_error", Message: message, telemetryMessage: detail, Metadata: meta}
+}
+
+// gatewayRefusalCode is the closed code of the gateway's own refusal of an
+// upstream answer (content bounds and content policy), never upstream text,
+// so the client may know it; "" for any other failure.
+func gatewayRefusalCode(err error) string {
+	var bounds *contentbounds.Error
+	switch {
+	case errors.As(err, &bounds):
+		return string(bounds.Code())
+	case errors.Is(err, contentpolicy.ErrShape):
+		return contentpolicy.ErrShape.Error()
+	case errors.Is(err, contentpolicy.ErrPages):
+		return contentpolicy.ErrPages.Error()
+	}
+	return ""
 }
 
 // protocolFailure answers a failed read or prompt as a JSON-RPC error: the

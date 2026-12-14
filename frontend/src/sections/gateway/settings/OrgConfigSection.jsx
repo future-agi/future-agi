@@ -493,6 +493,11 @@ export default function OrgConfigSection() {
         isSaving={createMutation.isPending}
         defaultTab={openedTab ?? "providers"}
         focusAdmission={focusAdmission}
+        gatewayCacheEnabled={
+          gatewayConfigQuery?.data
+            ? Boolean(gatewayConfigQuery.data.cache?.enabled)
+            : undefined
+        }
       />
 
       <ConfigHistoryDrawer

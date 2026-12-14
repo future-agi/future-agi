@@ -16,7 +16,7 @@ func (s *Server) registerMCPApprovalsRoutes(router *Router) {
 	if s.mcp == nil {
 		return
 	}
-	router.Handle("GET", "/-/mcp/approvals", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/approvals", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -50,7 +50,7 @@ func (s *Server) registerMCPApprovalsRoutes(router *Router) {
 		rows, next, err := service.ListPage(r.Context(), org, r.URL.Query().Get("status"), r.URL.Query().Get("cursor"), limit)
 		writeApprovalAdmin(w, map[string]any{"approvals": rows, "next_cursor": next}, err)
 	})
-	router.Handle("GET", "/-/mcp/approvals/{approval_id}", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/approvals/{approval_id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -62,7 +62,7 @@ func (s *Server) registerMCPApprovalsRoutes(router *Router) {
 		rec, err := service.Get(r.Context(), r.URL.Query().Get("org_id"), r.URL.Query().Get("approval_id"))
 		writeApprovalAdmin(w, rec, err)
 	})
-	router.Handle("POST", "/-/mcp/approvals/{approval_id}/decision", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/mcp/approvals/{approval_id}/decision", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}

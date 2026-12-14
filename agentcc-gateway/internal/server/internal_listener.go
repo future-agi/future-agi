@@ -55,7 +55,7 @@ func (s *Server) configureInternalListener(handler http.Handler) {
 	}
 }
 
-// Bind all enabled sockets (HTTP, HTTPS, internal) before serving any: a bad
+// Bind all enabled sockets (HTTP, HTTPS, internal, admin) before serving any: a bad
 // certificate or port conflict fails startup before anything is served.
 func (s *Server) serveListeners() error {
 	if s.certs != nil {
@@ -104,6 +104,14 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.internal: listening on %s: %w", s.internalServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"internal", ln, s.internalServer.Serve, s.internalServer.Close})
+	}
+	if s.adminServer != nil {
+		ln, err := net.Listen("tcp", s.adminServer.Addr)
+		if err != nil {
+			closeAll()
+			return fmt.Errorf("admin: listening on %s: %w", s.adminServer.Addr, err)
+		}
+		lns = append(lns, gatewayListener{"admin", ln, s.adminServer.Serve, s.adminServer.Close})
 	}
 	if len(lns) == 0 {
 		return fmt.Errorf("server: no listener is on")
@@ -161,6 +169,9 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	}
 	if s.internalServer != nil {
 		servers = append(servers, s.internalServer)
+	}
+	if s.adminServer != nil {
+		servers = append(servers, s.adminServer)
 	}
 	if len(servers) == 0 {
 		return nil

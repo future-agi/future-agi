@@ -50,7 +50,7 @@ func (s *Server) registerMCPOAuthRoutes(router *Router) {
 			writeResourceMetadata(w, res.Metadata(vsID))
 		})
 	}
-	router.Handle("PUT", "/-/mcp/oauth/keys", s.handleMCPOAuthKeysPush)
+	s.adminRoutes(router).Handle("PUT", "/-/mcp/oauth/keys", s.handleMCPOAuthKeysPush)
 }
 
 // writeResourceMetadata writes a metadata document with its cache headers.

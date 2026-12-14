@@ -158,7 +158,7 @@ func (s *Server) registerMCPRoutes(router *Router) {
 	router.handleInspected("DELETE", endpoint, "", mcpServer.HandleDelete, RouteInspection{Auth: inspectionAuthMCP})
 
 	// Admin endpoints for MCP.
-	router.Handle("GET", "/-/mcp/status", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/status", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -173,7 +173,7 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(status)
 	})
-	router.Handle("GET", "/-/mcp/tools", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/tools", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -183,7 +183,7 @@ func (s *Server) registerMCPRoutes(router *Router) {
 	})
 
 	// Tool execution playground endpoint.
-	router.Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -213,7 +213,7 @@ func (s *Server) registerMCPRoutes(router *Router) {
 	})
 
 	// Admin endpoints for MCP resources and prompts.
-	router.Handle("GET", "/-/mcp/resources", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/resources", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -221,7 +221,7 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(resources)
 	})
-	router.Handle("GET", "/-/mcp/prompts", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/prompts", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}

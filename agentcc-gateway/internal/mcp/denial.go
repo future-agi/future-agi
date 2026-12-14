@@ -25,6 +25,11 @@ type Denial struct {
 	Layer string `json:"-"`
 	// telemetryCode overrides Code without changing a legacy client response.
 	telemetryCode string
+	// telemetryMessage is the tool call record's error message when it differs
+	// from Message, the client's: an upstream failure's own text, credential
+	// scrubbed, which the record scrubs and redacts again and the client never
+	// receives (upstreamFailure).
+	telemetryMessage string
 	// Metadata is the error object's metadata: a map, or a typed value such
 	// as models.PaymentMeta for the credit and limit codes, whose object is
 	// exactly the model path's (error-402-v1).

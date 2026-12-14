@@ -378,6 +378,9 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab="routing"
+        gatewayCacheEnabled={
+          config ? Boolean(config.cache?.enabled) : undefined
+        }
       />
     </Stack>
   );

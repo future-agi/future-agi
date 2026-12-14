@@ -34,7 +34,7 @@ const capDailyMaxDaysBack = 7
 
 // registerCapDailyRoutes registers the read-only daily cap counters (admin).
 func (s *Server) registerCapDailyRoutes(router *Router) {
-	router.Handle("GET", "/-/orgs/{org_id}/caps/daily", s.handleCapDaily)
+	s.adminRoutes(router).Handle("GET", "/-/orgs/{org_id}/caps/daily", s.handleCapDaily)
 }
 
 // capDailyView is the answer: counters are whole micro-USD, never floats.

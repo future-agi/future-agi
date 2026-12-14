@@ -26,6 +26,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import math
 import re
@@ -39,6 +40,7 @@ from typing import Any
 
 import requests
 import structlog
+import urllib3
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
@@ -82,6 +84,9 @@ from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RESPONSE_HEADERS_TO_SKIP,
+    RelayDeadlineExceededError,
+    RelayResponseTooLargeError,
+    read_bounded_response,
     sandbox_preview,
     target_url,
 )
@@ -1232,6 +1237,8 @@ def _fetch_sandbox_tools(
     token: str,
     fmt: str,
 ) -> tuple[int, bytes, str] | None:
+    deadline = time.monotonic() + sum(_TOOLS_FETCH_TIMEOUT)
+    upstream = None
     try:
         upstream = requests.get(
             target_url(preview.url, f"{name}/tools", f"format={fmt}"),
@@ -1243,14 +1250,29 @@ def _fetch_sandbox_tools(
             },
             timeout=_TOOLS_FETCH_TIMEOUT,
             allow_redirects=False,
+            stream=True,
         )
-    except requests.RequestException:
+        # Stop at the cap instead of buffering whatever the sandbox sends.
+        content = read_bounded_response(
+            upstream,
+            method="GET",
+            max_bytes=MAX_RESPONSE_BYTES,
+            deadline=deadline,
+        )
+    except (
+        requests.RequestException,
+        RelayResponseTooLargeError,
+        RelayDeadlineExceededError,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ):
         return None
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        return None
+    finally:
+        _close_upstream(upstream)
     return (
         upstream.status_code,
-        upstream.content,
+        content,
         upstream.headers.get("Content-Type", "application/json"),
     )
 
@@ -1905,10 +1927,16 @@ def _delete_sandbox(session_id) -> bool:
         ):
             return False
     except SandboxNotFoundError:
-        pass
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    else:
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
     )
@@ -2792,35 +2820,86 @@ def relay_buffered(
     already-vetted query string (a test evaluation asks for its tools in one format)."""
     # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
     # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    deadline = time.monotonic() + sum(_RELAY_TIMEOUT)
     upstream, prefix, prefix_eof = _send_upstream(
         session, method, path, body, stream=True, query=query
     )
-    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
-    # 64 KiB chunk over it), so an oversized answer is never held whole.
     try:
-        try:
-            declared = int(upstream.headers.get("Content-Length") or 0)
-        except ValueError:
-            declared = 0
-        if declared > MAX_RESPONSE_BYTES:
-            raise _too_large()
-        parts: list[bytes] = [prefix] if prefix else []
-        total = len(prefix)
-        if total > MAX_RESPONSE_BYTES:
-            raise _too_large()
-        if not prefix_eof:
-            for chunk in upstream.iter_content(chunk_size=65536):
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise _too_large()
-                parts.append(chunk)
-        return (
-            upstream.status_code,
-            b"".join(parts),
-            upstream.headers.get("Content-Type", "application/json"),
+        content = _read_buffered(upstream, method, prefix, prefix_eof, deadline)
+    except RelayResponseTooLargeError as exc:
+        logger.warning("rl_relay_response_too_large", limit_bytes=MAX_RESPONSE_BYTES)
+        raise _too_large() from exc
+    except (
+        RelayDeadlineExceededError,
+        requests.RequestException,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ) as exc:
+        logger.warning(
+            "rl_relay_failed",
+            session_id=str(session.id),
+            error_type=type(exc).__name__,
+            error=str(exc),
         )
+        raise HostedHarnessError(
+            "sandbox_unavailable",
+            "the session's sandbox could not be reached",
+            status_code=502,
+            retryable=True,
+        ) from exc
     finally:
-        upstream.close()
+        _close_upstream(upstream)
+    return (
+        upstream.status_code,
+        content,
+        upstream.headers.get("Content-Type", "application/json"),
+    )
+
+
+def _close_upstream(upstream: Any) -> None:
+    close = getattr(upstream, "close", None)
+    if callable(close):
+        close()
+
+
+def _read_buffered(
+    upstream: requests.Response,
+    method: str,
+    prefix: bytes,
+    prefix_eof: bool,
+    deadline: float,
+) -> bytes:
+    """A streamed answer read whole, at most MAX_RESPONSE_BYTES, by ``deadline``. ``prefix``
+    is what the 503/504 inspection already read; ``prefix_eof`` means that was all of it."""
+    if prefix_eof:
+        if len(prefix) > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        return prefix
+    if not prefix:
+        return read_bounded_response(
+            upstream, method=method, max_bytes=MAX_RESPONSE_BYTES, deadline=deadline
+        )
+    # The inspection stopped part way through the body: refuse a declared oversized answer
+    # up front, then finish it the same way, counting.
+    try:
+        declared = int(upstream.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > MAX_RESPONSE_BYTES or len(prefix) > MAX_RESPONSE_BYTES:
+        raise RelayResponseTooLargeError("upstream response is too large")
+    chunks = [prefix]
+    received = len(prefix)
+    for chunk in upstream.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        received += len(chunk)
+        if received > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        if time.monotonic() > deadline:
+            raise RelayDeadlineExceededError("upstream response timed out")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 # --- the episode's record ----------------------------------------------------------------

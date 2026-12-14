@@ -106,6 +106,12 @@ services:
       WEBSOCKET_ENDPOINT: http://127.0.0.1:8000/call-websocket/
       AGENTCC_INTERNAL_URL: http://127.0.0.1:8080
       AGENTCC_GATEWAY_INTERNAL_URL: http://127.0.0.1:8080
+      AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}
+      # Bind gateway admin endpoints (/-/*) to container loopback by default so
+      # they are not served on the published host port (AGENTCC_GATEWAY_PORT).
+      # Set AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://127.0.0.1:8080
+      # in .env to serve admin endpoints on the published gateway port instead.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
       # extra_hosts maps code-executor to the in-container sandbox. With
       # COMPOSE_PROFILES=sandbox in .env, bin/start points this default at
@@ -284,6 +290,7 @@ services:
       ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
       ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
       ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+      ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
       # Long-running guests can remain healthy during a transient provider control-plane outage.
       ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
       ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}

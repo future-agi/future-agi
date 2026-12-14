@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -12,7 +13,6 @@ import (
 
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -320,7 +320,13 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	result.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
 
 	if err != nil {
-		result.Error = "tool call failed: " + models.RedactForCaller(err.Error())
+		slog.Error("mcp test tool call failed",
+			"tool", toolName,
+			"server", regTool.Server,
+			// Raw upstream error text can contain PII even after credential scrubbing.
+			"error_origin", upstreamAttribution(err),
+		)
+		result.Error = "tool call failed: " + upstreamFailureDetail
 		result.IsError = true
 		return result
 	}

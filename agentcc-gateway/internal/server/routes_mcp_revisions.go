@@ -17,7 +17,7 @@ func (s *Server) registerMCPRevisionsRoutes(router *Router) {
 	if m == nil {
 		return
 	}
-	router.Handle("GET", "/-/mcp/revisions", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("GET", "/-/mcp/revisions", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}

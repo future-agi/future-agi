@@ -7,7 +7,7 @@ import "net/http"
 // guard, detects the era, lists the tools and returns mcp-probe-v1; it
 // stores nothing.
 func (s *Server) registerMCPProbeRoutes(router *Router) {
-	router.Handle("POST", "/-/mcp/probe", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/mcp/probe", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}

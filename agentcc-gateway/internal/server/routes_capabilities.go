@@ -5,5 +5,5 @@ package server
 func (s *Server) registerCapabilitiesRoutes(router *Router) {
 	c := newCapabilityRoutes(s)
 	router.Handle("GET", "/v1/capabilities", c.handleKey)
-	router.Handle("GET", "/-/capabilities", c.handleAdmin)
+	s.adminRoutes(router).Handle("GET", "/-/capabilities", c.handleAdmin)
 }

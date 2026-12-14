@@ -69,6 +69,7 @@ def redact_url_query(query: str) -> str:
             parts[index] = f"{name}{sep}***"
     return "".join(parts)
 
+
 # scheme://userinfo@host -- matches both user:password@ and token-only userinfo
 # (e.g. git/HTTP bearer tokens embedded in a URL). Runs greedily to the last
 # "@" inside the authority so email-as-username and "@" inside passwords are

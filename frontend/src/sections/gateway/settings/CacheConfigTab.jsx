@@ -6,6 +6,7 @@ import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 // Cache in the org config editor: the org cache settings the gateway applies,
 // whether this org's responses are cached and for how long
@@ -17,13 +18,22 @@ import Typography from "@mui/material/Typography";
 //
 // `disabled` is caller-controlled. Node caching being off does not disable
 // editing: saved settings apply when the gateway turns response caching on.
-const CacheConfigTab = ({ cache, onChange, disabled = false }) => {
+// `gatewayCacheEnabled` is the gateway's own cache state (true, false, or
+// undefined when not known): unless it is true, a notice says how an operator
+// turns the gateway's response cache on, which the console cannot do.
+const CacheConfigTab = ({
+  cache,
+  onChange,
+  disabled = false,
+  gatewayCacheEnabled,
+}) => {
   const config = cache || {};
   const set = (field, value) => onChange({ ...config, [field]: value });
 
   return (
     <Section variant="panel">
       <Stack spacing={2}>
+        <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheEnabled} />
         <Stack spacing={0.25}>
           <Typography typography="s1" fontWeight="fontWeightMedium">
             Response cache
@@ -64,6 +74,7 @@ CacheConfigTab.propTypes = {
   cache: PropTypes.object,
   onChange: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  gatewayCacheEnabled: PropTypes.bool,
 };
 
 export default CacheConfigTab;

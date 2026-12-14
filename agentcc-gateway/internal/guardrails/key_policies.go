@@ -117,6 +117,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
 		}
+		if i := unwrittenRemediation(rc, stage, input, checks, outcomes); i >= 0 {
+			return p.refuseUnwrittenRemediation(rc, pol, checks[i])
+		}
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
@@ -282,6 +285,28 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 }
 
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
+
+// unwrittenRemediation finds an Enforce remediator that rewrote content on
+// /v1/responses, which forwards the client's own body, so it cannot apply.
+func unwrittenRemediation(rc *models.RequestContext, stage Stage, input *CheckInput, checks []orgCheck, outcomes []*CheckResult) int {
+	if stage != StagePre || !input.InspectionOnly || rc.EndpointType != "responses" {
+		return -1
+	}
+	for i, c := range checks {
+		if cr := outcomes[i]; mutatesInput(c.g) && cr != nil && cr.Err == nil && cr.InputRewritten {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p *GuardrailPlugin) refuseUnwrittenRemediation(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck) pipeline.PluginResult {
+	check := *c.check
+	check.Action = "block" // recorded as blocked: nothing reached the provider
+	c.check = &check
+	return p.refuseKeyPolicyRoute(rc, pol, c, unsupportedRouteCheck{name: c.name, code: "input_guardrail_unsupported", stage: StagePre,
+		reason: "this route forwards the request body unchanged, so the key policy's remediation cannot apply; refused instead of sending unredacted content"})
+}
 
 // getKeyPolicyGuardrail resolves a key-policy check from that policy's own
 // config, even an empty one, so it never runs the gateway's static instance,

@@ -22,7 +22,7 @@ import (
 // every replica, and leaves personal grants and newer pushed grants alone.
 // Answer: {"purged": n}.
 func (s *Server) registerMCPCredentialsRoutes(router *Router) {
-	router.Handle("POST", "/-/mcp/credentials/purge", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/mcp/credentials/purge", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}

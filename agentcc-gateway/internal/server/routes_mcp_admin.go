@@ -26,7 +26,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		return
 	}
 	get := func(path string, answer func(r *http.Request, orgID string) (any, error)) {
-		router.Handle("GET", path, func(w http.ResponseWriter, r *http.Request) {
+		s.adminRoutes(router).Handle("GET", path, func(w http.ResponseWriter, r *http.Request) {
 			if !s.checkAdminAuth(w, r) {
 				return
 			}
@@ -54,7 +54,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		items, err := m.AdminPrompts(org)
 		return map[string]any{"prompts": items}, err
 	})
-	router.Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return
 		}
@@ -92,7 +92,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 	// registry learns the org id first, so a reload that binds the operator's
 	// servers to an org stops serving them to a keyless caller before the
 	// pools change.
-	router.Handle("POST", "/-/reload", func(w http.ResponseWriter, r *http.Request) {
+	s.adminRoutes(router).Handle("POST", "/-/reload", func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		s.reloadHandler(rec, r)
 		if rec.status != http.StatusOK {

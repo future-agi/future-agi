@@ -694,7 +694,9 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
-                gatewayCacheEnabled={gatewayCacheEnabled}
+                gatewayCacheEnabled={
+                  gatewayCacheEnabled ?? (cacheOff ? false : undefined)
+                }
               />
             </Stack>
           )}

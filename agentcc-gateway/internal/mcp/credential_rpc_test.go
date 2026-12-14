@@ -22,7 +22,8 @@ func TestCredentialLifecycleReadRetainsUpstreamProtocolError(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Error.Code != -32042 || body.Error.Message != "upstream error -32042: synthetic refusal" || len(body.Error.Data) != 0 {
+	// The upstream's code is kept; its text never reaches the client.
+	if body.Error.Code != -32042 || body.Error.Message != "read failed: "+upstreamFailureDetail || len(body.Error.Data) != 0 {
 		t.Fatal("ordinary upstream protocol error changed shape")
 	}
 }

@@ -27,6 +27,7 @@ import {
   notEnforcedReason,
   sectionEnforcement,
 } from "../settings/sectionEnforcement";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 // Whether this gateway runs response caching for orgs, from its own
 // org_sections_enforced (contract K2), never from anything else: null when it
@@ -56,16 +57,19 @@ const CacheOffState = ({ config }) => {
   const navigate = useNavigate();
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
-    <GatewayEmptyState
-      icon="cache"
-      title="Response caching is off"
-      titleComponent="h2"
-      description={`This gateway does not run a response cache, so no request is answered from cache.${
-        reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
-      }`}
-      actionLabel="Open gateway settings"
-      onAction={() => navigate(paths.dashboard.gateway.settings)}
-    />
+    <Stack spacing={2}>
+      <GatewayEmptyState
+        icon="cache"
+        title="Response caching is off"
+        titleComponent="h2"
+        description={`This gateway does not run a response cache, so no request is answered from cache.${
+          reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
+        }`}
+        actionLabel="Open gateway settings"
+        onAction={() => navigate(paths.dashboard.gateway.settings)}
+      />
+      <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
+    </Stack>
   );
 };
 
@@ -291,6 +295,12 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab="cache"
+        gatewayCacheEnabled={
+          cache?.enabled === true ||
+          sectionEnforcement({ data: config }, "cache") === "enforced"
+            ? true
+            : undefined
+        }
       />
     </Stack>
   );

@@ -243,6 +243,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                     "input_characters": "1000",
                 },
@@ -258,6 +259,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                 },
             },

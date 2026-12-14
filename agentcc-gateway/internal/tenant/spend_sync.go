@@ -16,6 +16,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // httpClient is reused across calls to keep TCP connections alive.
@@ -234,7 +235,7 @@ func fetchSpendSummaryPage(ctx context.Context, baseURL, adminToken, period, cur
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, "", &SpendSyncStatusError{StatusCode: resp.StatusCode, Body: string(body)}
+		return nil, "", &SpendSyncStatusError{StatusCode: resp.StatusCode, Body: models.RedactSecrets(string(body))}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, SpendSummaryMaxBytes+1))

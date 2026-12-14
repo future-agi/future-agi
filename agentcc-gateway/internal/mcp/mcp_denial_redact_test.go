@@ -48,31 +48,23 @@ func callGatewayRaw(t *testing.T, s *Server, session, name string) (string, map[
 }
 
 // checkDenialRedacted asserts the secret is absent from the body and the
-// denial message while the host stays readable; a control is unchanged.
-func checkDenialRedacted(t *testing.T, c denialRedactCase, body, got, wantControl string) {
+// denial message is exactly want: the fixed upstream failure, for a control
+// too, since no upstream or transport text reaches the client.
+func checkDenialRedacted(t *testing.T, c denialRedactCase, body, got, want string) {
 	t.Helper()
-	if c.secret == "" {
-		if got != wantControl {
-			t.Errorf("control message = %q, want unchanged %q", got, wantControl)
-		}
-		return
-	}
-	if strings.Contains(body, c.secret) {
+	if c.secret != "" && strings.Contains(body, c.secret) {
 		t.Errorf("client-visible body carries %s: %s", c.secret, body)
 	}
-	if strings.Contains(got, c.secret) {
-		t.Errorf("denial message carries %s: %q", c.secret, got)
-	}
-	if !strings.Contains(got, "provider.invalid") {
-		t.Errorf("denial message lost the host: %q", got)
+	if got != want {
+		t.Errorf("denial message = %q, want %q", got, want)
 	}
 }
 
 // TestMCPDenialUpstreamErrorRedacted: an upstream JSON-RPC error whose
 // message echoes a provider URL reaches the client as the in-band
-// upstream_error (error.message and _meta upstream_error.message) through
-// upstreamFailure's privacy.RedactCredentials, which misses userinfo
-// credentials and query values that do not parse, so those reach the client.
+// upstream_error with the fixed message and the upstream's code only: none of
+// the upstream's text (credentials included) is in error.message or in
+// _meta upstream_error.
 func TestMCPDenialUpstreamErrorRedacted(t *testing.T) {
 	for _, c := range denialRedactCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -93,8 +85,8 @@ func TestMCPDenialUpstreamErrorRedacted(t *testing.T) {
 			if err := json.Unmarshal(meta[MetaKeyUpstreamError], &kept); err != nil || kept.Code != -32000 {
 				t.Fatalf("_meta[%s] = %s, want the upstream's code", MetaKeyUpstreamError, meta[MetaKeyUpstreamError])
 			}
-			checkDenialRedacted(t, c, body, obj.Message, "upstream error -32000: "+c.text)
-			checkDenialRedacted(t, c, body, kept.Message, c.text)
+			checkDenialRedacted(t, c, body, obj.Message, "tool call failed: "+upstreamFailureDetail)
+			checkDenialRedacted(t, c, body, kept.Message, "")
 		})
 	}
 }
@@ -130,9 +122,8 @@ func (p providerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error)
 
 // TestMCPDenialTransportErrorRedacted: a tools/call to an upstream whose
 // configured URL carries a credential fails in transport; net/http's error
-// text names that URL and reaches the client's in-band upstream_error through
-// scrubbed(err), which misses user-only tokens and query values that do not
-// parse, so those reach the client (net/http itself masks a user:pass password).
+// text names that URL, and none of it reaches the client's in-band
+// upstream_error, which carries the fixed message.
 func TestMCPDenialTransportErrorRedacted(t *testing.T) {
 	refused := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 0, 0, 1), Port: 443},
 		Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
@@ -165,11 +156,10 @@ func TestMCPDenialTransportErrorRedacted(t *testing.T) {
 			if obj.Code != "upstream_error" || md["attribution"] != "network" || !strings.HasPrefix(obj.Message, "tool call failed: ") {
 				t.Fatalf("error object %+v, want a network upstream_error from scrubbed(err); body %s", obj, body)
 			}
-			want := ""
-			if c.control != "" {
-				want = "tool call failed: http request: " + c.control
+			checkDenialRedacted(t, denialRedactCase{name: c.name, secret: c.secret}, body, obj.Message, "tool call failed: "+upstreamFailureDetail)
+			if c.control != "" && strings.Contains(body, c.control) {
+				t.Errorf("client-visible body carries the transport error text: %s", body)
 			}
-			checkDenialRedacted(t, denialRedactCase{name: c.name, secret: c.secret}, body, obj.Message, want)
 		})
 	}
 }

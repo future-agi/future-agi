@@ -133,7 +133,9 @@ func TestCallbackClientReachesAListedServer(t *testing.T) {
 // decision for a public address, without connecting to one:
 func TestCallbackClientPlaintextIsNotRefusedByScheme(t *testing.T) {
 	d := mustNew(t)
-	for _, addr := range []string{"192.0.2.10:80", "[2001:db8::1]:8080"} {
+	// 2001:db8::/32 is private (netguard), so the public IPv6 address is a
+	// global unicast one; nothing is dialled.
+	for _, addr := range []string{"192.0.2.10:80", "[2606:4700:4700::1111]:8080"} {
 		if err := d.check("hooks.example.com", addr, callbackPlaintext); err != nil {
 			t.Errorf("callback plaintext to public %s: %v, want it allowed", addr, err)
 		}

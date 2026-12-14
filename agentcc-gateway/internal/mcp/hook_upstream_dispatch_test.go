@@ -105,13 +105,15 @@ func callDispatch(t *testing.T, h *meterHarness, tool string) dispatchOutcome {
 }
 
 // requireNetworkFailure: the call reached callUpstream's CallToolRaw (the
-// message is upstreamFailure's "tool call failed: ...", not the unavailable
-// server refused before any dispatch) and failed on the network with cause.
+// message is upstreamFailure's "tool call failed: upstream server error", not
+// the unavailable server refused before any dispatch) and failed on the
+// network. The cause (for example a refused connection) is not in the
+// caller's message: upstream and transport error text never reaches it.
 func requireNetworkFailure(t *testing.T, got dispatchOutcome, cause string) {
 	t.Helper()
 	if !got.inBand || got.code != "upstream_error" || got.attribution != "network" ||
-		!strings.HasPrefix(got.message, "tool call failed: ") || !strings.Contains(got.message, cause) {
-		t.Fatalf("answer %+v, want an in-band upstream_error attributed to the network by CallToolRaw (tool call failed: ... %s)", got, cause)
+		got.message != "tool call failed: "+upstreamFailureDetail || strings.Contains(got.message, cause) {
+		t.Fatalf("answer %+v, want an in-band upstream_error attributed to the network by CallToolRaw (tool call failed: %s; failed with %s)", got, upstreamFailureDetail, cause)
 	}
 }
 

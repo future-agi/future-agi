@@ -1755,6 +1755,10 @@ type AdminConfig struct {
 	// tokenSet records that admin auth was configured even if the token is
 	// empty: the file has an admin.token key, or AGENTCC_ADMIN_TOKEN is present.
 	tokenSet bool
+	// ListenAddr binds admin routes (/-/*) to a dedicated internal listener
+	// when non-empty (for example "127.0.0.1:8081" or ":8081"). When empty,
+	// admin routes are mounted on the main gateway listener.
+	ListenAddr string `yaml:"listen_addr" json:"listen_addr,omitempty"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -2461,6 +2465,11 @@ func loadFromEnv(cfg *Config) {
 	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
 		cfg.Admin.PreviousToken = v
 	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_LISTEN_ADDR"); ok {
+		cfg.Admin.ListenAddr = strings.TrimSpace(v)
+	} else {
+		cfg.Admin.ListenAddr = strings.TrimSpace(cfg.Admin.ListenAddr)
+	}
 	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256"); ok {
 		cfg.Admin.TriggerAdminTokenSHA256 = v
 	}
@@ -2678,6 +2687,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.validateAdmin(); err != nil {
 		return err
 	}
 	if err := c.Server.SecurityHeaders.validate(); err != nil {
@@ -3501,6 +3513,30 @@ func validateLicenseRSAPublicKey(raw string) error {
 	}
 	if _, ok := parsed.(*rsa.PublicKey); !ok {
 		return fmt.Errorf("public key is not RSA")
+	}
+	return nil
+}
+
+func (c *Config) validateAdmin() error {
+	addr := strings.TrimSpace(c.Admin.ListenAddr)
+	if addr == "" {
+		return nil
+	}
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("admin.listen_addr %q must be a valid host:port address: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("admin.listen_addr %q port must be between 0 and 65535", addr)
+	}
+	if port > 0 {
+		if c.Server.HTTPOn() && port == c.Server.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.port %d: the admin and public HTTP listeners need distinct ports", addr, c.Server.Port)
+		}
+		if c.Server.TLS.Enabled && port == c.Server.TLS.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.tls.port %d: the admin and HTTPS listeners need distinct ports", addr, c.Server.TLS.Port)
+		}
 	}
 	return nil
 }
