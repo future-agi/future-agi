@@ -213,7 +213,8 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     sent_sql, sent_params, sent_settings = client.calls[0]
     assert sent_sql == sql
     assert sent_params == params
-    assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
+    expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
+    assert sent_settings == expected_settings
 
 
 def _items_v1_row(project_id, *, span_id, input_hash, content):
