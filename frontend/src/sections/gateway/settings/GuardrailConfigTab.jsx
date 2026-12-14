@@ -715,10 +715,20 @@ const MODEL_GUARDRAIL_CHECKS = [
   },
 ];
 
+/**
+ * A check entry has no top-level `provider`: the gateway contract refuses it
+ * ("Extra inputs are not permitted") and the server sets `config.provider`
+ * from the check name. Older drafts may still carry one, so drop it.
+ */
+function withoutTopLevelProvider(check) {
+  const { provider: _provider, ...rest } = check || {};
+  return rest;
+}
+
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
   const parts = [];
-  if (check.provider) parts.push(check.provider);
+  if (meta.provider) parts.push(meta.provider);
   if (check.categories?.length) parts.push(check.categories.join(", "));
   if (check.endpoint) {
     try {
@@ -856,7 +866,7 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
   };
 
   const handleSaveCheck = (checkName, data) => {
-    const existing = checks[checkName] || {};
+    const existing = withoutTopLevelProvider(checks[checkName]);
 
     onChange({
       ...config,
@@ -871,22 +881,15 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
     });
   };
 
-  const handleToggleCheck = (checkName, enabled, meta) => {
-    const existing = checks[checkName] || {
-      action: "block",
-      confidence_threshold: 0.8,
-    };
-    // For model-based checks, preserve provider field on toggle
-    const providerField = meta?.provider ? { provider: meta.provider } : {};
+  const handleToggleCheck = (checkName, enabled) => {
+    const existing = checks[checkName]
+      ? withoutTopLevelProvider(checks[checkName])
+      : { action: "block", confidence_threshold: 0.8 };
     onChange({
       ...config,
       checks: {
         ...checks,
-        [checkName]: {
-          ...existing,
-          ...providerField,
-          enabled,
-        },
+        [checkName]: { ...existing, enabled },
       },
     });
   };
@@ -940,7 +943,7 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             <Switch
               size="small"
               checked={enabled}
-              onChange={(e) => handleToggleCheck(key, e.target.checked, meta)}
+              onChange={(e) => handleToggleCheck(key, e.target.checked)}
             />
             <IconButton size="small" onClick={() => handleEdit(key, meta)}>
               <Iconify icon="solar:pen-linear" width={20} />
