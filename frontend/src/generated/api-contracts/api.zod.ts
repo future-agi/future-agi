@@ -66867,6 +66867,8 @@ export const simulateApiAgentFixIssuesRunBodyReplyLatencyMarginPctMax = 1000;
 export const simulateApiAgentFixIssuesRunBodyCostMarginPctMin = 0;
 export const simulateApiAgentFixIssuesRunBodyCostMarginPctMax = 1000;
 
+export const simulateApiAgentFixIssuesRunBodyProposerModelOneMax = 200;
+
 export const simulateApiAgentFixIssuesRunBodyNotifyMeDefault = false;
 export const simulateApiAgentFixIssuesRunBodyCaseIdsMax = 20;
 
@@ -66911,6 +66913,15 @@ export const SimulateApiAgentFixIssuesRunBody = zod.object({
     .max(simulateApiAgentFixIssuesRunBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiAgentFixIssuesRunBodyProposerModelOneMax),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixIssuesRunBodyNotifyMeDefault),
@@ -67705,6 +67716,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           .default(
             simulateApiAgentFixRunsListResponseResultsItemRequestAllowedModelsDefault,
           ),
+        proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
         reply_latency_margin_pct: zod
           .number()
           .default(
@@ -68184,6 +68196,8 @@ export const simulateApiAgentFixRunsCreateBodyReplyLatencyMarginPctMax = 1000;
 export const simulateApiAgentFixRunsCreateBodyCostMarginPctMin = 0;
 export const simulateApiAgentFixRunsCreateBodyCostMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsCreateBodyProposerModelMax = 200;
+
 export const simulateApiAgentFixRunsCreateBodyNotifyMeDefault = false;
 
 export const SimulateApiAgentFixRunsCreateBody = zod.object({
@@ -68244,6 +68258,11 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
     .max(simulateApiAgentFixRunsCreateBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.number().optional(),
+  proposer_model: zod
+    .string()
+    .min(1)
+    .max(simulateApiAgentFixRunsCreateBodyProposerModelMax)
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixRunsCreateBodyNotifyMeDefault),
@@ -68593,6 +68612,7 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
     verified_cases_min: zod.number(),
     scenarios_max: zod.number(),
   }),
+  engine_models: zod.array(zod.string()).optional(),
   blocked: zod.union([
     zod.object({
       code: zod.string().min(1),
@@ -69115,6 +69135,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsReadResponseRequestAllowedModelsDefault),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -69917,6 +69938,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       .default(
         simulateApiAgentFixRunsDispositionResponseRequestAllowedModelsDefault,
       ),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -70808,6 +70830,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsStopResponseRequestAllowedModelsDefault),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -92792,6 +92815,8 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMargi
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax = 1000;
 
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax = 200;
+
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyNotifyMeDefault =
   false;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax = 6000;
@@ -92847,6 +92872,17 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
     .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax,
+        ),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyNotifyMeDefault),
