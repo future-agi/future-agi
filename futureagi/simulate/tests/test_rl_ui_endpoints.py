@@ -22,6 +22,7 @@ from simulate.models import (
     RlTrainingRun,
 )
 from simulate.services import rl_credits, rl_sessions
+from simulate.services.harness_versioning import versions
 from simulate.services.harness_versioning.locked_versions import lock_drift
 from simulate.services.harness_versioning.versions import default_pair, move_default
 from simulate.services.hosted_harness import (
@@ -2699,7 +2700,7 @@ def _rl_access_lock(client, environment):
 
 
 def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
-    signed_in_client, user, workspace, storage
+    signed_in_client, user, workspace, storage, monkeypatch
 ):
     lock = _locked_environment(user, workspace, storage, "drift")
     environment = lock.environment
@@ -2721,7 +2722,13 @@ def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
     assert listed() == fresh
 
     # A new scenario version becomes the default after the lock, moved through the
-    # real default move (which writes the pair log): stale, dated by that move.
+    # real default move (which writes the pair log): stale, dated by that move. The
+    # pair's runnable archive is taken as ready; building one is not under test here.
+    monkeypatch.setattr(
+        versions,
+        "pair_archive",
+        lambda *_args: versions._Pair(key="pair-key", revision="1", sealed=True),
+    )
     locked_suite_id = environment.suite_version_id
     newer = _suite(environment, _scenarios(20, prefix="n"))
     environment.refresh_from_db()
