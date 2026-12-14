@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from django.core.cache import cache
 from temporalio.client import ScheduleAlreadyRunningError, ScheduleSpec, ScheduleState
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -22,6 +23,7 @@ from tfc.temporal.drop_in.workflow import TaskRunnerInput
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.manager import (
     _build_schedule_for_config,
+    _restore_receipt_key,
     a_register_schedules,
     a_update_schedule,
     register_schedules,
@@ -36,6 +38,14 @@ def _isolate_registry():
     finally:
         _ACTIVITY_REGISTRY.clear()
         _ACTIVITY_REGISTRY.update(snapshot)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_restore_receipts():
+    ids = ("current-schedule", "new-schedule")
+    cache.delete_many([_restore_receipt_key(sid) for sid in ids])
+    yield
+    cache.delete_many([_restore_receipt_key(sid) for sid in ids])
 
 
 class TestRegisterSchedulesPopulatesActivityRegistry:
@@ -831,6 +841,8 @@ def test_failed_workflow_task_schedule_changed_before_delete_is_not_deleted(
     client.create_schedule.assert_not_awaited()
     if change == "pause":
         assert stored[sid].state is operator_state
+    # Nothing was deleted, so no stale receipt is left to re-pause it later.
+    assert cache.get(_restore_receipt_key(sid)) is None
     assert any(
         c.args == ("schedule_recreate_skipped_changed",)
         and c.kwargs["schedule_id"] == sid
@@ -885,6 +897,7 @@ def test_failed_recreate_restores_the_pre_delete_schedule(schedule_inventory):
     ]
     assert fields["paused"] is True
     assert fields["create_error"] == str(failure)
+    assert cache.get(_restore_receipt_key(sid)) is None
 
     # The next registration updates the restored schedule in place.
     handle.update.side_effect = update
@@ -898,12 +911,33 @@ def test_failed_recreate_restores_the_pre_delete_schedule(schedule_inventory):
     assert len(attempts) == 2
 
 
+def _assert_next_registration_restores_the_receipt(client, config, stored, create):
+    sid = config.schedule_id
+    assert cache.get(_restore_receipt_key(sid)) == {
+        "paused": True,
+        "note": "paused by operator for maintenance",
+        "time_zone_name": "Asia/Kolkata",
+    }
+    # Temporal answers again; the retry finds no schedule and creates it.
+    client.create_schedule.side_effect = create
+    asyncio.run(a_register_schedules(client, [config]))
+
+    current = stored[sid]
+    assert current.state.paused is True
+    assert current.state.note == "paused by operator for maintenance"
+    assert current.spec.time_zone_name == "Asia/Kolkata"
+    assert current.spec.intervals[0].every == timedelta(seconds=300)
+    assert current.action.args[0].activity_name == config.activity_name
+    assert cache.get(_restore_receipt_key(sid)) is None
+
+
 def test_failed_recreate_and_failed_restore_log_the_snapshot(schedule_inventory):
     client, (config, _), _, stored, _, _ = schedule_inventory
     sid = config.schedule_id
     _pause_for_maintenance(stored[sid])
     handle = client.get_schedule_handle(sid)
     handle.update.side_effect = _failed_workflow_task()
+    create = client.create_schedule.side_effect
     failure = RPCError("create rejected", RPCStatusCode.INVALID_ARGUMENT, b"")
     client.create_schedule.side_effect = failure
 
@@ -924,6 +958,43 @@ def test_failed_recreate_and_failed_restore_log_the_snapshot(schedule_inventory)
     assert fields["paused"] is True
     assert fields["note"] == "paused by operator for maintenance"
     assert fields["time_zone_name"] == "Asia/Kolkata"
+
+    _assert_next_registration_restores_the_receipt(client, config, stored, create)
+
+
+def test_unsaved_restore_receipt_deletes_nothing(schedule_inventory):
+    client, (config, _), _, stored, _, _ = schedule_inventory
+    sid = config.schedule_id
+    _pause_for_maintenance(stored[sid])
+    before = stored[sid]
+    handle = client.get_schedule_handle(sid)
+    handle.update.side_effect = _failed_workflow_task()
+    cache_down = ConnectionError("cache unavailable")
+
+    with (
+        patch.object(cache, "aset", AsyncMock(side_effect=cache_down)),
+        pytest.raises(ConnectionError) as exc,
+    ):
+        asyncio.run(a_register_schedules(client, [config]))
+
+    assert exc.value is cache_down
+    handle.delete.assert_not_awaited()
+    client.create_schedule.assert_not_awaited()
+    assert stored[sid] is before
+
+
+def test_unreadable_restore_receipt_creates_nothing(schedule_inventory):
+    client, (_, config), _, stored, _, _ = schedule_inventory
+    cache_down = ConnectionError("cache unavailable")
+
+    with (
+        patch.object(cache, "aget", AsyncMock(side_effect=cache_down)),
+        pytest.raises(ConnectionError),
+    ):
+        asyncio.run(a_register_schedules(client, [config]))
+
+    client.create_schedule.assert_not_awaited()
+    assert config.schedule_id not in stored
 
 
 def _error_events(log_error):
@@ -1039,6 +1110,7 @@ def test_visibility_path_failed_create_and_restore_log_the_listed_state(
     client.list_schedules = AsyncMock(
         side_effect=lambda: _AsyncIterMock([_listed_entry(sid)])
     )
+    create = client.create_schedule.side_effect
     failure = RPCError("create rejected", RPCStatusCode.INVALID_ARGUMENT, b"")
     client.create_schedule.side_effect = failure
 
@@ -1064,6 +1136,8 @@ def test_visibility_path_failed_create_and_restore_log_the_listed_state(
     assert fields["paused"] is True
     assert fields["note"] == "paused by operator for maintenance"
     assert fields["time_zone_name"] == "Asia/Kolkata"
+
+    _assert_next_registration_restores_the_receipt(client, config, stored, create)
 
 
 def test_final_listing_error_is_not_reported_as_a_change(schedule_inventory):

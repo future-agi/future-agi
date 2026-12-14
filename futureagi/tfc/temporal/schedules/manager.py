@@ -12,6 +12,7 @@ Pattern:
 import dataclasses
 
 from asgiref.sync import async_to_sync
+from django.core.cache import cache
 from temporalio.client import (
     Client,
     Schedule,
@@ -301,6 +302,96 @@ def _build_schedule_for_config(config: ScheduleConfig) -> Schedule:
     )
 
 
+# =============================================================================
+# Restore receipts
+# =============================================================================
+#
+# Before registration deletes a schedule to recreate it, it saves the
+# schedule's pause, note and time zone here. If both the create and the
+# restore then fail, the schedule is gone; the next registration that
+# creates it reads this receipt instead of using the code definition's state,
+# so an operator's pause survives. Kept in the default Django cache (Redis in
+# deployments) with no expiry; a locmem cache keeps it only for the process.
+
+
+def _restore_receipt_key(schedule_id: str) -> str:
+    return f"temporal-schedule-restore-receipt:{schedule_id}"
+
+
+async def _save_restore_receipt(schedule_id: str, schedule: Schedule) -> None:
+    receipt = {
+        "paused": bool(schedule.state.paused),
+        "note": schedule.state.note,
+        "time_zone_name": schedule.spec.time_zone_name,
+    }
+    try:
+        await cache.aset(_restore_receipt_key(schedule_id), receipt, timeout=None)
+    except Exception as error:  # noqa: BLE001 - logged and re-raised
+        logger.error(
+            "schedule_restore_receipt_unsaved",
+            schedule_id=schedule_id,
+            error=str(error),
+            remedy=(
+                "Could not save the pre-delete state, so the schedule was not "
+                "deleted or recreated. Re-run schedule registration once the "
+                "cache answers."
+            ),
+        )
+        raise
+
+
+async def _read_restore_receipt(schedule_id: str) -> dict | None:
+    try:
+        return await cache.aget(_restore_receipt_key(schedule_id))
+    except Exception as error:  # noqa: BLE001 - logged and re-raised
+        # Creating from the code definition could unpause a schedule an
+        # operator paused, so do not create it until the receipt is readable.
+        logger.error(
+            "schedule_restore_receipt_unreadable",
+            schedule_id=schedule_id,
+            error=str(error),
+            remedy=(
+                "The schedule is missing and its restore receipt could not be "
+                "read, so it was not created. Re-run schedule registration "
+                "once the cache answers."
+            ),
+        )
+        raise
+
+
+async def _clear_restore_receipt(schedule_id: str) -> None:
+    try:
+        await cache.adelete(_restore_receipt_key(schedule_id))
+    except Exception as error:  # noqa: BLE001 - a stale receipt only re-pauses
+        logger.warning(
+            "schedule_restore_receipt_not_cleared",
+            schedule_id=schedule_id,
+            error=str(error),
+        )
+
+
+async def _create_from_definition(
+    client: Client, schedule_id: str, schedule: Schedule
+) -> None:
+    """Create a missing schedule, with the state saved before a failed recreate."""
+    receipt = await _read_restore_receipt(schedule_id)
+    if receipt is not None:
+        schedule.state.paused = receipt["paused"]
+        schedule.state.note = receipt["note"]
+        if receipt["time_zone_name"]:
+            schedule.spec.time_zone_name = receipt["time_zone_name"]
+        logger.warning(
+            "schedule_restored_from_receipt",
+            schedule_id=schedule_id,
+            paused=receipt["paused"],
+            note=receipt["note"],
+            time_zone_name=receipt["time_zone_name"],
+        )
+    await a_create_schedule(client, schedule_id, schedule)
+    if receipt is not None:
+        await _clear_restore_receipt(schedule_id)
+
+
 async def a_create_or_update_schedule(
     client: Client,
     config: ScheduleConfig,
@@ -311,7 +402,7 @@ async def a_create_or_update_schedule(
     if await a_schedule_exists(client, config.schedule_id):
         await a_update_schedule(client, config.schedule_id, schedule)
     else:
-        await a_create_schedule(client, config.schedule_id, schedule)
+        await _create_from_definition(client, config.schedule_id, schedule)
 
 
 async def a_cleanup_orphaned_schedules(
@@ -492,6 +583,7 @@ async def _restore_snapshot(
     except ScheduleAlreadyRunningError as restore_error:
         # The first create may have landed despite its error, or the delete
         # may not have happened, so which definition is live is unknown.
+        await _clear_restore_receipt(schedule_id)
         logger.error(
             "schedule_restore_skipped_exists",
             error=str(restore_error),
@@ -509,12 +601,14 @@ async def _restore_snapshot(
             error=str(restore_error),
             remedy=(
                 "Schedule is deleted. The next registration recreates it from "
-                "the code definition, unpaused. Re-apply the paused, note and "
-                "time_zone_name shown here once it is back."
+                "the code definition with the paused, note and time_zone_name "
+                "shown here, read from its restore receipt. Check them once it "
+                "is back."
             ),
             **fields,
         )
         return
+    await _clear_restore_receipt(schedule_id)
     logger.error(
         "schedule_recreate_failed_restored",
         remedy=(
@@ -598,9 +692,18 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
         normalized_unlimited_count=normalized_unlimited_count,
     )
     if source == "config":
-        await a_create_schedule(client, schedule_id, schedule)
+        await _create_from_definition(client, schedule_id, schedule)
         return
-    await _delete_if_unchanged(client, schedule_id, source, seen)
+    # Saved before the delete so that, if the create and the restore below
+    # both fail, the next registration recreates the schedule with this
+    # pause, note and time zone (see _create_from_definition).
+    await _save_restore_receipt(schedule_id, schedule)
+    try:
+        await _delete_if_unchanged(client, schedule_id, source, seen)
+    except Exception:
+        # Nothing was deleted; the live schedule keeps its own state.
+        await _clear_restore_receipt(schedule_id)
+        raise
     try:
         await a_create_schedule(client, schedule_id, schedule)
     except Exception as create_error:
@@ -610,11 +713,14 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
         # full pre-delete schedule; its snapshot is this same config definition
         # with the listed pause, note and time zone. So a deterministic create
         # failure there (for example INVALID_ARGUMENT) fails the restore too:
-        # the schedule stays deleted and its state is only in the
-        # schedule_restore_failed log.
-        if not isinstance(create_error, ScheduleAlreadyRunningError):
+        # the schedule stays deleted, and the next registration recreates it
+        # from the restore receipt saved above.
+        if isinstance(create_error, ScheduleAlreadyRunningError):
+            await _clear_restore_receipt(schedule_id)
+        else:
             await _restore_snapshot(client, schedule_id, snapshot, create_error)
         raise
+    await _clear_restore_receipt(schedule_id)
 
 
 async def _register_schedule(client: Client, config: ScheduleConfig) -> None:
