@@ -28,6 +28,7 @@ jobs:
           - {tag: backend, context: futureagi, file: futureagi/Dockerfile.oss}
           - {tag: backend-slim, context: futureagi, file: futureagi/Dockerfile.oss, args: IMAGE_VARIANT=slim}
           - {tag: code-executor, context: futureagi/code-executor, file: futureagi/code-executor/Dockerfile}
+          - {tag: code-executor-base, context: futureagi/code-executor, file: futureagi/code-executor/Dockerfile.base}
           - {tag: fi-collector, context: fi-collector, file: fi-collector/Dockerfile}
           # :frontend keeps the Dockerfile defaults: release-images.yml and
           # standalone-ci.yml read it too. The E2E ordinary legs build with the
