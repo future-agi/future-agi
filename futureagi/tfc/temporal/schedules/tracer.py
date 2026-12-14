@@ -4,6 +4,9 @@ Tracer Temporal schedules.
 These replace the Celery Beat schedules for tracer tasks.
 """
 
+from tfc.settings.runtime_setting_specs import (
+    COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+)
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.utils.env import env_int
 
@@ -125,5 +128,21 @@ TRACER_SCHEDULES.append(
         ),
         queue="tasks_s",
         description="Dispatch metric refresh or mandatory source-policy cleanup",
+    )
+)
+
+# Users-view parity for collector spans. Created paused, and registration never
+# changes an existing schedule's paused state, so turning it on takes two
+# separate steps: TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED on, then
+# ``register_temporal_schedules --unpause resolve-collector-end-users``.
+# ``--pause`` is the brake. With the flag off a run returns at once.
+TRACER_SCHEDULES.append(
+    ScheduleConfig(
+        schedule_id="resolve-collector-end-users",
+        activity_name="tracer.resolve_collector_end_users",
+        interval_seconds=COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+        queue="tasks_l",
+        description="Count collector spans ingestion would link to an end user",
+        paused=True,
     )
 )

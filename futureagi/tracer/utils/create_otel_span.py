@@ -32,7 +32,11 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils.helper import get_default_project_session_config
-from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
+from tracer.utils.otel import (
+    SpanAttributes,
+    convert_otel_span_to_observation_span,
+    get_user_id_type,
+)
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
     IdSigner,
@@ -887,6 +891,91 @@ def redact_end_user_id(value: object, project_pk: object) -> object:
     bulk create store it (``_scrub_end_user_id``), for a path that derives the
     end user from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
     return _scrub_end_user_id(SpanAttributes.USER_ID, value, _id_signer(project_pk))
+
+
+# The attributes conversion builds a span's end user from
+# (``convert_otel_span_to_observation_span``).
+_END_USER_ATTRIBUTES = (
+    SpanAttributes.USER_ID,
+    SpanAttributes.USER_ID_TYPE,
+    SpanAttributes.USER_ID_HASH,
+    SpanAttributes.USER_METADATA,
+)
+
+
+def derive_collector_end_user(
+    attrs: dict,
+    project,
+    organization_id: UUID | str,
+    *,
+    redacting: bool,
+    scrub_cache: ScrubCache | None = None,
+) -> CuratedEndUser | None:
+    """The end user a span of *project* stored by the collector names, derived
+    as the OTLP paths derive it (``prepare_otel_span`` and ``store_otel_span``),
+    so a user gets the same end user id whichever path stored its spans
+    (Users-view parity for collector spans).
+
+    *attrs* holds the span's end user attributes (``_END_USER_ATTRIBUTES``) as
+    stored; other keys are ignored. Returns None unless *project* is an observe
+    project and ``user.id`` is set, as the OTLP paths do, and None for a
+    redacting project while ``ID_TOKEN_SECRET`` is empty, as ingestion then
+    keeps no end user whose id redaction changed.
+
+    *redacting* is whether the project redacts (``pii_redaction_for_project``).
+    The collector end-user resolver calls it only with *redacting* True: it
+    skips a project that does not redact now, and refuses a call without
+    redaction (``collector_end_users._derive``). When the project redacts,
+    the engines are checked before any value is read
+    (``require_engines``), and the values are scrubbed as ingestion scrubs them:
+    first by the batch scrubber's attribute rule, which scrubs the metadata
+    whole, then the ids with the project's keyed tokens (``_scrub_end_user_ids``).
+    Whole-value results are kept in *scrub_cache* when one is given.
+
+    Raises ``PIIScrubError`` when the engines are unavailable or a value cannot
+    be scrubbed; the caller must then store nothing derived from *attrs*. No
+    error carries a value.
+    """
+    if project.trace_type != "observe":
+        return None
+    if redacting and not settings.ID_TOKEN_SECRET:
+        # Without a key, ingestion keeps no end user whose id redaction
+        # changed (``drops_end_user``): plain tokens are shared by distinct
+        # users. Derive nothing, before any value is read. The resolver holds
+        # such a project on key parity (``unkeyed``) and never gets here.
+        return None
+    if redacting:
+        # Before any value is read: without the engines, the single-value
+        # scrubbers return a value unchanged.
+        require_engines()
+    if not attrs.get(SpanAttributes.USER_ID):
+        return None
+    values = {key: attrs[key] for key in _END_USER_ATTRIBUTES if key in attrs}
+    if redacting:
+        try:
+            scrubbed = scrub_span_attributes(values, strict=True, cache=scrub_cache)
+            values = _scrub_end_user_ids(scrubbed, _id_signer(project.pk))
+        except PIIScrubError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+            # `from None`: the original exception's text can quote the value.
+            raise PIIScrubError(
+                f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+            ) from None
+    user_id = values[SpanAttributes.USER_ID]
+    user_id_type = get_user_id_type(values.get(SpanAttributes.USER_ID_TYPE))
+    end_user_id = deterministic_end_user_id(
+        project.id, str(organization_id), user_id, user_id_type
+    )
+    return CuratedEndUser(
+        project_id=project.id,
+        end_user_id=end_user_id,
+        organization_id=organization_id,
+        user_id=str(user_id),
+        user_id_type=user_id_type,
+        user_id_hash=values.get(SpanAttributes.USER_ID_HASH),
+        metadata=values.get(SpanAttributes.USER_METADATA, {}),
+    )
 
 
 def project_pii_redaction_enabled(project) -> bool:

@@ -5,6 +5,9 @@ A project is looked up the way trace ingestion resolves it: by name, trace type,
 organization and workspace, since only that whole set is unique.
 
 If lookup fails, redact projects whose settings could not be resolved.
+
+``pii_redaction_for_project`` decides for one stored project instead, reads no
+cache, and raises when the setting cannot be resolved.
 """
 
 from collections.abc import Iterable
@@ -118,6 +121,64 @@ def get_pii_settings_for_projects(
     for (name, _type), enabled in settings.items():
         result[name] = result.get(name, False) or enabled
     return result
+
+
+class PIISettingUnresolved(Exception):
+    """A project's PII redaction setting could not be resolved. Never carries a
+    value; the caller must derive nothing from the project's spans."""
+
+
+def _metadata_redacts(metadata: object) -> bool:
+    """Whether a project's *metadata* turns redaction on: its flag is set, or
+    the metadata is not a dict, so the flag cannot be read."""
+    if metadata is None:
+        return False
+    if not isinstance(metadata, dict):
+        return True
+    return bool(metadata.get("pii_redaction_enabled"))
+
+
+def pii_redaction_for_project(project: Project) -> bool:
+    """Whether spans of *project*, a stored project, are redacted, for a path
+    that derives values from spans after they were stored.
+
+    Decided as ingestion decides for the project's (name, trace type), with the
+    project's own flag ORed in: the project redacts when its own metadata does
+    (``_metadata_redacts``) or when any live project with the same organization,
+    name and trace type in the same workspace does. A project without a
+    workspace matches only projects without one, never the default workspace.
+
+    Fails closed. Reads the database every call and no cache, never returns
+    False because a lookup failed, and raises ``PIISettingUnresolved`` when the
+    lookup fails or does not find the project itself (deleted, or a simulation
+    project). No error carries a value.
+    """
+    if _metadata_redacts(project.metadata):
+        return True
+    own_id = str(project.pk)
+    matched = False
+    enabled = False
+    try:
+        rows = Project.no_workspace_objects.filter(
+            organization_id=project.organization_id,
+            name=project.name,
+            trace_type=project.trace_type,
+        )
+        if project.workspace_id is not None:
+            rows = rows.filter(workspace_id=project.workspace_id)
+        else:
+            rows = rows.filter(workspace__isnull=True)
+        for row in rows.values("id", "metadata"):
+            matched = matched or str(row["id"]) == own_id
+            enabled = enabled or _metadata_redacts(row["metadata"])
+    except Exception as exc:  # noqa: BLE001 - any lookup failure is unresolved
+        # `from None`: the original exception's text can quote the project name.
+        raise PIISettingUnresolved(
+            f"project setting lookup failed ({type(exc).__name__})"
+        ) from None
+    if not matched:
+        raise PIISettingUnresolved("project setting not matched")
+    return enabled
 
 
 def invalidate_pii_cache(

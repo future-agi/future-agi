@@ -872,6 +872,50 @@ METRICS_FEATURE_SETTING_SPECS = _specs(
     )
 )
 
+# Count collector spans that ingestion would link to an end user
+# (``tracer.tasks.collector_end_users`` and the ``resolve_collector_end_users``
+# command).
+#
+# The activity's time limit, the schedule's interval and the resolver client's
+# timeout are constants, not settings: the activity decorator, the
+# ScheduleConfig and the client import them, so
+# ``validate_collector_end_user_settings`` checks the resolved knobs against
+# the values those really use. A pass stops at PASS_DEADLINE_S, inside the
+# activity's time limit, which is inside both the schedule interval and the
+# lease (LOCK_LEASE_S), so a pass never outlives its lease.
+COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS = 240
+COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS = 300
+COLLECTOR_END_USER_CLIENT_TIMEOUT_SECONDS = 90
+
+# Discovery scans the created_at window in SLICE_S slices. CHUNK_ROWS bounds
+# each page of candidate keys. Both scans use the gauge's read-byte limit.
+COLLECTOR_END_USER_SETTING_SPECS = _specs(
+    (
+        ("LAG_S", 60, 0, 600),
+        ("LOOKBACK_S", 1_800, 300, 86_400),
+        ("OVERLAP_S", 600, 0, 3_600),
+        ("MAX_BACKFILL_S", 86_400, 3_600, 604_800),
+        ("SLICE_S", 3_600, 300, 86_400),
+        ("PASS_DEADLINE_S", 200, 30, 220),
+        ("LOCK_LEASE_S", 300, 241, 900),
+        ("STATEMENT_MAX_S", 60, 5, 80),
+        ("CHUNK_ROWS", 2_000, 1, 2_000),
+        ("GAUGE_DAYS", 7, 1, 30),
+        ("GAUGE_INTERVAL_S", 3_600, 600, 86_400),
+        ("GAUGE_BUDGET_S", 60, 5, 150),
+        ("GAUGE_STATEMENT_MAX_S", 30, 5, 60),
+        # Set per region from the gauge sizing read before the resolver is
+        # turned on; the default is a placeholder.
+        ("GAUGE_MAX_BYTES_TO_READ", 10 * 1024**3, 1024**3, 1024**4),
+        ("GAUGE_CLASSIFY_KEYS_PER_PROJECT", 2_000, 0, 20_000),
+        ("GAUGE_CLASSIFY_KEYS_PER_SWEEP", 10_000, 0, 200_000),
+    ),
+    prefix="TRACER_COLLECTOR_END_USER_",
+)
+
+# The collector end-user knobs are not in this group: they are loaded on their
+# own (``load_collector_end_user_settings``), so a bad value turns that feature
+# off instead of stopping every process from starting.
 RUNTIME_NUMERIC_SETTING_SPECS = {
     **METRICS_FEATURE_SETTING_SPECS,
     **PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
@@ -891,7 +935,7 @@ if len(RUNTIME_NUMERIC_SETTING_SPECS) != sum(
             EVAL_EXECUTION_SETTING_SPECS,
         ),
     )
-):
+) or set(RUNTIME_NUMERIC_SETTING_SPECS) & set(COLLECTOR_END_USER_SETTING_SPECS):
     raise RuntimeError("runtime numeric setting names must be unique")
 
 
@@ -1273,6 +1317,101 @@ def validate_eval_execution_settings(values: Mapping[str, Numeric]) -> None:
         "the eval-task sweep's stale threshold must exceed a running entry's "
         "longest legitimate life",
     )
+
+
+def validate_collector_end_user_settings(values: Mapping[str, Numeric]) -> None:
+    """Validate the collector end-user resolver's knobs as a group.
+
+    Checks the *resolved* values against each other and against the mirrored
+    activity, schedule and client constants: the pass deadline ends inside the
+    activity's time limit, which ends inside the lease and the schedule
+    interval; a statement sent on a freshly renewed lease ends before the lease
+    expires and before the client gives up; a Step A slice is longer than the
+    overlap, so a pass that completes one slice moves the watermark forward;
+    and the gauge range covers the pass's backfill reach.
+    """
+
+    def value(name: str) -> Numeric:
+        return values[f"TRACER_COLLECTOR_END_USER_{name}"]
+
+    time_limit = COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    _require_at_most(
+        value("PASS_DEADLINE_S") + 20,
+        time_limit,
+        "the collector end-user pass deadline must end at least 20 s inside "
+        "the activity time limit",
+    )
+    _require_at_least(
+        value("LOCK_LEASE_S"),
+        time_limit + 1,
+        "the collector end-user lease must outlast the activity time limit",
+    )
+    _require_at_least(
+        COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+        time_limit + 1,
+        "the collector end-user schedule interval must exceed the activity time limit",
+    )
+    _require_at_most(
+        value("STATEMENT_MAX_S") + 15,
+        value("LOCK_LEASE_S"),
+        "a collector end-user statement must end at least 15 s inside the lease",
+    )
+    _require_at_most(
+        value("STATEMENT_MAX_S") + 10,
+        COLLECTOR_END_USER_CLIENT_TIMEOUT_SECONDS,
+        "a collector end-user statement must end at least 10 s inside the "
+        "client timeout",
+    )
+    _require_at_most(
+        value("GAUGE_STATEMENT_MAX_S"),
+        value("STATEMENT_MAX_S"),
+        "the collector end-user gauge statement limit cannot exceed the "
+        "statement limit",
+    )
+    _require_at_least(
+        value("PASS_DEADLINE_S"),
+        value("GAUGE_BUDGET_S") + 1,
+        "the collector end-user gauge budget must be below the pass deadline",
+    )
+    _require_at_least(
+        value("SLICE_S"),
+        value("OVERLAP_S") + 1,
+        "the collector end-user slice must be longer than the overlap",
+    )
+    _require_at_least(
+        value("LOOKBACK_S"),
+        value("LAG_S") + 1,
+        "the collector end-user lookback must exceed the lag",
+    )
+    _require_at_most(
+        value("LOOKBACK_S"),
+        value("MAX_BACKFILL_S"),
+        "the collector end-user lookback cannot exceed the backfill reach",
+    )
+    _require_at_most(
+        value("MAX_BACKFILL_S"),
+        value("GAUGE_DAYS") * 86_400,
+        "the collector end-user backfill reach cannot exceed the gauge range",
+    )
+
+
+def load_collector_end_user_settings(
+    source: object, *, enabled: bool
+) -> tuple[dict[str, Numeric], bool, str | None]:
+    """The collector end-user resolver's knobs, whether it may run, and the
+    error that turned it off, if any.
+
+    A knob outside its bounds, or knobs that do not fit together
+    (``validate_collector_end_user_settings``), turn the resolver off and the
+    defaults stand in, so one bad value never stops a process from starting.
+    The error names the setting and its bounds, never another value."""
+    try:
+        values = load_numeric_settings(COLLECTOR_END_USER_SETTING_SPECS, source=source)
+        validate_collector_end_user_settings(values)
+    except ValueError as exc:
+        defaults = load_numeric_settings(COLLECTOR_END_USER_SETTING_SPECS, source={})
+        return defaults, False, str(exc)
+    return values, enabled, None
 
 
 def validate_runtime_numeric_settings(values: Mapping[str, Numeric]) -> None:

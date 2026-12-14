@@ -60,6 +60,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     # tracer tasks
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
+    # Not re-exported from tracer.tasks, so that import stays light.
+    "tracer.tasks.collector_end_users",
     "tracer.tasks.eval_task_sweeper",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
