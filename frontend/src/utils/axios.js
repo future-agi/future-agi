@@ -602,6 +602,8 @@ export const endpoints = {
     list: apiPath("/model-hub/knowledge-base/get/"),
     dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },

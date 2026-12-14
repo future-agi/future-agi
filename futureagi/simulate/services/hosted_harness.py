@@ -1174,6 +1174,25 @@ def create_selected_harness_run(
                 "suite_version",
                 "assembled_bundle",
             ]
+        elif locked_version is None:
+            from simulate.services.harness_releases import composition_of
+            from simulate.services.harness_versioning.run_warnings import version_refs
+            from simulate.services.harness_versioning.versions import (
+                default_pair,
+                versioning_enabled,
+            )
+
+            if versioning_enabled() and composition_of(environment) is not None:
+                pair = default_pair(environment)
+                if pair is not None:
+                    refs = version_refs(
+                        unpinned_agent_version(environment),
+                        pair.environment,
+                        pair.suite,
+                    )
+                    meta = dict((child.payload or {}).get("metadata") or {})
+                    meta["release_versions"] = refs
+                    child.payload = {**(child.payload or {}), "metadata": meta}
         child.save(
             update_fields=[
                 "payload",

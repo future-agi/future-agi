@@ -377,6 +377,7 @@ class PromptExecutionSerializer(serializers.ModelSerializer):
             "prompt_folder_name",
             "created_by",
         ]
+        read_only_fields = ["is_sample"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
