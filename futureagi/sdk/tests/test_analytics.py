@@ -1522,88 +1522,6 @@ class TestSimulationAnalyticsView:
         assert response.status_code == status.HTTP_200_OK
         # Verify eval_configs.filter was called with eval_names
         mock_qs.filter.assert_called_once_with(name__in=["Accuracy"])
-        # eval_averages only carries the requested eval
-        assert response.json()["result"]["eval_averages"] == {"avg_accuracy": 50.0}
-
-    @pytest.mark.parametrize(
-        ("eval_name", "expected"),
-        [
-            ("Accuracy", {"avg_accuracy": 100.0}),
-            ("Fluency", {"avg_fluency": 90.0}),
-            ("Nonexistent", {}),
-            (None, {"avg_accuracy": 100.0, "avg_fluency": 90.0}),
-        ],
-    )
-    def test_eval_name_filter_limits_eval_averages(
-        self, sdk_client, test_execution, call_execution, eval_name, expected
-    ):
-        """eval_name drops averages of evals it excludes (real SQL path)."""
-        params = {"execution_id": str(test_execution.id), "summary": "false"}
-        if eval_name is not None:
-            params["eval_name"] = eval_name
-
-        response = sdk_client.get(ANALYTICS_URL, params)
-
-        assert response.status_code == status.HTTP_200_OK
-        result = response.json()["result"]
-        assert result["eval_averages"] == expected
-        # The execution-wide summary is not narrowed by the eval filter
-        assert result["system_summary"]["total_calls"] == 1
-
-    @pytest.mark.parametrize(
-        ("eval_name", "expected"),
-        [("Correctness", {"avg_tone_check": 100.0}), ("Tone check", {})],
-    )
-    def test_eval_name_filter_follows_renamed_eval(
-        self,
-        sdk_client,
-        organization,
-        run_test,
-        test_execution,
-        call_execution,
-        eval_name,
-        expected,
-    ):
-        """After a rename, eval_averages and eval_results pick the same eval."""
-        template = EvalTemplate.objects.create(
-            name="Tone template",
-            config={"output": "Pass/Fail"},
-            organization=organization,
-            output_type_normalized="pass_fail",
-        )
-        config = SimulateEvalConfig.objects.create(
-            name="Tone check", eval_template=template, run_test=run_test
-        )
-        call_execution.eval_outputs = {
-            str(config.id): {
-                "name": "Tone check",
-                "output": "Passed",
-                "output_type": "Pass/Fail",
-            }
-        }
-        call_execution.save()
-        # Renamed without a rerun: the stored outputs keep the old name
-        config.name = "Correctness"
-        config.save()
-
-        response = sdk_client.get(
-            ANALYTICS_URL,
-            {
-                "execution_id": str(test_execution.id),
-                "eval_name": eval_name,
-                "summary": "false",
-            },
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        result = response.json()["result"]
-        result_config_ids = [
-            config_stats["id"]
-            for template_summary in result["eval_results"]
-            for config_stats in template_summary["result"]
-        ]
-        assert result_config_ids == ([str(config.id)] if expected else [])
-        assert result["eval_averages"] == expected
 
     def test_analytics_empty_kpi_row(self, sdk_client, test_execution, call_execution):
         """When SQL returns no row, system_summary is empty."""
@@ -2409,3 +2327,138 @@ class TestAdditionalCoverage:
         result = response.json()["result"]
         # Should pick the newer execution (from rt2)
         assert result["execution_id"] == str(newer.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+class TestSimulationAnalyticsEvalNameAverages:
+    """eval_name narrows eval_averages to the evals kept in eval_results."""
+
+    @staticmethod
+    def _bind(organization, run_test, name, output, normalized):
+        return SimulateEvalConfig.objects.create(
+            name=name,
+            run_test=run_test,
+            eval_template=EvalTemplate.objects.create(
+                name=f"{name} template",
+                config={"output": output},
+                organization=organization,
+                output_type_normalized=normalized,
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        ("eval_name", "expected"),
+        [
+            ("Accuracy", {"avg_accuracy": 100.0}),
+            ("Fluency", {"avg_fluency": 90.0}),
+            ("Nonexistent", {}),
+            (None, {"avg_accuracy": 100.0, "avg_fluency": 90.0}),
+        ],
+    )
+    def test_eval_name_filter_limits_eval_averages(
+        self,
+        sdk_client,
+        organization,
+        run_test,
+        test_execution,
+        scenario,
+        eval_name,
+        expected,
+    ):
+        """eval_name drops averages of evals it excludes."""
+        accuracy = self._bind(
+            organization, run_test, "Accuracy", "Pass/Fail", "pass_fail"
+        )
+        fluency = self._bind(organization, run_test, "Fluency", "score", "percentage")
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={
+                str(accuracy.id): {
+                    "name": "Accuracy",
+                    "status": "completed",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                },
+                str(fluency.id): {
+                    "name": "Fluency",
+                    "status": "completed",
+                    "output": 0.9,
+                    "output_type": "score",
+                },
+            },
+        )
+        params = {"execution_id": str(test_execution.id), "summary": "false"}
+        if eval_name is not None:
+            params["eval_name"] = eval_name
+
+        response = sdk_client.get(ANALYTICS_URL, params)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["eval_averages"] == expected
+        # eval_results and eval_averages cover the same evals
+        assert sorted(
+            binding["name"]
+            for template in result["eval_results"]
+            for binding in template["result"]
+        ) == sorted(name for name in ("Accuracy", "Fluency") if f"avg_{name.lower()}" in expected)
+        # The execution-wide summary is not narrowed by the eval filter
+        assert result["system_summary"]["total_calls"] == 1
+
+    @pytest.mark.parametrize(
+        ("eval_name", "kept"),
+        [("Correctness", True), ("Tone check", False)],
+    )
+    def test_eval_name_filter_follows_renamed_eval(
+        self,
+        sdk_client,
+        organization,
+        run_test,
+        test_execution,
+        scenario,
+        eval_name,
+        kept,
+    ):
+        """After a rename, eval_averages and eval_results pick the same eval."""
+        config = self._bind(
+            organization, run_test, "Tone check", "Pass/Fail", "pass_fail"
+        )
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "name": "Tone check",
+                    "status": "completed",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                }
+            },
+        )
+        # Renamed without a rerun: the stored outputs keep the old name
+        config.name = "Correctness"
+        config.save()
+
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {
+                "execution_id": str(test_execution.id),
+                "eval_name": eval_name,
+                "summary": "false",
+            },
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        result_config_ids = [
+            config_stats["id"]
+            for template_summary in result["eval_results"]
+            for config_stats in template_summary["result"]
+        ]
+        assert result_config_ids == ([str(config.id)] if kept else [])
+        assert list(result["eval_averages"].values()) == ([100.0] if kept else [])

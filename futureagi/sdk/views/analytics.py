@@ -92,27 +92,6 @@ def _compute_latency_percentiles_sql(execution_id):
     }
 
 
-def _filter_eval_rows(eval_rows, eval_names, all_eval_configs, eval_configs):
-    """Keep only eval aggregate rows of the requested evals.
-
-    A row whose metric id is an eval config of the run is kept when that config
-    is in ``eval_configs``, the configs behind ``eval_results``, so both parts
-    of one response cover the same evals even after an eval is renamed. A row
-    with no config row (for example a harness result) matches by the name
-    stored with it.
-    """
-    if not eval_names:
-        return eval_rows
-    wanted_ids = {str(config.id) for config in eval_configs}
-    known_ids = {str(pk) for pk in all_eval_configs.values_list("id", flat=True)}
-    wanted_names = set(eval_names)
-    return [
-        row
-        for row in eval_rows
-        if row[0] in wanted_ids or (row[0] not in known_ids and row[1] in wanted_names)
-    ]
-
-
 class SimulationMetricsView(APIView):
     """
     GET /simulation/metrics/
@@ -489,6 +468,27 @@ class SimulationRunsView(APIView):
                 "results": output,
             }
         )
+
+
+def _filter_eval_rows(eval_rows, eval_names, all_eval_configs, eval_configs):
+    """Keep only eval aggregate rows of the requested evals.
+
+    A row whose metric id is an eval config of the run is kept when that config
+    is in ``eval_configs``, the configs behind ``eval_results``, so both parts
+    of one response cover the same evals even after an eval is renamed. A row
+    with no config row (for example a harness result) matches by the name
+    stored with it.
+    """
+    if not eval_names:
+        return eval_rows
+    wanted_ids = {str(config.id) for config in eval_configs}
+    known_ids = {str(pk) for pk in all_eval_configs.values_list("id", flat=True)}
+    wanted_names = set(eval_names)
+    return [
+        row
+        for row in eval_rows
+        if row[0] in wanted_ids or (row[0] not in known_ids and row[1] in wanted_names)
+    ]
 
 
 class SimulationAnalyticsView(APIView):
