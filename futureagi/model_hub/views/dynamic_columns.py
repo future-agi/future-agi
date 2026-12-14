@@ -85,6 +85,7 @@ from model_hub.utils.api_column_request import (
     response_text,
     vector_db_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
 from model_hub.utils.model_endpoints import (
     refuse_platform_values,
@@ -2830,6 +2831,7 @@ def classify_column_async(
     is_rerun=False,
     row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently with select_related for optimization
     source_cells = list(
@@ -2977,6 +2979,7 @@ def extract_async(
     is_rerun=False,
     row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently with select_related (optimization)
     source_cells = list(
         Cell.objects.filter(column_id=source_column_id, deleted=False).select_related(
@@ -3129,6 +3132,7 @@ def extract_json_async(
     is_rerun=False,
     row_ids=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3338,7 +3342,7 @@ def execute_python_code_async(
 
     try:
         started = time.monotonic()
-        concurrency = column_code.clamp_concurrency(concurrency)
+        concurrency = bounded_concurrency(column_code.clamp_concurrency(concurrency))
         timeout_s = column_code.clamp_timeout(
             (column.metadata or {}).get("timeout_s", column_code.DEFAULT_TIMEOUT_S)
         )
@@ -3533,6 +3537,7 @@ def conditional_column_async(
             raise _setup_application_error(exc) from exc
     authorized_dataset(authority, dataset_id, destination_id=new_column_id)
     validate_conditional_config(config, authority)
+    concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Actor/org/selected-workspace authority is independent of resource ownership.
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -3736,6 +3741,7 @@ def add_vector_db_column_async(
     if str(config.get("column_id")) != str(input_column_id):
         raise PermissionDenied(SCOPE_DENIED)
     authorized_dataset(authority, dataset_id, source_id=input_column_id)
+    concurrency = bounded_concurrency(concurrency)
     view = AddVectorDBColumnView()
     input_column = Column.objects.get(id=input_column_id, dataset_id=dataset_id)
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)

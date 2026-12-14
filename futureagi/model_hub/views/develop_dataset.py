@@ -334,6 +334,7 @@ from model_hub.utils.annotation_queue_helpers import (
 from model_hub.utils.api_column_request import (
     conditional_api_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
@@ -5284,6 +5285,8 @@ class GetColumnDetailView(APIView):
                 _request_experiment_dataset_queryset(request)
                 .filter(id=dataset_id)
                 .first()
+                if dataset is None
+                else None
             )
 
             include_prompt = request.GET.get("include_prompt", False)
@@ -5341,7 +5344,12 @@ class GetColumnDetailView(APIView):
                         deleted=False,
                     )
                 )
-                user_eval_metric = list(experiment.user_eval_template_ids.all())
+                user_eval_metric = list(
+                    experiment.user_eval_template_ids.filter(
+                        deleted=False,
+                        organization=_request_organization(request),
+                    )
+                )
                 total_columns = []
                 for metric in user_eval_metric:
                     runner = EvaluationRunner(
@@ -5349,9 +5357,8 @@ class GetColumnDetailView(APIView):
                         is_only_eval=True,
                         format_output=True,
                     )
-                    user_eval = UserEvalMetric.objects.get(id=metric.id)
                     cols_used = runner._get_all_column_ids_being_used(
-                        user_eval_metric=user_eval
+                        user_eval_metric=metric
                     )
                     total_columns.extend(cols_used)
 
@@ -12229,6 +12236,7 @@ def extract_json_async(
     # separate worker. dynamic_columns' parser reads Python literals only, so
     # true, false or null anywhere in a document would turn the cell into an
     # ERROR.
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)

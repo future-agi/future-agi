@@ -2555,6 +2555,10 @@ export interface APIKeyBulkItemApi {
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
+  complete?: boolean;
+  /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
+  next_after_id?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -45228,6 +45232,7 @@ export interface SimulateRunV3CallsSummaryApi {
   cost_cents: TotalMetricStatsApi;
   scoring: SimulateRunV3ScoringCountsApi;
   live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
+  has_step_trajectories?: boolean;
 }
 
 /**
@@ -56155,6 +56160,22 @@ export const CallExecutionV3DetailResponseApiCsatStatus = {
   skipped: "skipped",
 } as const;
 
+export type CallExecutionV3DetailResponseApiFailureDomain =
+  (typeof CallExecutionV3DetailResponseApiFailureDomain)[keyof typeof CallExecutionV3DetailResponseApiFailureDomain];
+
+export const CallExecutionV3DetailResponseApiFailureDomain = {
+  agent: "agent",
+  simulator: "simulator",
+  environment: "environment",
+  connectivity: "connectivity",
+  infrastructure: "infrastructure",
+  grading: "grading",
+  platform_sync: "platform_sync",
+  artifact: "artifact",
+  policy: "policy",
+  trainer: "trainer",
+} as const;
+
 /**
  * agent_call for the agent's own tool call, world_actor_action for an actor's action in the world.
  */
@@ -56910,6 +56931,8 @@ export interface CallExecutionV3DetailResponseApi {
   outcome: CallExecutionV3DetailResponseApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];
+  /** @minLength 1 */
+  outcome_reason?: string;
   cost_breakdown_cents: CostBreakdownApi;
   evaluations: SimulateRunV3EvaluationResultApi[];
   function_calls: SimulateRunV3FunctionCallApi[];
@@ -56934,6 +56957,9 @@ export interface CallExecutionV3DetailResponseApi {
   csat_status: CallExecutionV3DetailResponseApiCsatStatus;
   /** @minLength 1 */
   csat_reason: string;
+  failure_domain: CallExecutionV3DetailResponseApiFailureDomain;
+  /** @minLength 1 */
+  failure_code: string;
 }
 
 export type CallWorkersResponseApiCollection =
@@ -73541,6 +73567,17 @@ export type AgentccApiKeysList200 = {
   results: AgentccAPIKeyApi[];
 };
 
+export type AgentccApiKeysBulkListParams = {
+  /**
+   * Optional page size (1 to 5000) for keyset pagination.
+   */
+  limit?: number;
+  /**
+   * Optional UUID cursor returning keys with id strictly greater than after_id.
+   */
+  after_id?: string;
+};
+
 export type AgentccBlocklistsListParams = {
   /**
    * A page number within the paginated result set.
@@ -78266,6 +78303,7 @@ export type Saml2AuthIdpUploadsUpdateBodyTwo = {
 export type Saml2AuthLoginListParams = {
   provider: Saml2AuthLoginListProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthLoginListProvider =
@@ -78280,6 +78318,7 @@ export const Saml2AuthLoginListProvider = {
 export type Saml2AuthReadParams = {
   provider: Saml2AuthReadProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthReadProvider =

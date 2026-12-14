@@ -8662,9 +8662,19 @@ class EvalPlayGroundAPIView(APIView):
                             id=_s.project_id, organization=org
                         ).exists()
                     ):
-                        # The evaluator gets the media, not its token, and no
-                        # withheld simulation recordings (enforced below by
-                        # span_for_run).
+                        # A span is handed over without recordings where it,
+                        # any other span of its trace, or the metadata of
+                        # its trace's Postgres trace row is linked to a
+                        # simulation call of this organization whose run
+                        # keeps no recordings, as the trace context is. Its
+                        # trace is decided by every physical row of it, with
+                        # the evidence read, where the span names a call or
+                        # a simulation mark, or the organization has any
+                        # simulation call, or else a row of the trace has a
+                        # resource mark path (one bounded probe); a trace
+                        # the read serves in strict mode hands the span over
+                        # with no URL at all, and a probe or read that fails
+                        # hands no span context over.
                         _span_context = _resolve_span_context_media(
                             _build_span_context(_chspan_to_eval_playground_view(_s)),
                             _s.project_id,

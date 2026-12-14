@@ -17,7 +17,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import (
+    RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+)
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -370,7 +374,8 @@ class InviteCreateAPIView(APIView):
             ).exists():
                 return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
 
-        # R1: WS Admins can only invite to workspaces they manage
+        # R1: WS Admins can only invite to workspaces they manage, and only
+        # at levels strictly below Workspace Admin.
         if actor_level < Level.ADMIN and workspace_access:
             for ws_entry in workspace_access:
                 ws_id = ws_entry.get("workspace_id")
@@ -378,6 +383,11 @@ class InviteCreateAPIView(APIView):
                 if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
                     return gm.forbidden_response(
                         get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+                    )
+                requested_ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
+                if requested_ws_level >= Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
 
         targets: dict[str, tuple[str, User | None]] = {}
@@ -551,6 +561,41 @@ class InviteCreateAPIView(APIView):
                     "invite_skipped_removed_membership", user_id=str(recipient.pk)
                 )
                 return None
+            if below_admin:
+                existing_org_mem = (
+                    OrganizationMembership.no_workspace_objects.select_for_update()
+                    .filter(
+                        user=recipient,
+                        organization=organization,
+                        is_active=True,
+                    )
+                    .first()
+                )
+                if (
+                    existing_org_mem is not None
+                    and (existing_org_mem.level_or_legacy or 0) >= Level.ADMIN
+                ):
+                    raise InviteGrantRefused
+                requested_ws_ids = [
+                    ws_entry.get("workspace_id")
+                    for ws_entry in workspace_access
+                    if ws_entry.get("workspace_id")
+                ]
+                if requested_ws_ids:
+                    peer_ws_seats = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update()
+                        .filter(
+                            user=recipient,
+                            workspace_id__in=requested_ws_ids,
+                            is_active=True,
+                        )
+                        .order_by("pk")
+                    )
+                    if any(
+                        (seat.level_or_legacy or 0) >= Level.WORKSPACE_ADMIN
+                        for seat in peer_ws_seats
+                    ):
+                        raise InviteGrantRefused
             offer = offers.filter(**offer_key).first()
             if offer:
                 _check_overwrite(
@@ -1001,7 +1046,12 @@ class MemberListAPIView(APIView):
     Status is derived at query time (Active / Pending / Expired).
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -1456,6 +1506,18 @@ class MemberRemoveAPIView(APIView):
                 else OrganizationInvite.objects.none()
             )
 
+            if target_user and was_active:
+                from accounts.views.workspace_management import clear_user_redis_cache
+
+                # Only an active membership ends the user's sessions: removing
+                # an invite that was never accepted, or a membership already
+                # off, leaves the user's sign-ins in other organizations alone.
+                # A cache refill must see the committed membership changes.
+                # Registered before the membership save below, whose signal
+                # notifies the user's sockets on commit: commit hooks run in
+                # order, so the tokens are retired before any socket rechecks.
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+
             if not was_active and pending_invites.exists():
                 # This person has not joined yet, so removing them cancels
                 # the invite, as InviteCancelAPIView does: the invite is
@@ -1487,12 +1549,6 @@ class MemberRemoveAPIView(APIView):
                 # Removal ends any invite still open for this person here, so
                 # a later invite starts fresh and brings a removed member back.
                 pending_invites.update(status=InviteStatus.CANCELLED)
-
-            if target_user:
-                from accounts.views.workspace_management import clear_user_redis_cache
-
-                # A cache refill must see the committed membership changes.
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(

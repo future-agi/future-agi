@@ -24,6 +24,11 @@ MAX_FILE_SIZE_BYTES = file_import_limits.MAX_FILE_SIZE_BYTES  # 25 MB
 MAX_FILE_SIZE_MB = file_import_limits.MAX_FILE_SIZE_MB
 MAX_BATCH_DELETE_SIZE = 50
 MAX_PAGE_SIZE = 100
+# Thread-pool size for one dataset column operation (classify, extract, JSON
+# key, code, conditional, API call, vector DB), which runs one job per row on a
+# shared worker. The cap matches the run-prompt column's concurrency cap.
+DEFAULT_DATASET_COLUMN_CONCURRENCY = 5
+MAX_DATASET_COLUMN_CONCURRENCY = 10
 ALLOWED_FILE_EXTENSIONS = {".csv", ".xls", ".xlsx", ".json", ".jsonl"}
 ALLOWED_DATASET_SOURCES = ["demo", "build", "observe"]
 SDK_API_KEY_PLACEHOLDER = "YOUR_API_KEY"

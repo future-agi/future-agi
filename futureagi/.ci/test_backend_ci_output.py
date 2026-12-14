@@ -478,6 +478,7 @@ class QueueRunnerTest(unittest.TestCase):
             "      shards: ${{ needs.relay.outputs.shards }}\n",
             "      db_artifact: ${{ needs.relay.outputs.db_artifact }}\n",
             "      db_recipe: ${{ needs.relay.outputs.db_recipe }}\n",
+            "      pytest_workers: ${{ needs.relay.outputs.pytest_workers }}\n",
         ):
             self.assertIn(line, jobs["backend"])
         # The GCE shards select exactly the hosted shards' tests.
@@ -621,7 +622,7 @@ class QueueRunnerTest(unittest.TestCase):
             "github.event.merge_group.base_ref == 'refs/heads/dev'",
         )
         self.assertIn("    runs-on: ubuntu-latest\n", route)
-        self.assertIn("    timeout-minutes: 15\n", route)
+        self.assertIn("    timeout-minutes: 24\n", route)
         self.assertEqual(
             self.permissions(route),
             {"contents": "read", "actions": "write", "pull-requests": "read"},

@@ -7146,5 +7146,72 @@ class SmartBoarder(unittest.TestCase):
         self.assertIn("high-risk path", mixed_reason)
 
 
+
+class RiskyBatchCapConfigTests(unittest.TestCase):
+    def test_config_reads_risky_batch_cap_from_env(self):
+        with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_RISKY_BATCH_CAP": "12"}, clear=False):
+            c = train.Config(high_globs=[])
+        self.assertEqual(c.risky_batch_cap, 12)
+
+        with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_RISKY_BATCH_CAP": ""}, clear=False):
+            c_default = train.Config(high_globs=[])
+        self.assertEqual(c_default.risky_batch_cap, train.RISKY_BATCH_CAP)
+
+    def test_higher_risky_batch_cap_packs_stale_non_migration_prs(self):
+        now = 1_800_000_000.0
+        stale_created = "2026-01-01T00:00:00Z"
+        eligible = [
+            {
+                "number": 100 + i,
+                "files": (f"futureagi/accounts/file_{i}.py",),
+                "migration_apps": set(),
+                "created_at": stale_created,
+                "additions": 20,
+                "deletions": 5,
+                "changed_files": 1,
+            }
+            for i in range(12)
+        ]
+        # Default cap (3) splits 12 stale PRs into batches of 3.
+        default_batches = train.plan_batches(eligible, slots=4, max_batch=16, min_batch=3, now=now)
+        self.assertEqual([len(b) for b in default_batches], [3, 3, 3, 3])
+
+        # Raised cap (12) packs all 12 stale non-migration PRs into one rollup.
+        raised_batches = train.plan_batches(
+            eligible, slots=4, max_batch=16, min_batch=3, now=now, risky_batch_cap=12
+        )
+        self.assertEqual([len(b) for b in raised_batches], [12])
+
+    def test_migration_pr_stays_capped_at_three_when_risky_batch_cap_raised(self):
+        now = 1_800_000_000.0
+        eligible = [
+            {
+                "number": 200,
+                "files": ("futureagi/accounts/migrations/0042_test.py",),
+                "migration_apps": {"accounts"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "additions": 20,
+                "deletions": 0,
+                "changed_files": 1,
+            }
+        ] + [
+            {
+                "number": 201 + i,
+                "files": (f"futureagi/.ci/helper_{i}.sh",),
+                "migration_apps": set(),
+                "created_at": "2026-01-01T00:00:00Z",
+                "additions": 10,
+                "deletions": 2,
+                "changed_files": 1,
+            }
+            for i in range(5)
+        ]
+        batches = train.plan_batches(
+            eligible, slots=4, max_batch=16, min_batch=3, now=now, risky_batch_cap=12
+        )
+        mig_batches = [b for b in batches if any(m["number"] == 200 for m in b)]
+        self.assertEqual(len(mig_batches), 1)
+        self.assertLessEqual(len(mig_batches[0]), train.MIGRATION_BATCH_CAP)
+
 if __name__ == "__main__":
     unittest.main()
