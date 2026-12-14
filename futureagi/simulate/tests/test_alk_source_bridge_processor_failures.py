@@ -16,6 +16,8 @@ import pytest
 from simulate.services import alk_source_bridge
 from simulate.services.hosted_harness import HostedHarnessError
 
+pytestmark = pytest.mark.django_db
+
 PAYLOAD = {"version": "environment-sources.request.v1", "operation": "prepare"}
 GOOD_RESPONSE = json.dumps(
     {

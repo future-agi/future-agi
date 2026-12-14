@@ -30,11 +30,17 @@ from simulate.temporal.activities.hosted_harness_gateway import (
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
+    HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayInput,
+    HostedHarnessGatewayOutput,
     HostedHarnessLaunchOutput,
+    HostedHarnessLaunchRecoveryInput,
+    HostedHarnessLaunchRecoveryOutput,
     HostedHarnessOfflineRecoveryInput,
     HostedHarnessOfflineRecoveryOutput,
     HostedHarnessPollOutput,
+    HostedHarnessSlotAcquireInput,
+    HostedHarnessSlotAcquireOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     HostedHarnessGatewayWorkflow,
@@ -503,6 +509,24 @@ class ChunkedOfflineRecoveryActivities:
         self.recovery_calls = 0
         self.cancel_calls = 0
 
+    @activity.defn(name="acquire_hosted_harness_slot")
+    async def acquire(
+        self, _input: HostedHarnessSlotAcquireInput
+    ) -> HostedHarnessSlotAcquireOutput:
+        return HostedHarnessSlotAcquireOutput(admitted=True, slot_id="slot-1")
+
+    @activity.defn(name="recover_or_release_hosted_harness_launch")
+    async def recover_launch(
+        self, _input: HostedHarnessLaunchRecoveryInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        return HostedHarnessLaunchRecoveryOutput(state="queued")
+
+    @activity.defn(name="cancel_waiting_hosted_harness_job")
+    async def cancel_waiting(
+        self, input: HostedHarnessCancelWaitingInput
+    ) -> HostedHarnessGatewayOutput:
+        return HostedHarnessGatewayOutput(job_id=input.job_id, state="canceled")
+
     @activity.defn(name="launch_hosted_harness_job")
     async def launch(
         self, _input: HostedHarnessGatewayInput
@@ -550,7 +574,15 @@ async def test_gateway_workflow_runs_chunked_offline_recovery_before_cleanup(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, acts.recover, acts.cancel],
+            activities=[
+                acts.acquire,
+                acts.recover_launch,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                acts.recover,
+                acts.cancel,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
@@ -599,7 +631,15 @@ async def test_gateway_workflow_cancels_cleanly_during_chunked_offline_recovery(
             env.client,
             task_queue=QUEUE_RUNNER,
             workflows=[HostedHarnessGatewayWorkflow],
-            activities=[acts.launch, acts.poll, slow_recover, acts.cancel],
+            activities=[
+                acts.acquire,
+                acts.recover_launch,
+                acts.cancel_waiting,
+                acts.launch,
+                acts.poll,
+                slow_recover,
+                acts.cancel,
+            ],
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
