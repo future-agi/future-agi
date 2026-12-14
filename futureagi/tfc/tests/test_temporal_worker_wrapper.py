@@ -60,13 +60,48 @@ def test_wrapper_exits_with_the_worker_status(tmp_path, child, expected):
     assert proc.returncode == expected, output
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return True
+    # A zombie that nothing has reaped yet is already dead.
+    return stat_text.rpartition(")")[2].split()[0] != "Z"
+
+
+def _wait_until(condition, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+def _wait_for_exit_without_reaping(proc: subprocess.Popen, timeout: float) -> bool:
+    # WNOWAIT leaves the wrapper as an unreaped zombie, so its pid (the id of
+    # the group it leads) cannot be reused while the group is still cleaned up.
+    def exited() -> bool:
+        return (
+            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            is not None
+        )
+
+    return _wait_until(exited, timeout)
+
+
+@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs os.waitid")
 @pytest.mark.parametrize(
-    "on_term,expected",
+    "on_term,descendant,expected",
     [
-        ("trap 'exit 0' TERM", 0),
-        ("", 0),
-        ("trap 'exit 3' TERM", 3),
-        ("trap 'exit 0' TERM\nsleep 120 &", 0),
+        ("trap 'exit 0' TERM", False, 0),
+        ("", False, 0),
+        ("trap 'exit 3' TERM", False, 3),
+        ("trap 'exit 0' TERM", True, 0),
     ],
     ids=[
         "graceful",
@@ -75,30 +110,50 @@ def test_wrapper_exits_with_the_worker_status(tmp_path, child, expected):
         "descendant-inherits-stdout",
     ],
 )
-def test_relayed_shutdown_reports_how_the_worker_stopped(tmp_path, on_term, expected):
+def test_relayed_shutdown_reports_how_the_worker_stopped(
+    tmp_path, on_term, descendant, expected
+):
     log_path = tmp_path / "wrapper.log"
+    pid_path = tmp_path / "descendant.pid"
     reader, writer = socket.socketpair()
     with reader, writer, log_path.open("w") as log:
         # Readiness is one byte sent after installing the trap. Output goes to
         # a file so it can be read even while a descendant still has it open.
         fd = writer.fileno()
+        spawn = f"sleep 120 &\necho $! > {pid_path}\n" if descendant else ""
         env = _stub_python(
-            tmp_path, f"{on_term}\nprintf R >&{fd}\nwhile true; do sleep 0.1; done"
+            tmp_path,
+            f"{on_term}\n{spawn}printf R >&{fd}\nwhile true; do sleep 0.1; done",
         )
+        # The wrapper leads its own group, and stays unreaped until the group
+        # has been cleaned up in the finally block.
         proc = _wrapper(env, stdout=log, pass_fds=(fd,), start_new_session=True)
         try:
             writer.close()
-            deadline = time.monotonic() + 60
             reader.settimeout(60)
-            assert reader.recv(1) == b"R", f"stub not ready:\n{log_path.read_text()}"
+            try:
+                ready = reader.recv(1)
+            except TimeoutError:
+                pytest.fail(f"stub never became ready:\n{log_path.read_text()}")
+            assert ready == b"R", f"stub not ready:\n{log_path.read_text()}"
             proc.send_signal(signal.SIGTERM)
-            proc.wait(timeout=max(0, deadline - time.monotonic()))
-        except (TimeoutError, subprocess.TimeoutExpired):
-            pytest.fail(f"timed out waiting for worker:\n{log_path.read_text()}")
+            if not _wait_for_exit_without_reaping(proc, 60):
+                pytest.fail(
+                    f"worker never finished shutting down:\n{log_path.read_text()}"
+                )
+            if descendant:
+                descendant_pid = int(pid_path.read_text())
+                assert _alive(descendant_pid), (
+                    f"descendant did not outlive the wrapper:\n{log_path.read_text()}"
+                )
+                os.killpg(proc.pid, signal.SIGKILL)
+                assert _wait_until(lambda: not _alive(descendant_pid), 30), (
+                    "descendant survived group cleanup"
+                )
         finally:
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
     output = log_path.read_text()
     assert "Signaling worker to initiate graceful shutdown" in output, output
     assert proc.returncode == expected, output

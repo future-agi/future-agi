@@ -23,12 +23,13 @@ import { deploymentInfoQueryOptions } from "./useDeploymentMode";
 const withoutTrailingSlash = (url) =>
   typeof url === "string" ? url.trim().replace(/\/+$/, "") : "";
 
-// The `sdk_urls` field of a deployment-info result, or null when it names no
-// complete pair.
+// The `sdk_urls` field of a deployment-info result when an API URL is set,
+// else null. `tracesUrl` may be empty on non-production Cloud installs where the
+// collector still has its localhost default.
 export function sdkUrlsFrom(info) {
   const apiUrl = withoutTrailingSlash(info?.sdk_urls?.api_url);
   const tracesUrl = withoutTrailingSlash(info?.sdk_urls?.traces_url);
-  if (!apiUrl || !tracesUrl) return null;
+  if (!apiUrl) return null;
   return { apiUrl, tracesUrl };
 }
 

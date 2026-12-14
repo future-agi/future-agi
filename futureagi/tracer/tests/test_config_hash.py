@@ -98,6 +98,15 @@ class TestDeterminismAndCosmetic:
         assert _hash(custom_eval_config) == before
 
 
+@pytest.mark.unit
+def test_threshold_only_edit_changes_resolved_config_hash_without_db():
+    config = CustomEvalConfig(eval_template=EvalTemplate(), config={"threshold": 0.8})
+    original_hash = resolved_config_hash(config)
+
+    config.config = {"threshold": 0.9}
+    assert resolved_config_hash(config) != original_hash
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestConfigInstanceFields:

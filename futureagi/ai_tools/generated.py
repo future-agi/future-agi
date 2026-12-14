@@ -292,7 +292,9 @@ def register_generated_tools(
     registered: list[GeneratedAPITool] = []
     skipped: list[str] = []
     for generated in source.list_all():
-        if not _route_is_mounted(generated.request.get("path", "")):
+        if generated.requires_api_key or not _route_is_mounted(
+            generated.request.get("path", "")
+        ):
             skipped.append(generated.name)
             continue
         tool = GeneratedAPITool(generated, executor)

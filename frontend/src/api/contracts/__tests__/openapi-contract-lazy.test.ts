@@ -74,8 +74,9 @@ describe("contract checks in production builds", () => {
   });
 });
 
-describe("contract checks in development and test builds", () => {
+describe("contract checks in development builds", () => {
   it("load the contract up front and check synchronously", async () => {
+    vi.stubEnv("MODE", "development");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const lazy = await freshModule();
 
@@ -95,11 +96,30 @@ describe("contract checks in development and test builds", () => {
   });
 
   it("can reject response drift when strict responses are enabled", async () => {
+    vi.stubEnv("MODE", "development");
     vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
     const lazy = await freshModule();
 
     expect(() => lazy.checkResponseContract(driftedResponse())).toThrow(
       "response contract validation failed",
+    );
+  });
+});
+
+describe("contract checks in tests", () => {
+  it("load the contract on the first check, then check synchronously", async () => {
+    expect(import.meta.env.MODE).toBe("test");
+    const lazy = await freshModule();
+
+    expect(lazy.loadedOpenApiContract()).toBeUndefined();
+    expect(lazy.requestContractChecksEnabled()).toBe(true);
+    await expect(
+      Promise.resolve().then(() => lazy.checkRequestContract(driftedRequest())),
+    ).rejects.toThrow("request body contract validation failed");
+    expect(lazy.loadedOpenApiContract()).toBeDefined();
+
+    expect(() => lazy.checkRequestContract(driftedRequest())).toThrow(
+      "request body contract validation failed",
     );
   });
 });

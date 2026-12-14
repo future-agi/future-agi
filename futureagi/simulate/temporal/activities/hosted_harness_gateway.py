@@ -21,6 +21,7 @@ async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
+    from simulate.services.harness_versioning.assembly import CertifyWaitRequired
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
@@ -35,6 +36,8 @@ async def launch_hosted_harness_job(
 
     try:
         attempt_id = await _run_db(_launch)
+    except CertifyWaitRequired as wait:
+        return HostedHarnessLaunchOutput(wait_seconds=wait.wait_seconds)
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
         # source) ends the launch now, and its cause reaches the job instead of a
@@ -71,6 +74,9 @@ async def record_hosted_harness_launch_failure(
     from django.db.models import Q
 
     from simulate.models import CallExecution, HostedHarnessJob
+    from simulate.services.harness_versioning.assembly import (
+        release_certify_claim_best_effort,
+    )
     from simulate.services.hosted_harness import project_terminal_job_onto_run
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
@@ -113,6 +119,7 @@ async def record_hosted_harness_launch_failure(
                     CallExecution.CallStatus.ONGOING,
                 ),
             ).update(error_message=job.failure["message"])
+        release_certify_claim_best_effort(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 

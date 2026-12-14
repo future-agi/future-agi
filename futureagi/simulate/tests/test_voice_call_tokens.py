@@ -8,6 +8,7 @@ shared secret works while the legacy setting is on.
 """
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from types import SimpleNamespace
@@ -26,6 +27,8 @@ from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
     MAX_CALL_TOKEN_LENGTH,
     CallTokenError,
+    InsecureDispatchUrlError,
+    assert_dispatch_url_safe,
     call_token_ttl,
     call_tokens_enabled,
     mint_call_token,
@@ -1403,6 +1406,309 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
     assert "call_token" not in json.loads(room)
     assert token not in room
     assert token not in json.dumps(call.provider_call_data)
+
+
+def _resolves_to(*addresses):
+    return patch.object(
+        voice_call_tokens.socket,
+        "getaddrinfo",
+        return_value=[(2, 1, 6, "", (address, 0)) for address in addresses],
+    )
+
+
+@pytest.mark.parametrize(
+    "url", ["wss://lk.example.com", "https://lk.example.com:443/path"]
+)
+def test_a_tls_livekit_url_passes_without_resolution(url):
+    with patch.object(voice_call_tokens.socket, "getaddrinfo") as resolve:
+        assert_dispatch_url_safe(url)
+
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("ws://livekit:7880", "172.18.0.5"),
+        ("ws://10.0.0.8:7880", "10.0.0.8"),
+        ("http://localhost:7880", "127.0.0.1"),
+        ("ws://localhost:7880", "::1"),
+        ("ws://livekit.internal:7880", "192.168.1.20"),
+        ("ws://livekit:7880", "fd12:3456::5"),
+        ("ws://livekit:7880", "::ffff:10.0.0.8"),
+    ],
+)
+def test_a_plaintext_livekit_url_to_a_private_address_passes(url, address):
+    with _resolves_to(address):
+        assert_dispatch_url_safe(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "addresses"),
+    [
+        ("ws://8.8.8.8:7880", ["8.8.8.8"]),
+        ("http://lk.example.com:7880", ["1.1.1.1"]),
+        # One public address among private ones is still public.
+        ("ws://lk.example.com:7880", ["10.0.0.8", "8.8.8.8"]),
+        ("ws://lk.example.com:7880", ["2606:4700:4700::1111"]),
+        ("ws://lk.example.com:7880", ["::ffff:8.8.8.8"]),
+        # Not public, but not a private network either.
+        ("ws://lk.example.com:7880", ["169.254.169.254"]),
+        ("ws://lk.example.com:7880", ["100.64.0.1"]),
+        ("ws://lk.example.com:7880", ["0.0.0.0"]),
+        ("ws://lk.example.com:7880", ["fe80::1"]),
+    ],
+)
+def test_a_plaintext_livekit_url_to_a_public_address_is_refused(url, addresses):
+    with _resolves_to(*addresses), pytest.raises(InsecureDispatchUrlError) as caught:
+        assert_dispatch_url_safe(url)
+
+    assert "lk.example.com" not in str(caught.value)
+    assert "8.8.8.8" not in str(caught.value)
+
+
+@pytest.mark.parametrize("url", ["", "livekit:7880", "ftp://10.0.0.8", "ws://"])
+def test_an_unusable_livekit_url_is_refused(url):
+    with pytest.raises(InsecureDispatchUrlError):
+        assert_dispatch_url_safe(url)
+
+
+def test_a_plaintext_livekit_host_that_does_not_resolve_is_refused():
+    with (
+        patch.object(
+            voice_call_tokens.socket, "getaddrinfo", side_effect=OSError("nope")
+        ),
+        pytest.raises(InsecureDispatchUrlError) as caught,
+    ):
+        assert_dispatch_url_safe("ws://gone.example.com:7880")
+
+    assert "gone.example.com" not in str(caught.value)
+
+
+def test_a_dispatch_to_a_public_plaintext_livekit_url_is_refused():
+    _skip_without_voice()
+    from ee.voice.services.types.voice import InboundCallInput
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url="ws://203.0.113.9:7880")
+    lkapi = _lkapi()
+    call = _call_from_an_earlier_run()
+
+    with (
+        patch.object(service, "_create_api", return_value=lkapi),
+        patch(ORG_LOOKUP, new_callable=AsyncMock, return_value=ORG),
+        patch("simulate.models.test_execution.CallExecution.objects") as objects,
+        _resolves_to("8.8.8.8"),
+        pytest.raises(InsecureDispatchUrlError),
+    ):
+        objects.aget = AsyncMock(return_value=call)
+        service.initiate_inbound_call(
+            InboundCallInput(
+                call_id=CALL_A,
+                user_phone_number=PHONE,
+                system_prompt="Test.",
+                metadata={"workflow_id": WORKFLOW},
+            )
+        )
+
+    lkapi.agent_dispatch.create_dispatch.assert_not_awaited()
+
+
+def test_a_public_plaintext_livekit_url_is_unchanged_while_tokens_are_off():
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _dispatch_call_token
+
+    with (
+        override_settings(VOICE_CALL_TOKEN_KEY=""),
+        _resolves_to("8.8.8.8") as resolve,
+    ):
+        result = asyncio.run(
+            _dispatch_call_token(CALL_A, None, WORKFLOW, "ws://203.0.113.9:7880")
+        )
+
+    assert result == {}
+    resolve.assert_not_called()
+
+
+def _connect_resolver(*addresses):
+    """A PrivateAddressResolver whose lookups return ``addresses``."""
+    resolver = voice_call_tokens.PrivateAddressResolver()
+    resolver._resolver = MagicMock(
+        resolve=AsyncMock(
+            return_value=[
+                {"hostname": "lk", "host": address, "port": 7880}
+                for address in addresses
+            ]
+        ),
+        close=AsyncMock(),
+    )
+    return resolver
+
+
+@pytest.mark.parametrize("addresses", [["172.18.0.5"], ["127.0.0.1", "::1"]])
+def test_the_connect_time_lookup_passes_private_addresses(addresses):
+    resolver = _connect_resolver(*addresses)
+
+    results = asyncio.run(resolver.resolve("livekit", 7880))
+
+    assert [result["host"] for result in results] == addresses
+
+
+@pytest.mark.parametrize(
+    "addresses", [["8.8.8.8"], ["10.0.0.8", "8.8.8.8"], [], ["not-an-address"]]
+)
+def test_the_connect_time_lookup_refuses_anything_but_private_addresses(addresses):
+    # The name may resolve differently than when the URL was checked: the
+    # connection refuses what it would actually connect to.
+    resolver = _connect_resolver(*addresses)
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(resolver.resolve("lk.example.com", 7880))
+
+    assert "lk.example.com" not in str(caught.value)
+
+
+def _client_parts(service):
+    """The resolver and redirect traces of the client ``service`` creates,
+    checking that closing the client closes its session."""
+
+    async def parts():
+        lkapi = service._create_api()
+        try:
+            session = getattr(lkapi, "_owned_session", None)
+            if session is None:
+                return lkapi, None, []
+            return lkapi, session.connector._resolver, session.trace_configs
+        finally:
+            await lkapi.aclose()
+            if session is not None:
+                assert session.closed
+
+    return asyncio.run(parts())
+
+
+def _refuses_redirects(traces):
+    return any(
+        voice_call_tokens._refuse_redirect in trace.on_request_redirect
+        for trace in traces
+    )
+
+
+def test_a_plaintext_livekit_client_connects_through_the_private_resolver():
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
+
+    lkapi, resolver, traces = _client_parts(_livekit_service())
+
+    assert isinstance(lkapi, _CallTokenLiveKitAPI)
+    assert isinstance(resolver, voice_call_tokens.PrivateAddressResolver)
+    assert _refuses_redirects(traces)
+
+
+def test_a_tls_livekit_client_follows_no_redirect_while_tokens_are_on():
+    # An https endpoint that redirects to http would otherwise get the
+    # dispatch, token included, sent again in clear text.
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url="wss://lk.example.com")
+    lkapi, resolver, traces = _client_parts(service)
+
+    assert isinstance(lkapi, _CallTokenLiveKitAPI)
+    assert not isinstance(resolver, voice_call_tokens.PrivateAddressResolver)
+    assert _refuses_redirects(traces)
+
+
+def test_a_dispatch_whose_host_resolves_public_at_connect_is_never_sent():
+    # The URL passed its check, but the name resolves to a public address when
+    # the client connects: the request carrying the token never goes out.
+    _skip_without_voice()
+    from livekit.api import CreateAgentDispatchRequest
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(
+        service.config, url="ws://livekit.internal:7880"
+    )
+    lookup = _connect_resolver("8.8.8.8")._resolver
+    sent = []
+
+    async def dispatch():
+        lkapi = service._create_api()
+        lkapi._owned_session.connector._resolver._resolver = lookup
+        try:
+            await lkapi.agent_dispatch.create_dispatch(
+                CreateAgentDispatchRequest(
+                    agent_name="agent", room="room", metadata="call-token"
+                )
+            )
+            sent.append(True)
+        finally:
+            await lkapi.aclose()
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(dispatch())
+
+    assert sent == []
+    lookup.resolve.assert_awaited()
+    assert "livekit.internal" not in str(caught.value)
+
+
+def test_a_dispatch_answered_with_a_redirect_is_not_followed():
+    # A private LiveKit endpoint, or a proxy in front of it, answers with a
+    # redirect to a public address: the request carrying the token is not sent
+    # again there.
+    _skip_without_voice()
+    from aiohttp import web
+    from livekit.api import CreateAgentDispatchRequest
+
+    requests_seen = []
+
+    async def redirect(request):
+        requests_seen.append(request.path)
+        raise web.HTTPTemporaryRedirect("http://8.8.8.8:7880/twirp/elsewhere")
+
+    async def dispatch():
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", redirect)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        port = runner.addresses[0][1]
+        service = _livekit_service()
+        service.config = dataclasses.replace(
+            service.config, url=f"ws://127.0.0.1:{port}"
+        )
+        lkapi = service._create_api()
+        try:
+            await lkapi.agent_dispatch.create_dispatch(
+                CreateAgentDispatchRequest(
+                    agent_name="agent", room="room", metadata="call-token"
+                )
+            )
+        finally:
+            await lkapi.aclose()
+            await runner.cleanup()
+
+    with pytest.raises(InsecureDispatchUrlError) as caught:
+        asyncio.run(dispatch())
+
+    assert len(requests_seen) == 1
+    assert "8.8.8.8" not in str(caught.value)
+
+
+@pytest.mark.parametrize("url", ["wss://lk.example.com", "ws://localhost:7880"])
+def test_a_token_free_livekit_client_is_the_plain_client(url):
+    _skip_without_voice()
+    from ee.voice.services.livekit.service import _CallTokenLiveKitAPI
+
+    service = _livekit_service()
+    service.config = dataclasses.replace(service.config, url=url)
+
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        lkapi, _, _ = _client_parts(service)
+
+    assert not isinstance(lkapi, _CallTokenLiveKitAPI)
 
 
 @pytest.mark.parametrize(

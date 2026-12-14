@@ -13,6 +13,7 @@ import {
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { COMPARE_COPY } from "../../workspace.constants";
+import { compareRunName } from "./compareCells";
 
 /**
  * The comparison table's bar: how many changed against the baseline and which
@@ -55,7 +56,7 @@ export default function CompareTableBar({
             sx={{ typography: "s2", color: "text.secondary" }}
           >
             <span>
-              {`${COMPARE_COPY.changedVs(changedCount, baselineRun.ordinal)} · ${COMPARE_COPY.numbersFor}`}
+              {`${COMPARE_COPY.changedVs(changedCount, compareRunName(baselineRun))} · ${COMPARE_COPY.numbersFor}`}
             </span>
             <ButtonBase
               aria-haspopup="menu"
@@ -73,9 +74,7 @@ export default function CompareTableBar({
                 },
               }}
             >
-              {COMPARE_COPY.run(
-                runs.find((run) => run.id === numbersForId)?.ordinal,
-              )}
+              {compareRunName(runs.find((run) => run.id === numbersForId))}
               <Iconify icon="solar:alt-arrow-down-linear" width={12} />
             </ButtonBase>
             <Menu
@@ -92,12 +91,12 @@ export default function CompareTableBar({
                     setAnchor(null);
                   }}
                 >
-                  {COMPARE_COPY.run(run.ordinal)}
+                  {compareRunName(run)}
                 </MenuItem>
               ))}
             </Menu>
             {numbersForId !== baselineRun.id && (
-              <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+              <span>{COMPARE_COPY.vsRun(compareRunName(baselineRun))}</span>
             )}
           </Stack>
         ) : (
@@ -136,11 +135,16 @@ export default function CompareTableBar({
 }
 CompareTableBar.propTypes = {
   runs: PropTypes.arrayOf(
-    PropTypes.shape({ id: PropTypes.string, ordinal: PropTypes.number }),
+    PropTypes.shape({
+      id: PropTypes.string,
+      ordinal: PropTypes.number,
+      checkLabel: PropTypes.string,
+    }),
   ).isRequired,
   baselineRun: PropTypes.shape({
     id: PropTypes.string,
     ordinal: PropTypes.number,
+    checkLabel: PropTypes.string,
   }),
   changedCount: PropTypes.number,
   numbersForId: PropTypes.string,

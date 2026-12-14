@@ -20,10 +20,10 @@ export interface AutoTracerSnippets {
   startNote: string;
 }
 
-/** useSdkUrls(): this install's API and trace collector, off Future AGI Cloud. */
+/** useSdkUrls(): this install's API and optional collector, off production Cloud. */
 export interface SdkUrls {
   apiUrl: string;
-  tracesUrl: string;
+  tracesUrl?: string | null;
 }
 
 export interface ProjectLinkConflict {
@@ -179,7 +179,7 @@ export function defaultAutoTracerLanguage(
   return "python";
 }
 
-const SAFE_SHELL_TOKEN = /^[a-zA-Z0-9._/@:+-]+$/;
+const SAFE_SHELL_TOKEN = /^[a-zA-Z0-9._/@:+][a-zA-Z0-9._/@:+-]*$/;
 
 function sanitizeSingleLine(value: string): string {
   // Remove ASCII control chars (0x00-0x1F, 0x7F) to prevent line breaks or terminal injection.
@@ -215,10 +215,14 @@ export function shellQuote(value: string): string {
  */
 function sdkUrlExports(sdkUrls?: SdkUrls | null): string[] {
   if (!sdkUrls) return [];
-  return [
-    `export FI_BASE_URL=${posixSingleQuote(sanitizeSingleLine(sdkUrls.apiUrl))}`,
-    `export FI_TRACES_URL=${posixSingleQuote(sanitizeSingleLine(sdkUrls.tracesUrl))}`,
-  ];
+  const apiUrl = sanitizeSingleLine(sdkUrls.apiUrl || "");
+  if (!apiUrl) return [];
+  const exports = [`export FI_BASE_URL=${posixSingleQuote(apiUrl)}`];
+  const tracesUrl = sanitizeSingleLine(sdkUrls.tracesUrl || "");
+  if (tracesUrl) {
+    exports.push(`export FI_TRACES_URL=${posixSingleQuote(tracesUrl)}`);
+  }
+  return exports;
 }
 
 /**
@@ -228,12 +232,14 @@ export function autoTracerSnippets({
   language = "python",
   project = "my-agent",
   instrumentorPackage = "",
+  instrumentorPackages = [],
   entry = "",
   sdkUrls = null,
 }: {
   language?: AutoTracerLanguage;
   project?: string;
   instrumentorPackage?: string;
+  instrumentorPackages?: string[];
   entry?: string;
   sdkUrls?: SdkUrls | null;
 } = {}): AutoTracerSnippets {
@@ -247,16 +253,19 @@ export function autoTracerSnippets({
   const entryFile = sanitizeSingleLine(String(entry || "").split(":")[0]);
 
   switch (language) {
-    case "node":
+    case "node": {
+      const directTarget = /\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(entryFile)
+        ? shellQuote(entryFile)
+        : "app.mjs";
       return {
         install: "npm install @traceai/auto",
         installNote: "Run it in the agent's folder. Node.js 20.6 or later.",
         keys,
         start: 'NODE_OPTIONS="--require @traceai/auto/register" npm start',
         startTitle: "Start the agent with it",
-        startNote:
-          "Keeps your start command across Node versions. Or preload it yourself: node --import @traceai/auto/register app.mjs",
+        startNote: `Keeps your start command across Node versions. Or preload it yourself: node --import @traceai/auto/register ${directTarget}`,
       };
+    }
     case "java":
       return {
         install:
@@ -306,18 +315,34 @@ export function autoTracerSnippets({
       };
     case "python":
     default: {
-      const pkg = sanitizeSingleLine(instrumentorPackage);
+      const packages = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(instrumentorPackages)
+              ? instrumentorPackages
+              : []),
+            instrumentorPackage,
+          ]
+            .map((item) => sanitizeSingleLine(String(item || "")))
+            .filter(Boolean),
+        ),
+      );
       // 1.5.0 is the first to read FI_TRACES_URL: older SDKs send spans to
       // FI_BASE_URL, the API, where they are dropped. -U lifts an old install.
       const sdk = 'pip install -U "fi-instrumentation-otel>=1.5.0"';
-      const install = pkg ? `${sdk} ${shellQuote(pkg)}` : sdk;
+      const install =
+        packages.length > 0
+          ? `${sdk} ${packages.map(shellQuote).join(" ")}`
+          : sdk;
       const script = /\.py$/i.test(entryFile)
         ? shellQuote(entryFile)
         : "app.py";
       return {
         install,
         installNote:
-          "Core auto-tracer package. Also add the traceAI package for your framework, or run fi-instrument bootstrap --install. Python 3.10 or later.",
+          packages.length > 0
+            ? "Core auto-tracer and detected framework packages. Or run fi-instrument bootstrap --install. Python 3.10 or later."
+            : "Core auto-tracer package. Also add the traceAI package for your framework, or run fi-instrument bootstrap --install. Python 3.10 or later.",
         keys,
         start: `fi-instrument python ${script}`,
         startTitle: "Start the agent with it",
@@ -339,9 +364,13 @@ export function codingAgentPrompt({
 }): string {
   const safeProject = sanitizeSingleLine(project) || "my-agent";
   const literalProject = JSON.stringify(safeProject);
+  const apiUrl = sdkUrls ? sanitizeSingleLine(sdkUrls.apiUrl || "") : "";
+  const tracesUrl = sdkUrls ? sanitizeSingleLine(sdkUrls.tracesUrl || "") : "";
   // traceAI defaults to Future AGI Cloud: off it, name this install's URLs.
-  const urls = sdkUrls
-    ? ` Set FI_BASE_URL to ${JSON.stringify(sanitizeSingleLine(sdkUrls.apiUrl))} and FI_TRACES_URL to ${JSON.stringify(sanitizeSingleLine(sdkUrls.tracesUrl))}, this Future AGI install's API and trace collector.`
+  const urls = apiUrl
+    ? tracesUrl
+      ? ` Set FI_BASE_URL to ${JSON.stringify(apiUrl)} and FI_TRACES_URL to ${JSON.stringify(tracesUrl)}, this Future AGI install's API and trace collector.`
+      : ` Set FI_BASE_URL to ${JSON.stringify(apiUrl)}, this Future AGI install's API URL.`
     : "";
   return [
     `Turn on Future AGI tracing for this agent with the traceAI auto tracer so calls land in the tracing project named ${literalProject}. Add no tracing code.`,

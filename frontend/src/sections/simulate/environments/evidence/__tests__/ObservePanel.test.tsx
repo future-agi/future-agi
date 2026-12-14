@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import {
   ENV,
   ENVS,
@@ -161,6 +162,8 @@ describe("ObservePanel", () => {
     expect(opened).toHaveTextContent("Starting state: not recorded");
     expect(get).toHaveBeenCalledWith(PEEK, {
       params: { project_id: PROJECT, kind: "session", id: "s1aaaaaa-0000" },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
     const link = within(opened).getByRole("link", {
       name: "Open in Observe ↗",
@@ -396,6 +399,20 @@ describe("ObservePanel", () => {
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(EDIT, { observability_enabled: true }),
     );
+  });
+
+  it("shows Traces header and never labels sessions Passed, rendering < 1 s for 0-second sessions", async () => {
+    const page = sessionPage([
+      { id: "sess-zero-0001", message: "Short session" },
+    ]);
+    page.result.table[0].duration = 0;
+    page.result.table[0].total_traces_count = 1;
+    show({ [`POST ${SESSIONS}`]: page });
+    const table = await screen.findByTestId("observe-rows");
+    expect(within(table).getByText("Traces")).toBeInTheDocument();
+    expect(within(table).getByText("1 trace")).toBeInTheDocument();
+    expect(within(table).getByText("< 1 s")).toBeInTheDocument();
+    expect(within(table).queryByText("Passed")).toBeNull();
   });
 
   it("offers a dataset in the drawer when the environment has no agent", async () => {

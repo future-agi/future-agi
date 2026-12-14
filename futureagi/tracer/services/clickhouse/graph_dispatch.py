@@ -99,8 +99,10 @@ AGENT_GRAPH_PAYLOAD_VERSION = 8
 # (graph_metric_statistic.snapshot_names_its_statistic), which covers an
 # older worker taking a current-version job mid-deploy. 4: retires snapshots
 # whose fractional-second window bounds were read truncated to the second (a
-# default "now" window counted the wrong second at each edge).
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 4
+# default "now" window counted the wrong second at each edge). 5: retires
+# Sessions cost and token snapshots that summed root spans only; those charts
+# now sum the billable usage of every live member span.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 5
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -975,6 +977,12 @@ def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
     """An old worker must not publish a price-only payload under a new cache key."""
+    if namespace == "observe-eval-chart-series":
+        # The eval chart caches one series per choice as a list and carries no
+        # money, so a list of series dicts is covered.
+        return isinstance(payload, list) and all(
+            isinstance(series, dict) for series in payload
+        )
     if not isinstance(payload, dict):
         return False
     if namespace == "observe-agent-graph":

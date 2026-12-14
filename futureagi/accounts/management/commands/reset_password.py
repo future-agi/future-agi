@@ -21,6 +21,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from accounts.models import User
         from accounts.models.auth_token import AuthToken, AuthTokenType
+        from sockets.membership import revalidate_user_sockets
 
         email = (options["email"] or input("Email: ")).strip().lower()
         password = options["password"] or getpass.getpass("New password: ")
@@ -54,6 +55,9 @@ class Command(BaseCommand):
                 cache.delete(f"access_token_{token_id}")
         except Exception:
             pass
+
+        # Sockets opened with these tokens close.
+        revalidate_user_sockets(user.pk)
 
         self.stdout.write(self.style.SUCCESS(f"Password updated for '{user.email}'."))
         self.stdout.write("Existing sessions have been signed out.")

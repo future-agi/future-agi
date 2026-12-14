@@ -15,6 +15,8 @@ const DEFAULT_TAB = "overview";
 export const AGENT_VERSIONS_PARAM = "agentVersions";
 // Reopens Overview's Connect drawer at a way, e.g. after the GitHub install sends the browser back.
 export const CONNECT_PARAM = "connect";
+// Opens the Scenarios tab's drawer on the scenario with this key.
+export const SCENARIO_PARAM = "scenario";
 
 export default function useWorkspaceTab() {
   const [params, setParams] = useSearchParams();
@@ -28,6 +30,8 @@ export default function useWorkspaceTab() {
     const q = new URLSearchParams(params);
     q.delete("version");
     q.delete("kind");
+    // Opening a tab leaves the review: its own close reads the same params and would be overwritten.
+    q.delete("reviewChanges");
     q.set("tab", next);
     Object.entries(extra).forEach(([key, value]) => q.set(key, value));
     setParams(q, { replace });

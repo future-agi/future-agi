@@ -348,7 +348,7 @@ func completeNativeInput(dialect string, body []byte) bool {
 		}
 		return true
 	case "google":
-		obj, ok := inspectionObject(body, "contents systemInstruction generationConfig safetySettings")
+		obj, ok := inspectionObject(body, "contents systemInstruction system_instruction generationConfig safetySettings")
 		if !ok {
 			return false
 		}

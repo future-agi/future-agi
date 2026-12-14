@@ -35,6 +35,7 @@ import {
 import {
   ROW_HEIGHTS,
   SCENARIOS_COPY,
+  evidenceOriginHref,
   isArchived,
   isUnsavedAddition,
   rowSourceLabel,
@@ -43,6 +44,7 @@ import {
 import { FIXED_WIDTHS, useScenarioColumnWidths } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
@@ -131,6 +133,8 @@ export default function ScenarioTable({
   editLocked = locked,
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
+  envId,
+  worldSurface = null,
   batch = null,
   total,
   isValidating,
@@ -563,7 +567,11 @@ export default function ScenarioTable({
                               {row.name || row.title}
                             </Typography>
                           </TruncTooltip>
-                          <SourceChip label={rowSourceLabel(row, batch)} />
+                          <SourceChip
+                            label={rowSourceLabel(row, batch)}
+                            evidence={Boolean(row?.evidenceOrigin)}
+                            href={evidenceOriginHref(row?.evidenceOrigin, envId)}
+                          />
                           <UnsavedMark row={row} />
                           <LifecycleMark
                             lifecycle={row.lifecycle}
@@ -601,6 +609,13 @@ export default function ScenarioTable({
                               {callActorLine}
                             </Typography>
                           </TruncTooltip>
+                        )}
+                        {(row.surfaceTask || worldSurface) && (
+                          <SurfaceTaskChips
+                            surfaceTask={row.surfaceTask}
+                            worldSurface={worldSurface}
+                            compact
+                          />
                         )}
                       </TableCell>
 
@@ -812,6 +827,7 @@ ScenarioTable.propTypes = {
   lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   batch: BATCH_SHAPE,
   total: PropTypes.number,
   onToggleMustPass: PropTypes.func,

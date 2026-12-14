@@ -209,6 +209,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Render the same retained tags that the boot jobs install.
+          filter: blob:none # Tag files are fetched when a test reads them.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
+from functools import lru_cache
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -56,6 +58,23 @@ def test_execution_reference_plan(rows):
     for ordinal in range(tail):
         plan[execution_status(ordinal)] += 1
     return plan
+
+
+def _run_in_block(execution):
+    # Mirrors run_index() in ROWS; the unit tests compare the two.
+    spread = (execution % BLOCK_ROWS) * 61803 % BLOCK_ROWS
+    return spread * spread * RUNS_PER_BLOCK // (BLOCK_ROWS * BLOCK_ROWS)
+
+
+@lru_cache(maxsize=2)
+def _block_summary(rows):
+    counts = Counter(_run_in_block(index) for index in range(rows))
+    return {
+        "executions": rows,
+        "runs": len(counts),
+        "busiest": max(counts.values()),
+        "quietest": min(counts.values()),
+    }
 
 
 ROWS = (
@@ -313,11 +332,8 @@ def _verify(driver, arguments, *, prefix, require):
         if block is not None:
             require(
                 isinstance(block, dict)
-                and set(block) == {"executions", "runs", "busiest", "quietest"}
                 and all(type(value) is int for value in block.values())
-                and block["executions"] == min(BLOCK_ROWS, arguments["rows"] - start)
-                and 0 < block["runs"] <= RUNS_PER_BLOCK
-                and block["quietest"] < block["busiest"]
+                and block == _block_summary(min(BLOCK_ROWS, arguments["rows"] - start))
             )
             blocks.append(block)
     require(totals == test_execution_reference_plan(arguments["rows"]))
