@@ -32,7 +32,8 @@ UPDATE_SAFETY = {
         "UPDATE, so no table lock and no long transaction. It only moves plain-text "
         "token/client_id/client_secret values into the policy's encrypted blob and puts "
         "the placeholder where a push restores the same value. Rows whose blob cannot "
-        "be decrypted, or with no encryption key, are left as they were. A rerun changes "
+        "be decrypted, or with no encryption key, are left as they were, and so is a key "
+        "whose top-level and config values in one check disagree. A rerun changes "
         "nothing. Reverse is a no-op; recovery restores the source snapshot."
     ),
     "large_volume_rehearsal": True,

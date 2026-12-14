@@ -319,3 +319,69 @@ def test_migration_leaves_plain_text_when_it_cannot_encrypt(user, settings):
     policy.refresh_from_db()
     assert policy.checks[0]["config"]["token"] == "plain-c"
     assert not policy.encrypted_check_configs
+
+
+@pytest.mark.django_db
+def test_migration_keeps_a_key_whose_places_in_one_check_disagree(user):
+    """The blob holds one value per check and key: two values stay plain."""
+    org = user.organization
+    two_plain = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=org,
+        name="two-plain",
+        checks=[
+            {
+                "name": "pangea-guard",
+                "token": "top-value",
+                "config": {"provider": "pangea", "token": "config-value"},
+            }
+        ],
+    )
+    plain_and_placeholder = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=org,
+        name="plain-and-placeholder",
+        checks=[
+            {
+                "name": "crowdstrike-aidr",
+                "client_secret": ENCRYPTED_SENTINEL,
+                "config": {"client_id": "cid", "client_secret": "config-secret"},
+            }
+        ],
+        encrypted_check_configs=CredentialManager.encrypt(
+            {"crowdstrike-aidr": {"client_secret": "held-secret"}}
+        ),
+    )
+    same_value = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=org,
+        name="same-value",
+        checks=[
+            {
+                "name": "pangea-guard",
+                "token": "one-value",
+                "config": {"provider": "pangea", "token": "one-value"},
+            }
+        ],
+    )
+
+    stats = encrypt_stored_guardrail_secrets(AgentccGuardrailPolicy, AgentccOrgConfig)
+
+    two_plain.refresh_from_db()
+    plain_and_placeholder.refresh_from_db()
+    same_value.refresh_from_db()
+    assert two_plain.checks[0]["token"] == "top-value"
+    assert two_plain.checks[0]["config"]["token"] == "config-value"
+    assert two_plain.encrypted_check_configs is None
+    # Only the key that agrees moves; the disagreeing one keeps both values.
+    assert plain_and_placeholder.checks[0]["config"]["client_id"] == ENCRYPTED_SENTINEL
+    assert plain_and_placeholder.checks[0]["config"]["client_secret"] == "config-secret"
+    assert _decrypt_secrets(plain_and_placeholder.encrypted_check_configs) == {
+        "crowdstrike-aidr": {"client_secret": "held-secret", "client_id": "cid"}
+    }
+    assert same_value.checks[0]["token"] == ENCRYPTED_SENTINEL
+    assert same_value.checks[0]["config"]["token"] == ENCRYPTED_SENTINEL
+    assert _decrypt_secrets(same_value.encrypted_check_configs) == {
+        "pangea-guard": {"token": "one-value"}
+    }
+    assert stats == {"policy_values": 2, "config_values": 0}
+    assert encrypt_stored_guardrail_secrets(
+        AgentccGuardrailPolicy, AgentccOrgConfig
+    ) == {"policy_values": 0, "config_values": 0}

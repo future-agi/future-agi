@@ -1046,19 +1046,47 @@ def _paged(queryset, batch_size: int):
         last_pk = page[-1].pk
 
 
+def _single_valued_plaintext_keys(check: dict, held: dict) -> set[str]:
+    """The plain-text credential keys of one check that hold a single value.
+
+    The encrypted blob keeps one value per check name and key, but a check can
+    hold the same key at its top level and in its config. A key whose places
+    disagree (two different plain texts, or a plain text and a placeholder
+    standing for a different encrypted value) keeps its plain text, so moving
+    it never overwrites one of the values.
+    """
+    values: dict[str, list] = {}
+    plain: set[str] = set()
+    for place in _check_secret_places(check):
+        for key, value in place.items():
+            if is_plaintext_guardrail_secret(key, value):
+                plain.add(key)
+                values.setdefault(key, []).append(value)
+            elif value == ENCRYPTED_SENTINEL and key in held:
+                values.setdefault(key, []).append(held[key])
+    return {key for key in plain if all(v == values[key][0] for v in values[key])}
+
+
 def _encrypt_policy_plaintext(policy) -> int:
     """Move a policy's plain-text check credentials into its encrypted blob.
 
     Returns how many values moved. The plain text wins over an encrypted value
-    already held for the same check and key: it is what the gateway was being
-    sent. A name saved more than once is left alone (a push never fills it),
-    and so is a row whose blob cannot be decrypted, so nothing is lost.
+    already held for the same check and key that no placeholder of the check
+    stands for: it is what the gateway was being sent. A name saved more than
+    once is left alone (a push never fills it), and so is a row whose blob
+    cannot be decrypted and a key whose places in one check disagree
+    (``_single_valued_plaintext_keys``), so nothing is lost.
     """
     from agentcc.guardrail_settings import ambiguous_check_names
     from integrations.services.credentials import CredentialManager
 
     checks = policy.checks
-    if not isinstance(checks, list):
+    if not isinstance(checks, list) or not contains_plaintext_guardrail_secret(
+        {"checks": checks}
+    ):
+        return 0
+    stored = _decrypted_blob(policy.encrypted_check_configs)
+    if stored is None:
         return 0
     repeated = ambiguous_check_names(checks)
     new_checks = copy.deepcopy(checks)
@@ -1069,15 +1097,16 @@ def _encrypt_policy_plaintext(policy) -> int:
         name = check.get("name")
         if not isinstance(name, str) or not name or name in repeated:
             continue
+        held = stored.get(name)
+        movable = _single_valued_plaintext_keys(
+            check, held if isinstance(held, dict) else {}
+        )
         for place in _check_secret_places(check):
             for key, value in list(place.items()):
-                if is_plaintext_guardrail_secret(key, value):
+                if key in movable and is_plaintext_guardrail_secret(key, value):
                     found.setdefault(name, {})[key] = value
                     place[key] = ENCRYPTED_SENTINEL
     if not found:
-        return 0
-    stored = _decrypted_blob(policy.encrypted_check_configs)
-    if stored is None:
         return 0
     for name, values in found.items():
         held = stored.get(name)
