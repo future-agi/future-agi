@@ -11,11 +11,11 @@ from simulate.services import harness_capacity
 from simulate.services import hosted_harness_gateway as gateway
 from simulate.services.harness_versioning import archives
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 from simulate.services.hosted_sandbox.guest_files import (
     SandboxFileTooLargeError,
     read_archive_bytes,
 )
+from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
 logger = logging.getLogger(__name__)
 

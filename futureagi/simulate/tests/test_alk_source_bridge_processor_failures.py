@@ -47,9 +47,7 @@ class _Sandbox:
             self.exec_calls.append((command, env, timeout))
             return run
 
-        self.process = SimpleNamespace(
-            exec=reading_exec(files, _run, reads=self.reads)
-        )
+        self.process = SimpleNamespace(exec=reading_exec(files, _run, reads=self.reads))
 
     def _download(self, path, timeout):
         raise AssertionError(f"{path} was downloaded whole")
