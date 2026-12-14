@@ -260,17 +260,40 @@ const SIGNUP_FIELD_TO_FORM_FIELD = {
 
 export function getSignupFieldErrors(error) {
   const result = error?.result;
-  if (!result || typeof result !== "object") return null;
-  if (result.error_code !== "SIGNUP_VALIDATION_FAILED") return null;
-
-  const fieldErrors = result.field_errors;
-  if (!fieldErrors || typeof fieldErrors !== "object") return null;
+  let fieldErrors = null;
+  if (
+    result &&
+    typeof result === "object" &&
+    result.error_code === "SIGNUP_VALIDATION_FAILED" &&
+    result.field_errors &&
+    typeof result.field_errors === "object"
+  ) {
+    fieldErrors = result.field_errors;
+  } else if (
+    error?.statusCode === RESPONSE_CODES.BAD_REQUEST &&
+    error?.details &&
+    typeof error.details === "object" &&
+    !Array.isArray(error.details)
+  ) {
+    // Request-serializer validation errors arrive in the standard error
+    // envelope's `details` map (`build_error_envelope`).
+    const detailKeys = Object.keys(error.details);
+    if (
+      detailKeys.some(
+        (key) => key in SIGNUP_FIELD_TO_FORM_FIELD || key === "non_field_errors",
+      )
+    ) {
+      fieldErrors = error.details;
+    }
+  }
+  if (!fieldErrors) return null;
 
   const fields = [];
   const messages = [];
 
   Object.entries(fieldErrors).forEach(([key, value]) => {
-    const message = [].concat(value).join(" ");
+    const message = [].concat(value).join(" ").trim();
+    if (!message) return;
     const name = SIGNUP_FIELD_TO_FORM_FIELD[key];
     if (name) {
       fields.push({ name, message });
@@ -282,6 +305,7 @@ export function getSignupFieldErrors(error) {
     }
   });
 
+  if (!fields.length && !messages.length) return null;
   return { fields, message: messages.join(" ") };
 }
 

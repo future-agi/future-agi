@@ -20,6 +20,10 @@ from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import content_attribute
+from tracer.utils.nonfinite_floats import (
+    DROPPED_TOKEN_COUNT_KEY,
+    sanitize_nonfinite_floats,
+)
 from tracer.utils.normalization import (
     CONTRACT,
     normalize_span,
@@ -31,6 +35,11 @@ from tracer.utils.skill_attributes import (
     NATIVE_AVAILABILITY,
     READ_NAME,
     drop_skill_read_markers,
+)
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    nonspan_attributes,
+    sanitize_skill_files_read,
 )
 
 logger = structlog.get_logger(__name__)
@@ -877,11 +886,25 @@ def _as_number(field: str, value: Any, convert: type) -> Any:
         raise NumberFieldError(field) from None
 
 
+# PostgreSQL 32-bit integer column limit for token counts (2**31 - 1).
+_MAX_TOKEN_COUNT = 2_147_483_647
+
+
 def _as_count(field: str, value: Any) -> int | None:
-    """A token count as an ``int``, or None when it is absent. Raises
-    ``NumberFieldError`` naming *field* when it is not a number, before it can
-    reach the row, whose error would quote it."""
-    return None if value is None else _as_number(field, value, int)
+    """A token count as a non-negative 32-bit ``int``, or None when absent or
+    unusable (bool, non-finite float, negative, or above the 32-bit column
+    limit). Raises ``NumberFieldError`` naming *field* when it is not a number,
+    before it can reach the row, whose error would quote it."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and (
+        not math.isfinite(value) or value < 0 or value > _MAX_TOKEN_COUNT
+    ):
+        return None
+    count: int = _as_number(field, value, int)
+    if count < 0 or count > _MAX_TOKEN_COUNT:
+        return None
+    return count
 
 
 # A span's events must be a list, or absent; the message names the field only.
@@ -949,6 +972,8 @@ def convert_otel_span_to_observation_span(
         attributes = process_attributes(
             otel_span.get("attributes", {}), org_id=organization_id
         )
+        # Keep only bounded ordinals and counts from the file-read namespace.
+        attributes = sanitize_skill_files_read(attributes)
 
         # Detect semantic convention source
         semconv_source = detect_semconv(attributes)
@@ -1031,14 +1056,18 @@ def convert_otel_span_to_observation_span(
             }
 
         # Use AttributeRegistry for token counts (supports multiple conventions)
-        prompt_tokens = _as_count(
-            "prompt_tokens", get_attribute(attributes, "input_tokens")
-        )
-        completion_tokens = _as_count(
-            "completion_tokens", get_attribute(attributes, "output_tokens")
-        )
+        raw_prompt_tokens = get_attribute(attributes, "input_tokens")
+        raw_completion_tokens = get_attribute(attributes, "output_tokens")
+        prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
+        completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
         total_tokens = _as_count(
             "total_tokens", get_attribute(attributes, "total_tokens")
+        )
+        dropped_token_count = (
+            bool(otel_span.get("_dropped_token_count"))
+            or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
+            or (raw_prompt_tokens is not None and prompt_tokens is None)
+            or (raw_completion_tokens is not None and completion_tokens is None)
         )
 
         # Use AttributeRegistry for model name (supports multiple conventions)
@@ -1052,6 +1081,7 @@ def convert_otel_span_to_observation_span(
             organization_id=organization_id,
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
+            dropped_counts=dropped_token_count,
         )
         user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
             "llm.cost.prompt"
@@ -1069,6 +1099,8 @@ def convert_otel_span_to_observation_span(
                 cost = float(user_cost_input or 0) + float(user_cost_output or 0)
             except (ValueError, TypeError):
                 cost = 0
+        elif dropped_token_count:
+            cost = 0
         else:
             cost = calculate_cost_from_tokens(
                 prompt_tokens=prompt_tokens,
@@ -1085,10 +1117,14 @@ def convert_otel_span_to_observation_span(
         )
 
         # Extract resource attributes if present (for OTLP format)
-        resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+        resource_attributes = nonspan_attributes(
+            otel_span.get("resource", {}).get("attributes")
+        )
 
         # Parse attributes once for both fields (backward compatibility)
         parsed_attributes = _parse_attributes(attributes)
+        # JSON decoding can change a value's type; check the stored form again.
+        parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
         observation_span = {
             "id": span_id,
@@ -1119,7 +1155,11 @@ def convert_otel_span_to_observation_span(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
             "metadata": decoder.parse_json_string(metadata) if metadata else None,
-            "span_events": decoder.parse_json_string(otel_span.get("events", [])),
+            # Events are stored as they reach the writer, less any file
+            # evidence in their attributes.
+            "span_events": events_as_sent(
+                decoder.parse_json_string(otel_span.get("events", []))
+            ),
             "status": otel_span.get("status", "UNSET"),
             "status_message": otel_span.get("status_message"),
             "provider": provider,
@@ -1384,6 +1424,7 @@ def _process_eval_tags(eval_tags, project, skip_invalid_mappings: bool = False):
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON format for eval_tags: {str(e)}") from e
 
+    eval_tags = sanitize_nonfinite_floats(eval_tags)
     processed_eval_tags = []
 
     for eval_tag in eval_tags:
@@ -1547,7 +1588,7 @@ def get_or_create_project_version(
                 version=version,
                 eval_tags=final_eval_tags,
                 start_time=datetime.now(),
-                metadata=metadata or {},
+                metadata=sanitize_nonfinite_floats(metadata or {}),
                 config=get_default_trace_config(),
             )
             return project_version
@@ -1650,6 +1691,8 @@ def _convert_single_span(
     attributes = process_attributes(
         otel_span.get("attributes", {}), org_id=organization_id
     )
+    # Keep only bounded ordinals and counts from the file-read namespace.
+    attributes = sanitize_skill_files_read(attributes)
 
     # Detect semantic convention source
     semconv_source = detect_semconv(attributes)
@@ -1719,13 +1762,17 @@ def _convert_single_span(
     latency = otel_span.get("latency")
 
     # Use AttributeRegistry for token counts (supports multiple conventions)
-    prompt_tokens = _as_count(
-        "prompt_tokens", get_attribute(attributes, "input_tokens")
-    )
-    completion_tokens = _as_count(
-        "completion_tokens", get_attribute(attributes, "output_tokens")
-    )
+    raw_prompt_tokens = get_attribute(attributes, "input_tokens")
+    raw_completion_tokens = get_attribute(attributes, "output_tokens")
+    prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
+    completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
     total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
+    dropped_token_count = (
+        bool(otel_span.get("_dropped_token_count"))
+        or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
+        or (raw_prompt_tokens is not None and prompt_tokens is None)
+        or (raw_completion_tokens is not None and completion_tokens is None)
+    )
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
@@ -1739,6 +1786,7 @@ def _convert_single_span(
         organization_id=organization_id,
         project_type=project.trace_type,
         workspace=getattr(project, "workspace", None),
+        dropped_counts=dropped_token_count,
     )
     user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
         "llm.cost.prompt"
@@ -1756,6 +1804,8 @@ def _convert_single_span(
             cost = float(user_cost_input or 0) + float(user_cost_output or 0)
         except (ValueError, TypeError):
             cost = 0
+    elif dropped_token_count:
+        cost = 0
     else:
         cost = calculate_cost_from_tokens(
             prompt_tokens=prompt_tokens,
@@ -1772,10 +1822,14 @@ def _convert_single_span(
     )
 
     # Extract resource attributes if present (for OTLP format)
-    resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+    resource_attributes = nonspan_attributes(
+        otel_span.get("resource", {}).get("attributes")
+    )
 
     # Parse attributes once for both fields (backward compatibility)
     parsed_attributes = _parse_attributes(attributes)
+    # JSON decoding can change a value's type; check the stored form again.
+    parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
@@ -1806,7 +1860,11 @@ def _convert_single_span(
             if otel_span.get("metadata")
             else None
         ),
-        "span_events": DECODER.parse_json_string(otel_span.get("events", [])),
+        # Events are stored as they reach the writer, less any file evidence
+        # in their attributes.
+        "span_events": events_as_sent(
+            DECODER.parse_json_string(otel_span.get("events", []))
+        ),
         "status": otel_span.get("status", "UNSET"),
         "status_message": otel_span.get("status_message"),
         "provider": provider,
@@ -1974,6 +2032,7 @@ def calculate_cost(
     *,
     project_type: str = "",
     workspace: Workspace | None = None,
+    dropped_counts: bool = False,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -1988,6 +2047,7 @@ def calculate_cost(
         organization_id,
         project_type=project_type,
         workspace=workspace,
+        dropped_counts=dropped_counts,
     )[0]
 
 
@@ -2000,6 +2060,7 @@ def calculate_cost_with_availability(
     *,
     project_type: str = "",
     workspace: Workspace | None = None,
+    dropped_counts: bool = False,
 ) -> tuple[float, bool]:
     """calculate_cost, plus whether a price is known: a reported amount (an
     explicit zero included) or a finite token estimate at a configured rate.
@@ -2044,6 +2105,14 @@ def calculate_cost_with_availability(
     # unknown rather than writing a manufactured monetary total.
     if track_cost and any(key in attributes for key in DETAILED_USAGE_KEYS):
         attributes["fi.cost.kind"] = "unknown"
+        return 0, False
+
+    # A dropped prompt or completion count leaves only a partial count; without
+    # a reported amount, treat the span's cost as unknown rather than pricing
+    # from the remaining side alone.
+    if dropped_counts or attributes.get(DROPPED_TOKEN_COUNT_KEY):
+        if track_cost:
+            attributes["fi.cost.kind"] = "unknown"
         return 0, False
 
     value = calculate_cost_from_tokens(

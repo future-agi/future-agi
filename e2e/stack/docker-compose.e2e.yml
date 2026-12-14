@@ -414,6 +414,24 @@ services:
     ports:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
+  # PostHog feature flags for posthog-js (e2e/lib/posthog-flags.ts). Defined
+  # here so every bin/e2e command knows it, but started only for the one Skills
+  # cohort that runs with PostHog on: docker-compose.posthog-e2e.yml gives that
+  # cohort's frontend a test key and a same-origin /ingest/ route to it. The
+  # frontend gets no PostHog key from this file.
+  posthog-flags:
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro
+    ports:
+      - "127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    restart: "no"
   mock-llm:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -543,6 +561,13 @@ services:
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
 
 networks:
   link-public:

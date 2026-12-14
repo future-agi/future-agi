@@ -36,4 +36,37 @@ describe("RequestLoggingOffBanner", () => {
     const link = screen.getByRole("link", { name: "Gateway settings" });
     expect(link).toHaveAttribute("href", "/dashboard/gateway/settings");
   });
+
+  it("renders when GET /agentcc/gateways/{id}/config/ reports gateway_log_storage_mode off", () => {
+    const configResponse = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false, storage_mode: "off" },
+    };
+    render(
+      <RequestLoggingOffBanner
+        logging={configResponse.logging}
+        storageMode={configResponse.gateway_log_storage_mode}
+      />,
+    );
+
+    const banner = screen.getByTestId("request-logging-off-banner");
+    expect(banner).toHaveTextContent(
+      "Request logging is off, so new requests aren't stored. Check Gateway settings.",
+    );
+  });
+
+  it("renders when only storageMode prop is off and hides when raw_050", () => {
+    const { container, rerender } = render(
+      <RequestLoggingOffBanner storageMode="off" />,
+    );
+    expect(screen.getByTestId("request-logging-off-banner")).toBeInTheDocument();
+
+    rerender(
+      <RequestLoggingOffBanner
+        logging={{ request_logging: true, storage_mode: "raw_050" }}
+        storageMode="raw_050"
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
 });

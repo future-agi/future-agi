@@ -10,8 +10,12 @@ import { paths } from "src/routes/paths";
  * explicitly reports request logging disabled so buyers immediately know why
  * new requests are not stored and where to inspect or change the setting.
  */
-export default function RequestLoggingOffBanner({ logging, sx }) {
-  if (!logging || logging.request_logging !== false) return null;
+export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
+  const isOff =
+    logging?.request_logging === false ||
+    logging?.storage_mode === "off" ||
+    storageMode === "off";
+  if (!isOff) return null;
 
   return (
     <Alert
@@ -36,6 +40,8 @@ export default function RequestLoggingOffBanner({ logging, sx }) {
 RequestLoggingOffBanner.propTypes = {
   logging: PropTypes.shape({
     request_logging: PropTypes.bool,
+    storage_mode: PropTypes.string,
   }),
+  storageMode: PropTypes.string,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };

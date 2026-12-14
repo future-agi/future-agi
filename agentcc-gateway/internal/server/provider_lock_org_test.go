@@ -126,6 +126,8 @@ func (u *plUpstream) snapshot() []string {
 func plGateway(t *testing.T, up *plUpstream) *Server {
 	t.Helper()
 	cfg := config.DefaultConfig()
+	// Provider locking is off unless the operator enables it.
+	cfg.Routing.ProviderLock.Enabled = true
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "plock-a", Key: plKeyA, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": plOrgA}},

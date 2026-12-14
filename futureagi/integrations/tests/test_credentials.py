@@ -385,3 +385,30 @@ class TestCredentialManagerMultiKeyRotation:
         settings.INTEGRATION_ENCRYPTION_KEYS = Fernet.generate_key().decode()
         blob = CredentialManager.encrypt({"k": "v"})
         assert CredentialManager.decrypt(blob) == {"k": "v"}
+
+
+def test_classify_blob_and_fernet_cache_respects_key_rotation(settings):
+    """classify_blob classifies newest/rotatable/undecryptable in one pass and reflects key changes."""
+    from cryptography.fernet import Fernet
+
+    from integrations.services.credentials import CredentialManager
+
+    k1 = Fernet.generate_key().decode()
+    k2 = Fernet.generate_key().decode()
+    k3 = Fernet.generate_key().decode()
+
+    settings.INTEGRATION_ENCRYPTION_KEYS = [k1]
+    settings.INTEGRATION_ENCRYPTION_KEY = k1
+    settings.INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = []
+    blob_k1 = CredentialManager.encrypt({"token": "v1"})
+    assert CredentialManager.classify_blob(blob_k1) == "newest"
+
+    settings.INTEGRATION_ENCRYPTION_KEYS = [k2, k1]
+    settings.INTEGRATION_ENCRYPTION_KEY = k2
+    blob_k2 = CredentialManager.encrypt({"token": "v2"})
+    assert CredentialManager.classify_blob(blob_k2) == "newest"
+    assert CredentialManager.classify_blob(blob_k1) == "rotatable"
+
+    settings.INTEGRATION_ENCRYPTION_KEYS = [k3]
+    settings.INTEGRATION_ENCRYPTION_KEY = k3
+    assert CredentialManager.classify_blob(blob_k1) == "undecryptable"

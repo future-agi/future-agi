@@ -48,7 +48,8 @@
       { "prefix": "/workspace/teammates", "product": "console" },
       { "prefix": "/workspace/teams", "product": "console" },
       { "prefix": "/workspace/tool-policy", "product": "console" },
-      { "prefix": "/workspace/triggers", "product": "console" }
+      { "prefix": "/workspace/triggers", "product": "console" },
+      { "prefix": "/os/agents", "product": "console" }
     ],
     "whilePaused": [
       { "method": "POST", "path": "/workspace/conversations/{id}/cancel" },

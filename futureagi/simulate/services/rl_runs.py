@@ -43,6 +43,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -337,6 +338,8 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    # Resolved before anything is written: no callback URL, no run.
+    platform_base_url = public_base_url(request, error_status=503)
     training_run = None
     if training_run_name is not None:
         training_run = join_or_create_training_run(
@@ -434,18 +437,10 @@ def start_run(
         if earlier.get("secret"):
             _forget_policy_key(environment.organization_id, earlier["secret"])
     try:
-        from simulate.services.hosted_harness_ingress import (
-            _trusted_self_hosted_https_fallback,
-        )
-
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or _trusted_self_hosted_https_fallback()
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

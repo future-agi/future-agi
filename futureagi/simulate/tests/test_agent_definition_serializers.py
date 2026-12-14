@@ -158,6 +158,47 @@ class TestAgentDefinitionCreateRequestSerializer:
         assert not serializer.is_valid()
         assert "contact_number" in serializer.errors
 
+    @pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+    @pytest.mark.parametrize(
+        "bad_number", ["not-e164", "+447911123456", "+18765551234"]
+    )
+    def test_livekit_rejects_non_blank_invalid_or_disallowed_contact_number(
+        self, settings, provider, bad_number
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1876", "+1900"]
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                provider=provider,
+                contact_number=bad_number,
+                livekit_url="wss://example.livekit.cloud",
+                livekit_api_key="APIexamplekey",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="test-agent",
+            )
+        )
+        assert not serializer.is_valid()
+        assert "contact_number" in serializer.errors
+
+    @pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+    def test_livekit_accepts_blank_contact_number_under_dial_policy(
+        self, settings, provider
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1876", "+1900"]
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                provider=provider,
+                contact_number="",
+                description="You help callers.",
+                livekit_url="wss://example.livekit.cloud",
+                livekit_api_key="APIexamplekey",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="test-agent",
+            )
+        )
+        assert serializer.is_valid(), serializer.errors
+
     def test_outbound_missing_api_key(self):
         serializer = AgentDefinitionCreateRequestSerializer(
             data=_voice_agent_payload(

@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from drf_yasg import openapi
@@ -36,7 +36,9 @@ from accounts.models.auth_token import (
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.handoff_exchange import KIND_SAML, KIND_SSO
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
+from accounts.views.handoff_exchange import login_handoff_redirect
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -592,8 +594,14 @@ class CompleteView(APIView):
                 org_id=str(idp.organization_id),
                 user_id=str(user.id),
             )
-            response = HttpResponseRedirect(
-                f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
+            # The token reaches the app only through a one-time code in the
+            # fragment, redeemed by this browser; the SAML binder cookie is
+            # still cleared on this response below.
+            response = login_handoff_redirect(
+                default_next_url,
+                KIND_SAML,
+                token,
+                extra={"next": attempt.next_path, "auth": "saml"},
             )
         except SamlDenied as exc:
             if claimed_attempt_id:
@@ -796,11 +804,20 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
 
     @staticmethod
     def _revoke_idp_tokens(idp):
-        """Revoke every live SAML credential issued through this IdP."""
+        """Revoke every live SAML credential issued through this IdP.
 
-        AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True).update(
-            is_active=False
-        )
+        Once this commits, the open sockets of each user who held one recheck
+        their sign-in, so a socket on a revoked credential closes at once.
+        """
+
+        from sockets.membership import revalidate_user_sockets
+
+        tokens = AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True)
+        # Read before the update: the queryset matches active rows only.
+        user_ids = set(tokens.values_list("user_id", flat=True))
+        tokens.update(is_active=False)
+        for user_id in user_ids:
+            revalidate_user_sockets(user_id)
 
     def _log_config_denied(self, request, target_id, reason):
         security_logger.warning(
@@ -1037,6 +1054,7 @@ class Auth0LoginView(APIView):
             return self._gm.bad_request("Provider is required")
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
+        select_account = bool(request.validated_query_data.get("select_account"))
 
         # Marketplace sign-up runs through resolve_sso_user, which the
         # Microsoft callback does not use, so it would build a second free
@@ -1054,6 +1072,8 @@ class Auth0LoginView(APIView):
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
             }
+            if select_account:
+                params["prompt"] = "select_account"
         elif provider == "github":
             authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {
@@ -1268,17 +1288,19 @@ class Auth0CallbackView(APIView):
                     timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
                 )
 
-                next_url += (
-                    f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-                )
+                # The token reaches the app only through a one-time code in
+                # the fragment, which this browser alone can redeem.
                 login_next_url = request.session.get("login_next_url", None)
                 if login_next_url:
-                    next_url += f"&next={login_next_url}"
                     del request.session["login_next_url"]
-                response = HttpResponse(status=302)
-                response["Location"] = next_url
-                response["new_org"] = new_org
-                return response
+                handoff_response = login_handoff_redirect(
+                    next_url,
+                    KIND_SSO,
+                    str(access_token_encrypted),
+                    extra={"is_new_user": new_org, "next": login_next_url or None},
+                )
+                handoff_response["new_org"] = new_org
+                return handoff_response
 
             # A 200 from the token endpoint without an ID token used to end
             # here with no log line at all.
@@ -1373,26 +1395,32 @@ class GithubCallbackView(APIView):
 
             github_user = user_response.json()
 
-            # Optionally get the user's email (in some cases the primary email is not in the main user object)
-            if not github_user.get("email"):
-                emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
-                emails_response = requests.get(
-                    emails_api_url, headers=user_headers, timeout=10
-                )
-                if emails_response.status_code == 200:
-                    emails = emails_response.json()
+            # Always read the verified primary email from /user/emails rather
+            # than trusting the profile email field on /user.
+            emails_api_url = f"{GITHUB_API_ENDPOINT}/user/emails"
+            emails_response = requests.get(
+                emails_api_url, headers=user_headers, timeout=10
+            )
+            user_email = None
+            if emails_response.status_code == 200:
+                emails = emails_response.json()
+                if isinstance(emails, list):
                     primary_emails = [
-                        e for e in emails if e.get("primary") and e.get("verified")
+                        e["email"].strip()
+                        for e in emails
+                        if isinstance(e, dict)
+                        and e.get("primary") is True
+                        and e.get("verified") is True
+                        and isinstance(e.get("email"), str)
+                        and e["email"].strip()
                     ]
                     if primary_emails:
-                        github_user["email"] = primary_emails[0]["email"]
+                        user_email = primary_emails[0]
 
             # Process the user data: create or update a local user
-            user_email = github_user.get("email")
             if not user_email:
-                logger.error("GitHub did not provide an email address.")
-                # return self._gm.bad_request("Email address not available.", status=400)
-                raise Exception("Email address not available.")
+                logger.error("GitHub did not provide a verified primary email address.")
+                raise Exception("Verified primary email address not available.")
 
             name = github_user.get("name")
             if not name:
@@ -1425,15 +1453,17 @@ class GithubCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-            )
+            # The token reaches the app only through a one-time code in the
+            # fragment, which this browser alone can redeem.
             login_next_url = request.session.get("login_next_url", None)
             if login_next_url:
-                next_url += f"&next={login_next_url}"
                 del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
+            response = login_handoff_redirect(
+                next_url,
+                KIND_SSO,
+                str(access_token_encrypted),
+                extra={"is_new_user": new_org, "next": login_next_url or None},
+            )
             response["new_org"] = new_org
             return response
 
@@ -1811,15 +1841,17 @@ class MicrosoftCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
-            )
+            # The token reaches the app only through a one-time code in the
+            # fragment, which this browser alone can redeem.
             login_next_url = request.session.get("login_next_url", None)
             if login_next_url:
-                next_url += f"&next={login_next_url}"
                 del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
+            response = login_handoff_redirect(
+                next_url,
+                KIND_SSO,
+                str(access_token_encrypted),
+                extra={"is_new_user": new_org, "next": login_next_url or None},
+            )
             response["new_org"] = new_org
             return response
 

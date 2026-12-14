@@ -138,9 +138,11 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    release_tag = f"v{json.loads((ROOT / '.release-please-manifest.json').read_text('utf-8'))['.']}"
-    assert (
-        app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
     )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
@@ -240,7 +242,9 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    assert "chmod 700 /data " in start
+    # prepare_object_store_dirs, called with /data: 0700 without `objects`.
+    assert "prepare_object_store_dirs /data\n" in start
+    assert 'chmod 700 "$data" "${dirs[@]}"' in start
     assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
     assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
     assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
@@ -371,8 +375,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
@@ -1350,6 +1355,15 @@ def evaluate(ports, **kwargs):
 """
 
 
+def _landlock_alone(executor, monkeypatch) -> None:
+    """Network access on, as these Landlock checks need, and the run's
+    in-process guard left out, so the kernel alone decides what it reaches
+    (the guard would stop the probe's 127.0.0.1 first). Set after loading, so
+    no nftables table is loaded."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+
+
 @pytest.mark.skipif(
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
@@ -1360,20 +1374,49 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
+        _landlock_alone(executor, monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
 
 
-def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
-    executor, monkeypatch
+@pytest.mark.skipif(
+    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
+)
+def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> None:
+    """With outbound access off, Landlock gives a run no port, the listed
+    egress ports included."""
+    with _listening() as allowed, _listening() as internal:
+        ports = [allowed.getsockname()[1], internal.getsockname()[1]]
+        monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
+        executor = _load_executor(monkeypatch)
+        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", False)
+        monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+        result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
+    assert result["status"] == "success", result
+    assert result["data"]["reason"] == "EACCES EACCES EACCES"
+
+
+@pytest.mark.parametrize(
+    ("allow_network", "refusal"),
+    [
+        (False, "Outbound network access is disabled in code evaluation"),
+        (True, "EACCES"),
+    ],
+)
+def test_fallback_refuses_loopback_where_the_kernel_cannot_restrict_it(
+    executor, monkeypatch, allow_network, refusal
 ) -> None:
+    """Without Landlock's TCP rules, the eval script's own network guard
+    refuses connecting to and listening on loopback, whether or not outbound
+    network access is allowed."""
     monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", False)
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow_network)
     with _listening() as internal:
         port = internal.getsockname()[1]
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": [port]}, 10)
     assert result["status"] == "success", result
-    assert result["data"]["reason"] == "connected listened"
+    assert result["data"]["reason"] == f"{refusal} {refusal}"
 
 
 @pytest.mark.parametrize(

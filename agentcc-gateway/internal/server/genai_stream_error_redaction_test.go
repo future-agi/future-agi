@@ -164,6 +164,15 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 				if strings.Contains(raw, redactionUpstreamHost) {
 					t.Errorf("error chunk names the upstream host %q, want the kind of failure only: %s", redactionUpstreamHost, raw)
 				}
+			} else if tc.midStream {
+				// A translated stream's failed read is answered by the kind of
+				// failure (common.ReadError), never the URL it was sent to.
+				if strings.Contains(raw, redactionTestKey) {
+					t.Errorf("error chunk holds the provider's API key: %s", raw)
+				}
+				if strings.Contains(raw, redactionUpstreamHost) {
+					t.Errorf("error chunk names the upstream host %q: %s", redactionUpstreamHost, raw)
+				}
 			} else {
 				expectRedactedDiagnostic(t, raw)
 			}

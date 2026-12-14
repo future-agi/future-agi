@@ -564,16 +564,14 @@ describe("eval-owned source host", () => {
     },
   );
 
-  it.each(
-    [400, 404].flatMap((statusCode) =>
-      ["unavailable", "ambiguous_reference", "ready"].map((status) => [
-        statusCode,
-        status,
-      ]),
-    ),
-  )(
-    "S05 revalidates trace %s and renders %s correctly",
-    async (statusCode, status) => {
+  // A missing trace answers 404; older servers answered 400.
+  const missingTraceCases = [404, 400].flatMap((code) =>
+    ["unavailable", "ambiguous_reference", "ready"].map((s) => [code, s]),
+  );
+
+  it.each(missingTraceCases)(
+    "S05 revalidates a missing trace (%i) and renders %s correctly",
+    async (code, status) => {
       axios.get.mockImplementation(async (url) => {
         if (url === endpoints.develop.eval.getEvalLogs)
           return enriched(
@@ -581,7 +579,7 @@ describe("eval-owned source host", () => {
               ? { status }
               : ready,
           );
-        throw { statusCode };
+        throw { statusCode: code };
       });
       mount();
       await activate();
@@ -850,7 +848,7 @@ describe("eval-owned source host", () => {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      expect(screen.queryByText("Trace not found.")).not.toBeInTheDocument();
+      expect(screen.queryByText(destination.result)).not.toBeInTheDocument();
       expect(
         screen.queryByText("Something went wrong"),
       ).not.toBeInTheDocument();

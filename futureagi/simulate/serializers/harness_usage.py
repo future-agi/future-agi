@@ -1,5 +1,7 @@
 """Measured call usage reported by the authenticated ALK control process."""
 
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from simulate.serializers.hosted_harness import _reject_non_finite
@@ -20,21 +22,38 @@ _FAILURE_DOMAINS = (
 
 class HarnessUsageRecordSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    action = serializers.ChoiceField(choices=("text_call", "voice_call"))
+    action = serializers.ChoiceField(
+        choices=(
+            "text_call",
+            "voice_call",
+            "rl_environment_model_usd",
+            "rl_environment_model_micros",
+        )
+    )
     scenario_key = serializers.CharField(max_length=255)
     amount = serializers.FloatField(min_value=0, validators=[_reject_non_finite])
     occurred_at = serializers.DateTimeField()
-    funding = serializers.ChoiceField(choices=("platform", "customer"))
+    funding = serializers.ChoiceField(choices=("platform", "customer", "byok"))
     outcome = serializers.ChoiceField(
         choices=("completed", "failed"), default="completed"
     )
     failure_domain = serializers.ChoiceField(
         choices=_FAILURE_DOMAINS, required=False, allow_null=True
     )
+    provider_cost_usd = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=6,
+        min_value=Decimal("0"),
+        required=False,
+        allow_null=True,
+    )
 
     def validate(self, attrs):
-        if attrs["action"] == "text_call" and not attrs["amount"].is_integer():
-            raise serializers.ValidationError("Token counts must be integers.")
+        if (
+            attrs["action"] in ("text_call", "rl_environment_model_micros")
+            and not attrs["amount"].is_integer()
+        ):
+            raise serializers.ValidationError("Counts must be integers.")
         if attrs["outcome"] == "failed" and not attrs.get("failure_domain"):
             raise serializers.ValidationError(
                 {"failure_domain": "Failed records must include a failure domain."}

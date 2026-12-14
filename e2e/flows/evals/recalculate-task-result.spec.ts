@@ -219,7 +219,7 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
         (r) => r.url().includes('/tracer/observation-span/submit_feedback_action_type/')
           && r.request().method() === 'POST',
         { timeout: UI_READY });
-      await page.getByRole('button', { name: 'Submit feedback' }).click();
+      await page.getByRole('button', { name: 'Save changes' }).click();
       const response = await recalculated;
       expect(response.status()).toBe(200);
       const body = await response.request().postDataJSON() as { action_type: string; feedback_id: string };

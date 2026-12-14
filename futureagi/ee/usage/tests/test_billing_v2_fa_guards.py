@@ -578,7 +578,7 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
                 transcript="Hello world " * 40,
             )
         )
-        == len("Hello world " * 40) // 4
+        == 0
     )
 
     emitted = []

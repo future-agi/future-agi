@@ -53,6 +53,7 @@ from model_hub.utils.custom_model_credentials import (
     literal_azure_ad_token,
     log_dropped_credential_fields,
     service_account_info,
+    validate_custom_api_base,
     vertex_location,
     vertex_sign_in_failed,
 )
@@ -296,7 +297,7 @@ class LLM:
                 raw_base = cred.get("base_url")
             if not isinstance(raw_base, str) or not raw_base.strip():
                 return None
-            return raw_base.strip()
+            return validate_custom_api_base(raw_base)
 
         def _key_for(name: str, env_var: str) -> str | None:
             # The platform env var comes first, as before; the caller's key is
@@ -365,9 +366,9 @@ class LLM:
                 # caller's own key and never fall back to or leak the platform
                 # OPENAI_API_KEY to a custom endpoint.
                 resolved_key = _dict_api_key(api_key)
-                resolved_base = _dict_base_url(api_key)
                 if not resolved_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
+                resolved_base = _dict_base_url(api_key)
                 client_kwargs: dict[str, Any] = {"api_key": resolved_key}
                 if resolved_base is not None:
                     client_kwargs["base_url"] = resolved_base
@@ -568,30 +569,9 @@ class LLM:
             return False
         return DeploymentMode.is_ee() and is_managed_model(model or self.model_name)
 
-    def _should_route_byok_through_gateway(self) -> bool:
-        """Return True when this call uses an org's Gateway BYOK provider key."""
-        org_id = getattr(self, "org_id", None)
-        provider = getattr(self, "provider", None)
-        if not org_id or not provider:
-            return False
-        try:
-            from model_hub.services.gateway_provider_keys import (
-                lookup_gateway_provider_credential,
-            )
-
-            gw_key, gw_cfg = lookup_gateway_provider_credential(
-                org_id,
-                provider,
-                workspace_id=getattr(self, "workspace_id", None),
-            )
-            return bool(gw_key or gw_cfg)
-        except Exception as exc:  # noqa: BLE001 - best-effort BYOK lookup falls back to direct provider
-            logger.warning("gateway_byok_lookup_failed", error=str(exc))
-            return False
-
     @staticmethod
     def _is_gateway_policy_refusal(err: Exception) -> bool:
-        """Return True when the gateway enforced a guardrail (403) or budget (429)."""
+        """Return True when the gateway returned a non-retriable 403 or 429 refusal."""
         status = getattr(err, "status_code", None)
         if status is None:
             resp = getattr(err, "response", None)
@@ -620,10 +600,7 @@ class LLM:
 
         if not getattr(self, "_gateway_client", None):
             return None
-        if (
-            getattr(self, "api_key", None)
-            and not self._should_route_byok_through_gateway()
-        ):
+        if getattr(self, "api_key", None):
             return None
 
         extra_headers = {}
@@ -734,10 +711,7 @@ class LLM:
 
         if not getattr(self, "_async_gateway_client", None):
             return None
-        if (
-            getattr(self, "api_key", None)
-            and not self._should_route_byok_through_gateway()
-        ):
+        if getattr(self, "api_key", None):
             return None
 
         extra_headers = {}
@@ -755,7 +729,7 @@ class LLM:
                 return await self._async_gateway_client.chat.completions.create(
                     **kwargs
                 )
-            except Exception as gw_err:
+            except Exception as gw_err:  # noqa: BLE001 - a failed gateway attempt is logged and retried; after the last, the caller gets None
                 if self._is_gateway_policy_refusal(gw_err):
                     raise
                 logger.warning(
@@ -910,6 +884,7 @@ class LLM:
             pass
 
         for attempt in range(MAX_RETRIES):
+            gateway_refusal: Exception | None = None
             try:
                 if self.provider == "vertex_ai":
                     payload.pop("max_tokens", None)
@@ -951,7 +926,12 @@ class LLM:
 
                 # Default litellm handling for all other providers
                 else:
-                    gw_response = self._try_gateway_completion(payload)
+                    try:
+                        gw_response = self._try_gateway_completion(payload)
+                    except Exception as gw_err:
+                        if self._is_gateway_policy_refusal(gw_err):
+                            gateway_refusal = gw_err
+                        raise
                     if gw_response is not None:
                         self._set_last_finish_reason_from_response(gw_response)
                         self._validate_judge_choice(gw_response)
@@ -982,6 +962,11 @@ class LLM:
 
                     for key_arg, key_val in self._given_key_arguments().items():
                         payload.setdefault(key_arg, key_val)
+                    for endpoint_field in ("api_base", "base_url"):
+                        if payload.get(endpoint_field):
+                            payload[endpoint_field] = validate_custom_api_base(
+                                payload[endpoint_field]
+                            )
 
                     response = litellm.completion(
                         **payload,
@@ -1053,6 +1038,10 @@ class LLM:
             except EmptyCompletionError:
                 raise
             except Exception as e:
+                from tfc.utils.ssrf_guard import SsrfBlocked
+
+                if e is gateway_refusal or isinstance(e, SsrfBlocked):
+                    raise
                 if self._requires_managed_transport(payload.get("model")):
                     raise
                 logger.exception(
@@ -1130,6 +1119,7 @@ class LLM:
             return remaining
 
         for attempt in range(MAX_RETRIES):
+            gateway_refusal: Exception | None = None
             try:
                 remaining = remaining_timeout()
                 if self.provider == "vertex_ai":
@@ -1149,11 +1139,16 @@ class LLM:
                         payload["messages"], self.provider
                     )
 
-                gw_response = self._try_gateway_completion(
-                    payload,
-                    tools=tools,
-                    deadline_monotonic=deadline_monotonic,
-                )
+                try:
+                    gw_response = self._try_gateway_completion(
+                        payload,
+                        tools=tools,
+                        deadline_monotonic=deadline_monotonic,
+                    )
+                except Exception as gw_err:
+                    if self._is_gateway_policy_refusal(gw_err):
+                        gateway_refusal = gw_err
+                    raise
                 if gw_response is not None:
                     self._set_last_finish_reason_from_response(gw_response)
                     self._update_token_usage(gw_response)
@@ -1183,6 +1178,10 @@ class LLM:
                 return response
 
             except Exception as e:
+                from tfc.utils.ssrf_guard import SsrfBlocked
+
+                if e is gateway_refusal or isinstance(e, SsrfBlocked):
+                    raise
                 if deadline_monotonic is not None and isinstance(e, TimeoutError):
                     raise
                 logger.exception(
@@ -1250,6 +1249,7 @@ class LLM:
         )
 
         for attempt in range(MAX_RETRIES):
+            gateway_refusal: Exception | None = None
             try:
                 if self.provider == "vertex_ai":
                     payload.pop("max_tokens", None)
@@ -1292,7 +1292,14 @@ class LLM:
                     # Managed models must use the gateway even when the caller
                     # requested incremental WebSocket streaming.
                     if managed_transport or not (streaming and ws_manager):
-                        gw_response = await self._try_gateway_completion_async(payload)
+                        try:
+                            gw_response = await self._try_gateway_completion_async(
+                                payload
+                            )
+                        except Exception as gw_err:
+                            if self._is_gateway_policy_refusal(gw_err):
+                                gateway_refusal = gw_err
+                            raise
                         if gw_response is not None:
                             self._validate_judge_choice(gw_response)
                             self._update_token_usage(gw_response)
@@ -1321,6 +1328,11 @@ class LLM:
 
                     for key_arg, key_val in self._given_key_arguments().items():
                         payload.setdefault(key_arg, key_val)
+                    for endpoint_field in ("api_base", "base_url"):
+                        if payload.get(endpoint_field):
+                            payload[endpoint_field] = validate_custom_api_base(
+                                payload[endpoint_field]
+                            )
 
                     response = await litellm.acompletion(
                         **payload,
@@ -1488,6 +1500,10 @@ class LLM:
             except EmptyCompletionError:
                 raise
             except Exception as e:
+                from tfc.utils.ssrf_guard import SsrfBlocked
+
+                if e is gateway_refusal or isinstance(e, SsrfBlocked):
+                    raise
                 if self._requires_managed_transport(payload.get("model")):
                     raise
                 logger.exception(

@@ -157,8 +157,9 @@ Once the first administrator account exists, self-hosted OSS closes public sign-
 When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
 #### Bootstrap a rollout operator without SQL or `manage.py shell`
 
-Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
-`manage.py shell` is refused by design. Use the management commands
+With `NO_STARTUP_DB_MUTATIONS=true`, which the shipped compose files set,
+interactive `manage.py shell` is refused, except for the self-hosted
+break-glass recovery shell described below. Use the management commands
 `create_user` (records an audit entry with the OS invoker for `--staff`/`--superuser` grants)
 and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
 
@@ -442,6 +443,46 @@ Standalone runs `fi-collector` inside `app` with default soft memory limit
   or [Helm (Distributed on Kubernetes)](#helm-distributed-on-kubernetes) for
   dedicated collector replicas and higher sustained throughput.
 
+#### Memory limits per container (optional)
+
+By default the Standalone containers have no memory limit, so on a small host
+one busy container can take memory the others need. To give each its own
+limit on an 8 GB host, use the tested example
+`deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
+1 GB, ClickHouse 4 GB):
+
+```bash
+cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
+./bin/install                                    # or: docker compose up -d
+```
+
+If you already have a `docker-compose.override.yml`, merge the file's three
+`mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
+installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
+not load `docker-compose.override.yml`; add the file to that list instead, keeping
+the files already in it:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+```
+
+On native Windows, Compose separates the files with `;` instead of `:`.
+
+ClickHouse sizes its own memory budget to three quarters of its limit. The
+values were tested with a fresh install and steady trace ingestion, not with
+heavy query loads or large data volumes. If a process is killed for memory,
+raise that container's limit. The `app` container restarts a killed process
+inside it, so `docker compose ps` alone can miss it; check each container's
+memory events instead (cgroup v2, the default on current Docker hosts; on an
+older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
+means something was killed:
+
+```bash
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+```
+
+Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
+
 #### Code evals and the sandbox
 
 Custom code evals run user-written Python or JavaScript. In Standalone without
@@ -455,14 +496,16 @@ cannot read `/data` (object storage, Temporal's database) or the mounted
 secrets (the gateway config and a Google credentials file), and the
 container's Redis requires a password.
 
-Eval code shares the app container's network namespace. Where the Docker
+Eval code runs in the app container's network namespace with network access
+off: Standalone never sets `CODE_EXECUTOR_ALLOW_NETWORK`. Where the Docker
 host runs Linux 6.7 or later with Landlock enabled, the sandbox lets it open
-TCP connections only to ports 80 and 443 (`CODE_EXECUTOR_EGRESS_PORTS`) and
-listen on no TCP port, which keeps the Temporal dev server on loopback (no
-authentication), Postgres, ClickHouse, Redis, object storage, the API and the
-gateway out of its reach; whatever your network serves on 80 or 443, and UDP,
-stay reachable. On older kernels, which the app's log names at start
-(`docker compose logs app`), an eval can connect to everything the app
+no TCP connection and listen on no TCP port, which keeps the Temporal dev
+server on loopback (no authentication), Postgres, ClickHouse, Redis, object
+storage, the API and the gateway out of its reach; Landlock does not cover
+UDP. (`CODE_EXECUTOR_EGRESS_PORTS`, 80 and 443 by default, are the ports it
+could connect to with network access on.) On older kernels, which the app's
+log names at start (`docker compose logs app`), an eval can connect to
+everything the app
 reaches: the Temporal dev server, Postgres and ClickHouse over the Docker
 network (their passwords are not in the eval's environment; ClickHouse has
 none on installs made before the installer generated `CH_PASSWORD`), and
@@ -477,11 +520,17 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. nsjail still allows network
-access, and in Standalone the sandbox shares the Compose network with Postgres
-and ClickHouse, so keep code-eval authorship to people you trust with the
-databases on any install that holds sensitive data. (Distributed's
-`code-executor` is on a network of its own; see below.)
+the filesystem. It needs privileged containers. Each run also gets a network
+namespace of its own with no network at all, so it reaches none of the
+services on the Compose network. To let code evals reach the internet, set
+`CODE_EXECUTOR_ALLOW_NETWORK=true` on the `code-executor` service (for
+example in `docker-compose.override.yml`): each run then reaches public IPv4
+addresses on TCP 80 and 443 and DNS on one resolver, through a filter in the
+executor, and nothing on the Compose network, the executor itself or another
+run. A run's namespace cannot reach Docker's embedded DNS (127.0.0.11), so
+also set `CODE_EXECUTOR_DNS_IP` to a resolver that is not on loopback, such
+as `1.1.1.1`; the executor does not start with network on without one.
+(Distributed's `code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 
@@ -840,7 +889,7 @@ services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: on
 Standalone, empty uses the release tag pinned in `docker-compose.yml` (kept in
 sync by release automation so a checkout never pulls a mismatched floating
 `:latest` image); on Distributed, empty means `latest`. Setting a release such
-as `v1.65.0` pins it explicitly, and `local` uses images built from the
+as `v1.66.0` pins it explicitly, and `local` uses images built from the
 checkout by `./bin/install --from-source` (recommended on an unreleased
 checkout before the pinned tag is published). After changing `.env`, run
 `docker compose up -d`: it recreates the containers whose settings changed and
@@ -1175,8 +1224,6 @@ these lines in it:
 | Variable                           | Set it to                                                                                                                                                                                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OMEGA_REMOTE_BASE_URL`            | Omega EE's loopback URL (default self-host port `http://127.0.0.1:8787`; note `4318` is Future AGI's trace collector, not Omega EE).                                                                                                         |
-| `OMEGA_EE_INTERNAL_URL`            | Omega EE base URL given to the Future AGI Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (falls back to `OMEGA_REMOTE_BASE_URL`).                                        |
-| `OMEGA_EE_INTERNAL_TOKEN`          | Shared internal service token configured on both Future AGI and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) and FA's EE ownership lookup authenticate cleanly.                        |
 | `OMEGA_SESSION_EXCHANGE_URL`       | `http://127.0.0.1:8000/accounts/omega/session-exchange/` as in the template, with your `BACKEND_PORT` if it is not 8000.                                                                                                                     |
 | `OMEGA_ASSERTION_JWKS_FILE`        | Uncomment it and give the absolute path of `~/omega-issuer.jwks.json`. Without it the gateway starts and its probes pass, but every signed-in Omega request is refused `503 verification_unavailable`.                                       |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE`  | `services/omega-gateway/config/selfhost-route-policy.json` (or your deployment-specific `omega-gateway-route-policy/v1` JSON file). Without it every Console route fails closed (`403 route_not_in_manifest`).                                |
@@ -1187,6 +1234,13 @@ these lines in it:
 | `OMEGA_CONSOLE_FRAME_ANCESTORS`    | Space- or comma-separated Future AGI host origin(s) permitted to iframe the Console in its CSP `frame-ancestors` header (e.g. `http://localhost:3080` locally or `https://app.example.com` in production). Required when `OMEGA_CONSOLE_ORIGIN` is set. |
 | `OMEGA_GATEWAY_TRUSTED_PROXIES`    | Trusted reverse-proxy CIDRs (e.g. `127.0.0.1/32,::1/128`) so `X-Forwarded-For` is parsed right-to-left behind nginx/Caddy.                                                                                                                    |
 | `PORT`                             | The gateway's port: `8088` in the template. Do not leave it unset: the default, `8080`, is the model server's port (`SERVING_PORT`) in Distributed.                                                                                          |
+
+For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in `~/omega-gateway.env`):
+
+| Variable                  | Set it to                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
 
 Confirm the gateway has both a healthy dependency probe **and** a loaded route
 manifest (`"event":"omega-gateway.route-manifest","status":"loaded"` in gateway
@@ -1586,6 +1640,141 @@ keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
 jobs), rollback and exit codes.
+
+**Standalone: moving uploads to the new object store (upgrading from v1.66 or
+earlier).** Standalone keeps uploaded files in VersityGW, under `/data/objects`
+on the `app-data` volume. Releases up to v1.66 kept them in a bundled MinIO,
+whose files are in MinIO's own format. A Standalone install that used the
+bundled store runs `deploy/standalone/migrate-object-store` once before
+uploads work on this release. Distributed installs and installs on external
+S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
+
+Until it runs, object storage stays off and the rest of the app keeps running:
+uploads fail, and the app container's health check, which also probes object
+storage on `:9005`, fails, so Docker reports the container unhealthy once the
+check's start period ends. `./bin/update` never runs the migration. A manual
+`./bin/update apply` does not react to that health state: it leaves the
+release running with object storage off, and you run the script yourself, as
+below. An automatic update (enrolled with `./bin/update setup --mode apply`)
+waits for every container to report healthy, which the app container does not
+while object storage is off, so the update fails its readiness check and the
+updater restores the backup it took and starts the release you came from
+again ([When the new version fails: automatic
+restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
+With automatic updates on, run the script for this release and then
+`./bin/update apply` by hand. The container's log shows
+
+```text
+object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable, and the container's health check (it probes :9005) fails, until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading); ./bin/update does not run it. Nothing under /data/objects was changed.
+```
+
+The new release leaves MinIO's files exactly as they are, ownership and modes
+included, until the script moves them.
+
+Run it on the Docker host, from the install's directory, with the release's
+compose files checked out. It needs Docker Compose v2, `python3` 3.9 or newer
+(as `./bin/update` does) and free space on the volume of about the size of
+your current objects (1.05 × what they take on disk, plus 16 KiB per file for
+the new store's metadata, plus 1 GiB; it checks before it starts, before each
+object and again before the swap).
+`--to-image` is this release's `futureagi/standalone` image, pinned by digest
+when you have it:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
+./bin/update apply        # or ./bin/install, as for any upgrade
+```
+
+The script stops the `app` container, and the app stays stopped until the
+migration is done (or until you go back, below); Postgres and ClickHouse keep
+running. It runs the MinIO that wrote your files with the keys it was created
+with, and lists every object, then runs this release's VersityGW next to it,
+copies every object with its content type and metadata, reads each copy back
+to check its size and sha256, lists the old store again to check that nothing
+changed, and records a fingerprint of MinIO's files. Only then, with both
+stores stopped, does it check that MinIO's files still match that fingerprint
+and that the volume still has room, rename `/data/objects` to
+`/data/objects.minio-legacy` and put the copy in its place. Before the copy and
+again right before the rename it checks that the app container and every
+other container on the volume are stopped, and it refuses otherwise.
+
+The old MinIO writes only its own records under `.minio.sys`, except that it
+acts on any lifecycle rules you set on a bucket: it may delete objects they
+expire. The script runs it with `MINIO_SCANNER_SPEED=slowest` (MinIO has no
+setting that turns lifecycle rules off); an object it deletes during the copy
+is found by the checks above, and the next run drops it from the copy.
+
+The keys of the old MinIO are the ones the releases with that store gave it:
+`MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` as Docker Compose resolves them
+from the install's `.env` (or your shell's environment, which wins over
+`.env`), with `futureagi` for either one that is unset. The script asks
+`docker compose config` for exactly those two lines; it never reads keys from
+the app container, whose start on this release may give the new store keys of
+its own. If you started the old release with other keys (a Compose override
+file, say), put them in `.env` as `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`
+for the migration.
+
+If a run stops before the rename (an error, a full disk, a reboot, Ctrl-C),
+keep the app stopped and run the same command again: it checks every object
+of the old store again, copies what is new or changed, drops what was deleted,
+and continues. A full disk stops the copy with a message, never with a swap:
+make room on the volume, then run the command again. To give up instead,
+start the release you came from again (`docker compose start app`):
+`/data/objects` is as MinIO left it, and a later run starts by checking every
+object again. Run after the migration, the script reports that the migration
+is done and changes nothing.
+
+When it refuses (exit code 3), `/data/objects` is as MinIO left it and nothing
+is swapped in. Depending on how far the run got, the message says what did
+change: the app container is stopped (`docker compose start app` starts the
+release you came from again), and once the copy has started, `/data` belongs
+to the group of the new store's user (18061) with mode 0710, which the release
+you came from sets back to 0700 when it starts. The copy in `/data/objects-v2`
+and the records in `/data/objects-migration` stay for the next run.
+
+One run at a time: each run holds a lock file,
+`/data/objects-migration/lock` on the volume, naming the run, the Docker host
+and the script's process, and removes it when it exits. A second run is
+refused while the first holds it. A run that was killed (`kill -9`, a reboot)
+leaves its lock behind; the next run on the same host takes it over when that
+process is gone and no container of the migration runs. Otherwise the script
+names the holder and stops: once you have made sure that run is over, remove
+the lock with `deploy/standalone/migrate-object-store --break-lock --image
+futureagi/standalone:vX.Y.Z`.
+
+If you upgraded first and see the message above, run the script now (it stops
+the app), then start the stack again with `docker compose up -d`.
+
+It refuses, after it stops the app but before it writes anything, a bucket
+with versioning (add
+`--latest-only` to copy the current version of each object), encrypted
+objects, and object names a directory tree cannot hold, such as `a` and `a/b`
+in one bucket; it lists them by bucket. A bucket's access policy is copied when
+the new store accepts it. One it refuses is left out, and the bucket has no
+policy until the app's next upload to it: on the bundled store the app then
+writes the bucket's whole policy, as it does for any bucket there that has
+none. Unfinished multipart uploads are not copied.
+
+To go back to the release you came from, put MinIO's files back first, then
+roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
+back and run `docker compose up -d`):
+
+```bash
+deploy/standalone/migrate-object-store --restore-legacy
+```
+
+After a swap that stopped part way (a reboot during the renames),
+`--restore-legacy` undoes that swap's renames instead: MinIO's files go back
+to `/data/objects` and the copy to `/data/objects-v2`, where a later run checks
+it again. Files uploaded after the migration are kept in
+`/data/objects.versity-post-migration`, not deleted. Do not start the earlier
+release on the volume without `--restore-legacy`. Once this release has proven
+itself, free the space MinIO's files take (this cannot be undone):
+
+```bash
+deploy/standalone/migrate-object-store --remove-legacy
+```
 
 > **Upgrading from a release where `docker-compose.yml` was the Distributed
 > stack.** The root `docker-compose.yml` is now Standalone, and the old

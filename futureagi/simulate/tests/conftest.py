@@ -197,14 +197,3 @@ def signed_in_client(user, workspace):
     from tfc.tests.sign_in import password_sign_in
 
     return password_sign_in(user, workspace)
-
-
-@pytest.fixture(autouse=True)
-def _default_ephemeral_sandbox_key_optional_in_tests(monkeypatch):
-    """Allow non-ephemeral-key simulate tests to run without gateway admin creds.
-
-    Production defaults AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY to True (fail-closed);
-    tests exercising the default fail-closed policy clear or set the env var explicitly.
-    """
-    if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" not in os.environ:
-        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "0")

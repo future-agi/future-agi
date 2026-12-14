@@ -138,7 +138,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("anthropic: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -217,7 +217,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("anthropic: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()

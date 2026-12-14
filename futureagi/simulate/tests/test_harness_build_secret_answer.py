@@ -47,6 +47,8 @@ pytestmark = pytest.mark.django_db
 
 SECRET_VALUE = "amap-live-secret-998877665544332211"
 QID = "q_abcdef0123456789"
+RUNNING = "simulate.temporal.client.hosted_harness_gateway_workflow_running"
+START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
 
 
 class _FakeWarmSecretSandbox:
@@ -324,6 +326,91 @@ def test_secret_mint_failure_rolls_back_created_secrets(
     assert [p for p, _ in sandbox.uploads if p == ANSWER_PATH] == []
 
 
+@pytest.mark.parametrize(
+    ("lookup", "status", "code"),
+    [
+        ({"return_value": True}, 409, "build_still_stopping"),
+        (
+            {"side_effect": RuntimeError("temporal down")},
+            503,
+            "scheduler_unavailable",
+        ),
+    ],
+)
+def test_parked_secret_answer_keeps_nothing_while_previous_workflow_returns(
+    organization, workspace, user, settings, lookup, status, code
+):
+    job, attempt, parent_version, _sandbox = _make_versioned_job(
+        organization, workspace, user, settings
+    )
+    # Parked on the secret question with its sandbox cleanup verified, while its
+    # gateway workflow may still be returning.
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.state = HostedHarnessAttempt.State.COMPLETED
+    attempt.save(update_fields=["cleanup_verified_at", "state"])
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": QID,
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
+    conv = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    versions_before = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=parent_version.agent_definition_id
+    ).count()
+    secrets_before = HostedHarnessSecret.no_workspace_objects.filter(
+        organization=organization
+    ).count()
+    messages_before = conv.messages.count()
+
+    with (
+        patch(RUNNING, **lookup) as running,
+        patch(START) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        answer_build_secret(
+            job,
+            question_id=QID,
+            value=SECRET_VALUE,
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+
+    assert exc_info.value.code == code
+    assert exc_info.value.status_code == status
+    if status == 503:
+        assert exc_info.value.retryable is True
+    running.assert_called_once_with(str(job.id))
+    start.assert_not_called()
+    job.refresh_from_db()
+    conv.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.PARKED
+    assert job.agent_version_id == parent_version.id
+    metadata = job.payload["metadata"]
+    assert metadata["build_parked"]["question_id"] == QID
+    assert QID not in (metadata.get("build_inputs") or {})
+    assert "pending_agent_version_id" not in metadata
+    assert "AMAP_API_KEY" not in (job.payload["agent"].get("secret_refs") or {})
+    assert (
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=parent_version.agent_definition_id
+        ).count()
+        == versions_before
+    )
+    assert (
+        HostedHarnessSecret.no_workspace_objects.filter(
+            organization=organization
+        ).count()
+        == secrets_before
+    )
+    assert conv.messages.count() == messages_before
+    assert conv.blocking_input["question_id"] == QID
+
+
 def test_secret_endpoint_http_post_accepts_and_never_echoes(
     organization, workspace, user, settings
 ):
@@ -565,3 +652,53 @@ def test_simulation_run_never_inherits_or_resolves_pending_agent_version(
     with pytest.raises(HostedHarnessError) as exc_info:
         PlatformSecretResolver().resolve(run_job)
     assert exc_info.value.code == "credential_unavailable"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parked_secret_answer_checks_workflow_outside_atomic_block_and_marks_409_retryable(
+    organization, workspace, user, settings
+):
+    from django.db import connection
+
+    job, attempt, _parent_version, _sandbox = _make_versioned_job(
+        organization, workspace, user, settings
+    )
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.state = HostedHarnessAttempt.State.COMPLETED
+    attempt.save(update_fields=["cleanup_verified_at", "state"])
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": QID,
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
+
+    seen_atomic_states: list[bool] = []
+
+    def _running(job_id: str) -> bool:
+        assert job_id == str(job.id)
+        seen_atomic_states.append(connection.in_atomic_block)
+        return True
+
+    with (
+        patch(RUNNING, side_effect=_running),
+        patch(START) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        answer_build_secret(
+            job,
+            question_id=QID,
+            value=SECRET_VALUE,
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+
+    assert seen_atomic_states == [False]
+    assert exc_info.value.code == "build_still_stopping"
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.retryable is True
+    start.assert_not_called()

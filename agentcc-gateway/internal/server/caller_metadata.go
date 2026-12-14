@@ -274,6 +274,10 @@ var reservedMetadataPrefixes = []string{
 	"auto_", "managed_",
 	"agent_", "omega_", "run_", "step", "ledger_",
 	"route_reason.", "prompt_cache_", "account_pool_",
+	// License auth, inspection dispatch, and edge-cache headers/opt-in are
+	// reserved for server-managed request metadata: a caller's opt-in never
+	// satisfies cache.edge.require_opt_in (plugins/cache/edge.go).
+	"license_", "inspection_", "edge_cache",
 }
 
 // reservedMetadataKeys are the gateway's names outside those families, in
@@ -357,13 +361,11 @@ var reservedMetadataKeys = setOf(
 // in a reserved family (TestCallerSettableMetadataKeysAreOutsideReservedFamilies).
 var callerSettableMetadataKeys = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
-	"provider_lock":     "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match":     "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
-	"edge_cache_opt_in": "the caller opting its own response into the edge cache, which cache.edge.require_opt_in asks for",
+	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
+	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
-	"license_id":   "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
 	"instance_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
 	"thread_id":    "written by the Assistants handlers from the URL after setupAssistantsRC",
 	"message_id":   "written by the Assistants handlers from the URL after setupAssistantsRC",

@@ -263,6 +263,14 @@ from tracer.utils.skill_attributes import (
     drop_skill_read_markers,
     drop_skill_read_markers_from_text,
 )
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    file_attributes_as_sent,
+    nonspan_attributes,
+    nonspan_attributes_as_sent,
+    stored_events,
+    stored_file_attributes,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -1287,8 +1295,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             organization = _get_request_organization(request)
             project_manager = getattr(Project, "no_workspace_objects", Project.objects)
             run_scope = None
+            run_denied = False
             if any(query.get(key) is not None for key in RUN_SCOPE_KEYS):
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -1298,11 +1308,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     test_execution_id=query.get("test_execution_id"),
                     call_execution_id=query.get("call_execution_id"),
                 )
+                # A run the caller may not read opens no project at all.
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=query.get("test_execution_id"),
+                    call_execution_id=query.get("call_execution_id"),
+                )
             if physical_reference:
                 # Explicit identity is authority-scoped before a CH service is
                 # constructed. Never widen a denied selector to bare-ID lookup.
                 # With a run, the only project that opens is the run's hidden one.
-                if run_scope is not None:
+                if run_denied:
+                    allowed = False
+                elif run_scope is not None:
                     allowed = str(physical_reference["project_id"]) == str(run_scope.id)
                 else:
                     allowed = project_manager.filter(
@@ -1320,7 +1338,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     authorized_project_ids=[str(physical_reference["project_id"])],
                     physical_reference=physical_reference,
                 )
-            if run_scope is not None:
+            if run_denied:
+                authorized_project_ids = []
+            elif run_scope is not None:
                 authorized_project_ids = run_scope_project_ids(
                     run_scope, pinned_project_id
                 )
@@ -1367,7 +1387,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             }[exc.code]
             return self._gm.custom_error_response(error_status, message, code=exc.code)
         except TraceDetailNotFound:
-            return self._gm.bad_request(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
+            return self._gm.not_found(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
         except TraceDetailReadUnavailable as exc:
             logger.warning(
                 "span_detail_bounded_read_incomplete",
@@ -1497,7 +1517,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return default
 
         # Build span_attributes from the raw JSON string or decomposed maps
-
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
             span_attrs = (
@@ -1519,8 +1538,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         observation_span = {
             "id": str(row["id"]),
@@ -1559,10 +1577,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": PROVIDER_LOGOS.get(provider.lower()) if provider else None,
-            "span_attributes": span_attrs,
+            "span_attributes": stored_file_attributes(span_attrs, ch_numbers=True),
             "custom_eval_config": (
                 str(row["custom_eval_config_id"])
                 if row.get("custom_eval_config_id")
@@ -1588,7 +1606,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 .replace("+00:00", "Z"),
                 service_name=row["service_name"],
                 _version=row["_version"],
-                resource_attributes=_parse_json(row.get("resource_attrs"), default={}),
+                resource_attributes=nonspan_attributes(row.get("resource_attrs")),
                 span_attributes=merge_span_attributes(
                     row.get("attrs_string"),
                     row.get("attrs_number"),
@@ -1623,10 +1641,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # row is linked to a simulation call whose run keeps no
             # recordings, as the trace detail serves it. Its trace is decided
             # by every physical row of it (the evidence read), where the span
-            # names a call or a simulation mark or the organization has any
-            # simulation call; a trace the read serves in strict mode is
-            # served with no URL at all, and a read that fails or finds no row
-            # of the trace leaves the span unavailable.
+            # names a call or a simulation mark, the organization has any
+            # simulation call, or one bounded probe finds a row of the trace
+            # with a resource mark path, under what is left of the detail's
+            # wall; a trace the read serves in strict mode is served with no
+            # URL at all, and a probe or read that fails or finds no row of
+            # the trace leaves the span unavailable.
             organization = _get_request_organization(request)
             memo: dict = {}
             try:
@@ -1636,6 +1656,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization,
                     span=observation_span,
                     memo=memo,
+                    deadline=read_deadline,
                 )
             except TraceSpansUnavailable:
                 raise PhysicalSpanDetailError("span_reference_unavailable") from None
@@ -2139,6 +2160,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if relation_error:
                     return self._gm.bad_request(relation_error)
+
+                # A field without file evidence is kept as sent, and text that
+                # loses evidence stays text, so redaction below reads each field
+                # in the form it was sent.
+                for field, sanitize in (
+                    ("span_attributes", file_attributes_as_sent),
+                    ("eval_attributes", file_attributes_as_sent),
+                    ("resource_attributes", nonspan_attributes_as_sent),
+                    ("span_events", events_as_sent),
+                ):
+                    if observation_span.get(field) is not None:
+                        observation_span[field] = sanitize(observation_span[field])
 
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
@@ -5440,6 +5473,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
                         resolve_default_queue_item_for_source,
+                        span_source_trace_id,
                         tracer_project_id_for_source,
                     )
 
@@ -5466,6 +5500,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     tracer_project_id = tracer_project_id_for_source(
                         "observation_span", observation_span
                     )
+                    span_trace_id = span_source_trace_id(
+                        "observation_span", observation_span
+                    )
                     score, _ = Score.no_workspace_objects.update_or_create(
                         observation_span_id=observation_span.pk,
                         label_id=annotation_label.pk,
@@ -5478,6 +5515,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "score_source": "human",
                             "notes": notes or "",
                             "organization": _get_request_organization(request),
+                            **({"trace_id": span_trace_id} if span_trace_id else {}),
                             **(
                                 {"tracer_project_id": tracer_project_id}
                                 if tracer_project_id
@@ -6363,6 +6401,14 @@ def fetch_children_span_ids(root_span: ObservationSpan):
         return []
 
 
+def _stored_span_events(value):
+    """Drop file-read evidence and keep the value's form (JSON text or list)."""
+    if value is None:
+        return None
+    events = stored_events(value)
+    return json.dumps(events) if isinstance(value, str) else events
+
+
 def fetch_children(root_span: ObservationSpan):
     try:
         close_old_connections()
@@ -6381,7 +6427,7 @@ def fetch_children(root_span: ObservationSpan):
                 "total_tokens": row[5],
                 "latency_ms": row[6],
                 "completion_tokens": row[7],
-                "span_events": row[8],
+                "span_events": _stored_span_events(row[8]),
                 "trace_id": row[9],
                 "cost": row[10],
             }
@@ -6413,7 +6459,7 @@ def fetch_children(root_span: ObservationSpan):
             "total_tokens": root_span.total_tokens,
             "latency_ms": root_span.latency_ms,
             "completion_tokens": root_span.completion_tokens,
-            "span_events": root_span.span_events,
+            "span_events": _stored_span_events(root_span.span_events),
             "total_evals_count": eval_counts.get(root_span.id, 0),
             "total_annotations_count": annotation_counts.get(root_span.trace.id, 0),
             "trace_id": str(root_span.trace.id),

@@ -31,6 +31,7 @@ from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -430,8 +431,10 @@ def retrieve_trace_detail_ch(
     from tracer.views.trace import _project_workspace_scope_q
 
     run_scope = None
+    run_denied = False
     if test_execution_id is not None or call_execution_id is not None:
         from tracer.services.simulation_project import (
+            run_read_denied,
             run_scope_project_ids,
             simulation_scope_for_run,
         )
@@ -441,8 +444,17 @@ def retrieve_trace_detail_ch(
             test_execution_id=test_execution_id,
             call_execution_id=call_execution_id,
         )
+        run_denied = run_scope is None and run_read_denied(
+            request,
+            test_execution_id=test_execution_id,
+            call_execution_id=call_execution_id,
+        )
 
-    if run_scope is not None:
+    if run_denied:
+        # A run the caller may not read reads like a missing trace; it never
+        # falls back to the caller's own projects.
+        authorized_project_ids = []
+    elif run_scope is not None:
         authorized_project_ids = run_scope_project_ids(run_scope, project_id)
     elif scope_project_ids is not None:
         authorized_project_ids = [
@@ -551,8 +563,7 @@ def retrieve_trace_detail_ch(
             row.get("span_attributes"),
         )
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         raw_custom_eval_config_id = (
             str(row["custom_eval_config_id"])
@@ -595,7 +606,7 @@ def retrieve_trace_detail_ch(
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None

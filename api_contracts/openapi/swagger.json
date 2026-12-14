@@ -1579,7 +1579,7 @@
         "/accounts/handoff/redeem/": {
             "post": {
                 "operationId": "accounts_handoff_redeem_create",
-                "description": "Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.",
+                "description": "Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SSO or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.",
                 "parameters": [
                     {
                         "name": "data",
@@ -2651,6 +2651,63 @@
             },
             "parameters": []
         },
+        "/accounts/organization/2fa-policy/affected-keys/": {
+            "get": {
+                "operationId": "accounts_organization_2fa-policy_affected-keys_list",
+                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.",
+                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey), with that user.\nOnce the grace period ends these keys get ``2fa_required`` on the REST API\nand over Langfuse Basic auth; machine keys are never listed. Keys are listed\nwhether or not the policy is on, so admins can preview it. Organization\nadmins and owners only, from an organization-wide caller: a workspace-bound\nkey and a support session cannot read it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgTwoFactorAffectedKeysResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/organization/invite/": {
             "post": {
                 "operationId": "accounts_organization_invite_create",
@@ -2783,6 +2840,138 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/accounts/organization/invite/join/{invite_id}/{token}/": {
+            "get": {
+                "operationId": "accounts_organization_invite_join_read",
+                "description": "GET  /accounts/organization/invite/join/{invite_id}/{token}/\n     What the invite offers the signed-in account it was sent to.\nPOST /accounts/organization/invite/join/{invite_id}/{token}/\n     Accept it: the signed-in account joins the organization.\n\nOnly the person's own signed-in session may join: not an API key, a\nconnected app, a session support started for them, or a session scoped\nto a SAML organization.\n\nA resend refreshes the same offer, so by design a link from an earlier\nemail for that offer stays valid while the link lasts and the offer is\npending.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InviteJoinPreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "accounts_organization_invite_join_create",
+                "description": "GET  /accounts/organization/invite/join/{invite_id}/{token}/\n     What the invite offers the signed-in account it was sent to.\nPOST /accounts/organization/invite/join/{invite_id}/{token}/\n     Accept it: the signed-in account joins the organization.\n\nOnly the person's own signed-in session may join: not an API key, a\nconnected app, a session support started for them, or a session scoped\nto a SAML organization.\n\nA resend refreshes the same offer, so by design a link from an earlier\nemail for that offer stays valid while the link lasts and the offer is\npending.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InviteJoinResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "invite_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "token",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/accounts/organization/invite/resend/": {
             "post": {
@@ -9952,8 +10141,24 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Optional page size (1 to 5000) for keyset pagination.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Optional UUID cursor returning keys with id strictly greater than after_id.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -11454,6 +11659,55 @@
                 }
             ]
         },
+        "/agentcc/gateways/{id}/mcp-prompts/get/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-prompts_get_mcp_prompt",
+                "description": "Render an MCP prompt through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/gateways/{id}/mcp-resources/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_resources",
@@ -11476,6 +11730,55 @@
                 "tags": [
                     "agentcc"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/gateways/{id}/mcp-resources/read/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-resources_read_mcp_resource",
+                "description": "Read an MCP resource through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -58788,7 +59091,8 @@
                             "skill.agent",
                             "skill.service",
                             "skill.requested_label",
-                            "skill.context_id"
+                            "skill.context_id",
+                            "skill.file"
                         ]
                     },
                     {
@@ -62813,7 +63117,8 @@
                             "skill",
                             "version",
                             "agent",
-                            "context"
+                            "context",
+                            "file"
                         ],
                         "default": "version"
                     },
@@ -67933,7 +68238,8 @@
                         "enum": [
                             "candidate",
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     {
@@ -73570,6 +73876,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -73621,6 +73934,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -84106,22 +84426,30 @@
         "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_imported_evidence_sources",
-                "description": "Which Observe source IDs are already added or drafted in this environment.",
+                "description": "Which Observe source IDs, or rows of a dataset, are already added or\ndrafted in this environment.",
                 "parameters": [
                     {
                         "name": "project_id",
                         "in": "query",
-                        "required": true,
+                        "description": "Observe sources: the project the ids are of. Not with dataset_id.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
                     },
                     {
                         "name": "ids",
                         "in": "query",
-                        "description": "Comma-separated Observe session, call, or trace IDs (max 100).",
+                        "description": "Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "description": "Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.",
                         "required": false,
                         "type": "string",
-                        "default": ""
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -117635,6 +117963,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {
@@ -132579,6 +132913,116 @@
                 }
             }
         },
+        "OrgTwoFactorAffectedKey": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "api_key",
+                "workspace_id",
+                "workspace_name",
+                "created_at",
+                "expires_at",
+                "user_id",
+                "user_name",
+                "user_email"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string"
+                },
+                "user_email": {
+                    "title": "User email",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "OrgTwoFactorAffectedKeysResponse": {
+            "required": [
+                "require_2fa",
+                "status",
+                "grace_ends_at",
+                "keys"
+            ],
+            "type": "object",
+            "properties": {
+                "require_2fa": {
+                    "title": "Require 2fa",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "grace",
+                        "enforced"
+                    ]
+                },
+                "grace_ends_at": {
+                    "title": "Grace ends at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorAffectedKey"
+                    }
+                }
+            }
+        },
         "WorkspaceAccessInput": {
             "description": "List of {\"workspace_id\": \"<uuid>\", \"level\": <int>}.",
             "required": [
@@ -132747,6 +133191,86 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RBACMessageResult"
+                }
+            }
+        },
+        "InviteJoinPreviewResult": {
+            "required": [
+                "organization_name",
+                "org_level",
+                "org_role",
+                "invited_by"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_name": {
+                    "title": "Organization name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "org_level": {
+                    "title": "Org level",
+                    "type": "integer"
+                },
+                "org_role": {
+                    "title": "Org role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "invited_by": {
+                    "title": "Invited by",
+                    "type": "string"
+                }
+            }
+        },
+        "InviteJoinPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteJoinPreviewResult"
+                }
+            }
+        },
+        "InviteJoinResult": {
+            "required": [
+                "organization_id",
+                "organization_name"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "organization_name": {
+                    "title": "Organization name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "InviteJoinResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteJoinResult"
                 }
             }
         },
@@ -138556,6 +139080,13 @@
                         "minLength": 1
                     }
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object",
@@ -138598,6 +139129,18 @@
                     "items": {
                         "$ref": "#/definitions/APIKeyBulkItem"
                     }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "description": "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+                    "type": "boolean"
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -139634,6 +140177,243 @@
                 }
             },
             "description": "Failed probes return a result object with status (unreachable), error, and last_health_check (ISO 8601 completion time). Request validation and other errors return a string result without a probe timestamp."
+        },
+        "GatewayMCPPromptGetRequest": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "GatewayMCPPromptContentPart": {
+            "required": [
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "data": {
+                    "title": "Data",
+                    "type": "string"
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "uri": {
+                    "title": "Uri",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "size": {
+                    "title": "Size",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "resource": {
+                    "title": "Resource",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "annotations": {
+                    "title": "Annotations",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "icons": {
+                    "title": "Icons",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
+        "GatewayMCPPromptMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "$ref": "#/definitions/GatewayMCPPromptContentPart"
+                }
+            }
+        },
+        "GatewayMCPPromptGetResult": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPPromptMessage"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number"
+                }
+            }
+        },
+        "GatewayMCPPromptGetResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPPromptGetResult"
+                }
+            }
+        },
+        "GatewayMCPResourceReadRequest": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                }
+            }
+        },
+        "GatewayMCPResourceContent": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "blob": {
+                    "title": "Blob",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResult": {
+            "type": "object",
+            "properties": {
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPResourceContent"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPResourceReadResult"
+                }
+            }
         },
         "GatewayMCPStatusResult": {
             "required": [
@@ -170620,10 +171400,12 @@
                 "id",
                 "value",
                 "explanation",
+                "feedback_improvement",
                 "source",
                 "source_id",
                 "action_type",
                 "user_name",
+                "user_id",
                 "created_at",
                 "user_eval_metric_id",
                 "custom_eval_config_id",
@@ -170644,6 +171426,10 @@
                     "title": "Explanation",
                     "type": "string"
                 },
+                "feedback_improvement": {
+                    "title": "Feedback improvement",
+                    "type": "string"
+                },
                 "source": {
                     "title": "Source",
                     "type": "string"
@@ -170658,6 +171444,10 @@
                 },
                 "user_name": {
                     "title": "User name",
+                    "type": "string"
+                },
+                "user_id": {
+                    "title": "User id",
                     "type": "string"
                 },
                 "created_at": {
@@ -188523,6 +189313,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -188625,6 +189417,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -189441,6 +190242,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -189485,6 +190288,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -197959,7 +198771,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -198077,7 +198890,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -198123,7 +198937,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -198305,6 +199120,15 @@
                     },
                     "maxItems": 20
                 },
+                "changed_paths": {
+                    "description": "Revision only: paths whose content differs from the base draft.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 3
+                },
                 "files": {
                     "type": "array",
                     "items": {
@@ -198327,6 +199151,257 @@
             },
             "x-nullable": true
         },
+        "SkillsHubV11CapabilityChange": {
+            "required": [
+                "path",
+                "category",
+                "name",
+                "change",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed",
+                        "modified"
+                    ]
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "SkillsHubV11CapabilityChanges": {
+            "required": [
+                "before_digest",
+                "after_digest",
+                "changes",
+                "scope",
+                "notice",
+                "fingerprint"
+            ],
+            "type": "object",
+            "properties": {
+                "before_digest": {
+                    "title": "Before digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "after_digest": {
+                    "title": "After digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubV11CapabilityChange"
+                    }
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "notice": {
+                    "title": "Notice",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fingerprint": {
+                    "title": "Fingerprint",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SkillsHubV11RevisionComparison": {
+            "required": [
+                "diff",
+                "capabilities"
+            ],
+            "type": "object",
+            "properties": {
+                "diff": {
+                    "$ref": "#/definitions/SkillsHubCompareResult"
+                },
+                "capabilities": {
+                    "$ref": "#/definitions/SkillsHubV11CapabilityChanges"
+                }
+            },
+            "x-nullable": true
+        },
+        "SkillsHubV11RevisionArmCounts": {
+            "required": [
+                "planned",
+                "completed",
+                "routing_passed",
+                "routing_graded",
+                "delivery_passed",
+                "delivery_graded",
+                "answer_passed",
+                "answer_graded"
+            ],
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "title": "Planned",
+                    "type": "integer"
+                },
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "routing_passed": {
+                    "title": "Routing passed",
+                    "type": "integer"
+                },
+                "routing_graded": {
+                    "title": "Routing graded",
+                    "type": "integer"
+                },
+                "delivery_passed": {
+                    "title": "Delivery passed",
+                    "type": "integer"
+                },
+                "delivery_graded": {
+                    "title": "Delivery graded",
+                    "type": "integer"
+                },
+                "answer_passed": {
+                    "title": "Answer passed",
+                    "type": "integer"
+                },
+                "answer_graded": {
+                    "title": "Answer graded",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionDecision": {
+            "required": [
+                "improved_cases",
+                "regressed_cases",
+                "unchanged_cases",
+                "unmatched_cases"
+            ],
+            "type": "object",
+            "properties": {
+                "improved_cases": {
+                    "title": "Improved cases",
+                    "type": "integer"
+                },
+                "regressed_cases": {
+                    "title": "Regressed cases",
+                    "type": "integer"
+                },
+                "unchanged_cases": {
+                    "title": "Unchanged cases",
+                    "type": "integer"
+                },
+                "unmatched_cases": {
+                    "title": "Unmatched cases",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionVerification": {
+            "required": [
+                "run_id",
+                "status",
+                "validity",
+                "validity_reasons",
+                "proposal",
+                "base",
+                "decision",
+                "delta_percentage_points"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "cancelled",
+                        "cancelling",
+                        "completed",
+                        "failed",
+                        "interrupted",
+                        "queued",
+                        "running",
+                        "timed_out"
+                    ]
+                },
+                "validity": {
+                    "title": "Validity",
+                    "type": "string",
+                    "enum": [
+                        "reviewed",
+                        "diagnostic"
+                    ]
+                },
+                "validity_reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "proposal": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "decision": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionDecision"
+                },
+                "delta_percentage_points": {
+                    "title": "Delta percentage points",
+                    "description": "Null for diagnostic or incomplete checks.",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "SkillsHubV11AssistProposalOut": {
             "required": [
                 "id",
@@ -198341,7 +199416,9 @@
                 "exposed_case_ids",
                 "metrics",
                 "error",
-                "payload_expired"
+                "payload_expired",
+                "comparison",
+                "verification"
             ],
             "type": "object",
             "properties": {
@@ -198370,7 +199447,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -198419,6 +199497,12 @@
                 "payload_expired": {
                     "title": "Payload expired",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionComparison"
+                },
+                "verification": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionVerification"
                 }
             }
         },
@@ -199577,7 +200661,8 @@
                     "type": "string",
                     "enum": [
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "matched_cases": {
@@ -199611,6 +200696,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -199711,6 +200798,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -199830,6 +200926,45 @@
                 }
             }
         },
+        "SkillsHubV11RunCandidateRef": {
+            "required": [
+                "kind",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "version",
+                        "assist_proposal"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "proposal_id": {
+                    "title": "Proposal id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "SkillsHubV11CaseSelection": {
             "required": [
                 "kind"
@@ -199883,18 +201018,20 @@
             "type": "object",
             "properties": {
                 "candidate": {
-                    "$ref": "#/definitions/SkillsHubV11CandidateRef"
+                    "$ref": "#/definitions/SkillsHubV11RunCandidateRef"
                 },
                 "cases": {
                     "$ref": "#/definitions/SkillsHubV11CaseSelection"
                 },
                 "baselines": {
+                    "description": "base is accepted only, and alone, for an assist_proposal.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "enum": [
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     "maxItems": 2,
@@ -200061,6 +201198,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -200104,6 +201243,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -200372,7 +201520,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "answer": {
@@ -200610,7 +201759,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "planned": {
@@ -227005,11 +228155,13 @@
                 },
                 "resets": {
                     "title": "Resets",
+                    "description": "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
                     "type": "string",
                     "enum": [
                         "passed",
                         "failed",
-                        "pending"
+                        "pending",
+                        "not_applicable"
                     ]
                 },
                 "reference_passes": {
@@ -227042,7 +228194,7 @@
             }
         },
         "HarnessReleaseChecks": {
-            "description": "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "description": "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             "required": [
                 "status",
                 "checks"
@@ -227051,7 +228203,7 @@
             "properties": {
                 "status": {
                     "title": "Status",
-                    "description": "checks_pending until every release check has passed.",
+                    "description": "checks_pending until every release check has passed (a not-applicable reset counts).",
                     "type": "string",
                     "enum": [
                         "ready",
@@ -230717,6 +231869,10 @@
                 },
                 "live_web_metrics": {
                     "$ref": "#/definitions/SimulateRunV3LiveWebMetrics"
+                },
+                "has_step_trajectories": {
+                    "title": "Has step trajectories",
+                    "type": "boolean"
                 }
             }
         },
@@ -236977,12 +238133,15 @@
         },
         "ImportedSourcesResponse": {
             "required": [
-                "statuses"
+                "statuses",
+                "truncated",
+                "limit"
             ],
             "type": "object",
             "properties": {
                 "statuses": {
                     "title": "Statuses",
+                    "description": "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -236991,6 +238150,16 @@
                             "drafted"
                         ]
                     }
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "description": "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+                    "type": "boolean"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "description": "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+                    "type": "integer"
                 }
             }
         },
@@ -242091,7 +243260,7 @@
                 "max_artifact_bytes": {
                     "title": "Max artifact bytes",
                     "type": "integer",
-                    "default": 1073741824,
+                    "default": 5368709120,
                     "minimum": 0
                 }
             }
@@ -246848,7 +248017,9 @@
                     "type": "string",
                     "enum": [
                         "text_call",
-                        "voice_call"
+                        "voice_call",
+                        "rl_environment_model_usd",
+                        "rl_environment_model_micros"
                     ]
                 },
                 "scenario_key": {
@@ -246872,7 +248043,8 @@
                     "type": "string",
                     "enum": [
                         "platform",
-                        "customer"
+                        "customer",
+                        "byok"
                     ]
                 },
                 "outcome": {
@@ -246899,6 +248071,12 @@
                         "policy",
                         "trainer"
                     ],
+                    "x-nullable": true
+                },
+                "provider_cost_usd": {
+                    "title": "Provider cost usd",
+                    "type": "string",
+                    "format": "decimal",
                     "x-nullable": true
                 }
             }
@@ -259574,7 +260752,9 @@
                 "not_comparable_reason",
                 "scoring_status",
                 "csat_status",
-                "csat_reason"
+                "csat_reason",
+                "failure_domain",
+                "failure_code"
             ],
             "type": "object",
             "properties": {
@@ -260064,6 +261244,12 @@
                         "minLength": 1
                     }
                 },
+                "outcome_reason": {
+                    "title": "Outcome reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "cost_breakdown_cents": {
                     "$ref": "#/definitions/CostBreakdown"
                 },
@@ -260157,6 +261343,29 @@
                 },
                 "csat_reason": {
                     "title": "Csat reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failure_domain": {
+                    "title": "Failure domain",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "simulator",
+                        "environment",
+                        "connectivity",
+                        "infrastructure",
+                        "grading",
+                        "platform_sync",
+                        "artifact",
+                        "policy",
+                        "trainer"
+                    ],
+                    "x-nullable": true
+                },
+                "failure_code": {
+                    "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -292754,6 +293963,7 @@
                 "agent",
                 "agent_key",
                 "evidence",
+                "root_file",
                 "digest_status",
                 "loads",
                 "span_ids"
@@ -292804,6 +294014,10 @@
                 "evidence": {
                     "title": "Evidence",
                     "type": "string"
+                },
+                "root_file": {
+                    "title": "Root file",
+                    "type": "boolean"
                 },
                 "digest_status": {
                     "title": "Digest status",

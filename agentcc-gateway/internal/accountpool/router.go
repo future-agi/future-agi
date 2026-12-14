@@ -959,6 +959,9 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				// Fresh tokens from a successful refresh make the account
+				// usable again after an upstream 401 flagged it.
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			}); updErr != nil {
@@ -1050,6 +1053,9 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			cur.Ciphertext = ct
 			cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 			cur.TokenExpiresAt = updated.ExpiresAt
+			// Fresh tokens from a successful refresh make the account
+			// usable again after an upstream 401 flagged it.
+			cur.ReauthRequired = false
 			cur.UpdatedAt = m.now()
 			return nil
 		})
@@ -1626,6 +1632,9 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				// Fresh tokens from a successful refresh make the account
+				// usable again after an upstream 401 flagged it.
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			})

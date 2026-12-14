@@ -182,10 +182,12 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
+		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+			effectiveAction = ActionBlock
 		}
 
 		// Apply threshold.
-		triggered := shouldTrigger(checkResult, effectiveThreshold)
+		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -384,6 +386,24 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 // shares what the request's checks read in its tool calls' arguments
 // (ctx's argumentsCache), and none of ctx's deadline or cancellation.
 func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckInput) {
+	// The check outlives the request, so it runs on its own snapshot of
+	// metadata and caller metadata keys.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
+	}
+	if mutatesInput(rule.guardrail) && !input.InspectionOnly {
+		cloned, err := cloneCheckInput(owned)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		cloned.Metadata = owned.Metadata
+		cloned.CallerMetadataKeys = owned.CallerMetadataKeys
+		owned = cloned
+	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:

@@ -156,7 +156,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 	if err != nil {
 		return models.ErrInternal("gemini: creating image request: " + withoutURL(err))
 	}
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -175,7 +175,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		return p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
 		return models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing image response: %v", err))

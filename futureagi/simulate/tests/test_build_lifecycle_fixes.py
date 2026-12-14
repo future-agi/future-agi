@@ -4032,6 +4032,36 @@ class TestRetryAnUnapprovedDesign:
             job.cancel_reason,
         ) == before
 
+    def test_a_build_whose_reading_failed_is_not_asked_about_a_workflow(
+        self, user, workspace
+    ):
+        from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+        job = _failed_build(user, workspace, READING_FAILED)
+
+        with patch(RUNNING, side_effect=RuntimeError("temporal down")) as running:
+            _refuse_while_workflow_exits(job)
+
+        running.assert_not_called()
+
+    def test_a_build_stopped_before_its_first_attempt_is_still_asked(
+        self, user, workspace
+    ):
+        from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+        job = _failed_build(user, workspace, APPROVED)
+        assert job.current_attempt_number == 0
+
+        with (
+            patch(RUNNING, return_value=True) as running,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _refuse_while_workflow_exits(job)
+
+        running.assert_called_once_with(str(job.id))
+        assert refused.value.code == "build_still_stopping"
+        assert refused.value.status_code == 409
+
 
 def _fail_the_reading(job):
     assert fail_design_reading(

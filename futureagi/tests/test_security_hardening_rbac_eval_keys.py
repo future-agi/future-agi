@@ -383,7 +383,7 @@ class TestUnacceptedInviteOrgIsolation:
         membership_a.refresh_from_db()
         assert membership_a.is_active is False
 
-        # Signing in (issue_tokens) must NOT silently auto-accept the invite
+        # Issuing tokens does not accept the invite
         issue_tokens(existing_user)
         membership_a.refresh_from_db()
         assert membership_a.is_active is False
@@ -552,6 +552,143 @@ class TestGuardrailSecretEncryptionAndMasking:
                         f"Plaintext secret {s} returned by {url} to {reader.organization_role}"
                     )
 
+    def test_check_names_are_never_taken_for_credential_fields(self):
+        from agentcc.services.org_config_secrets import (
+            contains_plaintext_guardrail_secret,
+            mask_guardrail_secrets,
+        )
+
+        guardrails = {
+            "checks": {
+                "secret-detection": {"enabled": True, "action": "block"},
+                "token-limit": {
+                    "enabled": True,
+                    "config": {"max": 5, "api_key": "sentinel-unit-check-key"},
+                },
+            },
+            "key_policies": [
+                {"name": "p1", "checks": {"secret-detection": {"enabled": True}}}
+            ],
+        }
+
+        masked = mask_guardrail_secrets(guardrails)
+
+        assert masked["checks"]["secret-detection"] == {
+            "enabled": True,
+            "action": "block",
+        }
+        assert masked["checks"]["token-limit"]["enabled"] is True
+        assert masked["checks"]["token-limit"]["config"] == {
+            "max": 5,
+            "api_key": ENCRYPTED_SENTINEL,
+        }
+        assert masked["key_policies"][0]["checks"]["secret-detection"] == {
+            "enabled": True
+        }
+        assert not contains_plaintext_guardrail_secret(
+            {"checks": {"secret-detection": {"enabled": True}}}
+        )
+        assert contains_plaintext_guardrail_secret(guardrails)
+
+    def test_non_credential_check_settings_are_kept_and_credentials_masked(self):
+        from agentcc.services.org_config_secrets import (
+            contains_plaintext_guardrail_secret,
+            mask_guardrail_secrets,
+        )
+
+        settings_only = {
+            "checks": {
+                "secret-detection": {
+                    "enabled": True,
+                    "config": {"max_secrets": 3, "max_tokens": 512},
+                },
+                "futureagi": {"enabled": True, "config": {"auth": "gateway_service"}},
+            }
+        }
+        assert mask_guardrail_secrets(settings_only) == settings_only
+        assert not contains_plaintext_guardrail_secret(settings_only)
+
+        with_credentials = {
+            "checks": {
+                "futureagi": {
+                    "enabled": True,
+                    "config": {"auth": "Bearer sentinel-auth-token-value"},
+                },
+                "partner": {
+                    "enabled": True,
+                    "config": {"auth": {"api_key": "sentinel-nested-auth"}},
+                },
+                "hex-auth": {"enabled": True, "config": {"auth": "ab" * 16}},
+                "api_key": "sentinel-under-checks-map",
+            }
+        }
+        masked = mask_guardrail_secrets(with_credentials)
+        assert masked["checks"]["futureagi"]["config"]["auth"] == ENCRYPTED_SENTINEL
+        assert masked["checks"]["hex-auth"]["config"]["auth"] == ENCRYPTED_SENTINEL
+        assert contains_plaintext_guardrail_secret(
+            {"checks": {"hex-auth": {"config": {"auth": "ab" * 16}}}}
+        )
+        assert contains_plaintext_guardrail_secret(
+            {"checks": {"secret-detection": {"config": {"max_secrets": "ab" * 16}}}}
+        )
+        assert masked["checks"]["partner"]["config"]["auth"] == {
+            "api_key": ENCRYPTED_SENTINEL
+        }
+        assert masked["checks"]["api_key"] == ENCRYPTED_SENTINEL
+        assert contains_plaintext_guardrail_secret(with_credentials)
+
+    def test_secret_detection_check_saves_with_its_settings(
+        self, organization, workspace, settings
+    ):
+        settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+        admin = _make_org_user(
+            organization, workspace, "Admin", Level.ADMIN, email_prefix="sd-admin"
+        )
+
+        with mock.patch(
+            "agentcc.views.org_config.push_active_org_config",
+            return_value=(True, 1),
+        ):
+            resp = _client_for(admin, organization).post(
+                "/agentcc/org-configs/",
+                {
+                    "guardrails": {
+                        "checks": {
+                            "secret-detection": {
+                                "enabled": True,
+                                "action": "block",
+                                "config": {"max_secrets": 3},
+                            },
+                            "lakera-guard": {
+                                "enabled": True,
+                                "action": "block",
+                                "config": {"api_key": "sentinel-sd-lakera-key"},
+                            },
+                        }
+                    }
+                },
+                format="json",
+            )
+        assert resp.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ), resp.content
+
+        cfg = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=organization, is_active=True
+            )
+            .order_by("-version")
+            .first()
+        )
+        checks = cfg.guardrails["checks"]
+        assert checks["secret-detection"]["enabled"] is True
+        assert checks["secret-detection"]["action"] == "block"
+        assert checks["secret-detection"]["config"]["max_secrets"] == 3
+        assert checks["lakera-guard"]["enabled"] is True
+        assert checks["lakera-guard"]["config"]["api_key"] == ENCRYPTED_SENTINEL
+
 
 # ===========================================================================
 # 5. Deactivated / Removed User Gateway Key Revocation
@@ -639,3 +776,85 @@ class TestDeactivatedUserGatewayKeyRevocation:
         member_key.refresh_from_db()
         assert member_key.status == AgentccAPIKey.REVOKED
         mock_client.revoke_key.assert_called_once_with(member_key.gateway_key_id)
+
+    def test_user_delete_revokes_the_deleted_users_gateway_keys(
+        self, api_client, organization, workspace
+    ):
+        owner = _make_org_user(
+            organization, workspace, "Owner", Level.OWNER, email_prefix="del-owner"
+        )
+        member = _make_org_user(
+            organization, workspace, "Member", Level.MEMBER, email_prefix="del-member"
+        )
+        member_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=member,
+            gateway_key_id=f"gw-del-member-{uuid.uuid4().hex[:8]}",
+            name="member-delete-key",
+            status=AgentccAPIKey.ACTIVE,
+        )
+        owner_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=owner,
+            gateway_key_id=f"gw-del-owner-{uuid.uuid4().hex[:8]}",
+            name="owner-delete-key",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+        mock_client = mock.Mock()
+        with mock.patch(
+            "agentcc.services.auth_bridge.get_gateway_client",
+            return_value=mock_client,
+        ):
+            # No workspace on the request: the organization-level delete.
+            api_client.force_authenticate(user=owner)
+            resp = api_client.post(
+                "/accounts/user/delete/",
+                {"user_id": str(member.id)},
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json()["result"]["level"] == "organization"
+
+        member_key.refresh_from_db()
+        owner_key.refresh_from_db()
+        assert member_key.status == AgentccAPIKey.REVOKED
+        assert owner_key.status == AgentccAPIKey.ACTIVE
+        mock_client.revoke_key.assert_called_once_with(member_key.gateway_key_id)
+
+    def test_user_delete_marks_keys_revoked_with_the_delete(
+        self, api_client, organization, workspace
+    ):
+        """The deleted user's keys are revoked locally with the delete itself, so
+        they stay revoked even when the gateway step after it does not run."""
+        owner = _make_org_user(
+            organization, workspace, "Owner", Level.OWNER, email_prefix="delm-owner"
+        )
+        member = _make_org_user(
+            organization, workspace, "Member", Level.MEMBER, email_prefix="delm-member"
+        )
+        member_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=member,
+            gateway_key_id=f"gw-delm-member-{uuid.uuid4().hex[:8]}",
+            name="member-delete-marked-key",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+        gateway_step_target = "agentcc.services.auth_bridge.revoke_user_keys"
+        with mock.patch(gateway_step_target) as gateway_step:
+            api_client.force_authenticate(user=owner)
+            resp = api_client.post(
+                "/accounts/user/delete/",
+                {"user_id": str(member.id)},
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json()["result"]["level"] == "organization"
+        gateway_step.assert_called_once()
+
+        member_key.refresh_from_db()
+        assert member_key.status == AgentccAPIKey.REVOKED

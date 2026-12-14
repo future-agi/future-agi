@@ -38,13 +38,11 @@ import (
 // one too.
 var rf14CallerSettable = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
-	"provider_lock":     "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match":     "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
-	"edge_cache_opt_in": "the caller opting its own response into the edge cache, which cache.edge.require_opt_in asks for",
+	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
+	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
-	"license_id":   "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
 	"instance_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
 	"thread_id":    "written by the Assistants handlers from the URL after setupAssistantsRC",
 	"message_id":   "written by the Assistants handlers from the URL after setupAssistantsRC",
@@ -90,6 +88,9 @@ var rf14Reserved = []string{
 	"decision_format", "decision_question_count",
 	"tools_requested", "tools_filtered", "assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary", "no_perf_disclosure",
+	// License auth and the edge cache opt-in are the server's: a caller's
+	// opt-in never satisfies cache.edge.require_opt_in.
+	"license_id", "edge_cache_opt_in",
 }
 
 // Ordinary dimension names callers send today (the e2e request-log

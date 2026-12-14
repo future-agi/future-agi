@@ -39,6 +39,7 @@ vi.mock("src/utils/logger", () => ({
   },
 }));
 
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { useFalconSocket } from "../hooks/useFalconSocket";
 import useFalconStore from "../store/useFalconStore";
 
@@ -140,8 +141,11 @@ describe("useFalconSocket token handling", () => {
     mocks.workspaceId = "ws-1";
     useFalconStore.getState().resetAll();
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
+    // The signed-in tab knows its account, so its sockets open at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
   });
 
   afterEach(() => {
@@ -149,6 +153,7 @@ describe("useFalconSocket token handling", () => {
     globalThis.WebSocket = originalWebSocket;
     vi.useRealTimers();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("connects with the stored token the REST client refreshed, not the stale context token", async () => {

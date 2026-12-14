@@ -60,6 +60,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_attributes,
     restore_promoted_in_attributes_extra,
 )
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2697,9 +2702,9 @@ class CHSpanReader:
         Ordered so the first parentless span per trace wins."""
         if not trace_ids:
             return {}
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
-            "is_deleted = 0",
             "(parent_span_id IS NULL OR parent_span_id = '')",
         ]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
@@ -2707,11 +2712,12 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT id, toString(trace_id) AS trace_id, "
-            "toString(project_id) AS project_id FROM spans FINAL "
+            "SELECT id, toString(trace_id) AS trace_id_str, "
+            "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
 
         def _norm(v: Any) -> str | None:
@@ -2764,7 +2770,7 @@ class CHSpanReader:
         # below ClickHouse's default max_query_size for large Feed clusters.
         for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
             rows = self._client.query(
-                f"SELECT toString(trace_id) AS trace_id, toString({resolved_ts}) AS tsid "
+                f"SELECT toString(trace_id) AS trace_id_str, toString({resolved_ts}) AS tsid "
                 f"FROM spans FINAL {join} "
                 f"WHERE {' AND '.join(where)} "
                 "ORDER BY trace_id, start_time, id",
@@ -4507,10 +4513,7 @@ class CHSpanReader:
             (most cases — frontend just renders what's present) or will
             need the CH schema to add them in a future migration.
         """
-        try:
-            metadata_parsed = json.loads(span.metadata) if span.metadata else {}
-        except json.JSONDecodeError:
-            metadata_parsed = {}
+        metadata_parsed = nonspan_attributes(span.metadata)
         # span_attributes is the legacy serializer field that flattens
         # attrs_string/number/bool + attributes_extra into one dict — the
         # shape v1 consumers expect. Single source of truth: _ch_span_attributes.
@@ -4521,12 +4524,6 @@ class CHSpanReader:
             tags_parsed = json.loads(span.tags) if span.tags else []
         except json.JSONDecodeError:
             tags_parsed = []
-        try:
-            span_events_parsed = (
-                json.loads(span.span_events) if span.span_events else []
-            )
-        except json.JSONDecodeError:
-            span_events_parsed = []
         return {
             "id": span.id,
             "project": span.project_id,
@@ -4554,7 +4551,7 @@ class CHSpanReader:
             "status_message": span.status_message,
             "tags": tags_parsed,
             "metadata": metadata_parsed,
-            "span_events": span_events_parsed,
+            "span_events": stored_events(span.span_events),
             "provider": span.provider,
             "provider_logo": _provider_logo_url(span.provider),
             "span_attributes": span_attributes,
@@ -4593,7 +4590,8 @@ def merge_span_attributes(
     if isinstance(extra, dict):
         out.update(extra)
     restore_promoted_attributes(out, span_input=span_input, span_output=span_output)
-    return out
+    merged: dict[str, Any] = stored_file_attributes(out, ch_numbers=True)
+    return merged
 
 
 def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:
@@ -4627,7 +4625,6 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
     owns the CHSpan field renames (attrs_* merge, json.loads of the string columns,
     latency→response_time, start/end→created/updated, eval_attributes={}) so the
     preview and content branches never diverge. Pure (no IO)."""
-    metadata = _ch_json_obj(span.metadata, default={})
     return {
         "type": "observation_span",
         "span_id": str(span.id),
@@ -4641,8 +4638,8 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "end_time": span.end_time,
         "input": _maybe_json(span.input),
         "output": _maybe_json(span.output),
-        "metadata": metadata if isinstance(metadata, dict) else {},
-        "events": _ch_json_obj(span.span_events, default=[]),
+        "metadata": nonspan_attributes(span.metadata),
+        "events": stored_events(span.span_events),
         "latency_ms": span.latency_ms,
         # CH has no response_time column; latency_ms is the only timing signal.
         "response_time_ms": span.latency_ms,
@@ -4656,7 +4653,7 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "status_message": span.status_message or None,
         "tags": _ch_json_obj(span.tags, default=[]),
         "span_attributes": _ch_span_attributes(span),
-        "resource_attributes": _ch_json_obj(span.resource_attrs, default={}),
+        "resource_attributes": nonspan_attributes(span.resource_attrs),
         # empty (not omitted) for PG-branch shape parity — CH has no per-eval dict
         "eval_attributes": {},
     }

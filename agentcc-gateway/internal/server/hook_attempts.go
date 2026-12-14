@@ -192,6 +192,10 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, models.ReasonAttemptBudget
 	}
+	// Whose credential this attempt uses, for a request routed to a pooled
+	// account: its outcome is that account's only when the account's own
+	// instance is called (recordAccountPoolStatusOutcome).
+	noteAccountPoolAttempt(rc, selected...)
 	// From here the call is sent: the request is no longer refused before
 	// any model call (models.HeaderDispatched).
 	models.MarkDispatched(ctx)

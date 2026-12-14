@@ -235,7 +235,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -287,7 +287,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -358,7 +358,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -451,7 +451,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("provider request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -584,7 +584,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("image request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -638,7 +638,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -736,7 +736,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("transcription request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -778,7 +778,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -819,7 +819,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -893,7 +893,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("translation request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -943,7 +943,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("embedding request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 

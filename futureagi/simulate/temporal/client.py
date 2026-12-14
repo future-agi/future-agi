@@ -7,6 +7,7 @@ Provides async-to-sync wrappers for starting test execution workflows.
 import asyncio
 from collections.abc import Sequence
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from asgiref.sync import async_to_sync
@@ -1178,6 +1179,9 @@ async def _agent_fix_workflow_running_async(
     return description.status == WorkflowExecutionStatus.RUNNING
 
 
+_WORKFLOW_DESCRIBE_TIMEOUT_SECONDS = 5.0
+
+
 def hosted_harness_gateway_workflow_running(job_id: str) -> bool:
     return async_to_sync(_hosted_harness_gateway_workflow_running_async)(job_id)
 
@@ -1188,12 +1192,18 @@ async def _hosted_harness_gateway_workflow_running_async(job_id: str) -> bool:
 
     from tfc.temporal.common.client import get_client
 
-    client = await get_client()
-    handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
+    async def _describe() -> Any:
+        client = await get_client()
+        handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
+        return await handle.describe()
+
     try:
-        description = await handle.describe()
+        description = await asyncio.wait_for(
+            _describe(),
+            timeout=_WORKFLOW_DESCRIBE_TIMEOUT_SECONDS,
+        )
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND:
             return False
         raise
-    return description.status == WorkflowExecutionStatus.RUNNING
+    return bool(description.status == WorkflowExecutionStatus.RUNNING)

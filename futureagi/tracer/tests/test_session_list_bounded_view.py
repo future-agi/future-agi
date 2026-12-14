@@ -1112,6 +1112,140 @@ def test_attribute_session_list_uses_bounded_protocol_and_page_scoped_hydration(
 
 
 @pytest.mark.unit
+def test_session_list_serves_no_skill_file_evidence_from_root_attributes():
+    from tracer.views.trace_session import TraceSessionView
+
+    view, request = _view_and_request()
+    project_id = str(uuid.uuid4())
+    session_id = str(uuid.uuid4())
+    start_time = datetime(2026, 7, 31, 12, 0)
+    file_text = "contents of /Users/a/.ssh/config"
+
+    builder = mock.MagicMock()
+    builder.supports_candidate_first_page.return_value = False
+    builder.supports_bounded_filter_scan.return_value = True
+    builder.recommended_filter_classify_batch_size.return_value = 50
+    builder.build_page_hydration_query.return_value = ("page hydration", {})
+    builder.format_sessions.side_effect = lambda rows, columns: [
+        dict(zip(columns, row, strict=True)) for row in rows
+    ]
+    # Evidence in every physical source of a root span: a reserved key in a
+    # typed Map, a container key holding JSON text, and a nested container in
+    # the structured overflow. Each container holds evidence only.
+    builder.expand_page_attribute_rows.return_value = [
+        {
+            "session_id": session_id,
+            "attrs_string": {
+                "final_status": "Rejected",
+                "fi.skill.files_read.0.content": file_text,
+                "fi.skill": json.dumps({"files_read": {"content": file_text}}),
+            },
+            "attrs_number": {
+                "score": 2.5,
+                "fi.skill.files_read.unmanaged_count": 3.0,
+            },
+            "attrs_bool": {"approved": 1},
+            "span_attributes_raw": json.dumps(
+                {
+                    "structured": {"steps": [1, 2]},
+                    "fi": {"skill": {"files_read": [{"text": file_text}]}},
+                }
+            ),
+        }
+    ]
+    analytics = mock.MagicMock()
+
+    def _execute(query, _params, **_kwargs):
+        if query == "page hydration":
+            return SimpleNamespace(
+                data=[
+                    {
+                        "session_id": session_id,
+                        "session_start": start_time,
+                        "session_end": start_time,
+                        "duration": 0,
+                        "total_cost": 0,
+                        "total_tokens": 0,
+                        "traces_count": 1,
+                        "first_message": "first",
+                        "last_message": "last",
+                    }
+                ]
+            )
+        raise AssertionError(f"unexpected broad ClickHouse query: {query}")
+
+    analytics.execute_ch_query.side_effect = _execute
+    view._fetch_session_names = mock.MagicMock(return_value={})
+    view._fetch_end_user_info = mock.MagicMock(return_value={})
+
+    bounded = _bounded_page(
+        rows=[{"session_id": session_id, "start_time": start_time}],
+        has_more=True,
+        total_rows_lower_bound=6,
+    )
+    with (
+        mock.patch(
+            "tracer.views.trace_session.SessionListQueryBuilderV2",
+            _builder_class_mock(return_value=builder),
+        ),
+        mock.patch(
+            "tracer.views.trace_session.read_bounded_filter_page",
+            return_value=bounded,
+        ),
+        mock.patch(
+            "tracer.views.trace_session.AnnotationsLabels.objects.filter",
+            return_value=[],
+        ),
+    ):
+        status, payload = TraceSessionView._list_sessions_clickhouse(
+            view,
+            request,
+            project_id=project_id,
+            project=None,
+            analytics=analytics,
+            validated_data={
+                "filters": [_attribute_filter()],
+                "sort_params": [],
+                "page_number": 4,
+                "page_size": 1,
+            },
+        )
+
+    assert status == "ok"
+    hydrated = payload["table"][0]
+    assert hydrated["session_id"] == session_id
+    assert hydrated["final_status"] == "Rejected"
+    assert hydrated["score"] == 2.5
+    assert hydrated["approved"] is True
+    assert hydrated["structured"] == {"steps": [1, 2]}
+    for key in ("fi", "fi.skill", "fi.skill.files_read.0.content"):
+        assert key not in hydrated
+    # A bounded count is the one value the namespace may serve, as an integer.
+    assert hydrated["fi.skill.files_read.unmanaged_count"] == 3
+    assert type(hydrated["fi.skill.files_read.unmanaged_count"]) is int
+    assert file_text not in json.dumps(payload, default=str)
+
+
+@pytest.mark.unit
+def test_direct_write_session_attribute_merge_drops_skill_file_evidence():
+    from tracer.views.trace_session import _merge_session_attribute_sources
+
+    attrs = _merge_session_attribute_sources(
+        {
+            "span_attributes_raw": json.dumps(
+                {"fi": {"skill": {"files_read": {"0": "secret"}}, "trace": "kept"}}
+            ),
+            "attrs_string": {
+                "team": "payments",
+                "fi.skill.files_read.path": "/Users/a/secret",
+            },
+        }
+    )
+
+    assert attrs == {"fi": {"trace": "kept"}, "team": "payments"}
+
+
+@pytest.mark.unit
 def test_candidate_first_session_list_keeps_exact_metadata():
     from tracer.views.trace_session import TraceSessionView
 

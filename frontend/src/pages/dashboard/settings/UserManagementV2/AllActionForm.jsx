@@ -828,9 +828,9 @@ const AllActionForm = ({
                   {(() => {
                     const effectiveWsLevel =
                       inviteForm.watch("wsLevel") ??
-                      defaultWorkspaceLevel(watchedInviteOrgLevel);
+                      defaultWorkspaceLevel(watchedOrgLevel);
                     const isViewerWithWsAdmin =
-                      watchedInviteOrgLevel === LEVELS.VIEWER &&
+                      watchedOrgLevel === LEVELS.VIEWER &&
                       effectiveWsLevel === LEVELS.WORKSPACE_ADMIN;
                     const accessSummary =
                       effectiveWsLevel === LEVELS.WORKSPACE_ADMIN

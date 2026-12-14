@@ -212,3 +212,75 @@ test("live gateway sustains > 40 concurrent sandbox exec/s per member without wr
   assert.equal(over.allowed, false);
   assert.ok(over.retryAfterMs > 0);
 });
+
+
+test("429 response names rateClass, limit, and plan, and refused API-key calls skip key exchange", async (t) => {
+  const config = configFor(t);
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config,
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const headers = {
+    "x-api-key": "test-api-key-1",
+    "x-secret-key": "test-secret-key-1",
+    "content-type": "application/json",
+  };
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  const r1 = await call();
+  assert.equal(r1.status, 200);
+  const r2 = await call();
+  assert.equal(r2.status, 200);
+  assert.equal(gateway.calls.exchange.length, 2);
+  assert.equal(gateway.calls.upstream.length, 2);
+
+  // Third call hits sandbox-exec 429 BEFORE key exchange is called again.
+  const r3 = await call();
+  assert.equal(r3.status, 429);
+  assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+  const body = await r3.json();
+  assert.equal(body.error, "omega_rate_limited");
+  assert.equal(body.rateClass, "sandbox-exec");
+  assert.equal(body.plan, "default");
+  assert.deepEqual(body.limit, {
+    scope: "user",
+    perSecond: 50,
+    burst: 100,
+  });
+  assert.equal(
+    gateway.calls.exchange.length,
+    2,
+    "refused 429 call must not pay a key exchange",
+  );
+  assert.equal(gateway.calls.upstream.length, 2);
+});

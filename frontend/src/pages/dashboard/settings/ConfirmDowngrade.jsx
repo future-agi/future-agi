@@ -23,6 +23,7 @@ const ConfirmDowngrade = ({
   preview = null,
   previewLoading = false,
   previewError = null,
+  previewUnavailable = false,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
   const removedAddons = Array.isArray(preview?.removed_addons)
@@ -142,6 +143,12 @@ const ConfirmDowngrade = ({
           <Alert severity="error" data-testid="downgrade-preview-error">
             {previewError}
           </Alert>
+        ) : previewUnavailable ? (
+          <Alert severity="info" data-testid="downgrade-preview-fallback">
+            Your paid subscription and ineligible add-ons will end at the close
+            of the current billing period. The exact amount, including any
+            proration, is confirmed by Stripe.
+          </Alert>
         ) : (
           <Typography variant="body2" color="text.secondary">
             Your paid subscription and ineligible add-ons will end at the close
@@ -157,7 +164,12 @@ const ConfirmDowngrade = ({
 
         <LoadingButton
           loading={isLoading || previewLoading}
-          disabled={isLoading || previewLoading || Boolean(previewError) || !preview}
+          disabled={
+            isLoading ||
+            previewLoading ||
+            Boolean(previewError) ||
+            (!preview && !previewUnavailable)
+          }
           onClick={onConfirm}
           variant="outlined"
           autoFocus
@@ -178,6 +190,7 @@ ConfirmDowngrade.propTypes = {
   preview: PropTypes.object,
   previewLoading: PropTypes.bool,
   previewError: PropTypes.string,
+  previewUnavailable: PropTypes.bool,
 };
 
 export default ConfirmDowngrade;

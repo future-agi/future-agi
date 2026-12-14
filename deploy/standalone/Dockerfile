@@ -43,7 +43,8 @@ ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e
 # Maintained Apache-2.0 S3-compatible object-storage binary (VersityGW, pinned
 # by multi-arch digest; build-arg name MINIO_IMAGE kept for CLI/CI compatibility).
 # Runs strictly confined to an unprivileged `objects` uid (18061, HOME=/nonexistent)
-# listening on loopback 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005.
+# listening on loopback 127.0.0.1:9007 behind nginx on :9005, which
+# docker-compose.yml publishes on the host's 127.0.0.1 only.
 # Production deployments should use external managed S3/GCS/Azure object storage
 # via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
 ARG MINIO_IMAGE=versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
@@ -121,14 +122,14 @@ COPY bin/ /opt/futureagi/bin/
 # A Windows checkout (core.autocrlf) turns `#!/usr/bin/env bash` into
 # `bash\r`, and the entrypoint then fails to start.
 RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
-        /opt/futureagi/bin/run-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
         /etc/futureagi/supervisord.conf \
         /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
         /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
-        /opt/futureagi/bin/run-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries
 
 # glibc: fewer malloc arenas keeps the threaded Python processes smaller.
@@ -136,6 +137,10 @@ ENV MALLOC_ARENA_MAX=2
 # Postgres -> ClickHouse change data capture without PeerDB: capture triggers
 # drained by the embedded Temporal worker. The backend's default is peerdb.
 ENV FI_CDC_MODE=outbox
+# The bundled object storage is VersityGW, not MinIO: with STORAGE_BUNDLED the
+# app writes its upload bucket's policy in the form VersityGW accepts
+# (tfc/utils/storage_client.py).
+ENV STORAGE_BUNDLED_SERVER=versitygw
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005

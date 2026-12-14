@@ -187,9 +187,15 @@ func (p *Provider) bearerToken() string {
 	return p.apiKey
 }
 
-// sentToken is the access token a request carried, so a rejection invalidates only that token.
+// sentToken is the access token a request carried after all headers are set, so
+// token invalidation and Vertex error withholding inspect the exact credential
+// sent on the wire.
 func sentToken(req *http.Request) string {
-	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
 }
 
 // maxRedirects is what net/http's own default policy allows.
@@ -443,6 +449,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
@@ -463,7 +470,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
 		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				apiErr.RetryAfter = ra
@@ -478,6 +485,44 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	return translateResponse(&gr2, model), nil
+}
+
+const maxStreamData = 1 << 20
+
+var errStreamDataTooLarge = common.ErrStreamEventTooLarge
+
+// nextStreamData joins the data fields of one SSE event, ending at a blank
+// line or a clean EOF. Keep Gemini's 1 MiB bound across the whole payload
+// without buffering comments and other fields.
+func nextStreamData(scanner *bufio.Scanner) (string, error) {
+	var data strings.Builder
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			if data.Len() > 0 {
+				break
+			}
+			continue
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		if string(field) != "data" {
+			continue
+		}
+		value = bytes.TrimPrefix(value, []byte(" "))
+		// The previous field's newline counts only if another field follows.
+		if data.Len()+len(value) > maxStreamData {
+			return "", errStreamDataTooLarge
+		}
+		data.Write(value)
+		data.WriteByte('\n')
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	if data.Len() == 0 {
+		return "", io.EOF
+	}
+	return strings.TrimSuffix(data.String(), "\n"), nil
 }
 
 // StreamChatCompletion sends a streaming request to Gemini.
@@ -534,6 +579,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
+		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)
@@ -557,7 +603,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+			apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
 			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 					apiErr.RetryAfter = ra
@@ -569,23 +615,46 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
 
-		state := newStreamState(model, p.apiKey)
+		state := newStreamState(model, p.apiKey, sentSecret)
 
-		for scanner.Scan() {
-			line := scanner.Text()
-
-			if line == "" || !strings.HasPrefix(line, "data: ") {
+		for {
+			data, err := nextStreamData(scanner)
+			if err != nil {
+				if err != io.EOF && ctx.Err() == nil {
+					if errors.Is(err, errStreamDataTooLarge) {
+						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
+					} else {
+						errs <- common.ReadError(err, 0, "gemini: stream read")
+					}
+				}
+				return
+			}
+			if data == "" {
 				continue
 			}
 
-			data := strings.TrimPrefix(line, "data: ")
+			// A failing upstream sends an error object in place of a chunk. One
+			// whose body must be withheld (it echoes the bearer token) is read
+			// through parseError, which withholds it and drops a token the
+			// upstream rejected.
+			if isStreamErrorEvent(data) && p.shouldWithholdError(http.StatusBadGateway, []byte(data), sentSecret) {
+				apiErr := p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+				if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
+					p.tokenProvider.Invalidate(sentToken(httpReq))
+				}
+				errs <- apiErr
+				return
+			}
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {
+					if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
+						p.tokenProvider.Invalidate(sentToken(httpReq))
+					}
 					errs <- apiErr
 					return
 				}
@@ -616,12 +685,6 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
-			}
-		}
-
-		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "gemini: stream read")
 			}
 		}
 	}()
@@ -668,6 +731,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -682,6 +746,12 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentSecret)
+		}
+		if p.shouldWithholdError(resp.StatusCode, respBody, sentSecret) {
+			return nil, resp.StatusCode, p.parseError(resp.StatusCode, respBody, sentSecret)
+		}
 		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 	}
 
@@ -703,6 +773,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -718,6 +789,12 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentSecret)
+		}
+		if p.shouldWithholdError(resp.StatusCode, respBody, sentSecret) {
+			return nil, resp.StatusCode, nil
+		}
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 

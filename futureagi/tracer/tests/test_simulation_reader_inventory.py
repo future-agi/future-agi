@@ -1461,6 +1461,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder._eval_rows_source": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
+        "MonitorMetricsQueryBuilder.build_rolling_daily_time_series_query": (
+            _MONITOR_STATEMENT
+        ),
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
     },
     "tracer.services.clickhouse.query_builders.session_analytics": {
@@ -1836,6 +1839,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project ids"
             ),
         ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.v2.query_builders.why_events": {
         "model_ramp_query": filed(
@@ -3031,6 +3037,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "caller already read; the project only narrows the read"
             ),
         ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
     },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
@@ -3302,6 +3315,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 

@@ -232,12 +232,13 @@ class TestLoginWith2FA:
 
 
 @pytest.mark.django_db
-def test_totp_completion_accepts_pending_invite_from_another_org(user):
-    """2FA completion must accept a pending invite, not only password login.
+def test_totp_completion_leaves_a_pending_invite_from_another_org_pending(user):
+    """Finishing a TOTP sign-in does not accept a pending invite.
 
-    A user with TOTP never reaches the password-login accept loop. The
-    session is issued by issue_tokens after /accounts/2fa/verify/totp/.
+    The invite is accepted from the link in its email, which the signed-in
+    session then follows.
     """
+    from accounts.invite_tokens import invite_join_token_generator
     from accounts.models.organization import Organization
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
@@ -299,6 +300,18 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     )
     assert verify_resp.status_code == 200
     assert "access" in verify_resp.json()
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+    # The session TOTP issued follows the invite email's link.
+    token = invite_join_token_generator.make_join_token(invite, user)
+    session = APIClient()
+    session.credentials(HTTP_AUTHORIZATION=f"Bearer {verify_resp.json()['access']}")
+    join_resp = session.post(f"/accounts/organization/invite/join/{invite.id}/{token}/")
+    assert join_resp.status_code == 200, join_resp.content
 
     membership.refresh_from_db()
     invite.refresh_from_db()

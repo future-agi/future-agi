@@ -342,7 +342,7 @@ class TestAbsentBucketDominance:
                         "All five traces fail completeness checks across mixed spans. "
                         "No single version or tool isolates the failure."
                     ),
-                    "fix": "Inspect the evaluator criteria and trace prompts.",
+                    "fix": "Inspect the trace prompts.",
                     "confidence": "L",
                 },
                 "c6",

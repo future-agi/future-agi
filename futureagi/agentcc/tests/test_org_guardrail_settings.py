@@ -1104,3 +1104,139 @@ def test_policy_save_is_kept_when_a_newer_version_wins_delivery(
     checks = _active_config(organization).guardrails["checks"]
     assert [check["name"] for check in checks] == ["pii-detector"]
     push.assert_called_once()
+
+
+@pytest.mark.unit
+def test_nested_checks_map_inside_check_config_still_masks_credential_dicts():
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+    from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {
+                    "checks": {
+                        "api_key": {"value": "synthetic-nested-api-key"},
+                        "headers": {"Authorization": "Bearer synthetic-nested-header"},
+                    }
+                },
+            }
+        },
+        "key_policies": [
+            {
+                "id": "policy-1",
+                "checks": {
+                    "secret-detection": {
+                        "enabled": True,
+                        "config": {
+                            "checks": {
+                                "auth": {"value": "synthetic-policy-nested-auth"}
+                            }
+                        },
+                    }
+                },
+            }
+        ],
+    }
+
+    assert contains_plaintext_guardrail_secret(guardrails) is True
+    masked = mask_guardrail_secrets(guardrails)
+    nested_checks = masked["checks"]["secret-detection"]["config"]["checks"]
+    assert nested_checks["api_key"] == {"value": ENCRYPTED_SENTINEL}
+    assert nested_checks["headers"] == {"Authorization": ENCRYPTED_SENTINEL}
+    policy_nested = masked["key_policies"][0]["checks"]["secret-detection"]["config"][
+        "checks"
+    ]
+    assert policy_nested["auth"] == {"value": ENCRYPTED_SENTINEL}
+    assert contains_plaintext_guardrail_secret(masked) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field_name", ["max_secrets"])
+@pytest.mark.parametrize(
+    "non_numeric_value",
+    [
+        ["synthetic-list-value"],
+        {"raw": "synthetic-dict-value"},
+        True,
+        False,
+    ],
+)
+def test_non_numeric_limit_field_values_are_detected_masked_and_extracted(
+    field_name, non_numeric_value
+):
+    from agentcc.serializers.guardrail_policy import _extract_secrets
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+    from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {field_name: non_numeric_value},
+            }
+        }
+    }
+    assert contains_plaintext_guardrail_secret(guardrails) is True
+    masked = mask_guardrail_secrets(guardrails)
+    masked_val = masked["checks"]["secret-detection"]["config"][field_name]
+    if isinstance(non_numeric_value, dict):
+        assert masked_val == {"raw": ENCRYPTED_SENTINEL}
+    else:
+        assert masked_val == ENCRYPTED_SENTINEL
+    assert contains_plaintext_guardrail_secret(masked) is False
+
+    sanitized, extracted = _extract_secrets(
+        [
+            {
+                "name": "secret-detection",
+                "enabled": True,
+                "config": {field_name: non_numeric_value},
+            }
+        ]
+    )
+    assert "secret-detection" in extracted
+    assert extracted["secret-detection"][field_name] == non_numeric_value
+    sanitized_val = sanitized[0]["config"][field_name]
+    if isinstance(non_numeric_value, dict):
+        assert sanitized_val == {"raw": ENCRYPTED_SENTINEL}
+    else:
+        assert sanitized_val == ENCRYPTED_SENTINEL
+
+
+@pytest.mark.unit
+def test_numeric_limit_fields_remain_unmasked_and_unextracted():
+    from agentcc.serializers.guardrail_policy import _extract_secrets
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {"max_secrets": 3, "max_tokens": 512.0},
+            }
+        }
+    }
+    assert contains_plaintext_guardrail_secret(guardrails) is False
+    assert mask_guardrail_secrets(guardrails) == guardrails
+    sanitized, extracted = _extract_secrets(
+        [
+            {
+                "name": "secret-detection",
+                "enabled": True,
+                "config": {"max_secrets": 3, "max_tokens": 512.0},
+            }
+        ]
+    )
+    assert extracted == {}
+    assert sanitized[0]["config"] == {"max_secrets": 3, "max_tokens": 512.0}

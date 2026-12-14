@@ -499,6 +499,34 @@ class TestRefreshLosingDuringACall:
 
 
 @pytest.mark.django_db
+class TestRefreshAfterTheViewCheck:
+    """Discover and Test refresh a due token only after the view has checked
+    that the caller may manage the connector: a caller it refuses sends
+    nothing, not even a token request."""
+
+    @pytest.mark.parametrize("action", ["discover", "test"])
+    def test_a_caller_who_may_not_manage_sends_no_token_request(
+        self, user, workspace, old_server, monkeypatch, action
+    ):
+        connector = _expired_verified_connector(user, workspace)
+        refreshes = []
+        monkeypatch.setattr(
+            oauth_client, "refresh_access_token", lambda row: refreshes.append(row)
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=_member(workspace))
+        client.set_workspace(workspace)
+
+        resp = client.post(f"{LIST_URL}{connector.id}/{action}/", {}, format="json")
+
+        assert resp.status_code == 403, resp.content
+        assert views_connectors.CHANGE_NEEDS_OWNER_OR_ADMIN in resp.content.decode()
+        assert refreshes == []
+        assert old_server.requests == []
+        assert _decoded(_row(connector).oauth_access_token) == "synthetic-access"
+
+
+@pytest.mark.django_db
 class TestStartingSignIn:
     def _connector(self, user, workspace):
         return _connector(

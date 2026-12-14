@@ -2688,7 +2688,7 @@
     },
     "MCPApprovalConfig": {
       "type": "object",
-      "description": "Gateway-enforced approvals. Defaults: require none, validity once, ttl_seconds 900. validity step binds an approval to the run, step and turn.",
+      "description": "Gateway-enforced approvals. Defaults: require none, validity once, ttl_seconds 900. require write asks for approval on every tool except one a server with trusted annotations marks read-only and not destructive. validity step binds an approval to the run, step and turn.",
       "additionalProperties": false,
       "properties": {
         "require": {
@@ -2696,7 +2696,8 @@
           "enum": [
             "none",
             "destructive",
-            "listed"
+            "listed",
+            "write"
           ]
         },
         "tools": {

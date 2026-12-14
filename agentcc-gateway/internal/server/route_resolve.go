@@ -86,64 +86,69 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		return nil, RouteResult{}, models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
 	}
 
-	// 2. Provider locking — bypasses all routing if set.
+	// 2. Provider locking — bypasses all routing if set. The org's own
+	// provider_lock lists, when it enables them, narrow the operator policy
+	// (requestedProviderLock).
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			// Recorded before it is judged: a refused lock's request-log row
-			// names the provider it asked for (routeRefused).
-			rc.SetMetadata("provider_lock_target", lockTarget)
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				return nil, RouteResult{}, models.ErrForbidden(err.Error())
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		// Recorded before it is refused: a refused lock's request-log row
+		// names the provider it asked for (routeRefused).
+		if h.providerLockResolver != nil && h.providerLockResolver.IsEnabled() {
+			if asked := strings.TrimSpace(h.providerLockResolver.ExtractLock(rc, r.Header)); asked != "" {
+				rc.SetMetadata("provider_lock_target", asked)
 			}
-			p, ok := h.registry.GetProvider(lockTarget)
-			if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
-				return nil, RouteResult{}, models.ErrNotFound("provider_not_found",
-					fmt.Sprintf("Locked provider %q not found", lockTarget))
-			}
-			// For an org-only id p is nil: providerForKey builds the org's own
-			// instance or refuses, and never returns the nil global (an id the
-			// registry does not hold is never managed).
-			p, err := h.providerForKey(ctx, rc, orgID, orgCfg, lockTarget, p, rc.Model)
-			if err != nil {
-				if errors.Is(err, errProviderNotPermitted) {
-					if h.catalog == nil && ok && !h.registry.IsManaged(lockTarget) && h.configuredProvidersBarred(ctx, rc) {
-						return nil, RouteResult{}, &models.APIError{
-							Status:  http.StatusForbidden,
-							Type:    models.ErrTypePermission,
-							Code:    "provider_lock_not_allowed",
-							Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
-						}
-					}
-					// Locking selects a provider, not a different model-error
-					// contract. Keep genuine provider denials, but classify
-					// unknown models, disabled credits and key restrictions.
-					classified := h.modelNotServed(rc, orgCfg, rc.Model)
-					if classified.Code != "permission_denied" {
-						err = classified
-					} else {
-						err = models.ErrForbidden(fmt.Sprintf("provider %q is not available for this API key", lockTarget))
+		}
+		return nil, RouteResult{}, lockErr
+	}
+	if lockTarget != "" {
+		rc.SetMetadata("provider_lock_target", lockTarget)
+		p, ok := h.registry.GetProvider(lockTarget)
+		if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
+			return nil, RouteResult{}, models.ErrNotFound("provider_not_found",
+				fmt.Sprintf("Locked provider %q not found", lockTarget))
+		}
+		// For an org-only id p is nil: providerForKey builds the org's own
+		// instance or refuses, and never returns the nil global (an id the
+		// registry does not hold is never managed).
+		p, err := h.providerForKey(ctx, rc, orgID, orgCfg, lockTarget, p, rc.Model)
+		if err != nil {
+			if errors.Is(err, errProviderNotPermitted) {
+				if h.catalog == nil && ok && !h.registry.IsManaged(lockTarget) && h.configuredProvidersBarred(ctx, rc) {
+					return nil, RouteResult{}, &models.APIError{
+						Status:  http.StatusForbidden,
+						Type:    models.ErrTypePermission,
+						Code:    "provider_lock_not_allowed",
+						Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
 					}
 				}
-				return nil, RouteResult{}, err
+				// Locking selects a provider, not a different model-error
+				// contract. Keep genuine provider denials, but classify
+				// unknown models, disabled credits and key restrictions.
+				classified := h.modelNotServed(rc, orgCfg, rc.Model)
+				if classified.Code != "permission_denied" {
+					err = classified
+				} else {
+					err = models.ErrForbidden(fmt.Sprintf("provider %q is not available for this API key", lockTarget))
+				}
 			}
-			// A key served from the gateway's own providers (an internal or
-			// licence-authorized key, on a gateway with keys) is served only
-			// a model the locked provider knows, as it is without the lock
-			// (resolveRegistryModel).
-			if h.keyStore != nil && !h.orgProvidersOnly(ctx, rc) && !h.registry.KnowsModel(lockTarget, rc.Model, h.catalogueKnows) {
-				return nil, RouteResult{}, models.ErrNotFound("model_not_found",
-					fmt.Sprintf("model %q is not served by provider %q", rc.Model, lockTarget))
-			}
-			route.KeyBound = h.orgProvidersOnly(ctx, rc)
-			route.ProviderLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.ProviderLocked = true
-			rc.LockedProvider = lockTarget
+			return nil, RouteResult{}, err
 		}
+		// A key served from the gateway's own providers (an internal or
+		// licence-authorized key, on a gateway with keys) is served only
+		// a model the locked provider knows, as it is without the lock
+		// (resolveRegistryModel).
+		if h.keyStore != nil && !h.orgProvidersOnly(ctx, rc) && !h.registry.KnowsModel(lockTarget, rc.Model, h.catalogueKnows) {
+			return nil, RouteResult{}, models.ErrNotFound("model_not_found",
+				fmt.Sprintf("model %q is not served by provider %q", rc.Model, lockTarget))
+		}
+		route.KeyBound = h.orgProvidersOnly(ctx, rc)
+		route.ProviderLocked = true
+		lockedProvider = p
+		rc.Provider = lockTarget
+		rc.SetMetadata("provider_locked", "true")
+		rc.ProviderLocked = true
+		rc.LockedProvider = lockTarget
 	}
 
 	// 3. Auto routing: `model: "auto"` asks the gateway to choose. Never for

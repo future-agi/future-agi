@@ -5,11 +5,18 @@ import { StateProbe } from '../../lib/state-probe';
 import { googleFixture, type GoogleCase } from '../../lib/google-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// saml2_auth/urls.py; jwt-login-view.jsx; auth/guard/auth-guard.jsx.
+// saml2_auth/urls.py; jwt-login-view.jsx; index.html auth-handoff-intake; auth/handoff-redeem.js.
 const LOGIN = '/auth/jwt/login';
 const CALLBACK = '/saml2_auth/auth/callback/';
 const USER_INFO = '/accounts/user-info/';
 const UI_READY = 60_000;
+// Sign-in values a landing address must never carry, in the query or the fragment.
+const SIGN_IN_VALUES = ['sso_token', 'handoff'];
+const signInValuesIn = (address: string) => {
+  const url = new URL(address);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  return SIGN_IN_VALUES.filter(name => url.searchParams.has(name) || fragment.has(name));
+};
 // Resolve only the owned Compose service name to its published loopback port.
 // No browser request is mocked or fulfilled by Playwright.
 test.use({ launchOptions: { args: ['--host-resolver-rules=MAP mock-google 127.0.0.1'] } });
@@ -66,19 +73,28 @@ test('AUTH-E2E-005: Google sign-in accepts only verified identities including ro
           const response = await callback;
           expect(response.status()).toBe(302);
           const location = response.headers().location;
-          const query = new URL(location).searchParams;
+          const landing = new URL(location);
+          const query = landing.searchParams;
+          // The redirect carries no session token; a sign-in carries only a
+          // one-time handoff code in the fragment (accounts handoff_exchange).
+          expect(query.has('sso_token'), 'callback redirect query').toBe(false);
+          expect(query.has('handoff'), 'callback redirect query').toBe(false);
           if (succeeds) {
-            expect(query.has('sso_token')).toBe(true);
-            expect(query.get('is_new_user')).toBe('false');
+            const fragment = new URLSearchParams(landing.hash.slice(1));
+            expect(fragment.has('sso_token')).toBe(false);
+            expect(fragment.get('handoff')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+            expect(fragment.get('kind')).toBe('sso');
+            expect(fragment.get('is_new_user')).toBe('false');
             const identity = await (await userInfo!).json();
             expect(identity.organization.id).toBe(actor.organizationId);
             // settings.py default_next_url and the captured authenticated browser.
             await expect(page).toHaveURL(`${E2E.appUrl}/dashboard/develop`, { timeout: UI_READY });
             await expect(page.getByRole('heading', { name: 'Datasets', exact: true })).toBeVisible({ timeout: UI_READY });
+            expect(signInValuesIn(page.url()), 'landing URL sign-in values').toEqual([]);
             expect((await tokens()).length - before.length, 'successful callback AuthToken delta').toBe(1);
           } else {
             expect(query.get('denied')).toBe('true');
-            expect(query.has('sso_token')).toBe(false);
+            expect(signInValuesIn(location), 'denied redirect sign-in values').toEqual([]);
             await expect(page.getByText('Unable to process OAuth callback', { exact: true })).toBeVisible({ timeout: UI_READY });
             expect(await page.evaluate(() => localStorage.getItem('accessToken'))).toBeNull();
             expect((await tokens()).length - before.length, 'rejected callback AuthToken delta').toBe(0);

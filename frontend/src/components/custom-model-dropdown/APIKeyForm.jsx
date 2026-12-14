@@ -28,6 +28,34 @@ const APIKeyForm = ({
 }) => {
   const theme = useTheme();
   const [showKey, setShowKey] = useState(false);
+  // Only a secret (fieldType "password", the default) is masked and gets the
+  // show/hide button; any other fieldType renders as that type.
+  const isSecret = fieldType === "password";
+  const secretProps = isSecret
+    ? {
+        type: showKey ? "text" : "password",
+        InputProps: {
+          ...(restProps.InputProps || {}),
+          endAdornment: (
+            <InputAdornment position="end">
+              <IconButton
+                size="small"
+                aria-label={showKey ? "Hide API key" : "Show API key"}
+                onClick={() => setShowKey((prev) => !prev)}
+                edge="end"
+              >
+                <Iconify
+                  icon={
+                    showKey ? "solar:eye-closed-linear" : "solar:eye-linear"
+                  }
+                  width={16}
+                />
+              </IconButton>
+            </InputAdornment>
+          ),
+        },
+      }
+    : {};
 
   const formWrapperStyles = useMemo(
     () => ({
@@ -47,7 +75,6 @@ const APIKeyForm = ({
             control={control}
             fieldName={fieldName}
             fieldType={fieldType}
-            type={showKey ? "text" : "password"}
             autoComplete="off"
             label={label}
             placeholder={placeholder}
@@ -61,24 +88,7 @@ const APIKeyForm = ({
             defaultValue=""
             onBlur={() => {}}
             disabled={disabled}
-            InputProps={{
-              ...(restProps.InputProps || {}),
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton
-                    size="small"
-                    aria-label={showKey ? "Hide API key" : "Show API key"}
-                    onClick={() => setShowKey((prev) => !prev)}
-                    edge="end"
-                  >
-                    <Iconify
-                      icon={showKey ? "solar:eye-closed-linear" : "solar:eye-linear"}
-                      width={16}
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            {...secretProps}
             {...restProps}
           />
         </ShowComponent>

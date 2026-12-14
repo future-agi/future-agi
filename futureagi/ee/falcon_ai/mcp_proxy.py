@@ -58,6 +58,12 @@ class AttemptRefused(Exception):
     """Raised by a before_send hook when an attempt may no longer be sent."""
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class ConnectorAddressRefused(ValueError):
     """A connector address this deployment does not call."""
 
@@ -129,17 +135,26 @@ def _result_carrying(data, name):
     return data["result"]
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
-    Sessions are cached per connector and URL to avoid reinitializing on every
-    call.
+    Sessions are cached per connector (id, URL, transport and a hash of its
+    credential) to avoid reinitializing on every call. Connectors that share a
+    URL each keep their own session, and a changed URL, transport or credential
+    opens a new session.
     """
 
     TIMEOUT = 30.0  # seconds per call
     TOKEN_REFRESH_DEADLINE = 20.0  # seconds, total, for building auth headers
     _request_id = 0
-    # Cache: (connector id, connector_url) -> (session_id, endpoint_url)
+    # Cache: (connector_id, connector_url, transport, credential_hash)
+    #     -> (session_id, endpoint_url)
     #
     # Session cache is process-level (not shared across workers).
     # In multi-worker deployments (e.g., gunicorn with multiple workers),
@@ -158,6 +173,16 @@ class MCPConnectorProxy:
                 "oauth_refresh_token",
             )
         )
+
+    @staticmethod
+    def _refresh_due(connector) -> bool:
+        """Whether building headers for ``connector`` first refreshes its
+        OAuth token, a request to the provider's token endpoint."""
+        if connector.auth_type != "oauth":
+            return False
+        from ee.falcon_ai.oauth_client import token_refresh_due
+
+        return token_refresh_due(connector)
 
     def _check_background(self):
         guard = getattr(self, "background_analysis", None)
@@ -420,7 +445,10 @@ class MCPConnectorProxy:
 
     @staticmethod
     def _session_cache_key(connector):
-        """Cache key for a connector's session: id, URL, and credential fingerprint."""
+        """Cache key for a connector's session: the connector itself, not
+        only its URL, so two connectors pointing at the same server never
+        share a remote session, plus its transport and a hash of its current
+        credential. ``None`` when the connector has no id."""
         connector_id = getattr(connector, "id", None)
         if connector_id is None:
             connector_id = getattr(connector, "pk", None)
@@ -429,8 +457,16 @@ class MCPConnectorProxy:
         return (
             str(connector_id),
             connector.server_url,
+            str(getattr(connector, "transport", "") or ""),
             MCPConnectorProxy._credential_fingerprint(connector),
         )
+
+    def _drop_other_sessions(self, cache_key):
+        """Drop entries kept for this connector under an older URL,
+        transport or credential."""
+        for key in list(self._session_cache):
+            if key[0] == cache_key[0] and key != cache_key:
+                self._session_cache.pop(key, None)
 
     def _session_key(self, connector):
         """A session belongs to one connector at one address with one credential."""
@@ -444,15 +480,14 @@ class MCPConnectorProxy:
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
+        self._drop_other_sessions(cache_key)
         return None, None
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse and drop stale credential entries."""
         cache_key = self._session_cache_key(connector)
         if session_id and cache_key is not None:
-            for key in list(self._session_cache):
-                if key[0] == cache_key[0] and key != cache_key:
-                    self._session_cache.pop(key, None)
+            self._drop_other_sessions(cache_key)
             self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
@@ -677,6 +712,12 @@ class MCPConnectorProxy:
         except TokenRefreshTimeout:
             logger.warning("mcp_token_refresh_timeout", connector=connector.name)
             return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
+        except AttemptRefused as refused:
+            from channels.db import database_sync_to_async
+
+            message = str(refused)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             from channels.db import database_sync_to_async
 
@@ -718,6 +759,10 @@ class MCPConnectorProxy:
             tools = _result_carrying(data, "tools")["tools"]
             self._save_discovery(connector, tools)
             return {"success": True, "tools": tools, "count": len(tools)}
+        except AttemptRefused as refused:
+            message = str(refused)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             self._save_error(connector, AUTH_REQUIRED)
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
@@ -740,11 +785,17 @@ class MCPConnectorProxy:
 
         Returns a ToolResult-like dict with content and is_error.
         Tries streamable HTTP first, falls back to SSE endpoint.
+        ``before_send`` is awaited before the token refresh as before every
+        other outbound request; ``AttemptRefused`` ends the call unsent.
         """
         try:
+            refresh_due = self._refresh_due(connector)
+            if before_send and refresh_due:
+                # Refreshing the token is an outbound request too.
+                await before_send()
             # OAuth refresh is synchronous: off the loop, under a total deadline
             # that a background job's own deadline can shorten.
-            headers = await self._build_headers_async(connector)
+            headers = await self._build_headers_async(connector, refresh_due)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -835,7 +886,11 @@ class MCPConnectorProxy:
     def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
         try:
-            headers = self._build_headers(connector)
+            refresh_due = self._refresh_due(connector)
+            if before_send and refresh_due:
+                # Refreshing the token is an outbound request too.
+                before_send()
+            headers = self._build_headers(connector, refresh_due)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -922,6 +977,8 @@ class MCPConnectorProxy:
             )
             _result_carrying(data, "tools")
             return {"success": True, "status_code": 200}
+        except AttemptRefused as refused:
+            return {"success": False, "error": str(refused)}
         except FalconCredentialError:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
@@ -929,7 +986,7 @@ class MCPConnectorProxy:
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             return {"success": False, "error": _mcp_request_error_message(error)}
 
-    async def _build_headers_async(self, connector):
+    async def _build_headers_async(self, connector, refresh_due=None):
         """``_build_headers`` off the event loop, under one total deadline.
 
         The work runs in its own thread, so a hanging token endpoint stalls
@@ -943,15 +1000,19 @@ class MCPConnectorProxy:
         try:
             return await asyncio.wait_for(
                 database_sync_to_async(self._build_headers, thread_sensitive=False)(
-                    connector
+                    connector, refresh_due
                 ),
                 timeout=self._background_timeout(self.TOKEN_REFRESH_DEADLINE),
             )
         except TimeoutError as e:
             raise TokenRefreshTimeout(TOKEN_REFRESH_TIMEOUT) from e
 
-    def _build_headers(self, connector):
-        """Build auth headers for the MCP server."""
+    def _build_headers(self, connector, refresh_due=None):
+        """Build auth headers for the MCP server.
+
+        ``refresh_due`` is the caller's ``_refresh_due`` answer when it rechecked
+        the connector before a token refresh; the refresh follows that answer.
+        """
         self._check_background()
         headers = {
             "Content-Type": "application/json",
@@ -959,11 +1020,13 @@ class MCPConnectorProxy:
         }
         if connector.auth_type in ("api_key", "bearer"):
             # A header name the outbound client will not send carries no
-            # credential, so the stored secret is not decrypted for it.
+            # credential: the stored secret is not decrypted for it, and the
+            # call is refused rather than sent without its credential.
             if connector.auth_type == "api_key" and not outbound.header_name_allowed(
                 connector.auth_header_name
             ):
-                return headers
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
+                raise AttemptRefused(HEADER_RESAVE_REQUIRED)
             value = (
                 decrypt_token(connector.auth_header_value)
                 if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
@@ -979,7 +1042,7 @@ class MCPConnectorProxy:
             from ee.falcon_ai.oauth_client import get_valid_access_token
 
             # Never downgrade a credential failure into an anonymous request.
-            access_token = get_valid_access_token(connector)
+            access_token = get_valid_access_token(connector, refresh_due=refresh_due)
             headers["Authorization"] = f"Bearer {access_token}"
         return headers
 

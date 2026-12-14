@@ -166,7 +166,13 @@ def _checked_agent(job: HostedHarnessJob) -> bool:
 def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
     """Refuse while the stopped build's gateway workflow is still returning. Its job
     turns terminal before the workflow returns, and starting the same id again then
-    attaches to the exiting run, which launches nothing and leaves the build Queued."""
+    attaches to the exiting run, which launches nothing and leaves the build Queued.
+
+    A build stopped before its first attempt is still asked: its workflow may be
+    returning too. A build whose reading failed is read again, not started, so no
+    gateway workflow is started for it and it is not refused when Temporal is down."""
+    if _reading_failed(job):
+        return
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     try:
@@ -183,6 +189,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "build_still_stopping",
             "This build is still stopping; try again in a moment",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -521,6 +528,14 @@ def _queue_and_start(
     return locked, point, applied
 
 
+def _refuse_build_while_telephony_paused(job: HostedHarnessJob) -> None:
+    """Before any write: a re-queued Vapi or phone build would only fail at launch."""
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        _refuse_if_saved_telephony_paused(job.payload or {})
+
+
 def retry_failed_build(
     job: HostedHarnessJob,
     *,
@@ -538,13 +553,21 @@ def retry_failed_build(
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
+    _refuse_build_while_telephony_paused(job)
     # A version read as a browser agent would fail its sandbox the same way again.
     browser_gate(
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
     fail_stale_reading(job)
-    from simulate.services.harness_versioning.first_build import rebase_moved_build
+    from simulate.services.harness_versioning.first_build import (
+        moved_build,
+        rebase_moved_build,
+    )
 
+    if moved_build(job) is not None:
+        # The rebase commits its changes before _queue_and_start asks under the lock,
+        # so a build still stopping is refused before anything is rebased.
+        _refuse_while_workflow_exits(job)
     rebased = rebase_moved_build(job, request=request, start_over=start_over)
     if rebased is not None:
         if rebased.redesigned:
@@ -584,6 +607,7 @@ def resume_build_with_inputs(
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
+    _refuse_build_while_telephony_paused(job)
     parent_runtime = (
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
@@ -622,7 +646,10 @@ def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
 
 
 def resume_parked_build(
-    job: HostedHarnessJob, *, base_url: str | None = None
+    job: HostedHarnessJob,
+    *,
+    base_url: str | None = None,
+    from_workflow: bool = False,
 ) -> HostedHarnessJob:
     """Resume a build paused on a typed build question (PLAT-3 §6.4).
 
@@ -631,6 +658,14 @@ def resume_parked_build(
     sandbox cleanup is still in flight, and enqueues the gateway workflow with
     ``resume_point="checks"`` so ``/work/authoring.tar.gz`` and ``build_inputs`` are
     uploaded on relaunch.
+
+    Before anything changes it also asks, as a retry does, whether the previous
+    attempt's gateway workflow is still returning: starting that workflow id again
+    while it is would attach to the exiting run and launch nothing. It refuses then
+    with 409 ``build_still_stopping``, and with a retryable 503
+    ``scheduler_unavailable`` when Temporal can't be asked. ``from_workflow`` is passed
+    only by the gateway's own poll activity, which resumes from inside that workflow
+    and so is never asked.
     """
     from simulate.models import HostedHarnessConversation
     from simulate.services.harness_usage import require_harness_authoring
@@ -639,6 +674,9 @@ def resume_parked_build(
 
     require_harness_authoring(str(job.organization_id))
     resolved_base_url = base_url or _public_base_url(None)
+    if not from_workflow:
+        # Asked before the job turns Queued, so a refusal leaves it parked.
+        _refuse_while_workflow_exits(job)
     previous_blocking: dict[str, Any] | None = None
     previous_conv_state: str | None = None
     with transaction.atomic():
