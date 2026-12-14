@@ -970,6 +970,9 @@ _STRUCTURED_EVENTS = (
     "vapi_api_error",
     "insight_stage_failed",
     "model_check_failed",
+    "retell_poll_backoff",
+    "retell_store_incomplete",
+    "retell_watermark_stale",
     # Sign-in callback failures (saml2_auth.views), titled by stage.
     "oauth_callback_failed",
     "oauth_token_exchange_failed",
