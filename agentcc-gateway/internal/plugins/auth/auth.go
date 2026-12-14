@@ -150,8 +150,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	// Check the routed provider ID. Internal service keys may use any routed provider.
-	if rc.Provider != "" && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(rc.Provider) {
+	// Check the routed provider ID. Internal service keys may use any routed
+	// provider. A provider resolved for a fallback model is checked by
+	// Engine.Process through AdmitProvider instead, so a refusal moves the
+	// request to a later fallback or returns the requested-model error rather
+	// than naming the fallback provider.
+	if rc.FallbackModel == "" && rc.Provider != "" && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(rc.Provider) {
 		return pipeline.ResultError(models.ErrForbidden("API key does not have access to provider: " + rc.Provider))
 	}
 
@@ -197,6 +201,57 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// AdmitModel applies the key's model list to a model the gateway uses in place
+// of the requested one, such as a primary alias, conditional route, failover
+// override or model fallback (pipeline.ModelAdmission).
+func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if !p.enabled || model == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.CanAccessModel(model) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to model: " + model)
+}
+
+// AdmitProvider applies the key's provider list to a provider resolved for a
+// fallback model or chosen after this plugin ran (pipeline.ProviderAdmission).
+// Internal service keys may use any routed provider, matching ProcessRequest.
+func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if !p.enabled || provider == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.KeyType == "internal" || apiKey.CanAccessProvider(provider) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + provider)
+}
+
+func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *authpkg.APIKey {
+	if p.keyStore == nil {
+		return nil
+	}
+	if apiKey := authpkg.ScheduledKey(ctx); apiKey != nil {
+		cur := p.keyStore.Get(apiKey.ID)
+		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
+			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] || !cur.IsActive() {
+			return nil
+		}
+		return cur
+	}
+	if id := rc.Metadata["auth_key_id"]; id != "" {
+		if cur := p.keyStore.Get(id); cur != nil {
+			return cur
+		}
+	}
+	if rawKey := extractBearerToken(rc.Metadata["authorization"]); rawKey != "" {
+		return p.keyStore.Lookup(rawKey)
+	}
+	return nil
 }
 
 // ProcessResponse is a no-op for auth.

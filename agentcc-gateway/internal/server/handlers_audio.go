@@ -230,6 +230,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -257,6 +258,15 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	// Type-assert to TranslationProvider.
 	tp, ok := provider.(providers.TranslationProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support audio translation",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
@@ -371,6 +381,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -398,6 +409,15 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	// Type-assert to TranscriptionProvider.
 	tp, ok := provider.(providers.TranscriptionProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support transcription",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
