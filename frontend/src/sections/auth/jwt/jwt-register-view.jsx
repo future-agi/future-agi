@@ -519,6 +519,9 @@ export default function JwtRegisterView() {
     setSocialLoading(provider);
     persistReturnTo();
     markAuthMethodPending(provider);
+    trackEvent(Events.ssoSignupClicked, {
+      [PropertyName.mode]: provider,
+    });
     try {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
