@@ -173633,7 +173633,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         changed_at: {
           title: "Changed at",
           description:
-            "When the environment's current versions became its default, if after the lock; else null.",
+            "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
           type: "string",
           format: "date-time",
           "x-nullable": true,

@@ -1391,9 +1391,7 @@ def compare_runs(
             counts["too_few"] += 1
         else:
             call = _verdict(round(t_rate - b_rate, 4), b_scored, t_scored)
-            counts[
-                {"improved": "better", "worse": "worse"}.get(call, "same")
-            ] += 1
+            counts[{"improved": "better", "worse": "worse"}.get(call, "same")] += 1
         scenarios_out.append(
             {
                 "scenario": scenario,

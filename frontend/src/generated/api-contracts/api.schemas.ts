@@ -45283,7 +45283,7 @@ export interface RlUiLockListItemApi {
   unlocked_at: string;
   /** The environment's scenario or environment version is no longer the one this lock froze. */
   stale: boolean;
-  /** When the environment's current versions became its default, if after the lock; else null. */
+  /** When the environment's current versions became its default (or last changed their default agent), if after the lock; else null. */
   changed_at: string;
 }
 

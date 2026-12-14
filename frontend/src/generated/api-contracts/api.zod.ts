@@ -108736,7 +108736,7 @@ export const SimulateApiRlUiLocksListResponse = zod.object({
         .string()
         .datetime({ offset: true })
         .describe(
-          "When the environment's current versions became its default, if after the lock; else null.",
+          "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
         ),
     }),
   ),
