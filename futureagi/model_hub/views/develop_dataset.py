@@ -285,6 +285,7 @@ from model_hub.utils.api_column_request import (
     redirect_message,
     resolve_secret_value,
     response_text,
+    sanitize_operation_metadata,
     scoped_secrets,
     send_api_request,
     vector_db_config_error,
@@ -2892,7 +2893,7 @@ class GetDatasetTableView(APIView):
 
                     status = column.status
                     metadata = {"run_prompt": False, "run_prompt_id": []}
-                    column_metadata = column.metadata
+                    column_metadata = sanitize_operation_metadata(column)
                     # Historical columns can have NULL (and JSONField can
                     # technically contain a non-object). Presentation
                     # metadata is optional; it must not make an otherwise
