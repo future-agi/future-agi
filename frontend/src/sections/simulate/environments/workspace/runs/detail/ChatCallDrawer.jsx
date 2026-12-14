@@ -58,6 +58,7 @@ import {
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
+import GraderVerdictReview from "./calibration/GraderVerdictReview";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
@@ -117,6 +118,7 @@ export default function ChatCallDrawer({
   onOpenTrial,
   openingId = null,
   wide = false,
+  reviewable = false,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
   useEffect(() => {
@@ -835,6 +837,20 @@ export default function ChatCallDrawer({
                 showAddEvals={false}
               />
             )}
+            {side === "evals" && !attempt && (
+              <GraderVerdictReview
+                executionId={executionId}
+                callId={task.id}
+                reviewable={reviewable}
+                evals={evalResults
+                  .filter((result) => result.id)
+                  .map((result) => ({
+                    id: String(result.id),
+                    name: result.name,
+                    passed: result.passed ?? null,
+                  }))}
+              />
+            )}
 
             {side === "messages" && (
               <Box
@@ -879,6 +895,8 @@ export default function ChatCallDrawer({
   );
 }
 ChatCallDrawer.propTypes = {
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,

@@ -916,6 +916,7 @@ import type {
   InsightRunResponseApi,
   InsightRunStopResponseApi,
   InsightUnitsResponseApi,
+  InstallRequestApi,
   InstantEvalBadRequestApi,
   InstantEvalControlRequestApi,
   InstantEvalControlResponseApi,
@@ -1332,6 +1333,7 @@ import type {
   PublishGroupingApi,
   PublishInvestigationRequestApi,
   PublishInvestigationResponseApi,
+  PublishRequestApi,
   PublishSeverityApi,
   QueueAddItemsResponseApi,
   QueueAddLabelResponseApi,
@@ -1398,6 +1400,7 @@ import type {
   RlRunsApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
+  RunAgreementResponseApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
   RunExportV3RequestApi,
@@ -1408,6 +1411,8 @@ import type {
   RunPromptColumnPreviewResponseApi,
   RunPromptForRowsRequestApi,
   RunPromptOptionsResponseApi,
+  RunRegradeRequestApi,
+  RunRegradeResponseApi,
   RunTestAnalyticsApi,
   RunTestCallExecutionsResponseApi,
   RunTestChatExecutionResponseApi,
@@ -1422,6 +1427,11 @@ import type {
   RunTestResponseApi,
   RunTestScenarioItemResponseApi,
   RunTracesV3ResponseApi,
+  RunVerdictOverrideApi,
+  RunVerdictOverrideClearApi,
+  RunVerdictOverrideClearResponseApi,
+  RunVerdictOverrideListResponseApi,
+  RunVerdictOverrideSetApi,
   SAMLErrorResponseApi,
   SAMLIDPUploadDetailResponseApi,
   SAMLIDPUploadListResponseApi,
@@ -1617,6 +1627,7 @@ import type {
   SimulateScenariosListParams,
   SimulateTestExecutionsPreviewCallsListParams,
   SimulateTestExecutionsReadParams,
+  SimulateTestExecutionsVerdictOverridesListParams,
   SimulateV3CallExecutionSandboxLogsParams,
   SimulateV3CallExecutionWorkersParams,
   SimulateV3TestExecutionAsksParams,
@@ -1878,6 +1889,11 @@ import type {
   SubmitAnnotationsApi,
   SubscriptionPlansResponseApi,
   SubscriptionStatusResponseApi,
+  SuiteScheduleApi,
+  SuiteScheduleCreateApi,
+  SuiteScheduleHistoryResponseApi,
+  SuiteScheduleListResponseApi,
+  SuiteScheduleUpdateApi,
   SwitchWorkspaceApi,
   SwitchWorkspaceResponseApi,
   SyncLogApi,
@@ -86328,6 +86344,451 @@ export const simulateApiHarnessEnvironmentsScenarioQualityReviewUpdate = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsSuiteSchedulesListResponse200 = {
+  data: SuiteScheduleListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesListResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesListResponseError =
+  simulateApiHarnessEnvironmentsSuiteSchedulesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesListResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesListResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesListResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesListUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/`;
+};
+
+/**
+ * Every schedule of the environment's named suites.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesListResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesListResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse201 = {
+  data: SuiteScheduleApi;
+  status: 201;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 201 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseError = (
+  | simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse403
+  | simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesCreateUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/`;
+};
+
+/**
+ * Schedule a named suite daily or weekly, pinned to an environment version.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesCreate = async (
+  environmentId: string,
+  suiteScheduleCreateApi: SuiteScheduleCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesCreateResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesCreateUrl(environmentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(suiteScheduleCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesReadResponse200 = {
+  data: SuiteScheduleApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseError =
+  simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesReadResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesReadResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesReadUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/`;
+};
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesRead = async (
+  environmentId: string,
+  scheduleId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesReadResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesReadResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesReadUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse200 =
+  {
+    data: SuiteScheduleApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseError =
+  (
+    | simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse403
+    | simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/`;
+};
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdate = async (
+  environmentId: string,
+  scheduleId: string,
+  suiteScheduleUpdateApi: SuiteScheduleUpdateApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesPartialUpdateUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(suiteScheduleUpdateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 204 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseError = (
+  | simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse403
+  | simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesDeleteUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/`;
+};
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesDelete = async (
+  environmentId: string,
+  scheduleId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesDeleteResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesDeleteUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse200 = {
+  data: SuiteScheduleHistoryResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseError =
+  simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesHistoryUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/history/`;
+};
+
+/**
+ * Each slot of the schedule, newest first: its run, status, pass rate and regression flag.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesHistory = async (
+  environmentId: string,
+  scheduleId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesHistoryResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesHistoryUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse200 = {
+  data: SuiteScheduleApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseError = (
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse403
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesPauseUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/pause/`;
+};
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesPause = async (
+  environmentId: string,
+  scheduleId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesPauseResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesPauseUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse200 = {
+  data: SuiteScheduleApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseSuccess =
+  simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseError = (
+  | simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse403
+  | simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse =
+  | simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseSuccess
+  | simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponseError;
+
+export const getSimulateApiHarnessEnvironmentsSuiteSchedulesResumeUrl = (
+  environmentId: string,
+  scheduleId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/suite-schedules/${scheduleId}/resume/`;
+};
+
+/**
+ * Daily or weekly runs of a named suite, their history and regression flags.
+ */
+export const simulateApiHarnessEnvironmentsSuiteSchedulesResume = async (
+  environmentId: string,
+  scheduleId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsSuiteSchedulesResumeResponse>(
+    getSimulateApiHarnessEnvironmentsSuiteSchedulesResumeUrl(
+      environmentId,
+      scheduleId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsReadResponse200 = {
   data: HarnessEnvironmentDetailApi;
   status: 200;
@@ -94944,6 +95405,198 @@ export const simulateApiHarnessReleasesFit = async (
   );
 };
 
+export type simulateApiHarnessReleasesPublishingInstallResponse201 = {
+  data: InstallRequestApi;
+  status: 201;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 403>;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallResponseSuccess =
+  simulateApiHarnessReleasesPublishingInstallResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesPublishingInstallResponseError = (
+  | simulateApiHarnessReleasesPublishingInstallResponse403
+  | simulateApiHarnessReleasesPublishingInstallResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallResponse =
+  | simulateApiHarnessReleasesPublishingInstallResponseSuccess
+  | simulateApiHarnessReleasesPublishingInstallResponseError;
+
+export const getSimulateApiHarnessReleasesPublishingInstallUrl = () => {
+  return `/simulate/api/harness-releases/publishing/install/`;
+};
+
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const simulateApiHarnessReleasesPublishingInstall = async (
+  installRequestApi: InstallRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesPublishingInstallResponse> => {
+  return apiMutator<simulateApiHarnessReleasesPublishingInstallResponse>(
+    getSimulateApiHarnessReleasesPublishingInstallUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(installRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesPublishingInstallsResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessReleasesPublishingInstallsResponseSuccess =
+  simulateApiHarnessReleasesPublishingInstallsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesPublishingInstallsResponseError =
+  simulateApiHarnessReleasesPublishingInstallsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessReleasesPublishingInstallsResponse =
+  | simulateApiHarnessReleasesPublishingInstallsResponseSuccess
+  | simulateApiHarnessReleasesPublishingInstallsResponseError;
+
+export const getSimulateApiHarnessReleasesPublishingInstallsUrl = () => {
+  return `/simulate/api/harness-releases/publishing/installs/`;
+};
+
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const simulateApiHarnessReleasesPublishingInstalls = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesPublishingInstallsResponse> => {
+  return apiMutator<simulateApiHarnessReleasesPublishingInstallsResponse>(
+    getSimulateApiHarnessReleasesPublishingInstallsUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesPublishingPublishResponse201 = {
+  data: PublishRequestApi;
+  status: 201;
+};
+
+export type simulateApiHarnessReleasesPublishingPublishResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesPublishingPublishResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 403>;
+};
+
+export type simulateApiHarnessReleasesPublishingPublishResponseSuccess =
+  simulateApiHarnessReleasesPublishingPublishResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesPublishingPublishResponseError = (
+  | simulateApiHarnessReleasesPublishingPublishResponse403
+  | simulateApiHarnessReleasesPublishingPublishResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesPublishingPublishResponse =
+  | simulateApiHarnessReleasesPublishingPublishResponseSuccess
+  | simulateApiHarnessReleasesPublishingPublishResponseError;
+
+export const getSimulateApiHarnessReleasesPublishingPublishUrl = () => {
+  return `/simulate/api/harness-releases/publishing/publish/`;
+};
+
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const simulateApiHarnessReleasesPublishingPublish = async (
+  publishRequestApi: PublishRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesPublishingPublishResponse> => {
+  return apiMutator<simulateApiHarnessReleasesPublishingPublishResponse>(
+    getSimulateApiHarnessReleasesPublishingPublishUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(publishRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesPublishingVersionsResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesPublishingVersionsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessReleasesPublishingVersionsResponseSuccess =
+  simulateApiHarnessReleasesPublishingVersionsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesPublishingVersionsResponseError =
+  simulateApiHarnessReleasesPublishingVersionsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessReleasesPublishingVersionsResponse =
+  | simulateApiHarnessReleasesPublishingVersionsResponseSuccess
+  | simulateApiHarnessReleasesPublishingVersionsResponseError;
+
+export const getSimulateApiHarnessReleasesPublishingVersionsUrl = () => {
+  return `/simulate/api/harness-releases/publishing/versions/`;
+};
+
+/**
+ * Publish a private environment version to the organization, list an environment's
+versions, and install one exact version into the current workspace.
+ */
+export const simulateApiHarnessReleasesPublishingVersions = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesPublishingVersionsResponse> => {
+  return apiMutator<simulateApiHarnessReleasesPublishingVersionsResponse>(
+    getSimulateApiHarnessReleasesPublishingVersionsUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiHarnessSourceReviewsCreateResponse201 = {
   data: HarnessSourceReviewReadApi;
   status: 201;
@@ -102888,6 +103541,150 @@ export const simulateTestExecutionsEvalExplanationSummaryRefreshCreate = async (
   );
 };
 
+export type simulateTestExecutionsGraderAgreementListResponse200 = {
+  data: RunAgreementResponseApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponse400 = {
+  data: ErrorResponseApi;
+  status: 400;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponse403 = {
+  data: ErrorResponseApi;
+  status: 403;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponse409 = {
+  data: ErrorResponseApi;
+  status: 409;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponseSuccess =
+  simulateTestExecutionsGraderAgreementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsGraderAgreementListResponseError = (
+  | simulateTestExecutionsGraderAgreementListResponse400
+  | simulateTestExecutionsGraderAgreementListResponse403
+  | simulateTestExecutionsGraderAgreementListResponse404
+  | simulateTestExecutionsGraderAgreementListResponse409
+  | simulateTestExecutionsGraderAgreementListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsGraderAgreementListResponse =
+  | simulateTestExecutionsGraderAgreementListResponseSuccess
+  | simulateTestExecutionsGraderAgreementListResponseError;
+
+export const getSimulateTestExecutionsGraderAgreementListUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/grader-agreement/`;
+};
+
+/**
+ * Agreement between each grader of a run and the reviewers' verdicts.
+ */
+export const simulateTestExecutionsGraderAgreementList = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsGraderAgreementListResponse> => {
+  return apiMutator<simulateTestExecutionsGraderAgreementListResponse>(
+    getSimulateTestExecutionsGraderAgreementListUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse200 = {
+  data: RunRegradeResponseApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse400 = {
+  data: ErrorResponseApi;
+  status: 400;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse409 = {
+  data: ErrorResponseApi;
+  status: 409;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+  };
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponseSuccess =
+  simulateTestExecutionsGraderAgreementRegradeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponseError = (
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponse400
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponse403
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponse404
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponse409
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsGraderAgreementRegradeCreateResponse =
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponseSuccess
+  | simulateTestExecutionsGraderAgreementRegradeCreateResponseError;
+
+export const getSimulateTestExecutionsGraderAgreementRegradeCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/grader-agreement/regrade/`;
+};
+
+/**
+ * Only calls with a pass or fail verdict are graded; the agent is not run again.
+ */
+export const simulateTestExecutionsGraderAgreementRegradeCreate = async (
+  testExecutionId: string,
+  runRegradeRequestApi: RunRegradeRequestApi,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsGraderAgreementRegradeCreateResponse> => {
+  return apiMutator<simulateTestExecutionsGraderAgreementRegradeCreateResponse>(
+    getSimulateTestExecutionsGraderAgreementRegradeCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runRegradeRequestApi),
+    },
+  );
+};
+
 export type simulateTestExecutionsKpisListResponse200 = {
   data: RunTestKPIsResponseApi;
   status: 200;
@@ -103436,6 +104233,234 @@ export const simulateTestExecutionsTranscriptsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponse200 = {
+  data: RunVerdictOverrideListResponseApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponse400 = {
+  data: ErrorResponseApi;
+  status: 400;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponse409 = {
+  data: ErrorResponseApi;
+  status: 409;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409>;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponseSuccess =
+  simulateTestExecutionsVerdictOverridesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsVerdictOverridesListResponseError = (
+  | simulateTestExecutionsVerdictOverridesListResponse400
+  | simulateTestExecutionsVerdictOverridesListResponse404
+  | simulateTestExecutionsVerdictOverridesListResponse409
+  | simulateTestExecutionsVerdictOverridesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsVerdictOverridesListResponse =
+  | simulateTestExecutionsVerdictOverridesListResponseSuccess
+  | simulateTestExecutionsVerdictOverridesListResponseError;
+
+export const getSimulateTestExecutionsVerdictOverridesListUrl = (
+  testExecutionId: string,
+  params?: SimulateTestExecutionsVerdictOverridesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/test-executions/${testExecutionId}/verdict-overrides/?${stringifiedParams}`
+    : `/simulate/test-executions/${testExecutionId}/verdict-overrides/`;
+};
+
+/**
+ * Every reviewer verdict on this run, optionally for one grader.
+ */
+export const simulateTestExecutionsVerdictOverridesList = async (
+  testExecutionId: string,
+  params?: SimulateTestExecutionsVerdictOverridesListParams,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsVerdictOverridesListResponse> => {
+  return apiMutator<simulateTestExecutionsVerdictOverridesListResponse>(
+    getSimulateTestExecutionsVerdictOverridesListUrl(testExecutionId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse200 = {
+  data: RunVerdictOverrideApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse400 = {
+  data: ErrorResponseApi;
+  status: 400;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse409 = {
+  data: ErrorResponseApi;
+  status: 409;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponseSuccess =
+  simulateTestExecutionsVerdictOverridesUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsVerdictOverridesUpdateResponseError = (
+  | simulateTestExecutionsVerdictOverridesUpdateResponse400
+  | simulateTestExecutionsVerdictOverridesUpdateResponse403
+  | simulateTestExecutionsVerdictOverridesUpdateResponse404
+  | simulateTestExecutionsVerdictOverridesUpdateResponse409
+  | simulateTestExecutionsVerdictOverridesUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsVerdictOverridesUpdateResponse =
+  | simulateTestExecutionsVerdictOverridesUpdateResponseSuccess
+  | simulateTestExecutionsVerdictOverridesUpdateResponseError;
+
+export const getSimulateTestExecutionsVerdictOverridesUpdateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/verdict-overrides/`;
+};
+
+/**
+ * Set your verdict on one grader for one call; setting it again updates it.
+ */
+export const simulateTestExecutionsVerdictOverridesUpdate = async (
+  testExecutionId: string,
+  runVerdictOverrideSetApi: RunVerdictOverrideSetApi,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsVerdictOverridesUpdateResponse> => {
+  return apiMutator<simulateTestExecutionsVerdictOverridesUpdateResponse>(
+    getSimulateTestExecutionsVerdictOverridesUpdateUrl(testExecutionId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runVerdictOverrideSetApi),
+    },
+  );
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse200 = {
+  data: RunVerdictOverrideClearResponseApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse400 = {
+  data: ErrorResponseApi;
+  status: 400;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse409 = {
+  data: ErrorResponseApi;
+  status: 409;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponseSuccess =
+  simulateTestExecutionsVerdictOverridesDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsVerdictOverridesDeleteResponseError = (
+  | simulateTestExecutionsVerdictOverridesDeleteResponse400
+  | simulateTestExecutionsVerdictOverridesDeleteResponse403
+  | simulateTestExecutionsVerdictOverridesDeleteResponse404
+  | simulateTestExecutionsVerdictOverridesDeleteResponse409
+  | simulateTestExecutionsVerdictOverridesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsVerdictOverridesDeleteResponse =
+  | simulateTestExecutionsVerdictOverridesDeleteResponseSuccess
+  | simulateTestExecutionsVerdictOverridesDeleteResponseError;
+
+export const getSimulateTestExecutionsVerdictOverridesDeleteUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/verdict-overrides/`;
+};
+
+/**
+ * Clear your verdict on one grader for one call.
+ */
+export const simulateTestExecutionsVerdictOverridesDelete = async (
+  testExecutionId: string,
+  runVerdictOverrideClearApi: RunVerdictOverrideClearApi,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsVerdictOverridesDeleteResponse> => {
+  return apiMutator<simulateTestExecutionsVerdictOverridesDeleteResponse>(
+    getSimulateTestExecutionsVerdictOverridesDeleteUrl(testExecutionId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runVerdictOverrideClearApi),
     },
   );
 };

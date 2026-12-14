@@ -135,6 +135,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Discard environment versions built by Validate that nobody saved within a week",
     ),
     ScheduleConfig(
+        schedule_id="tick-suite-schedules",
+        activity_name="tick_suite_schedules",
+        interval_seconds=300,
+        queue="default",
+        description="Launch due scheduled suite runs and record the results of finished ones",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-orphan-remote-browser-sessions",
         activity_name="sweep_orphan_remote_browser_sessions",
         interval_seconds=300,

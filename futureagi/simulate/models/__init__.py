@@ -102,6 +102,7 @@ from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
+from .run_calibration import RunVerdictOverride
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
@@ -225,4 +226,14 @@ __all__ = [
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
     "SimulationRunPolicy",
+    "RunVerdictOverride",
 ]
+
+from .suite_schedule import SuiteSchedule, SuiteScheduleRun  # noqa: E402
+
+__all__ += ["SuiteSchedule", "SuiteScheduleRun"]
+
+from .harness_release import ReleaseVisibility  # noqa: E402
+from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
+
+__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]

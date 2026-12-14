@@ -439,6 +439,7 @@ def list_releases(organization) -> list[dict[str, Any]]:
                 "digest": environment.digest,
                 "name": environment.name,
                 "system": environment.organization_id is None,
+                "visibility": environment.visibility,
                 "parent": (
                     {
                         "digest": environment.parent.digest,

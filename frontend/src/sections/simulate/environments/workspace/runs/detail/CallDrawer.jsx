@@ -33,6 +33,7 @@ export default function CallDrawer({
   onPickTrial,
   onOpenTrial,
   openingId = null,
+  reviewable = false,
 }) {
   const open = !!task;
   const voice = isVoiceCall(task, agentType);
@@ -123,6 +124,7 @@ export default function CallDrawer({
             onOpenTrial={onOpenTrial}
             openingId={openingId}
             wide={wide}
+            reviewable={reviewable}
           />
         ))}
     </Drawer>
@@ -138,6 +140,8 @@ CallDrawer.propTypes = {
     sourceScenarioKey: PropTypes.string,
   }),
   executionId: PropTypes.string,
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   agentType: PropTypes.string,
   onClose: PropTypes.func,
   onPrev: PropTypes.func,

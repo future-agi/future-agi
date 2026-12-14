@@ -15,3 +15,4 @@ from .hosted_harness_conversation import *  # noqa: F403
 from .rl_evaluations import *  # noqa: F403
 from .rl_sessions import *  # noqa: F403
 from .scenario_tasks import *  # noqa: F403
+from .suite_schedules import *  # noqa: F403

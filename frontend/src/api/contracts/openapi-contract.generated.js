@@ -41269,6 +41269,165 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{environment_id}/suite-schedules/": {
+      get: {
+        operationId: "simulate_api_harness-environments_suite_schedules_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SuiteScheduleListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "simulate_api_harness-environments_suite_schedules_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SuiteScheduleCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/SuiteSchedule",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/":
+      {
+        get: {
+          operationId: "simulate_api_harness-environments_suite_schedules_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SuiteSchedule",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+        patch: {
+          operationId:
+            "simulate_api_harness-environments_suite_schedules_partial_update",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/SuiteScheduleUpdate",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SuiteSchedule",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+        delete: {
+          operationId:
+            "simulate_api_harness-environments_suite_schedules_delete",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/history/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_suite_schedules_history",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SuiteScheduleHistoryResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/pause/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_suite_schedules_pause",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EmptyRequest",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SuiteSchedule",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/resume/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_suite_schedules_resume",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EmptyRequest",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SuiteSchedule",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/simulate/api/harness-environments/{id}/": {
       get: {
         operationId: "simulate_api_harness-environments_read",
@@ -45597,6 +45756,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-releases/publishing/install/": {
+      post: {
+        operationId: "simulate_api_harness-releases_publishing_install",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/InstallRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/InstallRequest",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/publishing/installs/": {
+      get: {
+        operationId: "simulate_api_harness-releases_publishing_installs",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/publishing/publish/": {
+      post: {
+        operationId: "simulate_api_harness-releases_publishing_publish",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/PublishRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/PublishRequest",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/publishing/versions/": {
+      get: {
+        operationId: "simulate_api_harness-releases_publishing_versions",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-source-reviews/": {
       post: {
         operationId: "simulate_api_harness-source-reviews_create",
@@ -49308,6 +49539,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/test-executions/{test_execution_id}/grader-agreement/": {
+      get: {
+        operationId: "simulate_test-executions_grader-agreement_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunAgreementResponse",
+          },
+          400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/test-executions/{test_execution_id}/grader-agreement/regrade/": {
+      post: {
+        operationId: "simulate_test-executions_grader-agreement_regrade_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunRegradeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunRegradeResponse",
+          },
+          400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/test-executions/{test_execution_id}/kpis/": {
       get: {
         operationId: "simulate_test-executions_kpis_list",
@@ -49545,6 +49836,99 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ErrorResponse",
           },
           500: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/test-executions/{test_execution_id}/verdict-overrides/": {
+      get: {
+        operationId: "simulate_test-executions_verdict-overrides_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          grader_key: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunVerdictOverrideListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "simulate_test-executions_verdict-overrides_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunVerdictOverrideSet",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunVerdictOverride",
+          },
+          400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "simulate_test-executions_verdict-overrides_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunVerdictOverrideClear",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunVerdictOverrideClearResponse",
+          },
+          400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/ErrorResponse",
           },
           default: {
@@ -98717,6 +99101,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InstallRequest: {
+      required: ["name", "version"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
     InstantEvalBadRequest: {
       type: "object",
       properties: {
@@ -107879,6 +108280,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PublishRequest: {
+      required: ["release_id"],
+      type: "object",
+      properties: {
+        release_id: {
+          title: "Release id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     PublishSeverity: {
       required: ["lease_token", "receipt_id"],
       type: "object",
@@ -109586,6 +109998,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunAgreementResponse: {
+      required: ["test_execution_id", "graders"],
+      type: "object",
+      properties: {
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+        },
+        graders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GraderAgreement",
+          },
+        },
+      },
+    },
     RunAnalyticsV3Response: {
       required: [
         "dashboard",
@@ -109972,6 +110401,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/RunPromptOptionsResult",
+        },
+      },
+    },
+    RunRegradeRequest: {
+      required: ["grader_key"],
+      type: "object",
+      properties: {
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        config: {
+          title: "Config",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+        },
+      },
+    },
+    RunRegradeResponse: {
+      required: [
+        "grader_key",
+        "regraded_calls",
+        "failed_calls",
+        "before",
+        "after",
+      ],
+      type: "object",
+      properties: {
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          minLength: 1,
+        },
+        regraded_calls: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        failed_calls: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        before: {
+          $ref: "#/definitions/GraderAgreement",
+        },
+        after: {
+          $ref: "#/definitions/GraderAgreement",
         },
       },
     },
@@ -110791,6 +111287,137 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RunTrace",
           },
+        },
+      },
+    },
+    RunVerdictOverride: {
+      required: [
+        "id",
+        "call_execution_id",
+        "grader_key",
+        "verdict",
+        "note",
+        "reviewer_id",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          format: "uuid",
+        },
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          minLength: 1,
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          minLength: 1,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        reviewer_id: {
+          title: "Reviewer id",
+          type: "string",
+          format: "uuid",
+        },
+        reviewer_name: {
+          title: "Reviewer name",
+          type: "string",
+          readOnly: true,
+        },
+        is_mine: {
+          title: "Is mine",
+          type: "boolean",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    RunVerdictOverrideClear: {
+      required: ["call_execution_id", "grader_key"],
+      type: "object",
+      properties: {
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          format: "uuid",
+        },
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    RunVerdictOverrideClearResponse: {
+      required: ["cleared"],
+      type: "object",
+      properties: {
+        cleared: {
+          title: "Cleared",
+          type: "boolean",
+        },
+      },
+    },
+    RunVerdictOverrideListResponse: {
+      required: ["overrides"],
+      type: "object",
+      properties: {
+        overrides: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunVerdictOverride",
+          },
+        },
+      },
+    },
+    RunVerdictOverrideSet: {
+      required: ["call_execution_id", "grader_key", "verdict"],
+      type: "object",
+      properties: {
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          format: "uuid",
+        },
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "fail", "na"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 2000,
         },
       },
     },
@@ -119729,6 +120356,231 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/SubscriptionStatusResult",
+        },
+      },
+    },
+    SuiteSchedule: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        named_suite_id: {
+          title: "Named suite id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        named_suite_name: {
+          title: "Named suite name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        environment_version_id: {
+          title: "Environment version id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        environment_version_number: {
+          title: "Environment version number",
+          type: "string",
+          readOnly: true,
+        },
+        cadence: {
+          title: "Cadence",
+          type: "string",
+          enum: ["daily", "weekly"],
+          readOnly: true,
+        },
+        hour_utc: {
+          title: "Hour utc",
+          type: "integer",
+          readOnly: true,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          readOnly: true,
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+          readOnly: true,
+        },
+        regression_threshold_pts: {
+          title: "Regression threshold pts",
+          type: "integer",
+          readOnly: true,
+        },
+        next_run_at: {
+          title: "Next run at",
+          type: "string",
+          readOnly: true,
+        },
+        last_run: {
+          title: "Last run",
+          type: "string",
+          readOnly: true,
+        },
+        created_by_email: {
+          title: "Created by email",
+          type: "string",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
+    },
+    SuiteScheduleCreate: {
+      required: ["named_suite_id", "cadence", "hour_utc"],
+      type: "object",
+      properties: {
+        named_suite_id: {
+          title: "Named suite id",
+          type: "string",
+          format: "uuid",
+        },
+        environment_version_id: {
+          title: "Environment version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        cadence: {
+          title: "Cadence",
+          type: "string",
+          enum: ["daily", "weekly"],
+        },
+        hour_utc: {
+          title: "Hour utc",
+          type: "integer",
+          maximum: 23,
+          minimum: 0,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          maximum: 6,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 20,
+          minimum: 1,
+        },
+        regression_threshold_pts: {
+          title: "Regression threshold pts",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+      },
+    },
+    SuiteScheduleHistoryResponse: {
+      required: ["schedule", "runs"],
+      type: "object",
+      properties: {
+        schedule: {
+          $ref: "#/definitions/SuiteSchedule",
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SuiteScheduleRun",
+          },
+        },
+      },
+    },
+    SuiteScheduleListResponse: {
+      required: ["schedules"],
+      type: "object",
+      properties: {
+        schedules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SuiteSchedule",
+          },
+        },
+      },
+    },
+    SuiteScheduleUpdate: {
+      type: "object",
+      properties: {
+        named_suite_id: {
+          title: "Named suite id",
+          type: "string",
+          format: "uuid",
+        },
+        environment_version_id: {
+          title: "Environment version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        cadence: {
+          title: "Cadence",
+          type: "string",
+          enum: ["daily", "weekly"],
+        },
+        hour_utc: {
+          title: "Hour utc",
+          type: "integer",
+          maximum: 23,
+          minimum: 0,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          maximum: 6,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+        },
+        regression_threshold_pts: {
+          title: "Regression threshold pts",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
         },
       },
     },
@@ -160759,6 +161611,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GraderAgreement: {
+      required: [
+        "grader_key",
+        "name",
+        "eval_config_id",
+        "regradable",
+        "labelled",
+        "labelled_calls",
+        "not_applicable",
+        "unscored",
+        "agreement_rate",
+        "cohens_kappa",
+        "baseline_label",
+        "baseline_rate",
+      ],
+      type: "object",
+      properties: {
+        grader_key: {
+          title: "Grader key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        regradable: {
+          title: "Regradable",
+          type: "boolean",
+        },
+        labelled: {
+          title: "Labelled",
+          type: "integer",
+        },
+        labelled_calls: {
+          title: "Labelled calls",
+          type: "integer",
+        },
+        not_applicable: {
+          title: "Not applicable",
+          type: "integer",
+        },
+        unscored: {
+          title: "Unscored",
+          type: "integer",
+        },
+        agreement_rate: {
+          title: "Agreement rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        cohens_kappa: {
+          title: "Cohens kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_label: {
+          title: "Baseline label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        baseline_rate: {
+          title: "Baseline rate",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     AnalyticsExecution: {
       required: ["id", "name", "started_at", "completed_at"],
       type: "object",
@@ -173887,6 +174815,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "decimal",
           "x-nullable": true,
+        },
+      },
+    },
+    SuiteScheduleRun: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        slot_at: {
+          title: "Slot at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["running", "completed", "failed", "cancelled", "skipped"],
+          readOnly: true,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        previous_pass_rate: {
+          title: "Previous pass rate",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        regression: {
+          title: "Regression",
+          type: "boolean",
+          readOnly: true,
+        },
+        skip_code: {
+          title: "Skip code",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        skip_reason: {
+          title: "Skip reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
         },
       },
     },
