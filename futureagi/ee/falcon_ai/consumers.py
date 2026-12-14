@@ -1740,22 +1740,25 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             elif f.content_type and f.content_type.startswith("image/"):
                 # Read private image via authenticated storage client and convert to base64
                 try:
-                    img_bytes = None
-                    if f.storage_key:
-                        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-                        from tfc.utils import storage_client
+                    from tfc.utils import storage_client
+                    from tfc.utils.redaction import http_client_span_url_scope
 
-                        client = storage_client.get_storage_client()
-                        obj = client.get_object(UPLOAD_BUCKET_NAME, f.storage_key)
-                        try:
-                            img_bytes = obj.read()
-                        finally:
-                            obj.close()
-                            obj.release_conn()
+                    img_bytes = None
+                    if f.storage_key and f.storage_key.startswith(
+                        storage_client.PRIVATE_PREFIXES
+                    ):
+                        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
+                        with http_client_span_url_scope(redact_path=True):
+                            client = storage_client.get_storage_client()
+                            obj = client.get_object(UPLOAD_BUCKET_NAME, f.storage_key)
+                            try:
+                                img_bytes = obj.read()
+                            finally:
+                                obj.close()
+                                obj.release_conn()
                     else:
                         import httpx
-
-                        from tfc.utils.redaction import http_client_span_url_scope
 
                         with http_client_span_url_scope(redact_path=True):
                             resp = httpx.get(f.storage_url, timeout=10)
