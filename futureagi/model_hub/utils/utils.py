@@ -16,13 +16,22 @@ from django.utils.functional import SimpleLazyObject
 from huggingface_hub.errors import HfHubHTTPError
 from litellm.llms.custom_llm import CustomLLM, ModelResponse
 
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+try:
+    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+except ImportError:
+    from model_hub._compat.ext_symbols import AVAILABLE_MODELS
 from model_hub.models.ai_model import AIModel
-from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import post_custom_endpoint
+from model_hub.services.huggingface_access import (
+    HubAccessTokenNeeded,
+    hub_client_token,
+    hub_headers,
+    needs_access_token,
+    organization_hub_token,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
@@ -34,11 +43,6 @@ from model_hub.utils.custom_model_credentials import (
     vertex_location,
 )
 from sockets.targets import relay_delivery
-from tfc.settings.settings import (
-    HUGGINGFACE_API_TOKEN,
-    HUGGINGFACE_API_TOKEN_1,
-    HUGGINGFACE_API_TOKEN_2,
-)
 from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.types import ClickhouseDatatypes
@@ -538,17 +542,24 @@ async def send_message_to_channel_async(organization_id, message):
         # raise e
 
 
+def _uuid_group(uuid, organization_id):
+    """The group of stream ``uuid`` in ``organization_id``; None without an
+    organization: a stream message is only ever delivered inside its
+    organization."""
+    if organization_id is None:
+        logger.warning("websocket_uuid_message_without_organization", uuid=str(uuid))
+        return None
+    return f"uuid_org_{organization_id}_{uuid}"
+
+
 async def send_message_to_uuid_async(uuid, message, organization_id=None):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    if uuid is None:
+    channel_name = _uuid_group(uuid, organization_id)
+    if channel_name is None:
         return
-    if organization_id is None:
-        # The legacy unscoped producer does not participate in the v2 protocol.
-        channel_name, event = f"uuid_{uuid}", {"type": "send_data", "data": message}
-    else:
-        channel_name, event = relay_delivery(organization_id, message, uuid)
+    event = {"type": "send_data", "data": message}
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -651,6 +662,25 @@ def send_message_to_uuid(uuid, message, organization_id=None):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
+        # Create a fresh channel layer within this new loop context
+        async def run_with_new_channel_layer():
+            if not isinstance(message, dict):
+                logger.exception(f"Message is not a dictionary: {message}")  # noqa: G004
+                return
+            channel_name = _uuid_group(uuid, organization_id)
+            if channel_name is None:
+                return
+            # Get a fresh channel layer in this loop's context
+            channel_layer = get_channel_layer()
+            try:
+                event = {"type": "send_data", "data": message}
+                await channel_layer.group_send(channel_name, event)
+            except Exception as e:
+                logger.exception(
+                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"  # noqa: G004
+                )
+                # raise e
+
         try:
             new_loop.run_until_complete(
                 send_message_to_uuid_async(uuid, message, organization_id)
@@ -684,22 +714,44 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
             new_loop.close()
 
 
-# Function to load huggingface dataset with token rotation
+# Function to load huggingface dataset, retrying a failed Hub call with the same token
 def load_hf_dataset_with_retries(
-    dataset_name, config_name, split, organization_id, max_reties=3, streaming=True
+    dataset_name,
+    config_name,
+    split,
+    organization_id,
+    max_reties=3,
+    streaming=True,
+    revision=None,
 ):
-    auth_token = ApiKey.objects.filter(
-        organization_id=organization_id, provider="huggingface"
-    ).first()
-    hf_token = (
-        auth_token._actual_key
-        if auth_token and auth_token._actual_key
-        else HUGGINGFACE_API_TOKEN
-    )
+    # The organization's saved Hugging Face key, or no token. A saved key this
+    # deployment cannot decrypt raises (KeyUnreadable).
+    hf_token = organization_hub_token(organization_id)
     for attempt in range(max_reties):
         try:
+            if revision:
+                from tfc.utils.lazy_extras import load_extra
+
+                snapshot = load_extra("datasets", "ml").load_dataset(
+                    dataset_name,
+                    name=config_name,
+                    split=split,
+                    streaming=True,
+                    token=hub_client_token(hf_token),
+                    revision=revision,
+                )
+                if streaming:
+                    return snapshot
+                if snapshot.features is None:
+                    raise ValueError("The selected revision has no declared schema")
+                return {
+                    "features": [
+                        {"name": name, "type": feature}
+                        for name, feature in snapshot.features.to_dict().items()
+                    ]
+                }
             if not streaming:
-                headers = {"Authorization": f"Bearer {hf_token}"}
+                headers = hub_headers(hf_token)
                 API_URL = f"https://datasets-server.huggingface.co/first-rows?dataset={dataset_name}&config={config_name}&split={split}"
                 response = requests.get(API_URL, headers=headers, timeout=30)
                 response.raise_for_status()
@@ -713,25 +765,23 @@ def load_hf_dataset_with_retries(
                     name=config_name,
                     split=split,
                     streaming=streaming,
-                    token=hf_token,
+                    token=hub_client_token(hf_token),
                 )
                 return hf_dataset
         except (
             HfHubHTTPError,
             requests.exceptions.ConnectionError,
             requests.exceptions.HTTPError,
-        ):
-            if hf_token == HUGGINGFACE_API_TOKEN:
-                hf_token = HUGGINGFACE_API_TOKEN_1
-            elif hf_token == HUGGINGFACE_API_TOKEN_1:
-                hf_token = HUGGINGFACE_API_TOKEN_2
-            else:
-                hf_token = HUGGINGFACE_API_TOKEN
+        ) as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.error(
-                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying with another token"
+                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying"  # noqa: G004
             )
             time.sleep(2**attempt)
         except Exception as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.exception(f"Error fetching Huggingface Dataset: {e}")
             raise e
     return None

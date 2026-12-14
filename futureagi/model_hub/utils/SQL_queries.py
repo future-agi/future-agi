@@ -6,80 +6,13 @@ from django.db import connection
 from accounts.models.workspace import Workspace
 from tracer.models.observation_span import EndUser
 
-# Shared SQL expression for calculating model costs
-# This prevents duplication and ensures consistency across all cost calculations
-MODEL_COST_CALCULATION_SQL = """
-    CASE
-        -- GPT-4o models
-        WHEN os.model IN (
-            'gpt-4o',
-            'gpt-4o-audio-preview',
-            'gpt-4o-2024-11-20',
-            'gpt-4o-2024-08-06'
-        ) THEN (os.prompt_tokens * 0.0025 / 1000) + (os.completion_tokens * 0.01 / 1000)
-        WHEN os.model = 'gpt-4o-2024-05-13'
-            THEN (os.prompt_tokens * 0.005 / 1000) + (os.completion_tokens * 0.015 / 1000)
-
-        -- GPT-4o-mini models
-        WHEN os.model IN (
-            'gpt-4o-mini',
-            'gpt-4o-mini-2024-07-18'
-        ) THEN (os.prompt_tokens * 0.00015 / 1000) + (os.completion_tokens * 0.0006 / 1000)
-
-        -- O1 models
-        WHEN os.model IN (
-            'o1',
-            'o1-2024-12-17',
-            'o1-preview',
-            'o1-preview-2024-09-12'
-        ) THEN (os.prompt_tokens * 0.015 / 1000) + (os.completion_tokens * 0.06 / 1000)
-        WHEN os.model IN (
-            'o1-mini',
-            'o1-mini-2024-09-12'
-        ) THEN (os.prompt_tokens * 0.003 / 1000) + (os.completion_tokens * 0.012 / 1000)
-
-        -- GPT-4 models
-        WHEN os.model = 'chatgpt-4o-latest'
-            THEN (os.prompt_tokens * 0.005 / 1000) + (os.completion_tokens * 0.015 / 1000)
-        WHEN os.model IN (
-            'gpt-4-turbo',
-            'gpt-4-turbo-2024-04-09'
-        ) THEN (os.prompt_tokens * 0.01 / 1000) + (os.completion_tokens * 0.03 / 1000)
-        WHEN os.model = 'gpt-4'
-            THEN (os.prompt_tokens * 0.03 / 1000) + (os.completion_tokens * 0.06 / 1000)
-        WHEN os.model = 'gpt-4-32k'
-            THEN (os.prompt_tokens * 0.06 / 1000) + (os.completion_tokens * 0.12 / 1000)
-        WHEN os.model IN (
-            'gpt-4-0125-preview',
-            'gpt-4-1106-preview',
-            'gpt-4-vision-preview'
-        ) THEN (os.prompt_tokens * 0.01 / 1000) + (os.completion_tokens * 0.03 / 1000)
-
-        -- GPT-3.5 models
-        WHEN os.model = 'gpt-3.5-turbo-0125'
-            THEN (os.prompt_tokens * 0.0005 / 1000) + (os.completion_tokens * 0.0015 / 1000)
-        WHEN os.model = 'gpt-3.5-turbo-instruct'
-            THEN (os.prompt_tokens * 0.0015 / 1000) + (os.completion_tokens * 0.002 / 1000)
-        WHEN os.model = 'gpt-3.5-turbo-1106'
-            THEN (os.prompt_tokens * 0.001 / 1000) + (os.completion_tokens * 0.002 / 1000)
-        WHEN os.model IN (
-            'gpt-3.5-turbo-0613',
-            'gpt-3.5-turbo-0301'
-        ) THEN (os.prompt_tokens * 0.0015 / 1000) + (os.completion_tokens * 0.002 / 1000)
-        WHEN os.model = 'gpt-3.5-turbo-16k-0613'
-            THEN (os.prompt_tokens * 0.003 / 1000) + (os.completion_tokens * 0.004 / 1000)
-
-        -- Other models
-        WHEN os.model = 'davinci-002'
-            THEN (os.prompt_tokens * 0.002 / 1000) + (os.completion_tokens * 0.002 / 1000)
-        WHEN os.model = 'babbage-002'
-            THEN (os.prompt_tokens * 0.0004 / 1000) + (os.completion_tokens * 0.0004 / 1000)
-
-        -- Default to gpt-4o-mini pricing for unknown models
-        ELSE (os.prompt_tokens * 0.00015 / 1000) + (os.completion_tokens * 0.0006 / 1000)
-    END
-"""
-
+try:
+    from tracer.services.eval_quality import pg_raw_not_assessed_sql, pg_raw_scored_sql
+except ImportError:
+    from model_hub._compat.eval_quality import (
+        pg_raw_not_assessed_sql,
+        pg_raw_scored_sql,
+    )
 
 # Sort column ids the Evaluations > Usage grid sends, mapped to the fixed
 # expression ``get_all_templates`` orders by. No other value reaches its SQL.
@@ -94,7 +27,26 @@ EVAL_TEMPLATE_SORT_COLUMNS = {
 }
 
 
-def build_sql_filters(filters=[], column_map={}):
+def late_span_sql(span_id_sql, late=False, *, eval_alias):
+    """``(SQL, params)`` for raw eval SQL: the eval is scored (or, ``late``, not).
+
+    Delegates to the ADD110 projection (``pg_raw_not_assessed_sql``), never
+    re-spelled: a late span's eval and a persisted late-input skip row
+    (``status='skipped'`` with the late skip reason on ``eval_alias``) are both
+    not assessed, as in the ClickHouse expression. Correlated on the span id,
+    so an eval with no span is judged by its own row only. The fragment binds
+    no parameters; the empty list keeps the ``(SQL, params)`` contract.
+    """
+
+    sql = (
+        pg_raw_not_assessed_sql(eval_alias, span_id_sql=span_id_sql)
+        if late
+        else pg_raw_scored_sql(eval_alias, span_id_sql=span_id_sql)
+    )
+    return sql, []
+
+
+def build_sql_filters(filters=[], column_map={}):  # noqa: B006
     filter_clauses = []
     params = []
     for f in filters:
@@ -456,8 +408,8 @@ class SQLQueryHandler:
 
         params.append(dataset_id)
 
-        if row_ids and len(row_ids) > 0:
-            row_ids_condition = "AND c.row_id = ANY(%s)"
+        if row_ids is not None:
+            row_ids_condition = "AND c.row_id = ANY(%s::uuid[])"
             params.append(row_ids)
 
         query = rf"""
@@ -485,11 +437,15 @@ class SQLQueryHandler:
                 uem.metric_name
             FROM model_hub_cell c
             INNER JOIN model_hub_column col ON c.column_id = col.id
+                AND col.dataset_id = c.dataset_id AND col.deleted = FALSE
+            INNER JOIN model_hub_row summary_row ON c.row_id = summary_row.id
+                AND summary_row.dataset_id = c.dataset_id AND summary_row.deleted = FALSE
             INNER JOIN user_eval_metrics uem ON (
                 col.source_id = uem.user_eval_metric_id::text
                 OR col.source_id LIKE '%%' || uem.user_eval_metric_id::text || '%%'
             )
             WHERE c.dataset_id = %s
+            AND c.deleted = FALSE
             AND c.value IS NOT NULL
             AND c.status = 'pass'
             AND c.value != ''
@@ -608,8 +564,8 @@ class SQLQueryHandler:
         # Add dataset_id for the relevant_cells CTE
         params.append(dataset_id)
 
-        if row_ids and len(row_ids) > 0:
-            row_ids_condition = "AND c.row_id = ANY(%s)"
+        if row_ids is not None:
+            row_ids_condition = "AND c.row_id = ANY(%s::uuid[])"
             params.append(row_ids)
 
         query = f"""
@@ -637,11 +593,15 @@ class SQLQueryHandler:
                 uem.metric_name
             FROM model_hub_cell c
             INNER JOIN model_hub_column col ON c.column_id = col.id
+                AND col.dataset_id = c.dataset_id AND col.deleted = FALSE
+            INNER JOIN model_hub_row summary_row ON c.row_id = summary_row.id
+                AND summary_row.dataset_id = c.dataset_id AND summary_row.deleted = FALSE
             INNER JOIN user_eval_metrics uem ON (
                 col.source_id = uem.user_eval_metric_id::text
                 OR col.source_id LIKE '%%' || uem.user_eval_metric_id::text || '%%'
             )
             WHERE c.dataset_id = %s
+            AND c.deleted = FALSE
             AND c.value IS NOT NULL
             AND c.status = 'pass'
             AND c.value != ''
@@ -747,8 +707,8 @@ class SQLQueryHandler:
         # Add dataset_id for the relevant_cells CTE
         params.append(dataset_id)
 
-        if row_ids and len(row_ids) > 0:
-            row_ids_condition = "AND c.row_id = ANY(%s)"
+        if row_ids is not None:
+            row_ids_condition = "AND c.row_id = ANY(%s::uuid[])"
             params.append(row_ids)
 
         # Choices are template-authored text: bind them for the unnest() below,
@@ -836,11 +796,15 @@ class SQLQueryHandler:
                 uem.metric_name
             FROM model_hub_cell c
             INNER JOIN model_hub_column col ON c.column_id = col.id
+                AND col.dataset_id = c.dataset_id AND col.deleted = FALSE
+            INNER JOIN model_hub_row summary_row ON c.row_id = summary_row.id
+                AND summary_row.dataset_id = c.dataset_id AND summary_row.deleted = FALSE
             INNER JOIN user_eval_metrics uem ON (
                 col.source_id = uem.user_eval_metric_id::text
                 OR col.source_id LIKE '%%' || uem.user_eval_metric_id::text || '%%'
             )
             WHERE c.dataset_id = %s
+            AND c.deleted = FALSE
             AND c.value IS NOT NULL
             AND c.status = 'pass'
             AND c.value != ''
@@ -1036,6 +1000,13 @@ class SQLQueryHandler:
                     workspace=None, organization=ws.organization
                 ).update(workspace=ws)
 
+        scored_sql, scored_params = late_span_sql(
+            "e.observation_span_id", eval_alias="e"
+        )
+        late_sql, late_params = late_span_sql(
+            "e.observation_span_id", late=True, eval_alias="e"
+        )
+
         query = f"""
             WITH filtered_end_users AS (
                 SELECT id, user_id, created_at, project_id, user_id_type, user_id_hash
@@ -1174,6 +1145,18 @@ class SQLQueryHandler:
                 JOIN tracer_trace t ON e.trace_id = t.id
                 JOIN filtered_spans s ON s.trace_id = t.id
                 WHERE e.deleted = false
+                AND {scored_sql}
+                GROUP BY s.end_user_id
+            ),
+            eval_not_assessed AS (
+                SELECT
+                    s.end_user_id,
+                    COUNT(DISTINCT (e.observation_span_id, e.custom_eval_config_id))
+                        AS not_assessed_count
+                FROM tracer_eval_logger e
+                JOIN filtered_spans s ON s.id = e.observation_span_id
+                WHERE e.deleted = false
+                AND {late_sql}
                 GROUP BY s.end_user_id
             ),
             unsuccessful_sessions AS (
@@ -1201,13 +1184,18 @@ class SQLQueryHandler:
                 la.last_active AS last_active,
                 COALESCE(ad.num_active_days, 0) AS num_active_days,
                 COALESCE(te.num_traces_with_errors, 0) AS num_traces_with_errors,
-                COALESCE(epr.bool_pass_rate, 0) AS bool_eval_pass_rate,
-                COALESCE(epr.avg_output_float, 0) AS avg_output_float,
+                CASE WHEN epr.end_user_id IS NULL AND ena.end_user_id IS NOT NULL
+                    THEN NULL ELSE COALESCE(epr.bool_pass_rate, 0) END
+                    AS bool_eval_pass_rate,
+                CASE WHEN epr.end_user_id IS NULL AND ena.end_user_id IS NOT NULL
+                    THEN NULL ELSE COALESCE(epr.avg_output_float, 0) END
+                    AS avg_output_float,
                 a.project_id,
                 COUNT(*) OVER() AS total_count,
                 a.user_id_type,
                 a.user_id_hash,
-                a.id as end_user_id
+                a.id as end_user_id,
+                COALESCE(ena.not_assessed_count, 0) AS not_assessed_count
             FROM filtered_end_users a
             LEFT JOIN aggregated_usage au ON a.id = au.end_user_id   -- UUID to UUID
             LEFT JOIN num_traces nt ON a.id = nt.end_user_id         -- UUID to UUID
@@ -1218,6 +1206,7 @@ class SQLQueryHandler:
             LEFT JOIN active_days ad ON a.id = ad.end_user_id
             LEFT JOIN traces_with_errors te ON a.id = te.end_user_id
             LEFT JOIN eval_pass_rate epr ON a.id = epr.end_user_id
+            LEFT JOIN eval_not_assessed ena ON a.id = ena.end_user_id
             WHERE a.id IN (SELECT end_user_id FROM filtered_spans)
             {end_filter if end_filter else ""}
             ORDER BY {sort_by} {sort_order} NULLS LAST
@@ -1234,6 +1223,9 @@ class SQLQueryHandler:
 
         if datetime_filter[1]:
             params.extend(datetime_filter[1])
+
+        params.extend(scored_params)
+        params.extend(late_params)
 
         if end_filter:
             params.extend(end_filter_params)
@@ -1544,7 +1536,7 @@ def create_list_eval_cte(config_alias, choices):
     )"""
 
 
-prompt_metrics_cte_base_query = f"""
+prompt_metrics_cte_base_query = """
 base AS (
     SELECT
         os.prompt_version_id,
@@ -1559,12 +1551,7 @@ base AS (
         COUNT(os.id) AS total_spans,
         COUNT(DISTINCT os.trace_id) AS unique_traces,
         MAX(pv.created_at) AS version_created_at,
-        COALESCE(
-            ROUND(
-                AVG({MODEL_COST_CALCULATION_SQL}), 6
-            ),
-            0.0
-        ) AS row_avg_cost
+        COALESCE(ROUND(AVG(os.cost)::numeric, 6), 0.0) AS row_avg_cost
     FROM tracer_observation_span os
     INNER JOIN model_hub_promptversion pv ON os.prompt_version_id = pv.id
     INNER JOIN model_hub_promptlabel pl ON os.prompt_label_id = pl.id

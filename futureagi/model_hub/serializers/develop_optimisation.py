@@ -3,6 +3,10 @@ import re
 
 from rest_framework import serializers
 
+try:
+    from evaluations.run_settings import run_settings
+except ImportError:
+    from model_hub._compat.eval_run_settings import run_settings
 from model_hub.models.choices import SourceChoices
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
@@ -30,11 +34,22 @@ def get_optimization_link_errors(dataset, column=None, user_eval_template_ids=No
         errors["user_eval_template_ids"] = [
             "Evaluation metrics must belong to the selected dataset."
         ]
+    elif user_eval_template_ids:
+        from model_hub.services.external_metrics import external_execution_refusal
+
+        # The metrics are already scoped to the request by the serializer.
+        refusal = external_execution_refusal(
+            [metric.id for metric in user_eval_template_ids]
+        )
+        if refusal:
+            errors["user_eval_template_ids"] = [refusal]
 
     return errors
 
 
 class OptimizationDatasetSerializer(serializers.ModelSerializer):
+    _LEGACY_ALIASES = frozenset({"optimization_name", "prompt_column_name"})
+
     dataset_id = serializers.PrimaryKeyRelatedField(
         queryset=Dataset.objects.all(), source="dataset"
     )
@@ -76,6 +91,42 @@ class OptimizationDatasetSerializer(serializers.ModelSerializer):
         self.fields["user_eval_template_ids"].queryset = scoped_metrics
         self.fields["user_eval_template_ids"].child_relation.queryset = scoped_metrics
 
+    def _accepts_legacy_aliases(self):
+        # The older SDK field names are accepted on create only. Updates are
+        # validated with partial=True (or against an instance) and keep
+        # rejecting them as unknown fields.
+        return self.instance is None and not self.partial
+
+    def allows_unknown_field(self, field_name):
+        return field_name in self._LEGACY_ALIASES and self._accepts_legacy_aliases()
+
+    def to_internal_value(self, data):
+        self._legacy_prompt_column_name = None
+        legacy_keys = (
+            self._LEGACY_ALIASES & data.keys()
+            if self._accepts_legacy_aliases() and isinstance(data, dict)
+            else set()
+        )
+        if legacy_keys and hasattr(data, "getlist"):
+            # The older SDKs send JSON; form bodies get the unknown-field
+            # response for these names.
+            raise serializers.ValidationError(
+                {key: ["Unknown field."] for key in sorted(legacy_keys)}
+            )
+        if legacy_keys:
+            data = dict(data)
+            legacy_name = data.pop("optimization_name", None)
+            legacy_column = data.pop("prompt_column_name", None)
+            if "name" not in data and legacy_name is not None:
+                data["name"] = legacy_name
+            if legacy_column not in (None, ""):
+                data.setdefault("prompt_name", legacy_column)
+                if "column_id" not in data:
+                    self._legacy_prompt_column_name = legacy_column
+            if "model_config" not in data:
+                data["model_config"] = {}
+        return super().to_internal_value(data)
+
     def validate_messages(self, value):
         for message in value:
             if "role" not in message or "content" not in message:
@@ -85,6 +136,27 @@ class OptimizationDatasetSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        legacy_column = getattr(self, "_legacy_prompt_column_name", None)
+        if legacy_column:
+            dataset = attrs.get("dataset")
+            if dataset is None:
+                raise serializers.ValidationError(
+                    {
+                        "prompt_column_name": [
+                            "dataset_id is required with prompt_column_name."
+                        ]
+                    }
+                )
+            column = (
+                self.fields["column_id"]
+                .queryset.filter(dataset=dataset, name=legacy_column, deleted=False)
+                .first()
+            )
+            if column is None:
+                raise serializers.ValidationError(
+                    {"prompt_column_name": ["Column not found in this dataset."]}
+                )
+            attrs["column"] = column
         attrs = super().validate(attrs)
         errors = get_optimization_link_errors(
             attrs.get("dataset"),
@@ -244,6 +316,12 @@ class UserEvalMetricSerializer(serializers.ModelSerializer):
             "composite_weight_overrides",
             "error_localizer",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "config" in data:
+            data["config"] = run_settings(data["config"])
+        return data
 
     def get_eval_group(self, obj):
         if obj.eval_group:

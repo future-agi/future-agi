@@ -23,12 +23,12 @@ from model_hub.validators.dataset_validators import (
     validate_dataset_name_unique,
 )
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_resource_request
@@ -116,6 +116,9 @@ class CreateEmptyDatasetView(APIView):
                         "dataset_id": str(dataset.id),
                         "dataset_name": dataset.name,
                         "dataset_model_type": model_type,
+                        "datasetId": str(dataset.id),
+                        "datasetName": dataset.name,
+                        "datasetModelType": model_type,
                     }
                 )
             else:

@@ -62,6 +62,19 @@ from model_hub.services.experiment_agent_versions import (
 from tfc.middleware.workspace_context import set_workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _mock_experiment_temporal_workflows():
+    """Prevent API tests from initializing the Rust Temporal runtime/bridge."""
+    with (
+        patch("tfc.temporal.experiments.start_experiment_workflow"),
+        patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow"),
+        patch("tfc.temporal.experiments.cancel_experiment_workflow"),
+        patch("tfc.temporal.experiments.cancel_all_experiment_workflows"),
+    ):
+        yield
+
+
 @pytest.fixture
 def organization(db):
     return Organization.objects.create(name="Test Organization")
@@ -265,7 +278,8 @@ class TestExperimentsTableView:
                 format="json",
             )
 
-        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert "experiments/v2" in str(response.data)
 
     def test_update_experiment_success(
         self, auth_client, experiment, dataset, output_column
@@ -312,6 +326,26 @@ class TestExperimentsTableView:
             "prompt_config": {"model": "gpt-4"},
             "re_run": True,
         }
+
+        # Pre-snapshot experiments without a snapshot_dataset are refused cleanly.
+        pre_snapshot_response = auth_client.put(
+            "/model-hub/experiments/",
+            payload,
+            format="json",
+        )
+        assert pre_snapshot_response.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Snapshot-backed experiments re-run and stamp previous dataset table.
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset",
+            organization=dataset.organization,
+            workspace=dataset.workspace,
+            user=dataset.user,
+            column_order=[],
+            column_config={},
+        )
+        experiment.snapshot_dataset = snapshot
+        experiment.save(update_fields=["snapshot_dataset"])
 
         response = auth_client.put(
             "/model-hub/experiments/",
@@ -433,6 +467,24 @@ class TestExperimentRerunView:
         }
 
         with patch("tfc.temporal.experiments.start_experiment_workflow"):
+            pre_resp = auth_client.post(
+                "/model-hub/experiments/re-run/",
+                payload,
+                format="json",
+            )
+            assert pre_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+            snapshot = Dataset.objects.create(
+                name="Rerun Snapshot Dataset",
+                organization=experiment.dataset.organization,
+                workspace=experiment.dataset.workspace,
+                user=experiment.dataset.user,
+                column_order=[],
+                column_config={},
+            )
+            experiment.snapshot_dataset = snapshot
+            experiment.save(update_fields=["snapshot_dataset"])
+
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -987,7 +1039,7 @@ class TestExperimentActionWorkspaceIsolation:
         experiment.refresh_from_db()
         assert experiment.column_id is None
 
-    @patch("tfc.temporal.experiments.start_experiment_v2_workflow")
+    @patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test")
     def test_v2_rerun_rejects_other_workspace_experiment(
         self, mock_workflow, auth_client, organization, user, other_workspace
     ):
@@ -1204,7 +1256,7 @@ class TestExperimentActionWorkspaceIsolation:
         assert outside_column.status == StatusType.COMPLETED.value
         assert outside_cell.status == CellStatus.PASS.value
 
-    @patch("tfc.temporal.experiments.start_experiment_v2_workflow")
+    @patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test")
     @patch("model_hub.views.experiments.ExperimentRunner")
     def test_run_evaluations_rejects_other_workspace_metric(
         self,
@@ -2581,10 +2633,15 @@ class TestExperimentReferencedObjectsOrganizationScope:
             "prompt_config": [prompt_entry],
             "user_eval_metrics": [self._eval_entry(eval_template)],
         }
+        from model_hub.views.experiment_runner import ExperimentRunner as _RealRunner
+
         with (
-            patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch("model_hub.views.experiment_runner.ExperimentRunner") as mock_runner,
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
         ):
+            mock_runner.create_agent_output_columns.side_effect = (
+                _RealRunner.create_agent_output_columns
+            )
             return auth_client.post(
                 "/model-hub/experiments/v2/", payload, format="json"
             )
@@ -2592,7 +2649,7 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _update_v2(self, auth_client, experiment, prompt_entry):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
         ):
             return auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -2604,7 +2661,7 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _send_v2(send, path, payload):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
         ):
             return send(path, payload, format="json")
 
@@ -3383,6 +3440,44 @@ class TestExperimentReferencedObjectsOrganizationScope:
         version = legacy_graph_version
         entry = {"agent_id": str(version.graph_id), "agent_version": str(version.id)}
         if operation == "create":
+            from copy import deepcopy
+            from agent_playground.models import Node, NodeTemplate, Port
+            from agent_playground.services.engine.runners import deterministic_text
+
+            tpl, _ = NodeTemplate.no_workspace_objects.get_or_create(
+                name="deterministic_text",
+                defaults=deepcopy(deterministic_text.TEMPLATE_DEFAULTS),
+            )
+            node, _ = Node.no_workspace_objects.get_or_create(
+                graph_version=version,
+                name="legacy_node",
+                defaults={
+                    "node_template": tpl,
+                    "type": "atomic",
+                    "config": {"input_key": "query", "prefix": "native:", "transform": "upper"},
+                },
+            )
+            for direction, pname in (("input", "query"), ("output", "response")):
+                Port.no_workspace_objects.get_or_create(
+                    node=node,
+                    key="custom",
+                    display_name=pname,
+                    direction=direction,
+                    defaults={"data_schema": {"type": "string"}},
+                )
+            from model_hub.models.evals_metric import EvalTemplateVersion
+
+            EvalTemplateVersion.no_workspace_objects.get_or_create(
+                eval_template=eval_template,
+                version_number=1,
+                defaults={
+                    "organization": eval_template.organization,
+                    "workspace": eval_template.workspace,
+                    "is_default": True,
+                    "config_snapshot": eval_template.config or {},
+                },
+            )
+            Row.objects.get_or_create(dataset=snapshot_experiment.dataset, order=0)
             name = "Legacy agent experiment"
             response = self._create_v2(
                 auth_client, snapshot_experiment.dataset, name, entry, eval_template

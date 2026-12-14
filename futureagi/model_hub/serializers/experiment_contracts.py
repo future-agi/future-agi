@@ -12,6 +12,50 @@ class ExperimentStringResultResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class ExperimentCreateV2ResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    experiment_id = serializers.UUIDField()
+    run_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    name = serializers.CharField()
+    status = serializers.CharField()
+    dataset_id = serializers.UUIDField()
+    snapshot_dataset_id = serializers.UUIDField(required=False, allow_null=True)
+    experiment_type = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    workflow_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    message = serializers.CharField()
+
+
+class ExperimentCreateV2ResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentCreateV2ResultSerializer()
+
+
+class ExperimentCarryOverVariantSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField()
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    reason = serializers.CharField(allow_null=True)
+
+
+class ExperimentCarryOverSerializer(serializers.Serializer):
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    variants = ExperimentCarryOverVariantSerializer(many=True)
+
+
+class ExperimentCarryOverPreviewResultSerializer(serializers.Serializer):
+    carry_over = ExperimentCarryOverSerializer()
+
+
+class ExperimentCarryOverPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentCarryOverPreviewResultSerializer()
+
+
 class ExperimentLegacyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentsTableSerializer()
@@ -42,6 +86,7 @@ class ExperimentTableRowsColumnConfigSerializer(serializers.Serializer):
     source_id = serializers.CharField(required=False, allow_blank=True)
     is_agent = serializers.BooleanField(required=False)
     is_final = serializers.BooleanField(required=False)
+    scored_before_edit = serializers.BooleanField(required=False)
 
 
 class ExperimentTableRowsMetadataSerializer(serializers.Serializer):
@@ -289,13 +334,23 @@ class ExperimentWorkflowResponseSerializer(serializers.Serializer):
 
 class ExperimentStopWorkflowsCancelledSerializer(serializers.Serializer):
     main = serializers.BooleanField()
-    reruns = serializers.BooleanField()
+    reruns = serializers.IntegerField(
+        help_text="Number of rerun workflows this stop cancelled."
+    )
 
 
 class ExperimentStopResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     experiment_id = serializers.UUIDField()
     workflows_cancelled = ExperimentStopWorkflowsCancelledSerializer()
+    rows_in_flight = serializers.IntegerField(
+        required=False,
+        min_value=0,
+        help_text=(
+            "Rows whose call was sent before the stop and whose result is not "
+            "in yet. They finish, and their results are saved and counted."
+        ),
+    )
 
 
 class ExperimentStopResponseSerializer(serializers.Serializer):

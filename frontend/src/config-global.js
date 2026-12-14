@@ -58,6 +58,19 @@ export function resolveContainerImageWorldsEnabled() {
 
 export const HOST_API = resolveApiHost();
 export const HELP_LINK = resolveHelpLink();
+
+export function resolveAgGridLicenseKey(
+  runtime = (typeof window !== "undefined" &&
+    (window.__FUTURE_AGI_CONFIG__ || window._env_)) ||
+    {},
+  env = import.meta.env,
+) {
+  const key =
+    runtime.VITE_AG_GRID_LICENSE_KEY || env.VITE_AG_GRID_LICENSE_KEY || "";
+  return String(key).trim();
+}
+
+export const AG_GRID_LICENSE_KEY = resolveAgGridLicenseKey();
 export const CONTAINER_IMAGE_WORLDS_ENABLED =
   resolveContainerImageWorldsEnabled();
 export const GENERATE_LINK = import.meta.env.VITE_GENERATE_LINK;

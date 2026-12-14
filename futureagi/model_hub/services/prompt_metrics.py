@@ -26,6 +26,11 @@ from model_hub.utils.workspace_scope import request_workspace_filter
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.services.clickhouse.read_budget import ReadDeadline
+
+try:
+    from tracer.services.eval_quality import pg_scored_q
+except ImportError:
+    from model_hub._compat.eval_quality import pg_scored_q
 from tracer.utils.helper import update_column_config_based_on_eval_config
 
 logger = structlog.get_logger(__name__)
@@ -219,7 +224,7 @@ def _get_eval_configs_for_prompt(prompt_template):
                 ),
                 observation_span__project__deleted=False,
                 observation_span__deleted=False,
-            )
+            ).filter(pg_scored_q("observation_span__"))
         )
         .order_by()
         .values_list("custom_eval_config_id", flat=True)

@@ -26,6 +26,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
@@ -252,6 +253,7 @@ const EvalDetailPage = () => {
 
   // Track dirty state
   const [isDirty, setIsDirty] = useState(false);
+  useEvalDrawerDirty(isDirty);
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
   // When true, suppress auto-dirty marking because we're programmatically
@@ -567,7 +569,17 @@ const EvalDetailPage = () => {
         return;
       }
       const isCustom = evalData.owner !== "system";
-      const urlVersion = searchParams.get("v");
+      // During an in-place navigation to another eval under React Router v7
+      // BrowserRouter (which updates location in a transition), searchParams
+      // can briefly hold the outgoing eval's ?v= while window.location has
+      // already moved to the new eval's URL.
+      const windowHasCurrentEval =
+        typeof window !== "undefined" &&
+        evalId &&
+        window.location.pathname.endsWith(`/${evalId}`);
+      const urlVersion = windowHasCurrentEval
+        ? new URLSearchParams(window.location.search).get("v")
+        : searchParams.get("v");
       if (urlVersion && !initialLoadDone.current) {
         if (!versionsData) return;
         const match = (versionsData?.versions || []).find(
