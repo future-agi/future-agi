@@ -107,6 +107,11 @@ def _span_content_as_served(span, organization) -> dict:
     return gate.payload(content, attributes, key)
 
 
+def _json_text(value: object) -> str:
+    """JSON text as ClickHouse writes it: compact, non-ASCII kept."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
 @register_tool
 class ReadTraceSpanTool(BaseTool):
     name = "read_trace_span"
@@ -122,6 +127,7 @@ class ReadTraceSpanTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
         # Verify trace access: the trace's project must be in the caller's
         # organization and workspace; a trace outside them answers like an
@@ -220,13 +226,15 @@ class ReadTraceSpanTool(BaseTool):
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
-        if served["metadata"] and str(served["metadata"]) != "{}":
-            formatted = _format_content(served["metadata"], min(max_len, 1000))
+        metadata = nonspan_attributes(served["metadata"])
+        if metadata:
+            formatted = _format_content(_json_text(metadata), min(max_len, 1000))
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
-        if served["span_events"] and str(served["span_events"]) != "[]":
-            formatted = _format_content(served["span_events"], min(max_len, 1000))
+        events = stored_events(served["span_events"])
+        if events:
+            formatted = _format_content(_json_text(events), min(max_len, 1000))
             content += f"\n\n### Events\n\n```\n{formatted}\n```"
 
         data = {

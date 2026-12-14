@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any, TypeGuard
 
 PREFIX = "fi.skill.files_read."
@@ -23,24 +24,93 @@ def valid_ordinals(values: Any) -> TypeGuard[list[int] | tuple[int, ...]]:
     )
 
 
-def reserved(key):
+RESERVED_KEY_MESSAGE = "Skill file-read evidence keys cannot be requested."
+
+
+def reserved(key: Any) -> bool:
+    """Whether ``key`` names the evidence namespace: the namespace itself, a
+    key below it, or a dotted key that holds it after other segments, as
+    ``x.fi.skill.files_read`` and ``x.fi.skill.files_read.path`` do. The
+    namespace must stand as whole segments, so ``x.fi.skill.files_reader`` and
+    ``fi.x.skill.files_read`` are not reserved."""
     if not isinstance(key, str):
         return False
     # COPY drops NUL characters from jsonb keys: match a key as it is stored.
-    key = key.replace("\x00", "")
-    return key == "fi.skill.files_read" or key.startswith(PREFIX)
+    stored = key.replace("\x00", "")
+    namespace = PREFIX[:-1]
+    return (
+        stored == namespace
+        or stored.startswith(PREFIX)
+        or f".{PREFIX}" in stored
+        or stored.endswith(f".{namespace}")
+    )
+
+
+# The exact keys that hold the evidence namespace as a nested value: a stored
+# object (or its JSON text) under one of them can carry ``files_read`` inside.
+CONTAINER_KEYS = ("fi", "fi.skill")
+
+
+def reserved_value_key(key: Any) -> bool:
+    """Whether the values stored under ``key`` may not be read back as they are.
+
+    The evidence keys themselves, and the two container keys that hold them as
+    a nested object. Reads of values by key name refuse all of these; lists and
+    searches of key names are unaffected. A key is matched as it is stored, with
+    NUL characters removed."""
+    return reserved(key) or (
+        isinstance(key, str) and key.replace("\x00", "") in CONTAINER_KEYS
+    )
+
+
+def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
+    """The reserved evidence keys among ``keys``, in deterministic order.
+
+    A request for one of these names is refused with ``RESERVED_KEY_MESSAGE``
+    wherever attribute keys are read back, so a key name cannot be used to ask
+    for the evidence."""
+    return tuple(sorted({key for key in keys if reserved(key)}))
 
 
 def _without_file_evidence(attributes, prefix=""):
-    """Remove the reserved subtree, whether keys are dotted or expanded by CH."""
+    """Remove the reserved subtree, whether keys are dotted or expanded by CH.
+
+    A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
+    is everywhere else; text that does not decode to an object cannot be shown
+    free of evidence and is dropped. Text that repeats a key is written again
+    from what it reads as, so no earlier copy of a value stays."""
     result = attributes
     for key, value in attributes.items():
         # As stored: a container key split by NUL characters is still one.
         path = f"{prefix}{key}".replace("\x00", "")
-        if path in ("fi", "fi.skill") and isinstance(value, dict):
+        if path in CONTAINER_KEYS and isinstance(value, str):
+            decoded, repeated = _read_flagged(value)
+            cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
+            if decoded is not None and cleaned is decoded and not repeated:
+                # No evidence in it: the text stays as it was stored.
+                continue
+            if cleaned and repeated:
+                if result is attributes:
+                    result = attributes.copy()
+                result[key] = _json_text(cleaned)
+                continue
+        elif path in CONTAINER_KEYS and isinstance(value, dict):
             cleaned = _without_file_evidence(value, f"{path}.")
             if cleaned is value:
                 continue
+        elif path in CONTAINER_KEYS and isinstance(value, list):
+            # A list of objects held at a container key: each object is the
+            # container's value. Anything else in it cannot be shown free of
+            # evidence, so the list is dropped.
+            items = [
+                _without_file_evidence(item, f"{path}.")
+                if isinstance(item, dict)
+                else None
+                for item in value
+            ]
+            if all(item is old for item, old in zip(items, value, strict=True)):
+                continue
+            cleaned = None if any(item is None for item in items) else items
         elif reserved(path):
             cleaned = None
         else:
@@ -52,6 +122,247 @@ def _without_file_evidence(attributes, prefix=""):
         else:
             del result[key]
     return result
+
+
+# A stored map is walked this many levels deep, so a read stays bounded however
+# deeply a value nests. A map or list below that is kept as it is when its text
+# does not name the namespace, and is emptied when it does.
+_MAX_WALK_DEPTH = 64
+
+# Only the end of *outer* can join a key into the namespace: the path above was
+# checked at every level, so a new match takes in the current key, and no
+# reserved pattern is longer than 21 characters. The path passed down keeps its
+# last 64 characters only, behind a "~" that no pattern holds (so a cut path
+# never reads as starting with the namespace), and the walk stays linear in the
+# size of a map however long the keys above it are.
+_OUTER_KEPT = 64
+
+
+def _outer_below(dotted):
+    """*outer* for the values below a key whose joined path is *dotted*."""
+    outer = f"{dotted}."
+    if len(outer) > _OUTER_KEPT:
+        outer = "~" + outer[-_OUTER_KEPT:]
+    return outer
+
+
+def _without_nested_file_evidence_list(values, depth=0, outer=""):
+    """Clean the maps, lists and text inside an ordinary list read from storage.
+
+    Items keep their places: a map that loses every key stays as ``{}``, and
+    text that cannot be shown free of evidence stays as ``""``. *outer* is the
+    dotted path of the ordinary keys above the list (see
+    ``_without_nested_file_evidence``)."""
+    if depth > _MAX_WALK_DEPTH:
+        return _unread(values, [])
+    result = values
+    for index, value in enumerate(values):
+        if isinstance(value, dict):
+            cleaned = _without_nested_file_evidence(value, depth=depth + 1, outer=outer)
+        elif isinstance(value, list):
+            cleaned = _without_nested_file_evidence_list(value, depth + 1, outer)
+        elif isinstance(value, str):
+            cleaned = _without_nested_file_evidence_text(value, depth + 1, outer)
+        else:
+            continue
+        if cleaned is value:
+            continue
+        if result is values:
+            result = list(values)
+        result[index] = cleaned
+    return result
+
+
+# How JSON text holding an object, a list or a quoted string starts: "{" or a
+# double quote, or "[" and then an object, a list or a quoted string, or a JSON
+# scalar (a number, or one of true, false, null, NaN, Infinity and -Infinity)
+# that a "," or "]" follows. ``\s`` is the whitespace ``str.lstrip`` removes.
+# The collector's ``opensJSONValue`` must apply the same rule.
+_JSON_TEXT_START = re.compile(
+    r'[{"]|\[\s*(?:[{\["]|(?:-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
+    r"|true|false|null|NaN|-?Infinity)\s*[,\]])"
+)
+
+
+def _looks_like_json(text):
+    """Whether *text* starts as JSON text holding an object, a list or a quoted
+    string does: text cut short, quoted, or encoded more than twice. A list
+    counts when it opens with an object, a list, a quoted string or a scalar
+    followed by "," or "]", so a log line such as ``[INFO] ...`` or
+    ``[2026-12-13 05:16:00] ...`` does not. NUL characters are ignored."""
+    text = text.replace("\x00", "").lstrip()
+    return _JSON_TEXT_START.match(text) is not None
+
+
+def _without_nested_file_evidence_text(text, depth=0, outer=""):
+    """Ordinary text read from storage, checked as container text is.
+
+    Text that does not name the namespace is returned as it is, and is never
+    decoded. Text that does is decoded as container text is, at most twice.
+    When it reads as a map or a list, what it reads as is walked, and the text
+    is written again from what the walk leaves. It stays as stored when the
+    walk took nothing out and the text repeats no key. Text that names the
+    namespace and looks like JSON (``_looks_like_json``) but does not read as a
+    map or a list cannot be shown free of evidence, so it
+    comes back as ``""``: a map drops its key, as it drops container text that
+    does not decode, and a list keeps the item's place. Other text, such as
+    prose or code that mentions the name, is served as stored."""
+    if not _text_names_namespace(text):
+        return text
+    decoded, repeated = _decoded_flagged(text)
+    if isinstance(decoded, dict):
+        cleaned = _without_nested_file_evidence(decoded, depth=depth, outer=outer)
+    elif isinstance(decoded, list):
+        cleaned = _without_nested_file_evidence_list(decoded, depth, outer)
+    elif _looks_like_json(text):
+        return ""
+    else:
+        return text
+    if cleaned is decoded and not repeated:
+        return text
+    return _json_text(cleaned)
+
+
+def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer=""):
+    """Remove evidence keys at any depth of a map read from storage.
+
+    The ingestion sanitizer above only understands the shapes it receives at
+    the write boundary. Stored rows can hold evidence below another key, so a
+    read also walks ordinary maps and list items. A key is evidence when its
+    expanded path is reserved (``files_read`` below the ``fi`` containers) or
+    when its own name is, as stored: ``fi.skill.files_read.path`` nested below
+    ``fi.skill`` names the namespace whatever path it flattens to. A key
+    named ``fi`` or ``fi.skill`` at any depth is read as a container is at the
+    top, JSON text included. An ordinary map or list is walked on its own
+    (with no prefix), so a key in another namespace keeps its value, and it
+    stays, as ``{}`` when evidence was all it held. Ordinary text that names
+    the namespace is read as container text is, and stays text. Keys in
+    *keep* are left for the caller at this level.
+
+    *outer* is the dotted path of the ordinary keys above this map, cut to its
+    end (``_outer_below``). It only decides whether a key is reserved:
+    ``{"x.fi.skill": {"files_read": ...}}`` names the namespace once its keys
+    are joined, though neither key does on its own. It never makes an ordinary
+    map a container."""
+    if depth > _MAX_WALK_DEPTH:
+        return _unread(attributes, {})
+    below = depth + 1
+    result = attributes
+    for key, value in attributes.items():
+        if key in keep:
+            continue
+        # As stored: COPY drops NUL characters from jsonb keys.
+        name = key.replace("\x00", "") if isinstance(key, str) else key
+        path = f"{prefix}{key}".replace("\x00", "")
+        dotted = f"{outer}{name}"
+        if reserved(key) or reserved(path) or (outer and reserved(dotted)):
+            cleaned = None
+        elif path in CONTAINER_KEYS or name in CONTAINER_KEYS:
+            container = f"{path if path in CONTAINER_KEYS else name}."
+            if isinstance(value, str):
+                decoded, repeated = _read_flagged(value)
+                cleaned = (
+                    _without_nested_file_evidence(decoded, container, depth=below)
+                    if decoded
+                    else None
+                )
+                if decoded is not None and cleaned is decoded and not repeated:
+                    continue
+                if cleaned and repeated:
+                    if result is attributes:
+                        result = attributes.copy()
+                    result[key] = _json_text(cleaned)
+                    continue
+            elif isinstance(value, dict):
+                cleaned = _without_nested_file_evidence(value, container, depth=below)
+                if cleaned is value:
+                    continue
+            elif isinstance(value, list):
+                # As at the top: each object in the list is the container's
+                # value; any other item cannot be shown free of evidence.
+                items = [
+                    _without_nested_file_evidence(item, container, depth=below)
+                    if isinstance(item, dict)
+                    else None
+                    for item in value
+                ]
+                if all(item is old for item, old in zip(items, value, strict=True)):
+                    continue
+                cleaned = None if any(item is None for item in items) else items
+            else:
+                continue
+        elif isinstance(value, dict | list):
+            # An ordinary map or list: walked on its own, and kept.
+            inner = _outer_below(dotted)
+            cleaned = (
+                _without_nested_file_evidence(value, depth=below, outer=inner)
+                if isinstance(value, dict)
+                else _without_nested_file_evidence_list(value, below, inner)
+            )
+            if cleaned is not value:
+                if result is attributes:
+                    result = attributes.copy()
+                result[key] = cleaned
+            continue
+        elif isinstance(value, str):
+            # Ordinary text: checked as container text is, and kept as text.
+            cleaned = _without_nested_file_evidence_text(
+                value, below, _outer_below(dotted)
+            )
+            if cleaned is value:
+                continue
+        else:
+            continue
+        if result is attributes:
+            result = attributes.copy()
+        if cleaned:
+            result[key] = cleaned
+        else:
+            del result[key]
+    return result
+
+
+def _sanitize_read_file_attributes(attributes):
+    """Clean a stored attribute map while retaining valid top-level counters.
+
+    A top-level ``eval_attributes`` is left to ``stored_file_attributes``,
+    which cleans it as an attribute map of its own, its counters kept."""
+    result = _without_nested_file_evidence(attributes, keep=("eval_attributes",))
+    if result is attributes:
+        return attributes
+    ordinals = attributes.get(ORDINAL_KEY)
+    if valid_ordinals(ordinals):
+        result[ORDINAL_KEY] = list(ordinals)
+    for key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+        value = attributes.get(key)
+        if type(value) is int and 0 <= value <= MAX_COUNT:
+            result[key] = value
+    return result
+
+
+def stored_attribute_value(value, *, key=None):
+    """A decoded stored map or list without evidence at any depth, or *value*
+    itself when it holds none. Text is checked as ordinary text in a map is:
+    as it is unless it names the namespace. Any other value is returned as it
+    is.
+
+    Given *key*, *value* is checked as the value of that key in a stored map
+    is (``nonspan_attributes`` on ``{key: value}``): one level down, with the
+    key joined above it, so ``{"files_read": ...}`` held under ``x.fi.skill``
+    names the namespace. *key* is one that value reads accept, so it is never
+    reserved nor a container itself (``reserved_value_key``)."""
+    if key is None:
+        depth, outer = 0, ""
+    else:
+        # As stored: COPY drops NUL characters from jsonb keys.
+        depth, outer = 1, _outer_below(key.replace("\x00", ""))
+    if isinstance(value, dict):
+        return _without_nested_file_evidence(value, depth=depth, outer=outer)
+    if isinstance(value, list):
+        return _without_nested_file_evidence_list(value, depth, outer)
+    if isinstance(value, str):
+        return _without_nested_file_evidence_text(value, depth, outer)
+    return value
 
 
 def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
@@ -95,8 +406,11 @@ def _loads_flagged(text):
     return json.loads(text, object_pairs_hook=to_dict), repeated
 
 
-def _read_flagged(value):
-    """``_read_object``, and whether the text it read repeats a key."""
+def _decoded_flagged(value):
+    """*value* with JSON text decoded, and decoded once more when it held
+    quoted JSON text, and whether the text it read repeats a key. A value that
+    is not text is returned as it is, and so is text still left after the
+    second decoding. None when the text is empty or is not JSON."""
     repeated = False
     for _ in range(2):
         if not isinstance(value, str):
@@ -109,6 +423,12 @@ def _read_flagged(value):
         except (ValueError, RecursionError):
             return None, repeated
         repeated = repeated or again
+    return value, repeated
+
+
+def _read_flagged(value):
+    """``_read_object``, and whether the text it read repeats a key."""
+    value, repeated = _decoded_flagged(value)
     return (value if isinstance(value, dict) else None), repeated
 
 
@@ -127,19 +447,26 @@ def _json_object(value):
 
 
 def nonspan_attributes(value):
-    return _without_file_evidence(_json_object(value))
+    return _without_nested_file_evidence(_json_object(value))
 
 
 def stored_events(value):
     events = _json_value(value, [])
     if not isinstance(events, list):
         return []
-    return [
-        {**event, "attributes": nonspan_attributes(event["attributes"])}
-        if isinstance(event, dict) and "attributes" in event
-        else event
-        for event in events
-    ]
+    return [_stored_event(event) for event in events]
+
+
+def _stored_event(event):
+    """*event* with its attributes cleaned as ``nonspan_attributes`` cleans
+    them, and its other keys as any stored map is: an evidence key nested at
+    any depth of an event is taken out as it is from the attributes."""
+    if not isinstance(event, dict):
+        return stored_attribute_value(event)
+    cleaned = _without_nested_file_evidence(event, keep=("attributes",))
+    if "attributes" not in event:
+        return cleaned
+    return {**cleaned, "attributes": nonspan_attributes(event["attributes"])}
 
 
 def stored_file_attributes(value, *, ch_numbers=False):
@@ -155,7 +482,7 @@ def stored_file_attributes(value, *, ch_numbers=False):
             count = value.get(key)
             if type(count) is float and count.is_integer() and 0 <= count <= MAX_COUNT:
                 value = {**value, key: int(count)}
-    result = sanitize_skill_files_read(value)
+    result = _sanitize_read_file_attributes(value)
     if "eval_attributes" in result:
         result = {
             **result,

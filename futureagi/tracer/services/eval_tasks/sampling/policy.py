@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, TypedDict, cast
 
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
+
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
 
@@ -59,6 +61,10 @@ def attribute(value: dict) -> dict:
     key = value.get("key")
     if not isinstance(key, str) or not key or len(key) > 200 or "\x00" in key:
         raise InvalidSamplingPolicy("Attribute keys must contain 1–200 characters.")
+    if reserved_value_key(key):
+        # Group values and unit ids are served back in preview labels, audit
+        # balance rows and member metadata, so no source may name these keys.
+        raise InvalidSamplingPolicy(RESERVED_KEY_MESSAGE)
     source = value.get("source", "span")
     if source not in SOURCES:
         raise InvalidSamplingPolicy(

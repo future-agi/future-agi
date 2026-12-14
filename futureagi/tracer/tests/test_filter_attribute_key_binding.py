@@ -10,12 +10,14 @@ from clickhouse_driver.util.escape import escape_params
 
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    UnsupportedFilterShapeError,
     compile_exact_graph_filter_predicates,
     compile_span_attribute_row_predicate,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.unit
 PROJECT = "7189765c-d0bc-4a8a-a82a-bc344c1e4eac"
@@ -223,6 +225,60 @@ def test_invalid_customer_keys_still_fail_closed(key, mixed):
             )
         else:
             builder._build_span_attr_condition(key, "text", "equals", "x")
+
+
+def _compile_every_filter_path(item):
+    """Each compiler that turns a SPAN_ATTRIBUTE leaf into a key-bound predicate."""
+
+    return (
+        lambda: compile_span_attribute_row_predicate(item),
+        lambda: compile_exact_graph_filter_predicates(
+            [item], project_id=PROJECT, observe_type="span"
+        ),
+        lambda: ClickHouseFilterBuilder(query_mode="span").translate([item]),
+        lambda: ClickHouseFilterBuilderV2(query_mode="span").translate([item]),
+    )
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.ordinal.0",
+        # The containers hold the evidence as a nested object or its JSON text.
+        "fi.skill",
+        "fi",
+    ],
+)
+@pytest.mark.parametrize("op", ["starts_with", "contains", "equals"])
+def test_filter_on_skill_file_evidence_key_is_refused_by_every_compiler(key, op):
+    # Starts-with and contains compile case-insensitively, so letting one
+    # through would recover each stored path a character at a time.
+    item = leaf(key, op=op, value="/Users/a")
+    for compile_filter in _compile_every_filter_path(item):
+        with pytest.raises(
+            UnsupportedFilterShapeError, match=re.escape(RESERVED_KEY_MESSAGE)
+        ):
+            compile_filter()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_reader",
+        "fi.skill.load.root_file",
+        "fi.skills.files_read.name",
+        "fi.skill.files_read_count",
+        "fi.other",
+    ],
+)
+def test_filter_on_a_key_next_to_the_evidence_namespace_still_compiles(key):
+    sql, params = compile_span_attribute_row_predicate(
+        leaf(key, kind="text", op="contains", value="/Users/a")
+    )
+    bound = [name for name, stored in params.items() if stored == key]
+    assert bound and key not in sql
 
 
 @pytest.mark.parametrize("key", EXACT_KEYS)

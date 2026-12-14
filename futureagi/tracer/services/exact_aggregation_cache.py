@@ -32,7 +32,9 @@ logger = structlog.get_logger(__name__)
 # across deployments and snapshots live for up to 30 days, so reusing the old
 # namespace could otherwise serve results computed by pre-deploy code.
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
-_CACHE_VERSION = 5
+# 6: dashboard snapshots computed for skill file-read evidence keys (labels
+#    holding stored evidence values) are no longer served.
+_CACHE_VERSION = 6
 SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
 ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
 GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
@@ -12,6 +13,7 @@ from tracer.services.clickhouse.v2.attribute_catalog_codec import encode_catalog
 from tracer.services.clickhouse.v2.property_catalog.value_reader import (
     PropertyCatalogValueReader,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.views import dashboard as dashboard_view
 
 
@@ -134,6 +136,37 @@ def test_fixed_model_uses_current_page_size_and_fails_closed_on_read_error(
     assert len(calls) == 3
     assert len(scope_calls) == 2
     assert all(call[1] == (project_id,) for call in scope_calls)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "key",
+    ["fi.skill.files_read", "fi.skill.files_read.name", "fi.skill", "fi"],
+)
+def test_catalog_value_route_refuses_skill_file_evidence_keys_before_any_read(
+    monkeypatch, key
+):
+    # The paged route (property_id plus page_size) lists the values the index
+    # holds under a key; those of the file-read evidence are never served.
+    project_id = _uuid(1)
+    calls, _scope_calls = _install_reader(monkeypatch, [project_id])
+
+    response = _invoke(
+        {
+            "property_id": "custom_attribute:" + key,
+            "_property_kind": "custom_attribute",
+            "metric_name": key,
+            "metric_type": "custom_attribute",
+            "source": "traces",
+            "project_ids": [project_id],
+            "search": "",
+            "page_size": 7,
+        }
+    )
+
+    assert response.status_code == 400
+    assert RESERVED_KEY_MESSAGE in json.dumps(response.data)
+    assert calls == []
 
 
 @pytest.mark.unit

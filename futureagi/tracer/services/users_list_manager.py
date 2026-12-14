@@ -49,6 +49,12 @@ from tracer.services.users_matching_walk import (
     walk_matching_activity_page,
 )
 from tracer.services.users_walk_witness import WalkedTypedFilter, typed_walk_filter
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+    stored_file_attributes,
+)
 
 if TYPE_CHECKING:
     from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
@@ -566,6 +572,7 @@ class UsersListManager:
             if UserListQueryBuilderV2._is_relation_filter(item)
         )
         attribute_filter_items: dict[str, list[dict[str, Any]]] = {}
+        filtered_attribute_keys: list[str] = []
         # A native span column has no key in the attribute maps, so reading it
         # as a custom attribute evaluates it as NULL for every user. Keep those
         # leaves in their own namespace, answered from the span row.
@@ -583,6 +590,7 @@ class UsersListManager:
                 continue
             attribute_key = str(column_id)
             requested_attribute_keys.append(attribute_key)
+            filtered_attribute_keys.append(attribute_key)
             attribute_filter_items.setdefault(attribute_key, []).append(item)
         # Each native leaf keyed by its index in ``self.filters``: two leaves on
         # one column are two decisions.
@@ -596,6 +604,13 @@ class UsersListManager:
                 "Observe Users does not support payload attribute keys: "
                 + ", ".join(unsupported_attribute_keys)
             )
+        # Requested and filtered keys alike are read back into the rows. A
+        # filter on a container key also matches the evidence stored inside it,
+        # so those exact keys are refused for filters (projection stays cleaned).
+        if reserved_keys(self.attribute_keys) or any(
+            reserved_value_key(key) for key in filtered_attribute_keys
+        ):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         self._attribute_value_types_by_user: dict[
             str, dict[str, dict[str, frozenset[str]]]
         ] = {}
@@ -982,11 +997,20 @@ class UsersListManager:
                     # the earlier one-value projected response.
                     raw_values = [("", attr_row.get("attribute_value_json", ""))]
                 values = collected.setdefault(uid, {}).setdefault(key, {})
+                withheld = False
                 for storage_type, raw in raw_values:
                     try:
                         value = json.loads(raw) if isinstance(raw, str) else raw
                     except (json.JSONDecodeError, TypeError):
                         value = raw
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence: a value is served only as it survives the
+                    # cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        withheld = True
+                        continue
+                    value = kept[key]
                     # These values decide exact filter membership, not a
                     # dropdown preview. Discarding long strings silently turns
                     # real matches into misses (and presence into absence).
@@ -1005,6 +1029,8 @@ class UsersListManager:
                         storage_type = self._inferred_attribute_storage_type(value)
                     canonical = self._canonical_filter_value(value)
                     values[(storage_type, canonical)] = (value, storage_type)
+                if withheld and not values:
+                    del collected[uid][key]
 
         def _read_key_bucket(
             keys: tuple[str, ...],
