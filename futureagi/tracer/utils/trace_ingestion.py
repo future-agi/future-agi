@@ -2,7 +2,6 @@ import base64
 import json
 import math
 import re
-import traceback
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -1224,6 +1223,17 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
             setattr(span, attname, None)
 
 
+def _is_keyed_resend(span: ObservationSpan) -> bool:
+    """Whether *span* repeats an already-stored keyed span of the same trace."""
+    if not settings.ID_TOKEN_SECRET:
+        return False
+    return (
+        models.QuerySet(model=ObservationSpan, using="default")
+        .filter(pk=span.pk, project_id=span.project_id, trace_id=span.trace_id)
+        .exists()
+    )
+
+
 def _insert_admitted_spans(spans, parsed) -> set[int]:
     """Return indices omitted from inserts, trace updates and usage counts."""
     omitted = set()
@@ -1247,7 +1257,8 @@ def _insert_admitted_spans(spans, parsed) -> set[int]:
             continue
         if len(group) == 1:
             i, span = group[0]
-            log_span_id_collision(span.project_id)
+            if not _is_keyed_resend(span):
+                log_span_id_collision(span.project_id)
             omitted.add(i)
         else:
             mid = len(group) // 2
@@ -1670,7 +1681,10 @@ def bulk_create_observation_span_task(
             error=str(exc),
         )
     except Exception as exc:
-        logger.exception(
-            f"Error processing spans in bulk: {exc}\n{traceback.format_exc()}"
+        logger.error(
+            "trace_ingestion_bulk_processing_failed",
+            payload_key=payload_key,
+            payload_format=payload_format,
+            **_database_error_codes(exc),
         )
         raise

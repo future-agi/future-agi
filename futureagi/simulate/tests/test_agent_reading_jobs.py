@@ -965,6 +965,7 @@ class TestDocumentOnlyReading:
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch
     ):
+        from simulate.services import agent_version_steps
         from simulate.tasks.harness_agent_versions import (
             read_harness_agent_version_document,
         )
@@ -981,6 +982,23 @@ class TestDocumentOnlyReading:
         )
         assert child.id != parent.id
         monkeypatch.setattr(agent_reading_sandbox, "run_reading", _never)
+        monkeypatch.setattr(
+            agent_version_steps,
+            "stored_read_contract",
+            lambda version_id: (
+                {
+                    "agent": {"name": "support"},
+                    "reading_inputs": {"commit_sha": "a" * 40},
+                }
+                if str(version_id) == str(parent.id)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_version_contract",
+            lambda **kwargs: True,
+        )
         monkeypatch.setattr(
             "simulate.tasks.harness_agent_versions.close_old_connections", lambda: None
         )
