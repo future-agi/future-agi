@@ -28,11 +28,11 @@ from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
 )
+from tfc.utils.base_viewset import reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
-from tracer.models.project import Project
 from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.insights_hub import gate as insights_hub_gate
 from tracer.services.instant_eval_run import _iso, _task_ids, asked_order
@@ -57,9 +57,9 @@ def _org(request):
 
 
 def _project(request, project_id):
-    return Project.objects.filter(
-        id=project_id, organization=_org(request), deleted=False
-    ).first()
+    if reads_no_workspace_rows(request):
+        return None
+    return project_queryset_for_request(request).filter(id=project_id).first()
 
 
 # ─── History ────────────────────────────────────────────────────────────────

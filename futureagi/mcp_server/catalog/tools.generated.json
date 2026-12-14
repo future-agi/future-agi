@@ -20182,7 +20182,7 @@
     },
     {
       "name": "launch_epoch",
-      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.",
+      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20278,6 +20278,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -20316,6 +20329,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me"
           ]
         }
@@ -21067,6 +21081,19 @@
               }
             ]
           },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notify_me": {
             "title": "Notify me",
             "type": "boolean",
@@ -21126,6 +21153,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me",
             "case_ids",
             "diagnosis_override"
