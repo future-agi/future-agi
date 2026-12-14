@@ -99,7 +99,9 @@ test(
               total_tokens: 42,
               cost: '0.000420',
               timestamp: new Date().toISOString(),
-              metadata: { application, service, team },
+              // The gateway stamps the key's org on every entry; ingestion
+              // quarantines a live key's entry without that stamp.
+              metadata: { org_id: actor.organizationId, application, service, team },
             },
           ],
         },
