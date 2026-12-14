@@ -3012,12 +3012,21 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 def _emit_episode_usage(
-    session: RlSession, record: Any, *, billable: bool = False
+    session: RlSession,
+    record: Any,
+    *,
+    billable: bool = False,
+    platform_failure: bool = False,
 ) -> None:
-    """Put the sandbox's usage record for a finished episode on the billing rail, as
-    ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
-    outcome, one event per session, nothing for a platform failure, an ungraded empty record, or
-    a record the simulation's own serializer refuses."""
+    """Emit episode usage for a finished session without trusting sandbox claims
+    to cancel charges.
+
+    Only an explicit relay-observed ``platform_failure=True`` suppresses billing.
+    A sandbox-supplied ``failure_domain`` or malformed/zero-amount usage record
+    never cancels a billable episode charge.
+    """
+    if platform_failure:
+        return
     if record is None:
         if not billable:
             return
@@ -3027,7 +3036,14 @@ def _emit_episode_usage(
     if valid is None:
         return
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-        return
+        if not billable:
+            return
+        logger.warning(
+            "rl_episode_usage_sandbox_failure_domain_ignored",
+            session_id=str(session.id),
+            reported_failure_domain=valid.get("failure_domain"),
+        )
+        valid["failure_domain"] = None
     if not valid["amount"]:
         if not billable:
             return
