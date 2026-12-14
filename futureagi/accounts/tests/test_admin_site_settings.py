@@ -15,6 +15,7 @@ import pytest
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth import SESSION_KEY, get_user
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.db import OperationalError, ProgrammingError, connection
 from django.http import HttpRequest
@@ -178,6 +179,16 @@ class TestAdminEnabled:
         assert isinstance(served, TfcAdminSite)
         assert served is admin.site._registry[User].admin_site
         assert resolve(VERIFY_URL).url_name == "verify_code"
+
+    def test_install_default_site_refuses_custom_admin_site_subclass(self):
+        class UnexpectedAdminSite(admin.AdminSite):
+            pass
+
+        with (
+            patch.object(admin, "site", UnexpectedAdminSite(name="unexpected")),
+            pytest.raises(ImproperlyConfigured, match="UnexpectedAdminSite"),
+        ):
+            install_default_site()
 
     def test_disabled_admin_answers_404_and_other_urls_still_resolve(
         self, admin_disabled
@@ -360,7 +371,15 @@ class TestSecondFactorOn:
 
     @pytest.mark.parametrize(
         "change",
-        ["another_staff", "integer_id", "unknown_user", "malformed_id", "no_user_id"],
+        [
+            "another_staff",
+            "integer_id",
+            "unknown_user",
+            "malformed_id",
+            "no_user_id",
+            "dict_user_id",
+            "pending_not_a_dict",
+        ],
     )
     def test_a_pending_sign_in_whose_user_id_changed_restarts_the_sign_in(
         self, organization, staff, staff_secret, change
@@ -371,23 +390,28 @@ class TestSecondFactorOn:
         pending = session[PENDING_SESSION_KEY]
         challenge_id = pending["challenge_id"]
         secret = staff_secret
-        if change == "another_staff":
-            # Active staff with a confirmed app, entering their own valid code:
-            # the challenge belongs to the account that gave the password.
-            other = _make_user(organization, "other-staff", is_staff=True)
-            secret = _confirm_authenticator(other)
-            pending["user_id"] = str(other.pk)
-        elif change == "integer_id":
-            # The same account's id as a number, which the UUID primary key
-            # would read as that account: only a string id is read.
-            pending["user_id"] = staff.pk.int
-        elif change == "unknown_user":
-            pending["user_id"] = str(uuid.uuid4())
-        elif change == "malformed_id":
-            pending["user_id"] = "not-a-user-id"
+        if change == "pending_not_a_dict":
+            session[PENDING_SESSION_KEY] = ["not", "a", "dict"]
         else:
-            del pending["user_id"]
-        session[PENDING_SESSION_KEY] = pending
+            if change == "another_staff":
+                # Active staff with a confirmed app, entering their own valid code:
+                # the challenge belongs to the account that gave the password.
+                other = _make_user(organization, "other-staff", is_staff=True)
+                secret = _confirm_authenticator(other)
+                pending["user_id"] = str(other.pk)
+            elif change == "integer_id":
+                # The same account's id as a number, which the UUID primary key
+                # would read as that account: only a string id is read.
+                pending["user_id"] = staff.pk.int
+            elif change == "unknown_user":
+                pending["user_id"] = str(uuid.uuid4())
+            elif change == "malformed_id":
+                pending["user_id"] = "not-a-user-id"
+            elif change == "dict_user_id":
+                pending["user_id"] = {"id": str(staff.pk)}
+            else:
+                del pending["user_id"]
+            session[PENDING_SESSION_KEY] = pending
         session.save()
 
         response = _verify(client, secret)
@@ -397,7 +421,8 @@ class TestSecondFactorOn:
         assert PENDING_SESSION_KEY not in client.session
         assert VERIFIED_SESSION_KEY not in client.session
         assert not _session_user(client).is_authenticated
-        assert validate_challenge(challenge_id, count_attempt=False) is None
+        if change != "pending_not_a_dict":
+            assert validate_challenge(challenge_id, count_attempt=False) is None
 
     def test_logout_clears_the_sign_in(self, staff, staff_secret):
         client = Client()
@@ -596,3 +621,25 @@ class TestStartupCount:
             ("admin_staff_without_authenticator_unchecked", "debug")
         ]
         assert records[0]["error_type"] == error.__name__
+
+    def test_logs_at_info_when_zero_and_closes_connection_outside_atomic_block(
+        self, settings
+    ):
+        from django.db import connections
+
+        settings.ADMIN_REQUIRE_2FA = True
+        default_conn = connections["default"]
+
+        with (
+            patch("django.db.models.query.QuerySet.count", return_value=0),
+            patch.object(default_conn, "close") as mock_close,
+            patch.object(default_conn, "in_atomic_block", False),
+            capture_logs() as records,
+        ):
+            _startup_check()
+
+        assert [(r["event"], r["log_level"]) for r in records] == [
+            ("admin_staff_without_authenticator", "info")
+        ]
+        assert records[0]["count"] == 0
+        mock_close.assert_called_once()
