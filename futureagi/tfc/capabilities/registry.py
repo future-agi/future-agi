@@ -202,7 +202,6 @@ FEATURE_FIX_MY_AGENT = FeatureDefinition(
 
 FEATURE_OPTIMIZATION = FeatureDefinition(
     id="optimization",
-    oss_locked=True,
     display_name="Optimization",
     oss_baseline=False,
     requires_license=True,

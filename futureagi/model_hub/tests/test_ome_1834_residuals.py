@@ -14,9 +14,9 @@ from ee.agenthub.synthetic_data_agent.provider_resolver import (
     MISSING_SYNTHETIC_CREDENTIALS_MESSAGE,
 )
 from model_hub.models.develop_dataset import Dataset
+from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from tfc.capabilities import service as capability_service
 from tfc.capabilities import testing as capability_testing
-from tfc.capabilities.registry import FEATURE_OPTIMIZATION, OSS_LOCKED_FEATURES
 from tfc.licensing.types import (
     DenialReason,
     DeploymentFlavor,
@@ -24,11 +24,6 @@ from tfc.licensing.types import (
 )
 
 preserve_capability_service = capability_testing.preserve_capability_service
-
-
-def test_d7_feature_optimization_is_oss_locked():
-    assert FEATURE_OPTIMIZATION.oss_locked is True
-    assert "optimization" in OSS_LOCKED_FEATURES
 
 
 @pytest.mark.django_db
@@ -42,9 +37,29 @@ def test_d7_oss_optimization_create_refused_with_clear_ee_error(
         cloud_plan_resolver=None,
     )
 
-    with patch(
-        "model_hub.views.dataset_optimization.DatasetOptimizationViewSet.perform_create"
-    ) as perform_create:
+    with patch.object(DatasetOptimizationViewSet, "perform_create") as perform_create:
+        response = auth_client.post(
+            "/model-hub/dataset-optimization/",
+            {},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    body = response.json()
+    assert body["status"] is False
+    assert body["error"]["code"] == DenialReason.EE_CODE_UNAVAILABLE.value
+    message = (body["error"].get("message") or "").lower()
+    assert "enterprise" in message or "ee" in message
+    perform_create.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_d7_missing_ee_packages_refused_with_clear_ee_error(
+    auth_client, monkeypatch
+):
+    monkeypatch.setattr("tfc.ee_loader.has_ee", lambda module: False)
+
+    with patch.object(DatasetOptimizationViewSet, "perform_create") as perform_create:
         response = auth_client.post(
             "/model-hub/dataset-optimization/",
             {},
@@ -109,9 +124,9 @@ def test_x5_create_synthetic_dataset_returns_structured_400_on_missing_credentia
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     body = response.json()
     assert body["status"] is False
+    assert body["type"] == "validation_error"
     assert body["code"] == "SYNTHETIC_DATA_CREDENTIALS_REQUIRED"
-    assert body["error"]["code"] == "SYNTHETIC_DATA_CREDENTIALS_REQUIRED"
-    assert body["message"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
+    assert body["detail"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
     assert queued_tasks == []
     assert not Dataset.no_workspace_objects.filter(
         name="No Creds Synthetic Dataset"

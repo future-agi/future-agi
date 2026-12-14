@@ -101,7 +101,7 @@ def _knowledge_base_refusal(gm, request, validated_data):
     return None
 
 
-def _synthetic_credentials_refusal(request, organization):
+def _synthetic_credentials_refusal(gm, request, organization):
     """Return a structured 400 response when no synthetic LLM provider is configured.
 
     Runs before usage deductions, dataset creation, or task enqueue so callers
@@ -131,19 +131,11 @@ def _synthetic_credentials_refusal(request, organization):
         )
     except SyntheticDataCredentialsError as exc:
         from rest_framework import status as drf_status
-        from rest_framework.response import Response
 
-        return Response(
-            {
-                "status": False,
-                "code": "SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
-                "message": str(exc),
-                "error": {
-                    "code": "SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
-                    "message": str(exc),
-                },
-            },
-            status=drf_status.HTTP_400_BAD_REQUEST,
+        return gm.custom_error_response(
+            drf_status.HTTP_400_BAD_REQUEST,
+            str(exc),
+            code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
         )
     return None
 
@@ -212,7 +204,7 @@ class CreateSyntheticDataset(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
-            cred_refusal = _synthetic_credentials_refusal(request, organization)
+            cred_refusal = _synthetic_credentials_refusal(self._gm, request, organization)
             if cred_refusal is not None:
                 return cred_refusal
 
@@ -426,7 +418,7 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 return kb_refusal
 
             cred_refusal = _synthetic_credentials_refusal(
-                request, _request_organization(request)
+                self._gm, request, _request_organization(request)
             )
             if cred_refusal is not None:
                 return cred_refusal
