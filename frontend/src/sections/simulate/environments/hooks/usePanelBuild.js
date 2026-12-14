@@ -66,7 +66,10 @@ export default function usePanelBuild() {
     handleError: handleCreditError,
     handleUpgradeClick,
     handleDismiss,
-  } = useCreditExhaustion({ feature: "hosted_harness" });
+  } = useCreditExhaustion({
+    feature: "hosted_harness",
+    openUpgradeInNewTab: true,
+  });
   // The create POST is a real network step, so the CTA shows a pending state
   // through it and the guard blocks a second submit until it resolves.
   const [committing, setCommitting] = useState(false);
