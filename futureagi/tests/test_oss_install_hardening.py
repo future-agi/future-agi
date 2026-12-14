@@ -236,6 +236,25 @@ def test_shell_installer_parses(script: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_every_service_that_talks_to_bundled_minio_starts_it() -> None:
+    # `docker compose up backend` (or a single worker) must bring MinIO up too,
+    # or object-storage calls fail on DNS for minio:9000.
+    services = yaml.safe_load(_read(COMPOSE_FILE))["services"]
+    users = sorted(
+        name
+        for name, service in services.items()
+        if (env := (service or {}).get("environment") or {})
+        and isinstance(env, dict)
+        and env.get("SERVICE_TYPE") in {"backend", "temporal-worker"}
+        and "minio:9000" in str(env.get("S3_ENDPOINT_URL", ""))
+    )
+    assert {"backend", "worker", "worker-default"} <= set(users)
+    missing = [
+        name for name in users if "minio" not in services[name].get("depends_on", {})
+    ]
+    assert missing == []
+
+
 def test_dev_api_proxy_re_resolves_recreated_compose_services() -> None:
     proxy = _read(ROOT / "deploy/dev-api-proxy/default.conf.template")
     assert "resolver 127.0.0.11" in proxy
