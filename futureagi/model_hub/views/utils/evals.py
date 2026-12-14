@@ -22,6 +22,7 @@ from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
 from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -132,116 +133,6 @@ def _canonical_playground_output(
     return payload
 
 
-def _build_eval_setup(
-    config,
-    template,
-    org,
-    model=ModelChoices.TURING_LARGE.value,
-    *,
-    eval_id=None,
-    workspace=None,
-    kb_id=None,
-    source="eval_playground",
-    with_examples=True,
-    use_working_copy=False,
-    resolved_version=None,
-):
-    call_type = config.get("call_type", None)
-    protect = False
-    is_only_eval = True
-    if call_type:
-        if call_type == "protect":
-            protect = True
-            is_only_eval = False
-
-    # The evaluator set-up writes its settings into the dict it is given.
-    data_config = copy.deepcopy(config.get("config")) if config else {}
-    if not isinstance(data_config, dict):
-        data_config = {}
-    eval_id = eval_id or template.config.get("eval_type_id")
-
-    # Code evals: if the template is explicitly a code eval AND has code,
-    # ensure eval_id is set to CustomCodeEval (guards against frontend saving
-    # the wrong eval_type_id). Don't override for other eval types even if
-    # they happen to have a stale "code" key in their config.
-    if (
-        template.config.get("code")
-        and template.config.get("eval_type_id") == "CustomCodeEval"
-        and eval_id != "CustomCodeEval"
-    ):
-        eval_id = "CustomCodeEval"
-
-    # get eval class from eval_id (use provided eval_id if available, otherwise from template)
-    from evaluations.engine.registry import get_eval_class
-
-    eval_class = globals().get(eval_id)
-    if not eval_class:
-        try:
-            eval_class = get_eval_class(eval_id)
-        except Exception:
-            pass
-    futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
-    runner = EvaluationRunner(
-        eval_id,
-        is_only_eval=is_only_eval,
-        format_output=True,
-        futureagi_eval=futureagi_eval,
-        source=source,
-        source_id=str(template.id),
-        protect=protect,
-        organization_id=org.id,
-        workspace_id=workspace.id if workspace else None,
-        use_working_copy=use_working_copy,
-    )
-    # Ground-truth and feedback examples join the evaluator's message. A caller
-    # that measured that message before sending passes ``with_examples=False``,
-    # so what it measured is what is sent.
-    runner.examples_from_feedback = with_examples
-    # Read by the evaluator's set-up below, so set first. The caller passes the
-    # version only when building from saved versions is enabled; otherwise the
-    # legacy branch overlays its snapshot.
-    runner._resolved_version = resolved_version
-    runner.eval_template = template
-    if "mapping" in data_config:
-        data_config.pop("mapping")
-
-    eval_instance = runner._create_eval_instance(
-        config=data_config,
-        eval_class=eval_class,
-        model=model,
-        kb_id=kb_id,
-        runtime_config=config,
-    )
-    return runner, eval_instance, eval_id, futureagi_eval
-
-
-def build_eval_instance(
-    config,
-    template,
-    org,
-    model=ModelChoices.TURING_LARGE.value,
-    *,
-    eval_id=None,
-    workspace=None,
-    kb_id=None,
-    source="eval_playground",
-    with_examples=True,
-):
-    """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
-    _, eval_instance, _, _ = _build_eval_setup(
-        config,
-        template,
-        org,
-        model=model,
-        eval_id=eval_id,
-        workspace=workspace,
-        kb_id=kb_id,
-        source=source,
-        with_examples=with_examples,
-    )
-    return eval_instance
-
-
 def run_eval_func(
     config,
     mappings,
@@ -322,6 +213,8 @@ def run_eval_func(
                     "Use LLM-as-a-Judge or Code evaluations instead."
                 )
 
+        # call_type = config["mapping"].get("call_type",None) ## doubt
+        call_type = config.get("call_type", None)
         workspace = kwargs.get("workspace", None)
         input_data_types = kwargs.get("input_data_types", {})
         error_localizer = kwargs.get("error_localizer", False)
@@ -336,21 +229,99 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
-        source = kwargs.get("source", "eval_playground")
-        with_examples = kwargs.get("with_examples", True)
+        protect = False
+        is_only_eval = True
+        if call_type:
+            if call_type == "protect":
+                protect = True
+                is_only_eval = False
 
-        runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
-            config,
-            template,
-            org,
-            model=model,
-            eval_id=kwargs.get("eval_id", None),
-            workspace=workspace,
-            kb_id=kb_id,
+        # Clean any call_context carried inside config/params before evaluator
+        # setup, usage logging, or code-eval kwargs injection without mutating
+        # the caller's dict.
+        safe_config = (
+            without_call_context_urls(config) if isinstance(config, dict) else config
+        )
+
+        # Run the evaluation and get the result
+        # The evaluator set-up writes its settings into the dict it is given.
+        data_config = (
+            copy.deepcopy(safe_config.get("config"))
+            if isinstance(safe_config, dict)
+            else {}
+        )
+        if not isinstance(data_config, dict):
+            data_config = {}
+        eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
+
+        # Code evals: if the template is explicitly a code eval AND has code,
+        # ensure eval_id is set to CustomCodeEval (guards against frontend saving
+        # the wrong eval_type_id). Don't override for other eval types even if
+        # they happen to have a stale "code" key in their config.
+        if (
+            template.config.get("code")
+            and template.config.get("eval_type_id") == "CustomCodeEval"
+            and eval_id != "CustomCodeEval"
+        ):
+            eval_id = "CustomCodeEval"
+
+        # get eval class from eval_id (use provided eval_id if available, otherwise from template)
+        from evaluations.engine.registry import get_eval_class
+
+        eval_class = globals().get(eval_id)
+        if not eval_class:
+            try:
+                eval_class = get_eval_class(eval_id)
+            except Exception:
+                pass
+        futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
+        source = kwargs.get("source", "eval_playground")
+        runner = EvaluationRunner(
+            eval_id,
+            is_only_eval=is_only_eval,
+            format_output=True,
+            futureagi_eval=futureagi_eval,
             source=source,
-            with_examples=with_examples,
+            source_id=str(template.id),
+            protect=protect,
+            organization_id=org.id,
+            workspace_id=workspace.id if workspace else None,
             use_working_copy=use_working_copy,
-            resolved_version=tracked_version if build_from_version else None,
+        )
+        # Ground-truth and feedback examples join the evaluator's message. A caller
+        # that measured that message before sending passes ``with_examples=False``,
+        # so what it measured is what is sent.
+        with_examples = kwargs.get("with_examples", True)
+        runner.examples_from_feedback = with_examples
+
+        source_config = {
+            "reference_id": str(template.id),
+            "is_futureagi_eval": futureagi_eval,
+        }
+        if input_data_types:
+            source_config.update({"input_data_types": input_data_types})
+        source_config.update({"mappings": mappings, "source": "eval_playground"})
+        # api_call_log_row = log_and_deduct_cost_for_api_request(organization=org,api_call_type=APICallTypeChoices.DATASET_EVALUATION.value, config=source_config, source='eval_playground',source_id=template.id, workspace=workspace)
+
+        # if not api_call_log_row:
+        #     raise ValueError("API call not allowed : Error validating the api call.")
+
+        # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
+        #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
+
+        # Only attach the resolved version to the runner when building from saved
+        # versions is enabled; otherwise the legacy branch overlays its snapshot.
+        runner._resolved_version = tracked_version if build_from_version else None
+        runner.eval_template = template
+        if "mapping" in data_config:
+            data_config.pop("mapping")
+
+        eval_instance = runner._create_eval_instance(
+            config=data_config,
+            eval_class=eval_class,
+            model=model,
+            kb_id=kb_id,
+            runtime_config=safe_config,
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
@@ -358,8 +329,8 @@ def run_eval_func(
             # evaluator as template variables.
             eval_instance.read_inputs_as_text = True
 
-        if not mappings:
-            for key, value in config.items():
+        if not mappings and isinstance(safe_config, dict):
+            for key, value in safe_config.items():
                 # Exclude "mapping" to avoid a self-reference cycle: the view
                 # passes `mappings` as a reference to `config["mapping"]`
                 # when no top-level mapping is provided; copying that key
@@ -410,7 +381,11 @@ def run_eval_func(
                 required_field=param_keys,
                 mapping=param_values,
                 eval_template=template,
-                config=config.get("config") if kwargs.get("test", False) else {},
+                config=(
+                    safe_config.get("config")
+                    if kwargs.get("test", False) and isinstance(safe_config, dict)
+                    else {}
+                ),
                 bypass=kwargs.get("test", False),
             )
 
@@ -441,7 +416,7 @@ def run_eval_func(
         # written after the caller's keys. The caller's dict is not modified.
         source_config = merge_under_server_fields(
             source_config,
-            config,
+            safe_config,
             server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
         )
         if kwargs.get("read_inputs_as_text"):
@@ -473,7 +448,9 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model, template=template, runtime_config=config)
+            else _get_api_call_type(
+                model, template=template, runtime_config=safe_config
+            )
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -522,6 +499,16 @@ def run_eval_func(
         # evaluator will substitute "(... data not provided)" placeholders
         # for references it can't resolve.
         _run_kwargs = dict(updated_mapping)
+        # For code evals, inject static user-defined params as kwargs so
+        # the user's evaluate() function can receive them via **kwargs.
+        # Params use cleaned call_context values and are merged before
+        # server-resolved auto-context kwargs so params cannot replace them.
+        if _is_code_eval:
+            code_eval_params = (
+                safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
+            )
+            if isinstance(code_eval_params, dict):
+                _run_kwargs.update(code_eval_params)
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -532,13 +519,6 @@ def run_eval_func(
             _run_kwargs["session_context"] = session_context
         if call_context is not None:
             _run_kwargs["call_context"] = call_context
-
-        # For code evals, inject static user-defined params as kwargs so
-        # the user's evaluate() function can receive them via **kwargs.
-        if _is_code_eval:
-            code_eval_params = config.get("params", {})
-            if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
 
         if with_examples:
             GroundTruthService.inject_context(

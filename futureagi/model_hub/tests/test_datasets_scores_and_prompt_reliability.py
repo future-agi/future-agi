@@ -25,15 +25,23 @@ def test_score_list_allows_pagination_query_params():
     view = ScoreViewSet()
     view.format_kwarg = None
 
-    with mock.patch(
-        "rest_framework.mixins.ListModelMixin.list",
-        return_value=Response({"results": [], "next": None}, status=200),
+    mock_gate = mock.MagicMock()
+    mock_gate.serve_scores.return_value = []
+    with (
+        mock.patch.object(view, "get_queryset", return_value=[]),
+        mock.patch.object(view, "paginate_queryset", return_value=None),
+        mock.patch(
+            "model_hub.views.scores.ScoreRecordingGate.for_request",
+            return_value=mock_gate,
+        ),
     ):
         req = Request(factory.get("/model-hub/scores/?page=2&limit=10"))
+        view.request = req
         resp = view.list(req)
         assert resp.status_code == 200, getattr(resp, "data", resp)
 
         bad_req = Request(factory.get("/model-hub/scores/?unexpected_param=1"))
+        view.request = bad_req
         bad_resp = view.list(bad_req)
         assert bad_resp.status_code == 400
 
