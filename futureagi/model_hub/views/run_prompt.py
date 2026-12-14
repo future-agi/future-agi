@@ -1,14 +1,10 @@
 import base64
 import json
 import re
-import time
 import traceback
 import uuid
-from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import update_wrapper
 from typing import Any
 
 import chevron
@@ -21,22 +17,6 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2 import Environment, nodes, pass_environment, pass_eval_context
-from jinja2.compiler import CodeGenerator, Frame, optimizeconst
-from jinja2.filters import (
-    do_center,
-    do_format,
-    do_indent,
-    do_join,
-    do_replace,
-    do_truncate,
-    do_wordwrap,
-    make_attrgetter,
-)
-from jinja2.nodes import EvalContext
-from jinja2.runtime import Context
-from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
-from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -59,6 +39,11 @@ from model_hub.serializers.decision_models import (
     ModelListResponseSerializer,
 )
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.bounded_template_render import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -66,6 +51,13 @@ from model_hub.utils.custom_model_credentials import (
     disallowed_credential_fields,
     is_secret_reference,
     plain_key_credential_error,
+)
+from model_hub.utils.prompt_sandbox import (
+    DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+    render_in_sandbox,
 )
 
 logger = structlog.get_logger(__name__)
@@ -142,7 +134,8 @@ from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
-from tfc.utils.error_codes import (
+from tfc.utils.error_codes import (  # noqa: E402
+    UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
@@ -745,393 +738,9 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-_MAX_JINJA_RENDER_CHARS = 1_000_000
-_MAX_JINJA_RANGE = 10_000
-_MAX_JINJA_LOOP_ITERATIONS = 50_000
-_MAX_JINJA_RENDER_SECONDS = 2.0
-
-# Values whose size grows with "+" and "*" in a template.
-_SIZED_VALUE_TYPES = (str, list, tuple)
-# The part of a printf-style conversion after "%" and any "(key)":
-# flags, width, precision, length modifier and conversion character.
-_PRINTF_CONVERSION = re.compile(
-    r"[-+ #0]*(\*|[0-9]+)?(?:\.(\*|[0-9]*))?[hlL]?(.?)", re.DOTALL
-)
-_FORMAT_SPEC_NUMBER = re.compile(r"\d+")
-
-
-@dataclass
-class _JinjaRenderBudget:
-    deadline: float
-    max_iterations: int
-    iterations: int = 0
-
-    def step(self) -> None:
-        self.iterations += 1
-        if self.iterations > self.max_iterations:
-            raise PromptRenderLimitError(
-                f"Prompt exceeds {_MAX_JINJA_LOOP_ITERATIONS} loop iterations."
-            )
-        if time.monotonic() > self.deadline:
-            raise PromptRenderLimitError(
-                f"Prompt rendering exceeded {_MAX_JINJA_RENDER_SECONDS:g}s time budget."
-            )
-
-
-_active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
-    "_active_render_budget", default=None
-)
-
-
-class PromptRenderLimitError(ValueError):
-    def __init__(self, message: str | None = None) -> None:
-        super().__init__(
-            message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters."
-        )
-
-
-def _check_render_budget() -> None:
-    budget = _active_render_budget.get()
-    if budget is not None:
-        budget.step()
-
-
-def _bounded_range(*args: Any) -> Iterable[int]:
-    rng = range(*args)
-    if len(rng) > _MAX_JINJA_RANGE:
-        raise PromptRenderLimitError(
-            f"Prompt range exceeds maximum length of {_MAX_JINJA_RANGE}."
-        )
-    _check_render_budget()
-
-    def _iter_bounded() -> Iterable[int]:
-        for value in rng:
-            _check_render_budget()
-            yield value
-
-    return _iter_bounded()
-
-
-def _check_render_size(size: int) -> None:
-    if size > _MAX_JINJA_RENDER_CHARS:
-        raise PromptRenderLimitError()
-
-
-def _check_render_size_text(digits: str) -> None:
-    """Check a width or precision written as digits in a format string."""
-    digits = digits.lstrip("0")
-    if len(digits) > len(str(_MAX_JINJA_RENDER_CHARS)):
-        raise PromptRenderLimitError()
-    _check_render_size(int(digits or "0"))
-
-
-def _check_printf_widths(template: str, values: Any) -> None:
-    """Keep printf-style widths and precisions within the render limit."""
-    args = values if isinstance(values, tuple) else (values,)
-    arg_index = 0
-    start = template.find("%")
-    while start >= 0:
-        position = start + 1
-        if template.startswith("(", position):
-            # Mapping key: skip to its matching close parenthesis.
-            depth = 0
-            while position < len(template):
-                if template[position] == "(":
-                    depth += 1
-                elif template[position] == ")":
-                    depth -= 1
-                position += 1
-                if not depth:
-                    break
-        match = _PRINTF_CONVERSION.match(template, position)
-        if match is None:
-            return
-        width, precision, conversion = match.groups()
-        for size in (width, precision):
-            if size == "*":
-                star_value = args[arg_index] if arg_index < len(args) else None
-                if isinstance(star_value, int):
-                    _check_render_size(abs(star_value))
-                arg_index += 1
-            elif size:
-                _check_render_size_text(size)
-        if conversion != "%":
-            arg_index += 1
-        start = template.find("%", match.end())
-
-
-def _bounded_format_filter(value: Any, *args: Any, **kwargs: Any) -> str:
-    _check_printf_widths(soft_str(value), kwargs or args)
-    return do_format(value, *args, **kwargs)
-
-
-class _BoundedFormatter(SandboxedFormatter):
-    """Sandboxed str.format with widths and precisions within the limit."""
-
-    def format_field(self, value: Any, format_spec: str) -> Any:
-        for digits in _FORMAT_SPEC_NUMBER.findall(str(format_spec)):
-            _check_render_size_text(digits)
-        return super().format_field(value, format_spec)
-
-
-class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
-    pass
-
-
-def _text_size(value: Any) -> int:
-    return len(value) if isinstance(value, str) else len(soft_str(value))
-
-
-def _measured_size(value: Any) -> int:
-    """Text size of a value, counting the items of containers recursively.
-
-    A string counts its length. A number counts its digits. A JSON cell counts
-    the text it was stored with, which is what it prints. A container counts
-    its leaves, each at least one, so a container of empty containers still
-    grows with its element count. Measuring stops as soon as the total passes
-    the render limit, so the measure itself stays bounded. Any other object
-    counts one; its text form is not built.
-    """
-    limit = _MAX_JINJA_RENDER_CHARS
-    total = 0
-    steps = 0
-    stack: list[tuple[Any, bool]] = [(value, True)]
-    while stack:
-        item, top = stack.pop()
-        steps += 1
-        if total > limit or steps > 2 * limit + 2:
-            return limit + 1
-        if isinstance(item, str):
-            total += len(item) if top else max(1, len(item))
-        elif isinstance(item, int):
-            bits = item.bit_length()
-            # Exact text length for ordinary numbers; an upper bound for long ones.
-            total += len(str(item)) if bits <= 64 else bits * 30103 // 100000 + 2
-        elif isinstance(item, (list, tuple, set, frozenset)):
-            if item:
-                stack.extend((child, False) for child in item)
-            elif not top:
-                total += 1
-        elif isinstance(item, JsonStr):
-            # A JSON cell is printed as the text it was stored with.
-            size = _text_size(item._raw)
-            total += size if top else max(1, size)
-        elif isinstance(item, dict):
-            if item:
-                for key, child in item.items():
-                    stack.append((key, False))
-                    stack.append((child, False))
-            elif not top:
-                total += 1
-        elif not top:
-            total += 1
-    return total
-
-
-def _check_width(width: Any) -> None:
-    if isinstance(width, int):
-        _check_render_size(width)
-
-
-@pass_eval_context
-def _bounded_replace(
-    eval_ctx: EvalContext, s: Any, old: Any, new: Any, count: Any = None
-) -> Any:
-    text, target, other = soft_str(s), soft_str(old), soft_str(new)
-    matches = text.count(target) if target else len(text) + 1
-    if isinstance(count, int) and count >= 0:
-        matches = min(matches, count)
-    # Escaping can lengthen each character up to six times.
-    scale = 6 if eval_ctx.autoescape or eval_ctx.volatile else 1
-    growth = matches * max(0, len(other) - len(target))
-    _check_render_size(scale * (len(text) + growth))
-    return do_replace(eval_ctx, s, old, new, count)
-
-
-def _bounded_center(value: Any, width: Any = 80) -> str:
-    _check_width(width)
-    return do_center(value, width)
-
-
-def _bounded_indent(s: Any, width: Any = 4, *args: Any, **kwargs: Any) -> Any:
-    text = soft_str(s)
-    pad = width if isinstance(width, int) else _text_size(width)
-    _check_render_size(len(text) + max(pad, 0) * (text.count("\n") + 1))
-    return do_indent(s, width, *args, **kwargs)
-
-
-@pass_environment
-def _bounded_wordwrap(
-    environment: Environment,
-    s: Any,
-    width: Any = 79,
-    break_long_words: bool = True,
-    wrapstring: Any = None,
-    break_on_hyphens: bool = True,
-) -> str:
-    _check_width(width)
-    text = soft_str(s)
-    separator = environment.newline_sequence if wrapstring is None else wrapstring
-    step = width if isinstance(width, int) and width > 0 else 1
-    lines = len(text) // step + text.count("\n") + 1
-    _check_render_size(len(text) + lines * _text_size(separator))
-    return do_wordwrap(
-        environment, s, width, break_long_words, wrapstring, break_on_hyphens
-    )
-
-
-@pass_environment
-def _bounded_truncate(
-    environment: Environment,
-    s: Any,
-    length: Any = 255,
-    killwords: bool = False,
-    end: Any = "...",
-    leeway: Any = None,
-) -> str:
-    _check_width(length)
-    _check_render_size(_text_size(end))
-    return do_truncate(environment, s, length, killwords, end, leeway)
-
-
-@pass_eval_context
-def _bounded_join(
-    eval_ctx: EvalContext, value: Any, d: Any = "", attribute: Any = None
-) -> Any:
-    getter: Callable[[Any], Any] = (
-        (lambda item: item)
-        if attribute is None
-        else make_attrgetter(eval_ctx.environment, attribute)
-    )
-    separator = _text_size(d)
-    items: list[Any] = []
-    total = 0
-    for item in value:
-        items.append(item)
-        total += _measured_size(getter(item)) + separator
-        _check_render_size(total)
-    return do_join(eval_ctx, items, d, attribute)
-
-
-class _BoundedCodeGenerator(CodeGenerator):
-    """Checks the size of "~" joins, printed values, and per-render loop budgets."""
-
-    def blockvisit(self, nodes_list: Iterable[nodes.Node], frame: Frame) -> None:
-        if frame.loop_frame:
-            self.writeline("environment.check_render_budget()")
-        super().blockvisit(nodes_list, frame)
-
-    def _output_child_pre(
-        self,
-        node: nodes.Expr,
-        frame: Frame,
-        finalize: CodeGenerator._FinalizeInfo,
-    ) -> None:
-        if frame.eval_ctx.volatile:
-            convert = "(escape if context.eval_ctx.autoescape else str)"
-        elif frame.eval_ctx.autoescape:
-            convert = "escape"
-        else:
-            convert = "str"
-        self.write(f"environment.bounded_text({convert}, ")
-        if finalize.src is not None:
-            self.write(finalize.src)
-
-    @optimizeconst
-    def visit_Concat(self, node: nodes.Concat, frame: Frame) -> None:
-        if frame.eval_ctx.volatile:
-            join = "(markup_join if context.eval_ctx.volatile else str_join)"
-        elif frame.eval_ctx.autoescape:
-            join = "markup_join"
-        else:
-            join = "str_join"
-        self.write(f"environment.bounded_join({join}, (")
-        for part in node.nodes:
-            self.visit(part, frame)
-            self.write(", ")
-        self.write("))")
-
-
-class _PromptSandbox(SandboxedEnvironment):
-    """Sandbox that keeps values built by a template within the render limit."""
-
-    intercepted_binops = frozenset({"*", "+", "%"})
-    code_generator_class = _BoundedCodeGenerator
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.filters["format"] = _bounded_format_filter
-        self.filters["replace"] = _bounded_replace
-        self.filters["center"] = _bounded_center
-        self.filters["indent"] = _bounded_indent
-        self.filters["wordwrap"] = _bounded_wordwrap
-        self.filters["truncate"] = _bounded_truncate
-        self.filters["join"] = _bounded_join
-        self.globals["range"] = _bounded_range
-        # Compiled templates join every captured body (set blocks, filter
-        # blocks, macro and caller bodies) with environment.concat.
-        self.concat = self._bounded_concat  # type: ignore[method-assign]
-
-    def check_render_budget(self) -> None:
-        _check_render_budget()
-
-    def _bounded_concat(self, parts: Iterable[str]) -> str:
-        collected: list[str] = []
-        total = 0
-        for part in parts:
-            collected.append(part)
-            total += len(part)
-            _check_render_size(total)
-        return "".join(collected)
-
-    def bounded_join(
-        self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
-    ) -> Any:
-        _check_render_size(sum(_measured_size(part) for part in parts))
-        return join(parts)
-
-    def bounded_text(self, convert: Callable[[Any], str], value: Any) -> str:
-        _check_render_size(_measured_size(value))
-        return convert(value)
-
-    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
-        if operator == "*":
-            value, count = left, right
-            if isinstance(right, _SIZED_VALUE_TYPES):
-                value, count = right, left
-            if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
-                _check_render_size(_measured_size(value) * count)
-        elif operator == "+":
-            if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
-                _check_render_size(_measured_size(left) + _measured_size(right))
-        elif operator == "%" and isinstance(left, str):
-            _check_printf_widths(left, right)
-        elif operator == "%" and isinstance(left, (bytes, bytearray)):
-            # latin-1 maps each byte to one character, so positions match.
-            _check_printf_widths(left.decode("latin-1"), right)
-        return super().call_binop(context, operator, left, right)
-
-    def wrap_str_format(self, value: Any) -> Callable[..., str] | None:
-        if super().wrap_str_format(value) is None:
-            return None
-        template: str = value.__self__
-        formatter = (
-            _BoundedEscapeFormatter(self, escape=template.escape)
-            if isinstance(template, Markup)
-            else _BoundedFormatter(self)
-        )
-        is_format_map = value.__name__ == "format_map"
-
-        def wrapper(*args: Any, **kwargs: Any) -> str:
-            if not is_format_map:
-                return type(template)(formatter.vformat(template, args, kwargs))
-            if kwargs or len(args) != 1:
-                raise TypeError("format_map() takes exactly one argument")
-            return type(template)(formatter.vformat(template, (), args[0]))
-
-        return update_wrapper(wrapper, value)
-
-
+_MAX_JINJA_RENDER_CHARS = DEFAULT_MAX_JINJA_RENDER_CHARS
+_MAX_JINJA_RENDER_SECONDS = DEFAULT_RENDER_TIMEOUT_SECONDS
+_PromptSandbox = PromptSandbox
 _jinja2_env = _PromptSandbox()
 
 
@@ -1230,47 +839,34 @@ def render_template(
             )
             rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
-                raise PromptRenderLimitError() from None
+                raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
             return rendered
-        remaining = _MAX_JINJA_RENDER_CHARS
-        chunks = []
-        budget_token = _active_render_budget.set(
-            _JinjaRenderBudget(
-                deadline=time.monotonic() + _MAX_JINJA_RENDER_SECONDS,
-                max_iterations=_MAX_JINJA_LOOP_ITERATIONS,
-            )
+        vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
+        timeout_override = (
+            _MAX_JINJA_RENDER_SECONDS
+            if _MAX_JINJA_RENDER_SECONDS != DEFAULT_RENDER_TIMEOUT_SECONDS
+            else None
         )
         try:
-            for chunk in _jinja2_env.from_string(processed).generate(
-                **render_variables(safe_ctx, bindings, _jinja2_env)
-            ):
-                _check_render_budget()
-                if len(chunk) > remaining:
-                    raise PromptRenderLimitError()
-                if chunk:
-                    remaining -= len(chunk)
-                    chunks.append(chunk)
-        finally:
-            _active_render_budget.reset(budget_token)
-        return "".join(chunks)
+            return render_jinja_bounded(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
+        except NonSerializableContextError:
+            return render_in_sandbox(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
 
     else:
         raise ValueError(
             f"Unknown template_format: {template_format}. "
             f"Supported: {TEMPLATE_FORMAT_FSTRING}, {TEMPLATE_FORMAT_MUSTACHE}, {TEMPLATE_FORMAT_JINJA2}"
         )
-
-
-class JsonStr(dict):
-    """Dict subclass that renders as its original JSON string via str()/Jinja.
-    Allows {{col.key}} via dict attribute access while {{col}} outputs the raw JSON."""
-
-    def __init__(self, data, raw):
-        super().__init__(data)
-        self._raw = raw
-
-    def __str__(self):
-        return self._raw
 
 
 def populate_placeholders(
@@ -2049,8 +1645,15 @@ class RunPrompts:
                 ]
 
                 # Ensure all futures complete
+                declined_rows = 0
                 for future in as_completed(futures):
-                    future.result()  # This will raise exceptions if any occurred in a thread
+                    # This will raise exceptions if any occurred in a thread.
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_rows += 1
+
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(futures) and declined_rows == len(futures)
 
             # Check if prompt was edited during processing by comparing updated_at
             # This prevents this workflow from overwriting status when a new workflow was started
@@ -2069,15 +1672,25 @@ class RunPrompts:
             current_status = current_prompt["status"]
             current_updated_at = current_prompt["updated_at"]
 
-            # Only set COMPLETED if:
+            # Only set COMPLETED (FAILED when every row was declined) if:
             # 1. Status is still RUNNING
             # 2. updated_at hasn't changed (no edit happened during processing)
             if (
                 current_status == StatusType.RUNNING.value
                 and current_updated_at == start_updated_at
             ):
+                if all_rows_declined:
+                    logger.warning(
+                        "RunPrompts_run_prompt_usage_declined",
+                        run_prompt_id=str(self.run_prompt_id),
+                        declined_rows=declined_rows,
+                    )
                 RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                    status=StatusType.COMPLETED.value
+                    status=(
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
                 )
             else:
                 # Either status changed or prompt was edited during processing
@@ -2142,6 +1755,7 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
+            usage_declined = False
             # api_call_log_row = None
             try:
                 logger.info(
@@ -2181,6 +1795,13 @@ class RunPrompts:
                             row_id=row_id,
                         )
                         raise ValueError("Error in API call validation")
+                    elif (
+                        api_call_log_row.status
+                        == APICallStatusChoices.RATE_LIMITED.value
+                    ):
+                        # The usage limiter declined this row: nothing is sent
+                        # to the model and nothing is charged.
+                        raise UsageLimitDeclined(api_call_log_row.status)
                     elif (
                         api_call_log_row.status != APICallStatusChoices.PROCESSING.value
                     ):
@@ -2297,6 +1918,20 @@ class RunPrompts:
                 )
                 value_info["reason"] = value_info.get("data", {}).get("response")
 
+            except UsageLimitDeclined as declined:
+                logger.warning(
+                    "RunPrompts_process_row_usage_declined",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                    status=declined.status,
+                )
+                response = str(declined)
+                value_info = {
+                    "reason": str(declined),
+                    "error_code": declined.error_code,
+                }
+                status = CellStatus.ERROR.value
+                usage_declined = True
             except TemplateRenderError as error:
                 response = str(error)
                 value_info = {"reason": response}
@@ -2488,6 +2123,8 @@ class RunPrompts:
                 row_id=row_id,
                 status=status,
             )
+            # True tells the caller the usage limiter declined this row.
+            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -3734,17 +3371,32 @@ def run_all_prompts_task(run_prompt_ids, row_ids):
             )
 
             # Run the prompt for each row ID
+            declined_rows = 0
             for row_id in row_ids:
                 try:
                     row = Row.objects.get(id=row_id)
                     column = Column.objects.get(source_id=run_prompt_id)
-                    run_prompts.process_row(row, column, edit_mode=True)
+                    # True means the usage limiter declined the row.
+                    if run_prompts.process_row(row, column, edit_mode=True) is True:
+                        declined_rows += 1
                 except Exception as e:
                     run_prompt.status = StatusType.FAILED.value
                     run_prompt.save(update_fields=["status"])
                     raise e
 
-            run_prompt.status = StatusType.COMPLETED.value
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(row_ids) and declined_rows == len(row_ids)
+            if all_rows_declined:
+                logger.warning(
+                    "run_all_prompts_task_usage_declined",
+                    run_prompt_id=str(run_prompt_id),
+                    declined_rows=declined_rows,
+                )
+            run_prompt.status = (
+                StatusType.FAILED.value
+                if all_rows_declined
+                else StatusType.COMPLETED.value
+            )
             run_prompt.save(update_fields=["status"])
 
     except Exception as e:

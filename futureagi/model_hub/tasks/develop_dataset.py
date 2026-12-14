@@ -492,7 +492,9 @@ def create_synthetic_dataset(
                     count_text_tokens(str(value)) if count_text_tokens else 0
                 )
 
-        rows = list(Row.objects.filter(dataset=dataset))
+        rows = list(
+            Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
+        )
 
         if len(rows) < synthetic_df.shape[0]:
             logger.error(
@@ -509,6 +511,7 @@ def create_synthetic_dataset(
                 column = Column.objects.get(
                     name=column_name,
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 for df_index in range(min(synthetic_df.shape[0], len(rows))):
@@ -516,7 +519,10 @@ def create_synthetic_dataset(
                         value = synthetic_df.iloc[df_index][column_name]
 
                         cell = Cell.objects.get(
-                            dataset=dataset, column=column, row=rows[df_index]
+                            dataset=dataset,
+                            column=column,
+                            row=rows[df_index],
+                            deleted=False,
                         )
 
                         cell.value = value
@@ -655,10 +661,10 @@ def create_synthetic_dataset(
             dataset.dataset_config = cfg
             dataset.save()
             Column.objects.filter(
-                dataset=dataset, status=StatusType.RUNNING.value
+                dataset=dataset, status=StatusType.RUNNING.value, deleted=False
             ).update(status=StatusType.FAILED.value)
             Cell.objects.filter(
-                dataset=dataset, status=CellStatus.RUNNING.value
+                dataset=dataset, status=CellStatus.RUNNING.value, deleted=False
             ).update(
                 status=CellStatus.ERROR.value,
                 value_infos={"reason": user_error[:1000]},

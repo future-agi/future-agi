@@ -20596,7 +20596,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/QueueStatusResponse"
+                            "$ref": "#/definitions/QueueArchiveResponse"
                         }
                     },
                     "400": {
@@ -31730,8 +31730,41 @@
                 "description": "",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DevelopDatasetMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -31827,10 +31860,52 @@
             "delete": {
                 "operationId": "model-hub_develops_delete_user_eval_delete",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeleteUserEvalRequest"
+                        }
+                    }
+                ],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DevelopDatasetMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -31841,7 +31916,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -47800,16 +47877,17 @@
                     {
                         "name": "page",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
                     },
                     {
                         "name": "source_type",
@@ -99977,15 +100055,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsResponse"
                         }
                     },
                     "default": {
@@ -99997,7 +100075,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -100041,50 +100121,32 @@
                 "description": "List CustomEvalConfigs filtered by canonical query parameters.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "project_id",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
-                        "name": "limit",
+                        "name": "task_id",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "fresh",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/CustomEvalConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/CustomEvalConfigListResponse"
                         }
                     },
                     "default": {
@@ -100096,7 +100158,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -133874,6 +133938,16 @@
                     "title": "Source id",
                     "type": "string",
                     "minLength": 1
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {},
+                    "x-nullable": true
                 }
             }
         },
@@ -162059,6 +162133,7 @@
                     "x-nullable": true
                 },
                 "user_eval_template_ids": {
+                    "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -243583,7 +243658,8 @@
                 },
                 "is_sample": {
                     "title": "Is sample",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "prompt_folder_name": {
                     "title": "Prompt folder name",
@@ -259186,6 +259262,7 @@
             "properties": {
                 "num_rows": {
                     "title": "Num rows",
+                    "description": "Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
                     "type": "integer",
                     "maximum": 20000,
                     "minimum": 10

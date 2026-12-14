@@ -3146,12 +3146,14 @@ class EvaluationRunner:
             config["summary"] = effective_config.get("summary", {"type": "concise"})
             # Pass caller org/workspace context for tool resolution — never a
             # stored template's tenant.
-            config["organization_id"] = (
-                str(self.organization_id) if self.organization_id else None
-            )
-            config["workspace_id"] = (
-                str(self.workspace_id) if self.workspace_id else None
-            )
+            caller_org_id = getattr(self, "organization_id", None)
+            caller_ws_id = getattr(self, "workspace_id", None)
+            if caller_org_id is None:
+                caller_org_id = config.get("organization_id")
+                if caller_ws_id is None:
+                    caller_ws_id = config.get("workspace_id")
+            config["organization_id"] = str(caller_org_id) if caller_org_id else None
+            config["workspace_id"] = str(caller_ws_id) if caller_ws_id else None
 
         elif eval_type_id == "CustomPromptEvaluator":
             config["provider"] = effective_config.get("provider")
@@ -3183,10 +3185,16 @@ class EvaluationRunner:
             else:
                 # External models: use litellm with org API key, sent to the
                 # provider the saved credentials belong to.
+                caller_org_id = getattr(self, "organization_id", None)
+                caller_ws_id = getattr(self, "workspace_id", None)
+                if caller_org_id is None:
+                    caller_org_id = config.get("organization_id")
+                    if caller_ws_id is None:
+                        caller_ws_id = config.get("workspace_id")
                 config["api_key"] = self._get_api_key(
                     config["model"],
-                    organization_id=self.organization_id,
-                    workspace_id=self.workspace_id,
+                    organization_id=caller_org_id,
+                    workspace_id=caller_ws_id,
                 )
                 resolved_model = getattr(self, "_resolved_model", None)
                 if resolved_model:
