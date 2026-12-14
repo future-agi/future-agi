@@ -12,6 +12,7 @@ export const OAUTH_DENIAL = {
   emailUnverified: "email_unverified",
   accountInactive: "account_inactive",
   accountExists: "account_exists",
+  accountAmbiguous: "account_ambiguous",
   marketplaceExpired: "marketplace_signup_expired",
 };
 
@@ -30,6 +31,8 @@ const OAUTH_DENIAL_MESSAGES = {
   [OAUTH_DENIAL.accountInactive]:
     "Your account is inactive. Please contact your administrator.",
   [OAUTH_DENIAL.accountExists]: "An account with this email already exists",
+  [OAUTH_DENIAL.accountAmbiguous]:
+    "We could not sign you in with this email. Please contact support.",
   [OAUTH_DENIAL.marketplaceExpired]:
     "This Google Cloud Marketplace sign-up link has expired or was already used.",
 };
@@ -55,6 +58,10 @@ const OAUTH_REASON_TEXTS = new Map([
     OAUTH_DENIAL.accountInactive,
   ],
   ["An account with this email already exists", OAUTH_DENIAL.accountExists],
+  [
+    "We could not sign you in with this email. Please contact support.",
+    OAUTH_DENIAL.accountAmbiguous,
+  ],
 ]);
 
 // Refusals the user can fix by starting the same sign-in again.

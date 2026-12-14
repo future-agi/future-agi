@@ -16,15 +16,36 @@ const sampleObject = {
   },
 };
 
-// JsonViewer renders data-testid="data-key-pair{keypath}" for each entry
-const getKeyPair = (key) => screen.queryByTestId(`data-key-pair${key}`);
+// CustomJsonViewer replaces key-derived test ids with index-based ids
+// (json-viewer-entry-<index>) so object keys never appear in DOM attributes.
+const getEntryByKey = (key) => screen.queryByText(`"${key}"`);
 
 describe("CustomJsonViewer", () => {
   describe("rendering", () => {
     it("renders json content without search field by default", () => {
       render(<CustomJsonViewer object={sampleObject} />);
       expect(screen.queryByPlaceholderText("Search")).not.toBeInTheDocument();
-      expect(getKeyPair("model")).toBeInTheDocument();
+      expect(getEntryByKey("model")).toBeInTheDocument();
+      expect(screen.getByTestId("json-viewer-entry-0")).toBeInTheDocument();
+    });
+
+    it("does not copy object keys into DOM attributes", () => {
+      const urlKey = "https://example.invalid/private/path?token=abc123";
+      const { container } = render(
+        <CustomJsonViewer object={{ [urlKey]: "ok", nested: { [urlKey]: 1 } }} />,
+      );
+
+      expect(screen.getAllByText(`"${urlKey}"`).length).toBeGreaterThan(0);
+      const elements = container.querySelectorAll("*");
+      elements.forEach((el) => {
+        for (const attr of Array.from(el.attributes)) {
+          expect(attr.value).not.toContain("example.invalid");
+          expect(attr.value).not.toContain("abc123");
+          if (attr.name === "data-testid") {
+            expect(attr.value).toMatch(/^json-viewer-entry-\d+$/);
+          }
+        }
+      });
     });
 
     it("renders search field when searchable is true", () => {
@@ -54,9 +75,9 @@ describe("CustomJsonViewer", () => {
   describe("search filtering", () => {
     it("shows all data when search is empty", () => {
       render(<CustomJsonViewer object={sampleObject} searchable />);
-      expect(getKeyPair("model")).toBeInTheDocument();
-      expect(getKeyPair("temperature")).toBeInTheDocument();
-      expect(getKeyPair("metadata")).toBeInTheDocument();
+      expect(getEntryByKey("model")).toBeInTheDocument();
+      expect(getEntryByKey("temperature")).toBeInTheDocument();
+      expect(getEntryByKey("metadata")).toBeInTheDocument();
     });
 
     it("filters by key name", async () => {
@@ -66,8 +87,8 @@ describe("CustomJsonViewer", () => {
       fireEvent.change(searchInput, { target: { value: "model" } });
 
       await waitFor(() => {
-        expect(getKeyPair("model")).toBeInTheDocument();
-        expect(getKeyPair("temperature")).not.toBeInTheDocument();
+        expect(getEntryByKey("model")).toBeInTheDocument();
+        expect(getEntryByKey("temperature")).not.toBeInTheDocument();
       });
     });
 
@@ -79,9 +100,9 @@ describe("CustomJsonViewer", () => {
 
       await waitFor(() => {
         // "metadata" parent should remain since it contains the match
-        expect(getKeyPair("metadata")).toBeInTheDocument();
-        expect(getKeyPair("metadata.source")).toBeInTheDocument();
-        expect(getKeyPair("model")).not.toBeInTheDocument();
+        expect(getEntryByKey("metadata")).toBeInTheDocument();
+        expect(getEntryByKey("source")).toBeInTheDocument();
+        expect(getEntryByKey("model")).not.toBeInTheDocument();
       });
     });
 
@@ -92,8 +113,8 @@ describe("CustomJsonViewer", () => {
       fireEvent.change(searchInput, { target: { value: "gpt-4" } });
 
       await waitFor(() => {
-        expect(getKeyPair("model")).toBeInTheDocument();
-        expect(getKeyPair("temperature")).not.toBeInTheDocument();
+        expect(getEntryByKey("model")).toBeInTheDocument();
+        expect(getEntryByKey("temperature")).not.toBeInTheDocument();
       });
     });
 
@@ -106,9 +127,9 @@ describe("CustomJsonViewer", () => {
       });
 
       await waitFor(() => {
-        expect(getKeyPair("model")).not.toBeInTheDocument();
-        expect(getKeyPair("temperature")).not.toBeInTheDocument();
-        expect(getKeyPair("metadata")).not.toBeInTheDocument();
+        expect(getEntryByKey("model")).not.toBeInTheDocument();
+        expect(getEntryByKey("temperature")).not.toBeInTheDocument();
+        expect(getEntryByKey("metadata")).not.toBeInTheDocument();
       });
     });
 
@@ -119,7 +140,7 @@ describe("CustomJsonViewer", () => {
       fireEvent.change(searchInput, { target: { value: "MODEL" } });
 
       await waitFor(() => {
-        expect(getKeyPair("model")).toBeInTheDocument();
+        expect(getEntryByKey("model")).toBeInTheDocument();
       });
     });
 
@@ -129,14 +150,14 @@ describe("CustomJsonViewer", () => {
 
       fireEvent.change(searchInput, { target: { value: "model" } });
       await waitFor(() => {
-        expect(getKeyPair("temperature")).not.toBeInTheDocument();
+        expect(getEntryByKey("temperature")).not.toBeInTheDocument();
       });
 
       fireEvent.change(searchInput, { target: { value: "" } });
       await waitFor(() => {
-        expect(getKeyPair("model")).toBeInTheDocument();
-        expect(getKeyPair("temperature")).toBeInTheDocument();
-        expect(getKeyPair("metadata")).toBeInTheDocument();
+        expect(getEntryByKey("model")).toBeInTheDocument();
+        expect(getEntryByKey("temperature")).toBeInTheDocument();
+        expect(getEntryByKey("metadata")).toBeInTheDocument();
       });
     });
   });
