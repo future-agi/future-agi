@@ -16,6 +16,8 @@ import {
   Autocomplete,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import OneTimeSecretField from "src/components/one-time-secret-field";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 
 const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
@@ -62,37 +64,45 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
     );
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(createdKey);
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(createdKey);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   if (step === "success") {
     return (
-      <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+      <Dialog
+        open={open}
+        onClose={handleClose}
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 720 } }}
+        fullWidth
+      >
         <DialogTitle>API Key Created</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
             <Alert severity="warning">
               Copy this key now. It will not be shown again.
             </Alert>
-            <TextField
+            <OneTimeSecretField
               fullWidth
+              size="small"
               value={createdKey}
               InputProps={{
                 readOnly: true,
                 sx: { fontFamily: "monospace", fontSize: "0.875rem" },
                 endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton onClick={handleCopy} size="small">
+                    <IconButton onClick={handleCopy} size="small" aria-label="Copy API key">
                       {copied ? (
                         <Iconify
-                          icon="mdi:check"
+                          icon="solar:check-linear"
                           sx={{ color: "success.main" }}
                         />
                       ) : (
-                        <Iconify icon="mdi:content-copy" />
+                        <Iconify icon="solar:copy-linear" />
                       )}
                     </IconButton>
                   </InputAdornment>
@@ -111,7 +121,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button variant="contained" onClick={handleClose}>
+          <Button size="small" variant="contained" onClick={handleClose}>
             Done
           </Button>
         </DialogActions>
@@ -120,7 +130,13 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
   }
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+      fullWidth
+    >
       <DialogTitle>Create API Key</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
@@ -128,6 +144,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
             label="Name"
             fullWidth
             required
+            size="small"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g., production-key"
@@ -135,6 +152,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
           <TextField
             label="Owner"
             fullWidth
+            size="small"
             value={owner}
             onChange={(e) => setOwner(e.target.value)}
             placeholder="e.g., team-backend"
@@ -142,6 +160,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
           <Autocomplete
             multiple
             freeSolo
+            size="small"
             options={[]}
             value={allowedModels}
             onChange={(_, val) => setAllowedModels(val)}
@@ -167,6 +186,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
           <Autocomplete
             multiple
             freeSolo
+            size="small"
             options={[]}
             value={allowedProviders}
             onChange={(_, val) => setAllowedProviders(val)}

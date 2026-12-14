@@ -90,6 +90,30 @@ err_dict = {
     "DATASET_CREATE_LIMIT_REACHED": [
         "Dataset creation limit has been reached for your plan."
     ],
+    "USER_FILTER_REQUIRES_CURSOR": [
+        "These user filters need cursor pagination. Retry with cursor_mode=true."
+    ],
+    "SCORE_PROJECT_MISMATCH": [
+        "This queue item belongs to another project's copy of this source. "
+        "Annotate it from that project."
+    ],
+    "SCORE_PROJECT_MISMATCH_EXISTING_SCORE": [
+        "A score on this queue item belongs to another project's copy of "
+        "this source. Annotate it from that project."
+    ],
+    "FILTER_VALUE_INVENTORY_TOO_BROAD": [
+        "Too many values to browse exactly. Enter a more specific search."
+    ],
+    "FILTER_VALUES_UNAVAILABLE": [
+        "Filter values are temporarily unavailable. Please retry."
+    ],
+    "DATASET_LIMIT_CHECK_FAILED": [
+        "Could not verify your plan's dataset limit. Please try again in a moment."
+    ],
+    "VIEWER_READ_ONLY": [
+        "Viewers can't make changes in this workspace. "
+        "Ask a workspace admin for the Member role."
+    ],
     "DATASET_NAME_MISSING": ["Dataset name is required for Hugging Face datasets."],
     "DATASET_EXIST_IN_ORG": [
         "A dataset with this name already exists in your organization."
@@ -268,6 +292,9 @@ err_dict = {
     ],
     "FAILED_TO_RUN_STANDALONE_EVAL": [
         "Unable to run standalone evaluation. Please try again."
+    ],
+    "PROTECT_UPSTREAM_UNAVAILABLE": [
+        "The evaluation model is temporarily unavailable. Please try again."
     ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."
@@ -811,6 +838,11 @@ err_dict = {
     "SECRET_KEY_NOT_DISABLED": ["Keys not disabled. Please try again."],
     "API_KEY_DISABLED": ["Keys already disabled."],
     "API_KEY_ENABLED": ["Keys already enabled."],
+    "API_KEY_EXPIRED": ["API key has expired"],
+    "API_KEY_EXPIRY_IN_PAST": ["Expiry must be in the future."],
+    "API_KEY_EXPIRED_CANNOT_ENABLE": [
+        "This key has expired and can't be re-enabled. Generate a new key."
+    ],
     "SECRET_KEY_NOT_ENABLED": ["Keys not enabled. Please try again."],
     "FAILED_TO_GET_KEYS": ["Unable to fetch keys. Please try again."],
     "KEY_NAME_EXISTS": ["Keys with this already name exists."],
@@ -833,12 +865,14 @@ err_dict = {
     "MEMBER_ALREADY_ACTIVE": ["Cannot Update Role of Active User."],
     "ROLE_NOT_MENTIONED": ["Please mention the updated role of the user."],
     "USER_CANNOT_CHANGE_ROLE": ["You cannot change your own role."],
-    "MEMBER_NOT_IN_ORG": ["User not found in the organization."],
     "UNABLE_TO_UPDATE_ROLE": ["Unable to update role. Please try again."],
     "FAILED_TO_RUN_EVAL": ["Unable to run evaluation. Please try again."],
     "ERROR_AUDIO_UPLOAD": ["Audio upload failed. Try again."],
     "FAILED_TO_RERUN_OPERATION": ["Unable to rerun operation. Please try again."],
     "MONITOR_NOT_FOUND": ["Alert Monitor not found for the provided ID."],
+    "MONITOR_PROJECT_REQUIRED": [
+        "This alert is not linked to a project. Link it to a project to evaluate it."
+    ],
     "MISSING_OPERATION_TYPE": ["Operation type is required."],
     "INVALID_PYTHON_CODE_CONFIGURATION": ["Invalid Python code configuration."],
     "INVALID_JSON_EXTRACTION_CONFIGURATION": ["Invalid JSON extraction configuration."],
@@ -1065,6 +1099,7 @@ err_dict = {
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
+    "CANNOT_INVITE_ADDRESS": ["This email address cannot be invited."],
     "ALREADY_ORG_MEMBER": ["is already an active member of this organization."],
     "CANNOT_REMOVE_SELF": ["You cannot remove yourself."],
     "CANNOT_REACTIVATE_SELF": ["You cannot reactivate yourself."],
@@ -1072,6 +1107,14 @@ err_dict = {
         "You cannot reactivate a user at or above your own level."
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
+    "INVITE_MEMBERSHIP_REMOVED": [
+        "This user is no longer a member of this organization. An organization "
+        "Admin can reactivate them or invite them again."
+    ],
+    "INVITE_PENDING_EXPIRED": [
+        "This person's invitation has expired. Resend their organization invite, "
+        "then add them to workspaces."
+    ],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [
         "Cannot change workspace role for organization admins or owners. "
@@ -1120,6 +1163,14 @@ def get_specific_error_message(error, is_llm_error=None):
     Returns:
     - A user-friendly error message string
     """
+    from tfc.ee_gates import jev_error_message
+
+    # A failed Jev run gets its own fixed text: its codes (JEV_RATE_LIMITED,
+    # say) would otherwise match the generic checks below.
+    jev_message = jev_error_message(error)
+    if jev_message is not None:
+        return jev_message
+
     error_message = str(error)
     error_message_lower = error_message.lower()
     error_status = None
@@ -1201,6 +1252,41 @@ def get_specific_error_message(error, is_llm_error=None):
     return get_error_message("FAILED_TO_PROCESS_EVALUATION")
 
 
+def get_usage_error_code(error):
+    """Return a billing/usage error_code for rate-limit or credit-exhaustion
+    errors, else None.
+
+    Mirrors the detection in get_specific_error_message so the per-cell eval
+    error path can stamp value_infos with a code the frontend upgrade banner
+    recognises (see ErrorCellRenderer USAGE_LIMIT_CTA). Returns codes from the
+    same taxonomy as the usage pre-check (CheckResult.error_code).
+    """
+    from tfc.ee_gates import describe_jev_error
+
+    # TypeSafe's rate limit is the org's own, not a Future AGI plan limit.
+    if describe_jev_error(error) is not None:
+        return None
+    error_message = str(error)
+    error_status = ""
+    if (
+        isinstance(error, ValueError)
+        and isinstance(error.args, tuple)
+        and len(error.args) > 1
+    ):
+        error_status = str(error.args[1])
+    haystack = f"{error_message} {error_status}".lower()
+    if (
+        "rate_limited" in haystack
+        or "rate limit" in haystack
+        or "too many requests" in haystack
+        or "429" in haystack
+    ):
+        return "RATE_LIMITED"
+    if "insufficient_credits" in haystack or "insufficient credits" in haystack:
+        return "FREE_TIER_LIMIT"
+    return None
+
+
 def get_error_for_api_status(status):
     """
     Maps API call status codes to appropriate error messages.
@@ -1221,6 +1307,23 @@ def get_error_for_api_status(status):
         return get_error_message("INSUFFICIENT_CREDITS")
     else:
         return f"API call not allowed: {status}"
+
+
+class UsageLimitDeclined(ValueError):
+    """The usage limiter declined a call before it was made.
+
+    Raised only for the ``rate_limited`` API call status: nothing was sent to a
+    model provider and nothing was charged. The message is the plan text users
+    see, and ``error_code`` is the per-cell usage code the upgrade banner reads
+    (see get_usage_error_code). Every other status keeps
+    get_error_for_api_status.
+    """
+
+    error_code = "RATE_LIMITED"
+
+    def __init__(self, status):
+        super().__init__(get_error_message("RATE_LIMIT_REACHED"))
+        self.status = str(status)
 
 
 # ── Billing & Entitlement Error Codes (Phase 4.7) ──────────────────────────
@@ -1289,6 +1392,9 @@ LOGIN_ERROR_CODES = {
     ],
     "LOGIN_UNEXPECTED_ERROR": [
         "An unexpected error occurred during login. Please try again."
+    ],
+    "LOGIN_SERVICE_UNAVAILABLE": [
+        "Sign-in is temporarily unavailable. Please try again in a moment."
     ],
     "LOGIN_PASSWORD_RESET_RATE_LIMITED": [
         "Too many password reset requests. Please try again later."

@@ -1,4 +1,5 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState, useEffect } from "react";
 import EvaluationListPage from "./EvaluationListPage";
@@ -208,10 +209,9 @@ const RunEvaluation = ({
       onClose();
     }
   };
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={handleClose}
       variant="persistent"
@@ -220,8 +220,7 @@ const RunEvaluation = ({
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -250,7 +249,7 @@ const RunEvaluation = ({
         SetIsSelectedEval={SetIsSelectedEval}
         openDrawer={open}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

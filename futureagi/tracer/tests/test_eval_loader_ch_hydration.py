@@ -50,20 +50,23 @@ class TestEvalLoaderChHydration:
         trace = Trace.objects.create(project=project, name="t")
         span = _ch_only_span(project, trace)
         with eval_read_source("clickhouse"):
-            obj = get_observation_span(span.id)
+            obj = get_observation_span(span.id, project_id=str(project.id))
         assert str(obj.id) == span.id
         assert obj.input == {"k": "v"}
         assert str(obj.trace.id) == str(trace.id)  # resolved from CH, no PG span
-        assert ObservationSpan.objects.count() == 0
+        # CH-hydrated span must not be written to PG. Scope by id — other tests
+        # can leave committed rows in the shared PG table, so a global count is
+        # not isolation-safe.
+        assert not ObservationSpan.objects.filter(id=span.id).exists()
 
     def test_ch_hydrated_span_save_does_not_insert_pg(self, project):
         trace = Trace.objects.create(project=project, name="t")
         span = _ch_only_span(project, trace)
         with eval_read_source("clickhouse"):
-            obj = get_observation_span(span.id)
+            obj = get_observation_span(span.id, project_id=str(project.id))
         obj.eval_status = "COMPLETED"
         obj.save()  # bound no-op — must not INSERT into PG
-        assert ObservationSpan.objects.count() == 0
+        assert not ObservationSpan.objects.filter(id=span.id).exists()
 
     def test_get_trace_hydrates_trace_level_fields_from_ch(self, project):
         # get_trace reads the CH `traces` table, so trace-level fields
@@ -79,14 +82,14 @@ class TestEvalLoaderChHydration:
         )
         seed_ch_trace(trace)
         with eval_read_source("clickhouse"):
-            t = get_trace(str(trace.id))
+            t = get_trace(str(trace.id), project_id=str(project.id))
         assert str(t.id) == str(trace.id)
         assert t.name == "t"
         assert t.input == {"q": "hi"}
         assert t.output == {"a": "yo"}
         assert t.tags == ["x", "y"]
         assert t.metadata == {"m": 1}
-        assert Trace.objects.count() == 0  # came from CH, not PG
+        assert not Trace.objects.filter(id=trace.id).exists()  # from CH, not PG
 
     def test_get_trace_session_builds_vehicle(self, observe_project):
         session = TraceSession.objects.create(project=observe_project, name="sess-x")
@@ -104,4 +107,15 @@ class TestEvalLoaderChHydration:
         trace = Trace.objects.create(project=project, name="t")
         span = _ch_only_span(project, trace)
         with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(span.id)
+            get_observation_span(span.id, project_id=str(project.id))
+
+    def test_ch_span_read_without_project_refuses_before_reading(self, project):
+        # A span id is not unique across tenants: the CH path refuses an
+        # unscoped read instead of returning whichever tenant's copy it finds.
+        from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+        trace = Trace.objects.create(project=project, name="t")
+        span = _ch_only_span(project, trace)
+        with eval_read_source("clickhouse"):
+            with pytest.raises(UnscopedSpanReadError):
+                get_observation_span(span.id)

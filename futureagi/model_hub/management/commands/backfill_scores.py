@@ -2,6 +2,12 @@
 Management command to backfill existing TraceAnnotation and ItemAnnotation
 records into the unified Score model.
 
+ORDERING DEPENDENCY: this creates trace/span Scores WITHOUT
+``tracer_project_id``, so any rows it writes are invisible to PG annotation-label
+discovery until stamped. If this is ever run after
+``backfill_score_tracer_project``, re-run that command afterwards to stamp the
+new rows.
+
 Usage:
     python manage.py backfill_scores                       # both sources
     python manage.py backfill_scores --source trace        # only TraceAnnotation
@@ -14,7 +20,7 @@ import structlog
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from model_hub.models.annotation_queues import ItemAnnotation, QueueItem
+from model_hub.models.annotation_queues import ItemAnnotation
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.score import Score
 from tracer.models.trace_annotation import TraceAnnotation
@@ -122,16 +128,32 @@ class Command(BaseCommand):
                 # Determine source_type, source FK kwargs, and org.
                 # NOTE: Score.project FK points to DevelopAI, not tracer.Project,
                 # so we do NOT set project from trace annotations.
+                from model_hub.utils.annotation_queue_helpers import (
+                    span_source_trace_id,
+                    tracer_project_id_for_source,
+                )
+
                 org = None
+                tracer_project_id = None
+                span_trace_id = None
                 if obs_span:
                     source_type = "observation_span"
                     source_kwargs = {"observation_span_id": obs_span.pk}
+                    span_trace_id = span_source_trace_id(source_type, obs_span)
+                    tracer_project_id = tracer_project_id_for_source(
+                        source_type, obs_span
+                    )
                     if obs_span.trace and hasattr(obs_span.trace, "project"):
                         tracer_proj = obs_span.trace.project
                         org = tracer_proj.organization if tracer_proj else None
+                        if tracer_project_id is None and tracer_proj is not None:
+                            tracer_project_id = tracer_proj.pk
                 else:
                     source_type = "trace"
                     source_kwargs = {"trace_id": trace_obj.pk}
+                    tracer_project_id = tracer_project_id_for_source(
+                        source_type, trace_obj
+                    )
                     if hasattr(trace_obj, "project"):
                         tracer_proj = trace_obj.project
                         org = tracer_proj.organization if tracer_proj else None
@@ -156,6 +178,16 @@ class Command(BaseCommand):
                                 "score_source": "human",
                                 "notes": "",
                                 "organization": org,
+                                **(
+                                    {"trace_id": span_trace_id}
+                                    if span_trace_id and ta.user
+                                    else {}
+                                ),
+                                **(
+                                    {"tracer_project_id": tracer_project_id}
+                                    if tracer_project_id
+                                    else {}
+                                ),
                             },
                         )
                     created += 1
@@ -221,6 +253,15 @@ class Command(BaseCommand):
                     skipped += 1
                     continue
 
+                from model_hub.utils.annotation_queue_helpers import (
+                    span_source_trace_id,
+                    tracer_project_id_for_source,
+                )
+
+                span_trace_id = span_source_trace_id(source_type, source_obj)
+                tracer_project_id = qi.project_id or tracer_project_id_for_source(
+                    source_type, source_obj
+                )
                 try:
                     with transaction.atomic():
                         Score.no_workspace_objects.update_or_create(
@@ -235,6 +276,16 @@ class Command(BaseCommand):
                                 "notes": ia.notes or "",
                                 "organization": ia.organization,
                                 "queue_item": qi,
+                                **(
+                                    {"trace_id": span_trace_id}
+                                    if span_trace_id and ia.annotator
+                                    else {}
+                                ),
+                                **(
+                                    {"tracer_project_id": tracer_project_id}
+                                    if tracer_project_id
+                                    else {}
+                                ),
                             },
                         )
                     created += 1

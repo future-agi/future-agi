@@ -1,13 +1,8 @@
 # serializers.py
 from rest_framework import serializers
-from tfc.utils.serializer_fields import (
-    JsonValueField,
-    StringOrArrayField,
-    StringOrObjectField,
-)
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from model_hub.models.choices import ProviderLogoUrls
+from model_hub.models.choices import OwnerChoices, ProviderLogoUrls
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import (
@@ -16,7 +11,21 @@ from model_hub.models.experiments import (
     ExperimentPromptConfig,
     ExperimentsTable,
 )
-from tfc.middleware.workspace_context import get_current_organization
+from model_hub.serializers.run_prompt import validate_template_format
+from model_hub.utils.workspace_scope import (
+    scoped_column_queryset,
+    scoped_dataset_queryset,
+    scoped_user_eval_metric_queryset,
+)
+from tfc.middleware.workspace_context import (
+    get_current_organization,
+    get_current_workspace,
+)
+from tfc.utils.serializer_fields import (
+    JsonValueField,
+    StringOrArrayField,
+    StringOrObjectField,
+)
 
 
 class ExperimentsTableSerializer(serializers.ModelSerializer):
@@ -41,8 +50,26 @@ class ExperimentsTableSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "status"]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request") if self.context else None
+        self.fields["dataset_id"].queryset = scoped_dataset_queryset(request)
+        self.fields["column_id"].queryset = scoped_column_queryset(request)
+        # `user_eval_template_ids` is many=True — the per-pk lookup runs on
+        # the child_relation, so scope both to keep workspace isolation
+        # honest (see develop_optimisation.py for the same pattern).
+        scoped_metrics = scoped_user_eval_metric_queryset(request)
+        self.fields["user_eval_template_ids"].queryset = scoped_metrics
+        self.fields["user_eval_template_ids"].child_relation.queryset = scoped_metrics
+
     def validate_prompt_config(self, value):
-        # Add any specific validation for prompt_config if needed
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            configuration = entry.get("configuration")
+            if isinstance(configuration, dict):
+                validate_template_format(configuration.get("template_format"))
         return value
 
     def to_representation(self, instance):
@@ -396,10 +423,18 @@ class EvalMetricEntrySerializer(serializers.Serializer):
 
 
 class _ExtraFieldsMixin:
-    """Pass unknown keys through to_internal_value unchanged.
+    """Pass unknown keys through both directions unchanged.
 
-    Provides the typed-keys-plus-escape-hatch pattern: declared fields are
-    validated; any additional provider-specific key is accepted as-is.
+    Provides the typed-keys-plus-escape-hatch pattern:
+
+    * ``to_internal_value`` (request input) — declared fields are validated;
+      any additional provider-specific key is accepted as-is.
+    * ``to_representation`` (response output) — declared fields render
+      normally; any additional key present on a source dict is copied
+      straight through. Without this, serializers that promise
+      ``additionalProperties: True`` (e.g. ``EvalUsageTableRowSerializer``'s
+      dynamic ``input_var_<name>`` cells) would silently drop those keys at
+      ``.data`` time.
     """
 
     def to_internal_value(self, data):
@@ -408,6 +443,17 @@ class _ExtraFieldsMixin:
             if key not in self.fields:
                 validated[key] = value
         return validated
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        # `instance` can be a dict (views build responses as raw dicts) or a
+        # model instance. Only dicts carry surprise keys — model instances
+        # already went through ORM field mapping.
+        if isinstance(instance, dict):
+            for key, value in instance.items():
+                if key not in self.fields:
+                    rep[key] = value
+        return rep
 
 
 class MessageItemSerializer(_ExtraFieldsMixin, serializers.Serializer):
@@ -469,6 +515,9 @@ class PromptConfigurationSerializer(_ExtraFieldsMixin, serializers.Serializer):
 
     class Meta:
         swagger_schema_fields = {"additionalProperties": True}
+
+    def validate_template_format(self, value):
+        return validate_template_format(value)
 
 
 class PromptConfigEntrySerializer(serializers.Serializer):
@@ -689,12 +738,13 @@ class ExperimentPromptConfigOutputSerializer(serializers.ModelSerializer):
 
             if not provider:
                 try:
-                    # Use context if available, otherwise fall back to FK chain
+                    # Use context if available, otherwise the experiment's own
+                    # organization (its dataset's), not its creator's legacy
+                    # User.organization FK, which can name another one.
                     organization_id = self.context.get("organization_id")
                     if not organization_id:
-                        organization_id = (
-                            instance.experiment_dataset.experiment.user.organization.id
-                        )
+                        experiment = instance.experiment_dataset.experiment
+                        organization_id = experiment.dataset.organization_id
 
                     model_manager = LiteLLMModelManager(
                         model_name=model_name,
@@ -811,9 +861,51 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
             eacs, many=True, context=self.context
         ).data
 
+    def _template_is_readable(self, obj, template):
+        if template is None or template.deleted:
+            return False
+        if (
+            template.owner == OwnerChoices.SYSTEM.value
+            and template.organization_id is None
+            and template.workspace_id is None
+        ):
+            return True
+        request = self.context.get("request")
+        organization = (
+            (getattr(request, "organization", None) if request else None)
+            or (getattr(request.user, "organization", None) if request else None)
+            or get_current_organization()
+            or getattr(getattr(obj, "dataset", None), "organization", None)
+        )
+        if organization is None or template.organization_id != organization.id:
+            return False
+        if request is not None:
+            workspace = getattr(request, "workspace", None)
+        else:
+            workspace = get_current_workspace()
+        if workspace is None:
+            if request is not None:
+                return bool(request.user.has_global_workspace_access(organization))
+            return True
+        if workspace.organization_id != organization.id:
+            return False
+        if getattr(workspace, "is_default", False):
+            return (
+                template.workspace_id is None
+                or template.workspace_id == workspace.id
+                or (
+                    template.workspace is not None
+                    and template.workspace.is_default
+                    and template.workspace.organization_id == workspace.organization_id
+                )
+            )
+        return template.workspace_id == workspace.id
+
     def get_user_eval_metrics(self, obj):
-        # Single query: M2M JOIN + select_related for template FK
-        metrics = obj.user_eval_template_ids.select_related("template").all()
+        # Single query: M2M JOIN + select_related for template/workspace FKs
+        metrics = obj.user_eval_template_ids.select_related(
+            "template", "template__workspace"
+        ).filter(deleted=False)
         return [
             {
                 "id": str(m.id),
@@ -831,7 +923,7 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                             else "futureagi_built"
                         ),
                     }
-                    if m.template_id
+                    if m.template_id and self._template_is_readable(obj, m.template)
                     else None
                 ),
                 "name": m.name,

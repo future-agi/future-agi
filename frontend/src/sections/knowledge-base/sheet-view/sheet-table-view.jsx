@@ -1,9 +1,15 @@
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { Box } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
-import React, { useMemo, forwardRef, useRef, useEffect } from "react";
+import "src/utils/ag-grid-setup";
+import React, { useCallback, useMemo, forwardRef, useRef, useEffect } from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import { ProcessingStatusCell, TitleCell } from "./knowledge-cells";
+import { TitleCell } from "./knowledge-cells";
+import DownloadFileCell from "./download-file-cell";
+import { ProcessingStatusCell } from "../KnowledgeBaseData/CellRenderer";
+import { useRetryKnowledgeBaseFiles } from "src/api/knowledge-base/readiness";
+import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
@@ -50,7 +56,7 @@ const SheetTableView = forwardRef((props, ref) => {
           page_number: p,
         });
 
-        const rows = data?.result?.tableData ?? [];
+        const rows = data?.result?.table_data ?? [];
 
         const transaction = {
           update: rows,
@@ -61,13 +67,39 @@ const SheetTableView = forwardRef((props, ref) => {
         }
         setStatus({
           status: data?.result?.status,
-          status_count: data?.result?.statusCount,
+          status_count: data?.result?.status_count,
         });
       } catch (e) {
         logger.error("Failed to refresh rows", e);
       }
     }
   };
+
+  const { mutate: retryFileIndexing, isPending: isRetryingFile } =
+    useRetryKnowledgeBaseFiles({
+      onSuccess: (res) => {
+        enqueueSnackbar(
+          res?.detail || "Re-indexing started for failed file.",
+          { variant: "success" },
+        );
+        ref?.current?.api?.refreshServerSide({});
+      },
+      onError: (err) => {
+        const msg =
+          typeof err?.result === "string"
+            ? err.result
+            : err?.message || "Failed to retry indexing.";
+        enqueueSnackbar(msg, { variant: "error" });
+      },
+    });
+
+  const handleRetryFile = useCallback(
+    (fileRow) => {
+      if (!knowledgeId || !fileRow?.id) return;
+      retryFileIndexing({ kbId: knowledgeId, fileIds: [fileRow.id] });
+    },
+    [knowledgeId, retryFileIndexing],
+  );
 
   const columnDefs = useMemo(
     () => [
@@ -93,7 +125,14 @@ const SheetTableView = forwardRef((props, ref) => {
         columnId: "status",
         flex: 1,
         cellStyle: cellCenterStyle,
-        cellRenderer: ProcessingStatusCell,
+        cellRenderer: (params) => (
+          <ProcessingStatusCell
+            value={params.value}
+            data={params.data}
+            onRetry={handleRetryFile}
+            retrying={isRetryingFile}
+          />
+        ),
       },
       {
         headerName: "Updated",
@@ -113,8 +152,16 @@ const SheetTableView = forwardRef((props, ref) => {
         flex: 1,
         columnId: "updated_by",
       },
+      {
+        headerName: "Download",
+        colId: "download",
+        sortable: false,
+        cellStyle: cellCenterStyle,
+        cellRenderer: ({ data }) =>
+          data ? <DownloadFileCell file={data} knowledgeId={knowledgeId} /> : null,
+      },
     ],
-    [],
+    [handleRetryFile, isRetryingFile, knowledgeId],
   );
 
   const defaultColDef = useMemo(
@@ -161,27 +208,21 @@ const SheetTableView = forwardRef((props, ref) => {
             sort: sort,
           });
 
-          // setRowDataForRefresh(data?.result?.tableData)
-
-          const lastUpdated =
-            data?.result?.last_updated ?? data?.result?.lastUpdated;
+          const lastUpdated = data?.result?.last_updated;
           if (lastUpdated) {
             setLastUpdatedDate(lastUpdated);
           }
 
-          const totalRows =
-            data?.result?.total_rows ?? data?.result?.totalRows ?? 0;
+          const totalRows = data?.result?.total_rows ?? 0;
           setTotalRows(totalRows);
 
           if (data?.result?.status) {
             setStatus({
               status: data?.result?.status,
-              status_count:
-                data?.result?.status_count ?? data?.result?.statusCount,
+              status_count: data?.result?.status_count,
             });
           }
-          const rows =
-            data?.result?.table_data ?? data?.result?.tableData ?? [];
+          const rows = data?.result?.table_data ?? [];
 
           params.success({
             rowData: rows,
@@ -298,7 +339,7 @@ const SheetTableView = forwardRef((props, ref) => {
     >
       <AgGridReact
         ref={ref}
-        rowHeight={54}
+        rowHeight={ROW_HEIGHT.default}
         defaultColDef={defaultColDef}
         theme={agTheme}
         columnDefs={columnDefs}

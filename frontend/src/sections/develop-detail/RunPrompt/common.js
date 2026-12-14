@@ -1,6 +1,7 @@
 import _ from "lodash";
 import { normalizeForComparison } from "src/sections/workbench/createPrompt/Playground/common";
 import { getRandomId } from "src/utils/utils";
+import { canonicalResponseFormat } from "src/utils/responseFormat";
 import { z } from "zod";
 
 function getIdFromObject(obj) {
@@ -128,11 +129,13 @@ export const transformDefaultData = (editConfigData, allColumns) => {
   const resolvedModelType =
     runPromptConfig?.model_type || runPromptConfig?.modelType;
 
+  // Prompts saved elsewhere store the backend's `json` spelling; map it onto
+  // the menu's `json_object` row.
   const rawResponseFormat = editConfigData?.response_format;
   const resolvedResponseFormat =
     typeof rawResponseFormat === "object"
       ? rawResponseFormat?.name ?? "text"
-      : rawResponseFormat ?? "text";
+      : canonicalResponseFormat(rawResponseFormat ?? "text");
 
   let voiceInputColumn = "";
   if (resolvedModelType === MODEL_TYPES.STT) {
@@ -809,4 +812,16 @@ export const getReasoningFormValues = (reasoningConfig, savedValues) => {
     ),
     showReasoningProcess: savedValues?.showReasoningProcess ?? true,
   };
+};
+
+// The sample dataset's Run Prompt column comes preselected with the built-in
+// gpt-4o-mini, so ask for an OpenAI key before running it when none is
+// configured. The seeded column saves no provider, so a missing provider
+// counts as built-in. A custom model with the same name under another
+// provider brings its own credentials and needs no OpenAI key.
+export const needsOpenAiKey = (config, apiKeysStatus) => {
+  if (config?.model !== "gpt-4o-mini") return false;
+  const provider = config?.run_prompt_config?.providers;
+  if (provider && provider !== "openai") return false;
+  return !apiKeysStatus?.find((key) => key.provider === "openai")?.hasKey;
 };

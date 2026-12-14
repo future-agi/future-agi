@@ -2,12 +2,14 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // resolvedRule is a guardrail bound to its config-driven parameters.
@@ -24,6 +26,7 @@ const maxAsyncGuardrails = 64
 
 // Engine manages guardrail execution.
 type Engine struct {
+	unresolved     []config.GuardrailRuleConfig
 	preGuardrails  []resolvedRule
 	postGuardrails []resolvedRule
 	failOpen       bool
@@ -45,6 +48,7 @@ func NewEngine(cfg config.GuardrailsConfig, registry map[string]Guardrail) *Engi
 	for _, rule := range cfg.Rules {
 		g, ok := registry[rule.Name]
 		if !ok {
+			e.unresolved = append(e.unresolved, rule)
 			slog.Warn("guardrail not found in registry, skipping",
 				"name", rule.Name,
 			)
@@ -70,6 +74,7 @@ func NewEngine(cfg config.GuardrailsConfig, registry map[string]Guardrail) *Engi
 		case "post":
 			e.postGuardrails = append(e.postGuardrails, resolved)
 		default:
+			e.unresolved = append(e.unresolved, rule)
 			slog.Warn("unknown guardrail stage, skipping",
 				"name", rule.Name,
 				"stage", rule.Stage,
@@ -153,8 +158,15 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 			continue
 		}
 
+		// Failure policy precedes scoring; admission remains an auditable outcome.
+		if checkResult.FailureAdmitted {
+			effectiveAction = ActionLog
+		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+			effectiveAction = ActionBlock
+		}
+
 		// Apply threshold.
-		triggered := shouldTrigger(checkResult, effectiveThreshold)
+		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -171,6 +183,8 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		switch effectiveAction {
 		case ActionBlock:
 			result.Blocked = true
+			result.Unavailable = checkResult.Err != nil
+			result.Misconfigured = errors.Is(checkResult.Err, ErrMisconfigured)
 			return result // Short-circuit on block.
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
@@ -188,6 +202,17 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 }
 
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput) *CheckResult {
+	runInput := input
+	mutates := mutatesInput(rule.guardrail)
+	if input.InspectionOnly || mutates {
+		// Run content-rewriting and inspection-only static checks on a private
+		// snapshot so failed or timed-out checks never leave partial edits.
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			return e.handleError(rule, err)
+		}
+		runInput = owned
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
 
@@ -208,35 +233,56 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := rule.guardrail.Check(checkCtx, input)
+		cr := rule.guardrail.Check(checkCtx, runInput)
 		ch <- result{cr: cr}
 	}()
 
+	var res result
 	select {
-	case res := <-ch:
-		if res.err != nil {
-			return e.handleError(rule, res.err)
-		}
-		return res.cr
+	case res = <-ch:
 	case <-checkCtx.Done():
-		slog.Warn("guardrail timed out",
-			"guardrail", rule.guardrail.Name(),
-			"timeout", rule.timeout,
-			"fail_open", e.failOpen,
-		)
-		if e.failOpen {
-			return nil // pass
+	}
+	if checkCtx.Err() != nil {
+		return e.handleError(rule, checkCtx.Err())
+	}
+	if res.err == nil {
+		res.err = checkResultError(res.cr)
+	}
+	if res.err != nil {
+		return e.handleError(rule, res.err)
+	}
+	if mutates && !input.InspectionOnly {
+		if input.Request != nil && runInput.Request != nil {
+			input.Request.Messages = runInput.Request.Messages
 		}
-		return &CheckResult{
-			Pass:    false,
-			Score:   1.0,
-			Action:  rule.action,
-			Message: fmt.Sprintf("guardrail %q timed out", rule.guardrail.Name()),
+		if input.Response != nil && runInput.Response != nil {
+			input.Response.Choices = runInput.Response.Choices
 		}
 	}
+	if input.InspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
+		res.cr.Message += passThroughNote
+	}
+	return res.cr
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
+	// The check outlives the request, so it runs on its own snapshot.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
+	}
+	if mutatesInput(rule.guardrail) && !input.InspectionOnly {
+		cloned, err := cloneCheckInput(owned)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		cloned.Metadata = owned.Metadata
+		cloned.CallerMetadataKeys = owned.CallerMetadataKeys
+		owned = cloned
+	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
@@ -273,20 +319,26 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 	}()
 }
 
+// loggedGuardrailError is the text a log line records for a guardrail's
+// error. A guardrail backed by a remote service can return that service's
+// error text, which can quote a credential back; it is removed.
+func loggedGuardrailError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return models.RedactSecrets(err.Error())
+}
+
 func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	slog.Error("guardrail error",
 		"guardrail", rule.guardrail.Name(),
-		"error", err,
+		"error", loggedGuardrailError(err),
 		"fail_open", e.failOpen,
 	)
-	if e.failOpen {
-		return nil
-	}
 	return &CheckResult{
-		Pass:    false,
-		Score:   1.0,
-		Action:  rule.action,
-		Message: fmt.Sprintf("guardrail %q error: %v", rule.guardrail.Name(), err),
+		Pass: false, Score: 1.0, Action: rule.action,
+		Err: err, FailureAdmitted: e.failOpen && !errors.Is(err, ErrMisconfigured),
+		Message: failureMessage(rule.guardrail.Name(), err),
 	}
 }
 

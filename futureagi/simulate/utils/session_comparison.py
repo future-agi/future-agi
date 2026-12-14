@@ -2,12 +2,22 @@ import json
 from collections import ChainMap
 from datetime import datetime
 from typing import List
+from uuid import UUID
 
-from simulate.models import CallExecution
+from django.db.models import Q
+
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
+from simulate.models import CallExecution, Scenarios
 from simulate.models.chat_message import ChatMessageModel
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.serializers.chat_message import ChatMessageSerializer
+from tfc.utils.base_model import workspace_scope_q
+from tracer.models.project import Project
+from tracer.models.replay_session import ReplaySession, ReplayType
 from tracer.models.trace import Trace
+from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+from tracer.utils.attribute_accessor import span_raw_log
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 
 RECORDING_ATTR_KEYS = {
@@ -18,47 +28,127 @@ RECORDING_ATTR_KEYS = {
 }
 
 
-def fetch_base_session_metrics(session_id: str, *, organization=None):
+def _scope_uuid(value: object) -> UUID:
+    if not isinstance(value, str):
+        raise ValueError("Session not found in organization scope")
+    try:
+        return UUID(value)
+    except ValueError as exc:
+        raise ValueError("Session not found in organization scope") from exc
 
-    if not session_id:
+
+def resolve_session_project_id(
+    session_id: str,
+    *,
+    organization: Organization | None,
+    workspace: Workspace | None,
+    user: User,
+    scenario_id: UUID,
+) -> str:
+    """Use the scenario's replay project or a unique readable session binding."""
+    if not isinstance(session_id, str) or not session_id:
         raise ValueError("Session ID is required")
+    if organization is None:
+        raise ValueError("Session not found in organization scope")
+    session_uuid = _scope_uuid(session_id)
 
-    # Codex wave-3 P0 (2026-05-26): the legacy ORM path joined through
-    # `trace__session=session` which the caller had already org-scoped
-    # via `CallExecution.objects.filter(test_execution__organization=)`.
-    # The new CH path receives a raw `session_id` (from `Row.metadata`)
-    # and queries by id only — a forged/stale Row.metadata could return
-    # another tenant's metrics. Verify tenant scope BEFORE the CH read.
-    if organization is not None:
-        from tracer.models.trace_session import TraceSession
-
-        if not TraceSession.objects.filter(
-            id=session_id, project__organization=organization
-        ).exists():
+    if workspace is not None:
+        if (
+            workspace.organization_id != organization.pk
+            or workspace.deleted
+            or not workspace.is_active
+            or not user.can_access_workspace(workspace)
+        ):
             raise ValueError("Session not found in organization scope")
+        scope = workspace_scope_q(Project, workspace)
+    else:
+        if not (
+            user.can_access_organization(organization)
+            and user.has_global_workspace_access(organization)
+        ):
+            raise ValueError("Session not found in organization scope")
+        scope = Q(workspace__isnull=True) | Q(
+            workspace__organization=organization,
+            workspace__deleted=False,
+            workspace__is_active=True,
+        )
 
-    # Session-level aggregates from ClickHouse via wave-3 reader extension
-    # ``CHSpanReader.aggregate_by_session_ids`` (commit 93c5c415f).
-    #
-    # Original PG query was a single .aggregate() call producing:
-    #   {start_time, end_time, total_tokens, total_traces, total_tools_count}
-    #
-    # The reader returns most of those in one query
-    # (span_count, traces_count, tokens, cost, start_time, end_time) but NOT
-    # the conditional ``Count(filter=Q(observation_type="tool"))``. For a
-    # single session a second narrow CH read via ``count_with_filters`` is
-    # cheap and avoids burdening the bulk-rollup helper with a special
-    # case (no N+1 — this function takes one session at a time).
+    sessions = TraceSession.all_objects.filter(pk=session_uuid)
+    deleted_overlays = TraceSessionOverlay.all_objects.filter(
+        trace_session_id=session_uuid,
+        deleted=True,
+    )
+    projects = (
+        Project.no_workspace_objects.filter(scope, organization=organization)
+        .exclude(pk__in=sessions.filter(deleted=True).values("project_id"))
+        .exclude(pk__in=deleted_overlays.values("project_id"))
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    scenario_source = (
+        Scenarios.objects.filter(pk=scenario_id, organization=organization)
+        .values_list("metadata__created_from", "metadata__project_id")
+        .first()
+    )
+    if scenario_source is None:
+        raise ValueError("Session not found in organization scope")
+    created_from, source_project_id = scenario_source
+    if created_from == "replay_session":
+        # The scenario keeps its source project across replay generations.
+        projects = projects.filter(pk=_scope_uuid(source_project_id))
+
+    replays = ReplaySession.objects.filter(
+        Q(select_all=True) | Q(ids__contains=[session_id]),
+        scenario_id=scenario_id,
+        scenario__organization=organization,
+        replay_type=ReplayType.SESSION,
+    )
+    replay_project_ids = list(
+        replays.order_by().values_list("project_id", flat=True).distinct()[:2]
+    )
+    if replay_project_ids:
+        if (
+            len(replay_project_ids) == 1
+            and projects.filter(pk=replay_project_ids[0]).exists()
+        ):
+            return str(replay_project_ids[0])
+        raise ValueError("Session not found in organization scope")
+
+    # Without a matching replay, ingestion's session ID can identify the project.
+    traces = Trace.objects.filter(session_id=session_uuid)
+    owners = list(
+        projects.filter(
+            Q(pk__in=sessions.filter(deleted=False).values("project_id"))
+            | Q(pk__in=traces.values("project_id"))
+        )[:2]
+    )
+    if len(owners) != 1:
+        raise ValueError("Session not found in organization scope")
+    return str(owners[0])
+
+
+def fetch_base_session_metrics(session_id: str, *, project_id: str):
+    if not session_id or not project_id:
+        raise ValueError("Session and project IDs are required")
+
     from tracer.services.clickhouse.v2 import get_reader
 
+    raw_id = str(UUID(session_id))
     with get_reader() as reader:
-        per_session = reader.aggregate_by_session_ids([str(session_id)])
+        # The rollup and the tool count use the same survivor within this project.
+        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+        canonical_id = survivors.get(raw_id, raw_id)
+        per_session = reader.aggregate_by_session_ids(
+            [canonical_id],
+            project_id=project_id,
+        )
         tools_count = reader.count_with_filters(
-            session_id=str(session_id),
+            project_id=project_id,
+            session_id=canonical_id,
             observation_type="tool",
         )
 
-    agg = per_session.get(str(session_id))
+    agg = per_session.get(canonical_id)
     if not agg or agg["start_time"] is None or agg["end_time"] is None:
         # PG path raised on missing duration via the subsequent subtraction;
         # surface the same ValueError shape here when CH has no spans for
@@ -153,7 +243,6 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
     for chat_message in chat_messages:
         content = chat_message.content
         if content and len(content) > 0:
-
             for item in content:
                 if (
                     item.get("role") == role
@@ -169,13 +258,14 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
     }
 
 
-def fetch_base_session_transcripts(session_id: str):
-    if not session_id:
-        raise ValueError("Session ID is required")
+def fetch_base_session_transcripts(session_id: str, *, project_id: str):
+    if not session_id or not project_id:
+        raise ValueError("Session and project IDs are required")
 
-    traces = Trace.objects.filter(session_id=session_id, deleted=False).order_by(
-        "created_at"
-    )
+    traces = Trace.objects.filter(
+        project_id=UUID(project_id),
+        session_id=UUID(session_id),
+    ).order_by("created_at")
     base_session_transcripts = convert_trace_to_chat_messages(traces)
     return base_session_transcripts
 
@@ -194,11 +284,16 @@ def fetch_call_execution_transcripts(call_execution: CallExecution):
     return chat_messages
 
 
-def fetch_comparison_transcripts(call_execution: CallExecution, session_id: str):
+def fetch_comparison_transcripts(
+    call_execution: CallExecution, session_id: str, *, project_id: str
+):
     if not call_execution or not session_id:
         raise ValueError("Call execution and session ID are required")
 
-    base_session_transcripts = fetch_base_session_transcripts(session_id)
+    base_session_transcripts = fetch_base_session_transcripts(
+        session_id,
+        project_id=project_id,
+    )
     comparison_call_transcripts = fetch_call_execution_transcripts(call_execution)
 
     return {
@@ -230,30 +325,27 @@ def _build_metric_comparisons(
     return result
 
 
-def fetch_comparison_metrics(call_execution: CallExecution, session_id: str):
-
+def fetch_comparison_metrics(
+    call_execution: CallExecution, session_id: str, *, project_id: str
+):
     if not call_execution or not session_id:
         raise ValueError("Call execution and session ID are required")
 
-    # Codex wave-3 P0: thread the call_execution's organization through to
-    # the session lookup so the CH read is tenant-scoped. The CallExecution
-    # is the caller's org-scoped anchor (test_execution__organization gate
-    # upstream); the session_id comes from Row.metadata which is untrusted.
-    organization = getattr(
-        getattr(call_execution, "test_execution", None), "organization", None
-    )
-    base_session_metrics = fetch_base_session_metrics(
-        session_id, organization=organization
-    )
+    base_session_metrics = fetch_base_session_metrics(session_id, project_id=project_id)
     comparison_call_metrics = fetch_call_execution_metrics(call_execution)
 
     return _build_metric_comparisons(base_session_metrics, comparison_call_metrics)
 
 
-def fetch_voice_conversation_span(trace_id: str) -> dict:
+def fetch_voice_conversation_span(trace_id: str, *, project_ids=None) -> dict:
     """
     Fetch the conversation span for a voice trace via ClickHouse.
     Returns a dict with span_attributes and eval_attributes (legacy shape).
+
+    ``project_ids`` (the caller's organization's projects) is required: the
+    same trace id can exist in another organization, and an unscoped read
+    could return that tenant's spans. Without it this raises ``ValueError``,
+    as for a trace with no conversation span.
 
     Voice traces have at most a handful of conversation spans (typically one
     per trace), so list_by_trace + Python filter is bounded. `eval_attributes`
@@ -263,11 +355,15 @@ def fetch_voice_conversation_span(trace_id: str) -> dict:
     """
     if not trace_id:
         raise ValueError("Trace ID is required")
+    if project_ids is None:
+        raise ValueError("The caller's project ids are required")
 
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
-        spans = reader.list_by_trace(str(trace_id))
+        spans = reader.list_by_trace(
+            str(trace_id), project_ids=[str(p) for p in project_ids]
+        )
 
     conversation_span = next(
         (s for s in spans if s.observation_type == "conversation"), None
@@ -292,7 +388,12 @@ def fetch_voice_conversation_span(trace_id: str) -> dict:
     span_attributes.update(conversation_span.attrs_bool or {})
     # Overflow keys that aren't the round-tripped PG JSONField columns are
     # part of the original span_attributes; keep them merged in.
-    _ROUND_TRIP_COLS = ("model_parameters", "input_images", "eval_input", "eval_attributes")
+    _ROUND_TRIP_COLS = (
+        "model_parameters",
+        "input_images",
+        "eval_input",
+        "eval_attributes",
+    )
     for k, v in extra.items():
         if k not in _ROUND_TRIP_COLS:
             span_attributes[k] = v
@@ -365,6 +466,8 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
 
     if provider_transcript:
         for msg in provider_transcript:
+            if not isinstance(msg, dict):
+                continue
             role = msg.get("role", "")
             content = msg.get("content", "")
             if (
@@ -393,11 +496,12 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
 
     # Final fallback: read from raw_log.messages (full Vapi/Retell response)
     if not transcripts or all(t["role"] == "user" for t in transcripts):
-        raw_log = attrs.get("raw_log", {})
-        raw_messages = raw_log.get("messages", []) if isinstance(raw_log, dict) else []
+        raw_messages = span_raw_log(attrs).get("messages", [])
         if raw_messages:
             from_raw = []
             for msg in raw_messages:
+                if not isinstance(msg, dict):
+                    continue
                 role = msg.get("role", "")
                 content = msg.get("message", "")
                 if (
@@ -449,6 +553,10 @@ def _extract_metrics_from_provider_call_data(call_execution: CallExecution):
             duration = (end - start).total_seconds()
         except (ValueError, TypeError):
             pass
+    # Provider-agnostic fallback (Bland, etc.): duration_seconds is populated on
+    # the model for every provider during fetch, so comparison isn't VAPI-only.
+    if not duration:
+        duration = call_execution.duration_seconds or 0
 
     # Count turns from messages
     messages = vapi_data.get("messages", [])
@@ -457,6 +565,17 @@ def _extract_metrics_from_provider_call_data(call_execution: CallExecution):
         total_turns = sum(
             1 for m in messages if m.get("role") in ("user", "assistant", "bot")
         )
+    if not total_turns:
+        # CallTranscript rows are written for every provider.
+        from simulate.models.test_execution import CallTranscript
+
+        total_turns = CallTranscript.objects.filter(
+            call_execution=call_execution,
+            speaker_role__in=[
+                CallTranscript.SpeakerRole.USER,
+                CallTranscript.SpeakerRole.ASSISTANT,
+            ],
+        ).count()
 
     return {
         "duration": duration,
@@ -479,6 +598,31 @@ def fetch_voice_trace_comparison_metrics(
     comparison_metrics = _extract_metrics_from_provider_call_data(call_execution)
 
     return _build_metric_comparisons(base_metrics, comparison_metrics)
+
+
+def _transcripts_from_call_transcript_rows(call_execution: CallExecution):
+    """Provider-agnostic transcripts from the persisted CallTranscript rows.
+
+    These are written for every voice provider (VAPI, Bland, ...) and ordered by
+    start_time_ms, so a provider whose raw payload isn't VAPI/Retell-shaped
+    (e.g. Bland) still compares against a baseline instead of rendering blank.
+    """
+    from simulate.models.test_execution import CallTranscript
+
+    role_map = {
+        CallTranscript.SpeakerRole.ASSISTANT: "assistant",
+        CallTranscript.SpeakerRole.USER: "user",
+    }
+    transcripts = []
+    rows = CallTranscript.objects.filter(call_execution=call_execution).order_by(
+        "start_time_ms"
+    )
+    for row in rows:
+        display_role = role_map.get(row.speaker_role)
+        content = (row.content or "").strip()
+        if display_role and content:
+            transcripts.append({"role": display_role, "messages": [content]})
+    return transcripts
 
 
 def _extract_transcripts_from_provider_call_data(call_execution: CallExecution):
@@ -517,7 +661,10 @@ def _extract_transcripts_from_provider_call_data(call_execution: CallExecution):
         "transcript_with_tool_calls", []
     )
 
-    if isinstance(transcript, list):
+    # Guard on retell_data so a provider without a retell payload (e.g. Bland,
+    # whose empty transcript is still a list) falls through to the CallTranscript
+    # fallback instead of returning an empty list here.
+    if retell_data and isinstance(transcript, list):
         transcripts = []
         for entry in transcript:
             role = entry.get("role", "")
@@ -531,7 +678,8 @@ def _extract_transcripts_from_provider_call_data(call_execution: CallExecution):
                 )
         return transcripts
 
-    return []
+    # Provider-agnostic fallback (Bland, etc.): read the persisted transcript.
+    return _transcripts_from_call_transcript_rows(call_execution)
 
 
 def fetch_voice_trace_comparison_transcripts(
@@ -558,7 +706,7 @@ def fetch_voice_trace_comparison_transcripts(
 
 
 def fetch_baseline_trace_recordings(trace_id: str, _span: dict | None = None) -> dict:
-    """Fetch recording URLs from the baseline voice trace's conversation span."""
+    """Return recording URLs from a baseline voice trace's span attributes."""
     try:
         span = _span or fetch_voice_conversation_span(trace_id)
     except ValueError:
@@ -567,54 +715,54 @@ def fetch_baseline_trace_recordings(trace_id: str, _span: dict | None = None) ->
     sa = span["span_attributes"] or {}
     recordings = {}
     for label, attr_key in RECORDING_ATTR_KEYS.items():
-        url = sa.get(attr_key)
-        if url:
+        if url := sa.get(attr_key):
             recordings[label] = url
     return recordings
 
 
 def fetch_simulated_call_recordings(call_execution: CallExecution) -> dict:
-    """Fetch recording URLs from a simulated CallExecution's provider_call_data."""
+    """Recording URLs for a simulated call: model fields first, provider_call_data fallback."""
+    model_recordings = _fallback_model_recordings(call_execution)
+
     provider_data = call_execution.provider_call_data
-    if not provider_data or not isinstance(provider_data, dict):
-        return _fallback_model_recordings(call_execution)
-
-    # Get provider payload
-    if len(provider_data) == 1:
-        payload = next(iter(provider_data.values()))
-    else:
-        payload = provider_data.get("vapi", {})
-
+    payload = None
+    if isinstance(provider_data, dict):
+        if len(provider_data) == 1:
+            payload = next(iter(provider_data.values()))
+        else:
+            payload = provider_data.get("vapi", {})
     if not isinstance(payload, dict):
-        return _fallback_model_recordings(call_execution)
+        payload = {}
 
     recording = (
-        payload.get("artifact", {}).get("recording") or payload.get("recording") or {}
+        (payload.get("artifact") or {}).get("recording")
+        or payload.get("recording")
+        or {}
     )
     if not isinstance(recording, dict):
-        return _fallback_model_recordings(call_execution)
+        recording = {}
 
-    recordings = {}
     mono = recording.get("mono") or {}
-    if combined_url := mono.get("combinedUrl"):
-        recordings["mono_combined"] = combined_url
+    recordings: dict[str, str] = {}
+    if combined := model_recordings.get("mono_combined") or mono.get("combinedUrl"):
+        recordings["mono_combined"] = combined
+    if stereo := model_recordings.get("stereo") or recording.get("stereoUrl"):
+        recordings["stereo"] = stereo
     if customer_url := mono.get("customerUrl"):
         recordings["mono_customer"] = customer_url
     if assistant_url := mono.get("assistantUrl"):
         recordings["mono_assistant"] = assistant_url
-    if stereo_url := recording.get("stereoUrl"):
-        recordings["stereo"] = stereo_url
 
-    return recordings or _fallback_model_recordings(call_execution)
+    return recordings
 
 
 def _fallback_model_recordings(call_execution: CallExecution) -> dict:
-    """Fallback to model-level recording URL fields."""
+    """Read the durable S3-mirrored recording URLs off the model."""
     recordings = {}
-    if call_execution.stereo_recording_url:
-        recordings["stereo"] = call_execution.stereo_recording_url
-    if call_execution.recording_url:
-        recordings["mono_combined"] = call_execution.recording_url
+    if stereo := call_execution.stereo_recording_url:
+        recordings["stereo"] = stereo
+    if mono := call_execution.recording_url:
+        recordings["mono_combined"] = mono
     return recordings
 
 

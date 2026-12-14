@@ -24,7 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles, RolePermissions
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -453,14 +453,12 @@ class TestInvitePermissionBoundaries:
         # Since they're only org Member, the view should downgrade to Viewer.
         client = _make_client(ws_admin, second_ws)
         resp = _invite_user(client, ["downgraded@example.com"], Level.MEMBER)
-        # Either 403 (not org admin) or 200 with downgrade to Viewer
-        if resp.status_code == status.HTTP_200_OK:
-            user = User.objects.get(email="downgraded@example.com")
-            mem = OrganizationMembership.no_workspace_objects.get(
-                user=user, organization=org
-            )
-            # Should be capped at Viewer
-            assert mem.level == Level.VIEWER
+        assert resp.status_code == status.HTTP_200_OK
+        user = User.objects.get(email="downgraded@example.com")
+        mem = OrganizationMembership.no_workspace_objects.get(
+            user=user, organization=org
+        )
+        assert mem.level == Level.VIEWER
 
     def test_invite_invalid_workspace_in_different_org(self, owner_client, org, owner):
         """Cannot invite with workspace_access pointing to another org's workspace."""
@@ -633,6 +631,46 @@ class TestMemberRoleUpdate:
 @pytest.mark.django_db
 class TestMemberRemoval:
     """DELETE /accounts/organization/members/remove/ — removal flows."""
+
+    @pytest.mark.parametrize(
+        "user_id",
+        ["%2f../日本語", "not-a-uuid", "x" * 4096, {"id": "invalid"}, ["invalid"]],
+        ids=["encoded-unicode", "malformed", "oversized", "object", "array"],
+    )
+    @pytest.mark.parametrize(
+        "method, endpoint",
+        [("delete", "remove"), ("post", "role"), ("post", "reactivate")],
+    )
+    def test_malformed_member_id_is_bad_request(
+        self, owner_client, org, default_ws, user_id, method, endpoint
+    ):
+        """All member mutations reject malformed IDs before the UUID lookup."""
+        member = _make_user(
+            org,
+            "preserved@acme.com",
+            OrganizationRoles.MEMBER,
+            Level.MEMBER,
+            default_ws,
+        )
+        payload = {"user_id": user_id}
+        if endpoint == "role":
+            payload["org_level"] = Level.VIEWER
+        response = getattr(owner_client, method)(
+            f"/accounts/organization/members/{endpoint}/",
+            payload,
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response["Content-Type"].startswith("application/json")
+        assert "Traceback" not in response.content.decode()
+        membership = OrganizationMembership.no_workspace_objects.get(
+            user=member, organization=org
+        )
+        assert membership.is_active
+        assert membership.level_or_legacy == Level.MEMBER
+        assert WorkspaceMembership.no_workspace_objects.get(
+            user=member, workspace=default_ws
+        ).is_active
 
     def test_owner_removes_member(self, owner_client, org, default_ws):
         """Owner can remove a Member from the org."""
@@ -903,7 +941,7 @@ class TestOrgAccessModel:
             Level.MEMBER,
         )
         # Create a workspace for other_org so outsider can function
-        other_ws = Workspace.objects.create(
+        Workspace.objects.create(
             name="Other WS",
             organization=other_org,
             is_default=True,
@@ -1023,6 +1061,34 @@ class TestMultiOrgSwitching:
         assert resp.status_code == status.HTTP_200_OK
         data = resp.json()["result"]
         assert data["organization"]["id"] == str(org_beta.id)
+
+    def test_unmapped_org_level_grants_no_default_workspace_membership(
+        self, owner, org_beta, default_ws
+    ):
+        """Only an organization Admin or Owner creates the default workspace;
+        a member with an unmapped level gets no workspace and no seat."""
+        OrganizationMembership.no_workspace_objects.create(
+            user=owner,
+            organization=org_beta,
+            role=OrganizationRoles.MEMBER_VIEW_ONLY,
+            level=2,
+        )
+        defaults = Workspace.objects.filter(organization=org_beta, is_default=True)
+        assert not defaults.exists()
+        client = _make_client(owner, default_ws)
+
+        resp = client.post(
+            "/accounts/organizations/switch/",
+            {"organization_id": str(org_beta.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK
+        assert "workspace" not in resp.json()["result"]
+        assert not defaults.exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=owner, workspace__organization=org_beta
+        ).exists()
 
     def test_switch_to_unauthorized_org_denied(self, multi_user, default_ws):
         """Cannot switch to an org the user doesn't belong to."""
@@ -1212,6 +1278,95 @@ class TestOrgUpdate:
         )
         self._assert_unknown_field(resp, "displayName")
 
+    @pytest.mark.parametrize(
+        ("role", "level", "expected_status"),
+        [
+            (OrganizationRoles.ADMIN, Level.MEMBER, status.HTTP_403_FORBIDDEN),
+            (OrganizationRoles.MEMBER, Level.ADMIN, status.HTTP_200_OK),
+        ],
+    )
+    def test_membership_level_decides_org_update(
+        self, org, default_ws, role, level, expected_status
+    ):
+        user = _make_user(org, "editor@example.invalid", role, level, default_ws)
+        client = _make_client(user, default_ws)
+        original_name = org.name
+        new_name = "Updated Organization"
+
+        response = client.patch(
+            "/accounts/organizations/update/",
+            {"name": new_name},
+            format="json",
+        )
+
+        assert response.status_code == expected_status
+        org.refresh_from_db()
+        assert org.name == (new_name if level == Level.ADMIN else original_name)
+
+    def test_member_cannot_update_org(self, org, default_ws):
+        """Member role cannot update organization settings."""
+        member = _make_user(
+            org,
+            "member-noupdate@acme.com",
+            OrganizationRoles.MEMBER,
+            Level.MEMBER,
+            default_ws,
+        )
+        client = _make_client(member, default_ws)
+        resp = client.patch(
+            "/accounts/organizations/update/",
+            {"name": "Hacked Name"},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        org.refresh_from_db()
+        assert org.name != "Hacked Name"
+
+    def test_other_org_owner_update_does_not_mutate_foreign_org(self, org, db):
+        """Org B owner can rename B; org A must remain unchanged."""
+        other = Organization.objects.create(name="Other Corp For Update")
+        other_owner = _make_user(
+            other, "other-owner-update@x.com", OrganizationRoles.OWNER, Level.OWNER
+        )
+        other_ws = Workspace.objects.create(
+            name="Other WS",
+            organization=other,
+            is_default=True,
+            is_active=True,
+            created_by=other_owner,
+        )
+        org_membership = OrganizationMembership.no_workspace_objects.get(
+            user=other_owner, organization=other
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=other_owner,
+            workspace=other_ws,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_ADMIN,
+                "level": Level.WORKSPACE_ADMIN,
+                "is_active": True,
+                "organization_membership": org_membership,
+            },
+        )
+        other_client = _make_client(other_owner, other_ws)
+        original_name = org.name
+
+        resp = other_client.patch(
+            "/accounts/organizations/update/",
+            {"name": "Renamed Other Corp"},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        body = resp.json()
+        result = body.get("result", body)
+        assert str(result.get("id")) == str(other.id)
+        assert result.get("name") == "Renamed Other Corp"
+
+        org.refresh_from_db()
+        assert org.name == original_name
+        other.refresh_from_db()
+        assert other.name == "Renamed Other Corp"
+
 
 # =====================================================================
 # J. Error Scenarios
@@ -1364,10 +1519,15 @@ class TestCrossOrgIsolation:
                 }
             ],
         )
-        assert resp.status_code in (
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_403_FORBIDDEN,
-        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not OrganizationInvite.objects.filter(
+            organization=org,
+            target_email="xorg@example.com",
+            status=InviteStatus.PENDING,
+        ).exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace=gamma_ws, user__email="xorg@example.com"
+        ).exists()
 
     def test_org_member_count_isolated(
         self, owner_client, org, default_ws, org_gamma, gamma_ws, gamma_owner, owner
@@ -1383,6 +1543,7 @@ class TestCrossOrgIsolation:
         )
 
         acme_resp = owner_client.get("/accounts/organization/members/")
+        assert acme_resp.status_code == status.HTTP_200_OK
         acme_count = acme_resp.json()["result"]["total"]
 
         gamma_client = _make_client(gamma_owner, gamma_ws)
@@ -1390,8 +1551,8 @@ class TestCrossOrgIsolation:
         assert gamma_resp.status_code == status.HTTP_200_OK, gamma_resp.json()
         gamma_count = gamma_resp.json()["result"]["total"]
 
-        # Counts should be independent
-        assert acme_count != gamma_count or acme_count == 1  # edge case: both have 1
+        assert acme_count == 2
+        assert gamma_count == 1
 
 
 # =====================================================================
@@ -1415,10 +1576,11 @@ class TestSoftDeleteVerification:
         )
 
         resp = owner_client.get("/accounts/organization/members/")
+        assert resp.status_code == status.HTTP_200_OK
         data = resp.json()["result"]
         member_row = [m for m in data["results"] if m["email"] == "deact@acme.com"]
-        if member_row:
-            assert member_row[0]["status"] == "Deactivated"
+        assert member_row
+        assert member_row[0]["status"] == "Deactivated"
 
     def test_deactivated_member_no_workspace_access(self, org, default_ws, second_ws):
         """Deactivated org member has no workspace access."""
@@ -1446,3 +1608,352 @@ class TestSoftDeleteVerification:
 
         # User should not be able to access the org
         assert member.can_access_organization(org) is False
+
+
+@pytest.mark.django_db
+def test_invite_of_other_org_user_stays_inactive_until_accept(
+    owner_client, org, default_ws
+):
+    """An admin invite leaves the membership inactive until the user accepts."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org,
+        "invitee@other.example",
+        OrganizationRoles.OWNER,
+        Level.OWNER,
+    )
+
+    resp = _invite_user(
+        owner_client,
+        ["invitee@other.example"],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is False
+    assert membership.deleted is False
+    invite = OrganizationInvite.objects.get(
+        organization=org, target_email="invitee@other.example"
+    )
+    assert invite.status == InviteStatus.PENDING
+    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
+        user=invitee, workspace=default_ws
+    )
+    assert workspace_membership.is_active is False
+
+    invite.accept(invitee)
+    membership.refresh_from_db()
+    workspace_membership.refresh_from_db()
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+
+
+@pytest.mark.django_db
+def test_resending_an_invite_to_another_org_user_keeps_it_pending(owner_client, org):
+    """Sending the same invite again is not the user's accept."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "resend@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+
+    for _ in range(2):
+        resp = _invite_user(owner_client, ["resend@other.example"], Level.MEMBER)
+        assert resp.status_code == status.HTTP_200_OK
+        result = resp.json()["result"]
+        assert "resend@other.example" in result["invited"]
+        assert "resend@other.example" not in result.get("already_members", [])
+
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is False
+    assert (
+        OrganizationInvite.objects.get(
+            organization=org, target_email="resend@other.example"
+        ).status
+        == InviteStatus.PENDING
+    )
+
+
+@pytest.mark.django_db
+def test_invite_after_a_cancelled_one_still_waits_for_accept(owner_client, org):
+    """Cancelling and inviting again does not activate a user who never accepted."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "again@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+    _invite_user(owner_client, ["again@other.example"], Level.MEMBER)
+    invite = OrganizationInvite.objects.get(
+        organization=org, target_email="again@other.example"
+    )
+    resp = owner_client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+
+    resp = _invite_user(owner_client, ["again@other.example"], Level.MEMBER)
+    assert resp.status_code == status.HTTP_200_OK
+
+    membership = OrganizationMembership.all_objects.get(
+        user=invitee, organization=org, deleted=False
+    )
+    assert membership.is_active is False
+    pending = OrganizationInvite.objects.get(
+        organization=org,
+        target_email="again@other.example",
+        status=InviteStatus.PENDING,
+    )
+    pending.accept(invitee)
+    membership.refresh_from_db()
+    assert membership.is_active is True
+
+
+@pytest.mark.django_db
+def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_client, org):
+    """Reactivating is for removed members; an invitee joins by accepting."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "waiting@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+    _invite_user(owner_client, ["waiting@other.example"], Level.MEMBER)
+
+    resp = owner_client.post(
+        "/accounts/organization/members/reactivate/",
+        {"user_id": str(invitee.id)},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    membership = OrganizationMembership.all_objects.get(
+        user=invitee, organization=org, deleted=False
+    )
+    assert membership.is_active is False
+    assert (
+        OrganizationInvite.objects.get(
+            organization=org, target_email="waiting@other.example"
+        ).status
+        == InviteStatus.PENDING
+    )
+
+
+@pytest.mark.django_db
+def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_them(
+    owner_client, org
+):
+    """A member whose original invite was never marked accepted is still
+    brought back by a re-invite after removal."""
+    member = _make_user(
+        org, "joined@example.com", OrganizationRoles.MEMBER, Level.MEMBER
+    )
+    stale = OrganizationInvite.objects.create(
+        organization=org,
+        target_email="joined@example.com",
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+    )
+
+    resp = owner_client.delete(
+        "/accounts/organization/members/remove/",
+        {"user_id": str(member.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    stale.refresh_from_db()
+    assert stale.status == InviteStatus.CANCELLED
+
+    resp = _invite_user(owner_client, ["joined@example.com"], Level.MEMBER)
+    assert resp.status_code == status.HTTP_200_OK
+    membership = OrganizationMembership.all_objects.get(
+        user=member, organization=org, deleted=False
+    )
+    assert membership.is_active is True
+
+
+def _invite_other_org_user(owner_client, email, default_ws):
+    """Invite an active user from another org into ``org`` with workspace access."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(other_org, email, OrganizationRoles.OWNER, Level.OWNER)
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    return invitee
+
+
+def _assert_waiting_on_new_invite(invitee, org, default_ws, email):
+    membership = OrganizationMembership.all_objects.get(
+        user=invitee, organization=org, deleted=False
+    )
+    assert membership.is_active is False
+    assert OrganizationInvite.objects.filter(
+        organization=org, target_email=email, status=InviteStatus.PENDING
+    ).exists()
+    assert not OrganizationInvite.objects.filter(
+        organization=org, target_email=email, status=InviteStatus.ACCEPTED
+    ).exists()
+    workspace_membership = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=default_ws
+    )
+    assert workspace_membership.is_active is False
+    assert workspace_membership.deleted is False
+
+
+def _remove_member(owner_client, user):
+    return owner_client.delete(
+        "/accounts/organization/members/remove/",
+        {"user_id": str(user.id)},
+        format="json",
+    )
+
+
+def _reactivate_member(owner_client, user):
+    return owner_client.post(
+        "/accounts/organization/members/reactivate/",
+        {"user_id": str(user.id)},
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+def test_removing_an_invitee_who_has_not_joined_cancels_the_invite(
+    owner_client, org, default_ws
+):
+    """Removing someone who never accepted works like cancelling their invite,
+    and inviting them again waits for their accept."""
+    email = "removed-invitee@other.example"
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+
+    resp = _remove_member(owner_client, invitee)
+    assert resp.status_code == status.HTTP_200_OK
+
+    assert (
+        OrganizationInvite.objects.get(organization=org, target_email=email).status
+        == InviteStatus.CANCELLED
+    )
+    membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org
+    )
+    assert membership.deleted is True
+    assert membership.is_active is False
+    workspace_membership = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=default_ws
+    )
+    assert workspace_membership.deleted is True
+    assert workspace_membership.is_active is False
+
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    _assert_waiting_on_new_invite(invitee, org, default_ws, email)
+
+
+@pytest.mark.django_db
+def test_reactivate_after_removing_an_invitee_who_has_not_joined_is_refused(
+    owner_client, org, default_ws
+):
+    """A removed invitee who never accepted cannot be reactivated."""
+    email = "removed-reactivate@other.example"
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+    assert _remove_member(owner_client, invitee).status_code == status.HTTP_200_OK
+
+    resp = _reactivate_member(owner_client, invitee)
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert not OrganizationMembership.all_objects.filter(
+        user=invitee, organization=org, is_active=True
+    ).exists()
+    assert not WorkspaceMembership._base_manager.filter(
+        user=invitee, workspace__organization=org, is_active=True
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_reactivate_after_a_cancelled_invite_is_refused_and_reinvite_waits(
+    owner_client, org, default_ws
+):
+    """A cancelled invite's membership cannot be reactivated, and a new
+    invite still waits for the user's accept."""
+    email = "cancelled-reactivate@other.example"
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+    invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+    resp = owner_client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+
+    resp = _reactivate_member(owner_client, invitee)
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is False
+    assert membership.deleted is True
+    assert not WorkspaceMembership._base_manager.filter(
+        user=invitee, workspace__organization=org, is_active=True
+    ).exists()
+
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    _assert_waiting_on_new_invite(invitee, org, default_ws, email)
+
+
+@pytest.mark.django_db
+def test_reinvite_does_not_restore_a_soft_deleted_active_row(
+    owner_client, org, default_ws
+):
+    """A soft-deleted membership row is not a current member, even when its
+    is_active flag is still set; a new invite waits for the user's accept."""
+    email = "deleted-active@other.example"
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+    invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+    assert (
+        owner_client.delete(
+            "/accounts/organization/invite/cancel/",
+            {"invite_id": str(invite.id)},
+            format="json",
+        ).status_code
+        == status.HTTP_200_OK
+    )
+    OrganizationMembership._base_manager.filter(user=invitee, organization=org).update(
+        is_active=True, deleted=True
+    )
+
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    _assert_waiting_on_new_invite(invitee, org, default_ws, email)

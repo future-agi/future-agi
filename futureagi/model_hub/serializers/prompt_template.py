@@ -1,16 +1,21 @@
 import json
 import re
+import uuid
+from typing import Any
 
 import django_filters
 import structlog
 import yaml
 from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from model_hub.models.choices import ProviderLogoUrls
+from model_hub.models.choices import OwnerChoices, ProviderLogoUrls
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import (
+    PromptEvalConfig,
     PromptTemplate,
     PromptVersion,
     SchemaTypeChoices,
@@ -20,9 +25,108 @@ from model_hub.utils.utils import get_model_mode
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace_filter,
+    workspace_filter,
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def visible_prompt_evaluators(template: PromptTemplate, *, request: Any = None):
+    """Use the same evaluator scope for binding targets and stored results."""
+    active = EvalTemplate.no_workspace_objects.filter(
+        Q(workspace__isnull=True) | Q(workspace__is_active=True),
+        deleted=False,
+    )
+    system_scope = Q(owner=OwnerChoices.SYSTEM.value) & (
+        Q(organization_id__isnull=True) | Q(organization_id=template.organization_id)
+    )
+    if template.organization_id is None:
+        return active.filter(system_scope)
+
+    caller_scope: Q = request_workspace_filter(request)
+    if template.workspace_id is not None:
+        target_scope: Q = workspace_filter(template.workspace)
+    else:
+        target_scope = Q(workspace__isnull=True) | Q(
+            workspace__is_default=True,
+            workspace__organization_id=template.organization_id,
+        )
+
+    user_scope = (
+        Q(owner=OwnerChoices.USER.value, organization_id=template.organization_id)
+        & caller_scope
+        & target_scope
+    )
+    return active.filter(system_scope | user_scope)
+
+
+def _eval_binding_scope_q(template: PromptTemplate, *, request: Any = None) -> Q:
+    evaluators = visible_prompt_evaluators(template, request=request)
+    return Q(eval_template_id__in=evaluators.values("id"))
+
+
+def evaluation_result_key(key: Any) -> str | None:
+    if not isinstance(key, str):
+        return None
+    try:
+        return str(uuid.UUID(key))
+    except ValueError:
+        return None
+
+
+def normalized_evaluation_results(raw_results: Any) -> dict[str, Any]:
+    """Canonical UUID keys take precedence over alternate spellings."""
+    results: dict[str, Any] = {}
+    if isinstance(raw_results, dict):
+        for key, value in raw_results.items():
+            canonical = evaluation_result_key(key)
+            if canonical is not None:
+                results[canonical] = raw_results.get(canonical, value)
+    return results
+
+
+def filter_prompt_version_evaluation_results(
+    version: PromptVersion,
+    raw_results: Any,
+    *,
+    request: Any = None,
+    binding_cache: dict[uuid.UUID, set[str]] | None = None,
+) -> Any:
+    """Keep only evaluation results from bindings visible in the version's scope."""
+    if raw_results is None:
+        return None
+    results = normalized_evaluation_results(raw_results)
+    if not results:
+        return {}
+
+    try:
+        template = version.original_template
+    except PromptTemplate.DoesNotExist:
+        return {}
+    if template is None:
+        return {}
+
+    caller_org = request_organization(request)
+    if (
+        caller_org is not None
+        and template.organization_id is not None
+        and caller_org.id != template.organization_id
+    ):
+        return {}
+
+    if binding_cache is None:
+        binding_cache = {}
+    if template.id not in binding_cache:
+        binding_cache[template.id] = {
+            str(binding_id)
+            for binding_id in PromptEvalConfig.no_workspace_objects.filter(
+                _eval_binding_scope_q(template, request=request),
+                prompt_template_id=template.id,
+                deleted=False,
+            ).values_list("id", flat=True)
+        }
+    allowed_ids = binding_cache[template.id]
+    return {key: value for key, value in results.items() if key in allowed_ids}
 
 
 class VersionDefaultSerializer(serializers.Serializer):
@@ -273,6 +377,7 @@ class PromptExecutionSerializer(serializers.ModelSerializer):
             "prompt_folder_name",
             "created_by",
         ]
+        read_only_fields = ["is_sample"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -441,11 +546,34 @@ class PromptHistoryTemplateAddonSerializer(serializers.ModelSerializer):
         return obj.version
 
 
-class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
+class _ScopedPromptVersionSerializer(serializers.ModelSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # DRF reuses one child serializer for a list. Never share this cache
+        # with another serializer or request.
+        self._binding_cache: dict[uuid.UUID, set[str]] = {}
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "evaluation_results" in data:
+            data["evaluation_results"] = filter_prompt_version_evaluation_results(
+                instance,
+                data["evaluation_results"],
+                request=self.context.get("request"),
+                binding_cache=self._binding_cache,
+            )
+        return data
+
+
+class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
     template_name = serializers.SerializerMethodField()
     variable_names = serializers.SerializerMethodField()
     prompt_config_snapshot = serializers.SerializerMethodField()
     labels = serializers.SerializerMethodField()
+
+    output = serializers.JSONField(read_only=True, allow_null=True)
+    metadata = serializers.JSONField(read_only=True, allow_null=True)
+    evaluation_configs = serializers.JSONField(read_only=True, allow_null=True)
 
     class Meta:
         model = PromptVersion
@@ -475,9 +603,11 @@ class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         self.model_manager = LiteLLMModelManager(model_name="", organization_id=None)
 
+    @swagger_serializer_method(serializer_or_field=serializers.CharField())
     def get_template_name(self, obj):
         return obj.original_template.name
 
+    @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_prompt_config_snapshot(self, obj):
         """
         Get prompt_config_snapshot with backward compatibility for modelDetail.
@@ -496,6 +626,7 @@ class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
 
         return config_snapshot
 
+    @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_labels(self, obj):
         # Single optimized query: join through table with PromptLabel
         # Uses values() to avoid ORM object instantiation overhead
@@ -552,6 +683,7 @@ class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
                             "type": "chat",
                         }
 
+    @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_variable_names(self, obj):
         var_names = obj.variable_names.copy()
         if isinstance(var_names, list):
@@ -571,7 +703,7 @@ class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
         return var_names
 
 
-class PromptVersionSerializer(serializers.ModelSerializer):
+class PromptVersionSerializer(_ScopedPromptVersionSerializer):
     class Meta:
         model = PromptVersion
         fields = [
@@ -648,6 +780,10 @@ class SingleEvaluationConfigSerializer(serializers.Serializer):
     config = serializers.JSONField(required=False, default=dict)
     mapping = serializers.JSONField(required=False, default=dict)
     params = serializers.JSONField(required=False, default=dict)
+    error_localizer = serializers.BooleanField(required=False, default=False)
+    kb_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True, default=None
+    )
 
     def validate(self, data):
         """Validate the evaluation configuration"""

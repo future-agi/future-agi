@@ -31,6 +31,7 @@ import {
   deleteNodeApi,
 } from "src/api/agent-playground/agent-playground";
 import useAddNodeOptimistic from "./hooks/useAddNodeOptimistic";
+import useCanEditAgent from "../hooks/useCanEditAgent";
 import logger from "src/utils/logger";
 
 const nodeTypes = {
@@ -81,6 +82,8 @@ export default function GraphView() {
   }));
   const { ensureDraft } = useSaveDraftContext();
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
+  const { isReadOnly } = useCanEditAgent();
+  const isLocked = isRunning || isReadOnly;
 
   // --- Position update (debounced with rollback) ---
   // Saves the original position of each dragged node before the drag begins.
@@ -114,7 +117,7 @@ export default function GraphView() {
 
   const onBeforeDelete = useCallback(
     ({ nodes: deletingNodes, edges: deletingEdges }) => {
-      if (isRunning) return Promise.resolve(false);
+      if (isLocked) return Promise.resolve(false);
       if (deletingNodes.length === 0 && deletingEdges.length === 0)
         return Promise.resolve(true);
 
@@ -135,7 +138,7 @@ export default function GraphView() {
         });
       });
     },
-    [isRunning],
+    [isLocked],
   );
 
   const handleConfirmDelete = useCallback(async () => {
@@ -291,7 +294,7 @@ export default function GraphView() {
 
   const onConnect = useCallback(
     async (connection) => {
-      if (isRunning) return;
+      if (isLocked) return;
 
       const edgeId = crypto.randomUUID();
 
@@ -336,7 +339,7 @@ export default function GraphView() {
         enqueueSnackbar("Failed to save connection", { variant: "error" });
       }
     },
-    [storeOnConnect, ensureDraft, setGraphData, isRunning, queryClient],
+    [storeOnConnect, ensureDraft, setGraphData, isLocked, queryClient],
   );
 
   const onNodeDragStop = useCallback(
@@ -349,19 +352,62 @@ export default function GraphView() {
       }
 
       positionDebounceRef.current[debounceKey] = setTimeout(async () => {
-        const { currentAgent, _isDraftCreating } =
+        // Cleared before any await so a newer timer for the same nodes keeps
+        // its entry.
+        delete positionDebounceRef.current[debounceKey];
+
+        const restoreDragStartPositions = (draggedNodes) =>
+          onNodesChange(
+            draggedNodes.map((n) => ({
+              type: "position",
+              id: n.id,
+              position: dragStartPositionRef.current[n.id],
+            })),
+          );
+
+        const { currentAgent: agentAtDrop, _isDraftCreating } =
           useAgentPlaygroundStore.getState();
 
-        // Don't persist positions if not a draft, or if a draft creation is
-        // in-flight (the version ID hasn't switched to the new draft yet).
-        if (!currentAgent?.is_draft || _isDraftCreating) {
-          delete positionDebounceRef.current[debounceKey];
-          return;
+        // A saved agent is promoted to a draft first, with the same call
+        // connecting two nodes makes, so unsaved node drawer edits get the
+        // discard dialog. While a draft is still being created the version ID
+        // has not switched yet, so this waits for that draft rather than
+        // starting one.
+        if (!agentAtDrop?.is_draft || _isDraftCreating) {
+          const draftResult = await ensureDraft();
+
+          if (draftResult === false) {
+            // Discard dialog cancelled or no draft — put the nodes back where
+            // they started and save nothing
+            restoreDragStartPositions(nodes);
+            return;
+          }
+
+          if (draftResult === "created") {
+            // The new positions were included in the draft POST. Done!
+            return;
+          }
         }
 
-        // Already a draft — fire individual PATCH for each node position
+        // Draft is ready — fire individual PATCH for each node position.
+        // Read the agent again so the PATCH targets the draft version.
+        const { currentAgent, nodes: storeNodes } =
+          useAgentPlaygroundStore.getState();
+
+        // Creating a draft gives every node a new id, and its POST already
+        // carried the positions of nodes dropped before that. A drop that
+        // still names ids from before the draft was created (a drag that was
+        // in progress when the ids changed) matches nothing on the canvas, so
+        // that later move is not saved, not put back and shows no error; the
+        // draft keeps the position the node had when the draft was created.
+        // A node also leaves the canvas when it is deleted. Only nodes still
+        // on the canvas under the same id need their own save.
+        const storeNodeIds = new Set(storeNodes.map((n) => n.id));
+        const nodesToSave = nodes.filter((n) => storeNodeIds.has(n.id));
+        if (nodesToSave.length === 0) return;
+
         Promise.all(
-          nodes.map((n) =>
+          nodesToSave.map((n) =>
             updateNodeApi({
               graphId: currentAgent?.id,
               versionId: currentAgent?.version_id,
@@ -371,19 +417,12 @@ export default function GraphView() {
           ),
         ).catch((error) => {
           logger.error("[GraphView] updateNodeApi position failed", error);
-          onNodesChange(
-            nodes.map((n) => ({
-              type: "position",
-              id: n.id,
-              position: dragStartPositionRef.current[n.id],
-            })),
-          );
+          restoreDragStartPositions(nodesToSave);
           enqueueSnackbar("Failed to save positions", { variant: "error" });
         });
-        delete positionDebounceRef.current[debounceKey];
       }, 500);
     },
-    [onNodesChange],
+    [onNodesChange, ensureDraft],
   );
 
   const onDragOver = useCallback((event) => {
@@ -396,7 +435,7 @@ export default function GraphView() {
   const onDrop = useCallback(
     (event) => {
       event.preventDefault();
-      if (isRunning) return;
+      if (isLocked) return;
 
       const type = event.dataTransfer.getData("application/reactflow");
 
@@ -418,7 +457,7 @@ export default function GraphView() {
         node_template_id: nodeTemplateId,
       });
     },
-    [screenToFlowPosition, addNode, isRunning],
+    [screenToFlowPosition, addNode, isLocked],
   );
 
   const onConnectStart = useCallback(
@@ -446,9 +485,9 @@ export default function GraphView() {
   return (
     <>
       <ReactFlow
-        deleteKeyCode={isRunning ? null : ["Backspace", "Delete"]}
-        nodesDraggable={!isRunning}
-        nodesConnectable={!isRunning}
+        deleteKeyCode={isLocked ? null : ["Backspace", "Delete"]}
+        nodesDraggable={!isLocked}
+        nodesConnectable={!isLocked}
         elementsSelectable={!isRunning}
         nodes={nodes}
         edges={edges}

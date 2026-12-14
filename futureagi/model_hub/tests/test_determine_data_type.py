@@ -22,6 +22,7 @@ from model_hub.models.choices import (
     _is_float_string_column,
     _is_integer_string_column,
     _is_strict_datetime_column,
+    determine_cell_type,
     determine_data_type,
 )
 
@@ -238,7 +239,7 @@ class TestHelperFunctions:
         """Invalid JSON strings should return False"""
         assert _all_valid_json_strings(["{'key': 'value'}"]) is False  # Single quotes
 
-    def test_empty_list_returns_false(self):
+    def test_all_valid_json_strings_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _all_valid_json_strings([]) is False
 
@@ -300,7 +301,7 @@ class TestHelperFunctions:
         """Random text should return False"""
         assert _is_strict_datetime_column(["hello", "world"]) is False
 
-    def test_empty_list_returns_false(self):
+    def test_strict_datetime_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _is_strict_datetime_column([]) is False
 
@@ -326,7 +327,7 @@ class TestHelperFunctions:
         """Arrays containing objects should NOT be detected as ARRAY (should be JSON)"""
         assert _is_array_column(['[{"key": "value"}]', '[{"name": "test"}]']) is False
 
-    def test_empty_list_returns_false(self):
+    def test_array_column_empty_list_returns_false(self):
         """Empty list should return False"""
         assert _is_array_column([]) is False
 
@@ -622,3 +623,156 @@ class TestImagesDataTypeDetection:
         result = determine_data_type(column)
         # Should not be IMAGES since not all values have comma-separated multiple images
         assert result != DataTypeChoices.IMAGES.value
+
+
+class TestDocumentDataUrlDetection:
+    """Document data URLs are detected as DOCUMENT without any network call."""
+
+    def test_pdf_data_url_column_is_document(self):
+        column = pd.Series(["data:application/pdf;base64,JVBERi0="] * 3)
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_docx_data_url_column_is_document(self):
+        docx = (
+            "data:application/vnd.openxmlformats-officedocument."
+            "wordprocessingml.document;base64,UEsDBBQ="
+        )
+        column = pd.Series([docx, docx])
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_text_plain_data_url_column_is_document(self):
+        column = pd.Series(["data:text/plain;base64,aGVsbG8="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.DOCUMENT.value
+
+    def test_mixed_pdf_data_url_and_text_is_text(self):
+        column = pd.Series(["data:application/pdf;base64,JVBERi0=", "hello"])
+        assert determine_data_type(column) == DataTypeChoices.TEXT.value
+
+    def test_mixed_pdf_and_image_data_urls_is_text(self):
+        column = pd.Series(
+            [
+                "data:application/pdf;base64,JVBERi0=",
+                "data:image/png;base64,iVBORw0KGgo=",
+            ]
+        )
+        assert determine_data_type(column) == DataTypeChoices.TEXT.value
+
+    def test_image_data_url_column_unchanged(self):
+        column = pd.Series(["data:image/png;base64,iVBORw0KGgo="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.IMAGE.value
+
+    def test_audio_data_url_column_unchanged(self):
+        column = pd.Series(["data:audio/mpeg;base64,SUQzBAA="] * 2)
+        assert determine_data_type(column) == DataTypeChoices.AUDIO.value
+
+    def test_cell_pdf_data_url_is_document(self):
+        value = "data:application/pdf;base64,JVBERi0="
+        assert determine_cell_type(value) == DataTypeChoices.DOCUMENT.value
+
+    def test_cell_image_data_url_is_image(self):
+        value = "data:image/png;base64,iVBORw0KGgo="
+        assert determine_cell_type(value) == DataTypeChoices.IMAGE.value
+
+
+class TestIsDocumentUrlSSRF:
+    """TH-5648 follow-up: `is_document_url` is called from `determine_data_type`
+    for *every* uploaded file (CSV/HuggingFace/etc.) whose column values look
+    like URLs -- independent of whether that column ever ends up typed as
+    Document. It used to call `requests.head(url, allow_redirects=True)`
+    directly, with zero SSRF protection: a plain CSV upload with a URL-like
+    column could make the server probe cloud metadata endpoints or any
+    internal/private address, and would also happily follow redirects to one.
+    It must now route through the same SSRF-safe `safe_fetch` used by
+    `validate_file_url`, and reject unsafe targets outright (returning False,
+    since it's a best-effort classifier) instead of ever issuing the request.
+    """
+
+    def test_rejects_cloud_metadata_endpoint(self):
+        from model_hub.models.choices import is_document_url
+
+        assert is_document_url("http://169.254.169.254/latest/meta-data/") is False
+
+    def test_rejects_loopback(self):
+        from model_hub.models.choices import is_document_url
+
+        assert is_document_url("http://127.0.0.1:8080/secret") is False
+
+    def test_rejects_private_network(self):
+        from model_hub.models.choices import is_document_url
+
+        assert is_document_url("http://10.0.0.5/internal") is False
+
+    def test_uses_safe_fetch_not_raw_requests(self, monkeypatch):
+        """Classification must go through the SSRF guard, not `requests.head`."""
+        import model_hub.models.choices as choices_module
+        from tfc.utils.ssrf_guard import SsrfResponse
+
+        calls = []
+
+        def fake_safe_fetch(url, **kwargs):
+            calls.append((url, kwargs.get("method")))
+            # Canonical `Content-Type` casing so this test reflects what real
+            # safe_fetch emits (case-insensitive HTTPHeaderDict keyed by the
+            # server's chosen casing) — not a fabricated lowercase shape.
+            return SsrfResponse(200, {"Content-Type": "application/pdf"}, b"", url)
+
+        monkeypatch.setattr(choices_module, "safe_fetch", fake_safe_fetch)
+
+        assert choices_module.is_document_url("https://example.com/report.pdf") is True
+        assert calls == [("https://example.com/report.pdf", "HEAD")]
+
+    def test_safe_fetch_rejection_yields_false_not_exception(self, monkeypatch):
+        """SSRF rejection must degrade to False (best-effort classifier)."""
+        import model_hub.models.choices as choices_module
+
+        def raising_safe_fetch(url, **kwargs):
+            raise ValueError("blocked")
+
+        monkeypatch.setattr(choices_module, "safe_fetch", raising_safe_fetch)
+
+        assert choices_module.is_document_url("https://example.com/report.pdf") is False
+
+
+class TestClassifyUrlColumnSampling:
+    """TH-5648 follow-up: `is_document_url` is the only network-bound check in
+    `_classify_url_column`, so a large URL-like column used to cost one
+    blocking HEAD request per row. It must now only be run against a bounded
+    sample.
+    """
+
+    def test_document_check_is_capped_to_sample_size(self, monkeypatch):
+        import model_hub.models.choices as choices_module
+
+        calls = []
+
+        def fake_is_document_url(url):
+            calls.append(url)
+            return True
+
+        monkeypatch.setattr(choices_module, "is_document_url", fake_is_document_url)
+        monkeypatch.setattr(choices_module, "is_audio_url", lambda url: False)
+        monkeypatch.setattr(choices_module, "is_image_url", lambda url: False)
+
+        urls = [f"https://example.com/{i}.pdf" for i in range(100)]
+        result = choices_module._classify_url_column(urls)
+
+        assert result == choices_module.DataTypeChoices.DOCUMENT.value
+        assert len(calls) == choices_module._MAX_DOCUMENT_CHECK_SAMPLES
+
+    def test_skips_document_check_entirely_once_audio_or_image_matches(
+        self, monkeypatch
+    ):
+        import model_hub.models.choices as choices_module
+
+        calls = []
+        monkeypatch.setattr(
+            choices_module, "is_document_url", lambda url: calls.append(url) or True
+        )
+        monkeypatch.setattr(choices_module, "is_audio_url", lambda url: False)
+        monkeypatch.setattr(choices_module, "is_image_url", lambda url: True)
+
+        urls = [f"https://example.com/{i}.png" for i in range(5)]
+        result = choices_module._classify_url_column(urls)
+
+        assert result == choices_module.DataTypeChoices.IMAGE.value
+        assert calls == []
