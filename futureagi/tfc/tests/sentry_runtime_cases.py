@@ -137,16 +137,9 @@ def test_registered_activity(monkeypatch):
     [task_log] = [
         e for e in events if e.get("logger") == "tracer.utils.trace_ingestion"
     ]
-    assert any(
-        error["type"] == "ValueError"
-        and any(
-            f.get("module") == "tracer.utils.trace_ingestion"
-            and f.get("function") == "bulk_create_observation_span_task"
-            and f.get("lineno", 0) > 0
-            for f in error["stacktrace"]["frames"]
-        )
-        for error in task_log["exception"]["values"]
-    )
+    assert task_log["level"] == "error"
+    assert "exception" not in task_log
+    assert task_log["logentry"] == {"message": "Structured log"}
     assert any(
         error["type"] == "RuntimeError"
         and error["value"] == sentry._REDACTED
