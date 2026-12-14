@@ -128,12 +128,16 @@ def _nested_text(text, prefix):
     value stays, and is kept as sent otherwise; an object left with nothing
     else is dropped (None). Text that reads as neither is dropped when it looks
     like JSON, since it cannot be shown free of evidence, and is kept as sent
-    when it does not: prose or code that only mentions the namespace."""
+    when it does not: prose or code that only mentions the namespace. Text
+    that only counts as naming the namespace because its escapes are too long
+    or too deep to resolve (``_mark_unresolved``) is kept as sent too when it
+    reads as neither: a long prompt cut short or written as a Python repr is
+    not evidence. Container text keeps the fail-closed rule."""
     if not _text_names_namespace(text):
         return text, False
     decoded, repeated = _read_text_flagged(text)
     if decoded is None:
-        if _looks_like_json(text):
+        if _looks_like_json(text) and not _mark_unresolved(text):
             return None, True
         return text, False
     try:
@@ -173,6 +177,12 @@ def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
         elif path in CONTAINER_KEYS:
             holder = path
 
+        if holder and prefix and isinstance(value, str | list):
+            # Below the top level, a container key holding text or a list is
+            # kept as sent unless it names the namespace, as the collector
+            # keeps it (holderText and holderValue): {"labels": {"fi": "Hei"}}.
+            if not _names_namespace(value):
+                continue
         if holder and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
             cleaned = (
@@ -606,20 +616,21 @@ def _unescape(match):
     return char if code is None else chr(int(code, 16))
 
 
-def _text_names_namespace(text):
+def _find_mark(text):
     """Whether *text* holds the mark, as written or with its JSON escapes
-    resolved one layer per pass, at every encoding depth. An escaped character
-    other than ``\\uXXXX`` reads as itself, which can only find the mark more
-    often. Text with escapes that is too long to resolve, or that still holds
-    escapes after many passes, counts as one that does. NUL characters, written
-    or escaped, are removed at every depth: COPY drops them from jsonb keys."""
+    resolved one layer per pass, at every encoding depth: True when it is
+    found, False when it is not, and None when the text has escapes that are
+    too long to resolve or still holds escapes after many passes. An escaped
+    character other than ``\\uXXXX`` reads as itself, which can only find the
+    mark more often. NUL characters, written or escaped, are removed at every
+    depth: COPY drops them from jsonb keys."""
     text = text.replace("\x00", "")
     if _NAMESPACE_MARK in text:
         return True
     if "\\" not in text:
         return False
     if len(text) > _MAX_ESCAPED_LENGTH:
-        return True
+        return None
     for _ in range(_MAX_UNESCAPES):
         resolved = _JSON_ESCAPE.sub(_unescape, text).replace("\x00", "")
         if _NAMESPACE_MARK in resolved:
@@ -627,7 +638,21 @@ def _text_names_namespace(text):
         if "\\" not in resolved or resolved == text:
             return False
         text = resolved
-    return True
+    return None
+
+
+def _text_names_namespace(text):
+    """Whether *text* holds the mark (``_find_mark``). Text with escapes that
+    is too long to resolve, or that still holds escapes after many passes,
+    counts as one that does."""
+    return _find_mark(text) is not False
+
+
+def _mark_unresolved(text):
+    """Whether *text* counts as naming the namespace (``_text_names_namespace``)
+    only because its escapes could not be resolved: the mark was not found as
+    written nor at any depth that was resolved."""
+    return _find_mark(text) is None
 
 
 def _names_namespace(value):

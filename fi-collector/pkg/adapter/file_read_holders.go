@@ -29,8 +29,9 @@ import (
 // namespace (textNamesFileRead), and cleaned when it reads as an object or a
 // list. Text that reads as neither is dropped when it looks like JSON (cut
 // short, quoted, or encoded more than twice), and kept as sent otherwise, as
-// prose or code that only mentions the namespace is. Text that does not name
-// the namespace is stored as it was sent and is never decoded.
+// prose or code that only mentions the namespace is, and so is text whose
+// escapes are too long to resolve and that never shows the mark. Text that
+// does not name the namespace is stored as it was sent and is never decoded.
 
 // isFileReadHolder reports whether key holds the namespace as a nested value.
 // NUL characters are removed first: the Postgres copy drops them from jsonb
@@ -77,32 +78,49 @@ func unescapeJSON(match string) string {
 	return match[1:]
 }
 
-// textNamesFileRead reports whether text holds fileReadMark, as written or
-// with its JSON escapes resolved one layer per pass, with NUL characters
-// removed at every depth. Text with escapes that is too long to resolve, or
-// that still holds escapes after many passes, counts as naming it.
-func textNamesFileRead(text string) bool {
+// The answers findFileReadMark gives.
+type markSearch int
+
+const (
+	markAbsent markSearch = iota
+	markFound
+	// The text has escapes that are too long to resolve, or still holds
+	// escapes after many passes.
+	markUnresolved
+)
+
+// findFileReadMark looks for fileReadMark in text, as written or with its
+// JSON escapes resolved one layer per pass, with NUL characters removed at
+// every depth.
+func findFileReadMark(text string) markSearch {
 	text = strings.ReplaceAll(text, "\x00", "")
 	if strings.Contains(text, fileReadMark) {
-		return true
+		return markFound
 	}
 	if !strings.Contains(text, `\`) {
-		return false
+		return markAbsent
 	}
 	if len(text) > maxEscapedLength {
-		return true
+		return markUnresolved
 	}
 	for i := 0; i < maxUnescapes; i++ {
 		resolved := strings.ReplaceAll(jsonEscape.ReplaceAllStringFunc(text, unescapeJSON), "\x00", "")
 		if strings.Contains(resolved, fileReadMark) {
-			return true
+			return markFound
 		}
 		if !strings.Contains(resolved, `\`) || resolved == text {
-			return false
+			return markAbsent
 		}
 		text = resolved
 	}
-	return true
+	return markUnresolved
+}
+
+// textNamesFileRead reports whether text holds fileReadMark
+// (findFileReadMark). Text with escapes that is too long to resolve, or that
+// still holds escapes after many passes, counts as naming it.
+func textNamesFileRead(text string) bool {
+	return findFileReadMark(text) != markAbsent
 }
 
 // decodeJSON decodes one JSON value, keeping numbers as json.Number, and
@@ -475,14 +493,19 @@ func ordinaryValue(v any, inner string) (any, bool, bool) {
 // left with nothing else is not kept. Text that reads as neither is not kept
 // when it looks like JSON (looksLikeJSON), since it cannot be shown free of
 // the namespace, and is kept as sent when it does not: prose or code that
-// only mentions the namespace.
+// only mentions the namespace. Text that only counts as naming the namespace
+// because its escapes are too long or too deep to resolve (markUnresolved) is
+// kept as sent too when it reads as neither: a long prompt cut short or
+// written as a Python repr is not evidence. Holder text keeps the fail-closed
+// rule (holderText).
 func ordinaryText(text, inner string) (any, bool, bool) {
-	if !textNamesFileRead(text) {
+	search := findFileReadMark(text)
+	if search == markAbsent {
 		return text, true, false
 	}
 	value, repeated, ok := readJSONText(text)
 	if !ok {
-		if looksLikeJSON(text) {
+		if looksLikeJSON(text) && search == markFound {
 			return nil, false, true
 		}
 		return text, true, false

@@ -365,7 +365,16 @@ def test_shared_fixture_holder_list_count_is_bounded_without_truncation():
 
 
 def _nested_name_cases():
-    return json.loads(NESTED_NAMES_PATH.read_text())["cases"]
+    """The shared cases, with each ``long_text`` value built and added to both
+    the attributes and the expected attributes."""
+    cases = json.loads(NESTED_NAMES_PATH.read_text())["cases"]
+    for case in cases:
+        for key, spec in case.pop("long_text", {}).items():
+            text = spec["head"] + spec["unit"] * spec["times"] + spec["tail"]
+            assert len(text) > _MAX_ESCAPED_LENGTH and "\\" in text, key
+            case["attributes"][key] = text
+            case["expected"][key] = text
+    return cases
 
 
 def _objects_from_text(values):
@@ -609,3 +618,38 @@ def test_lists_opening_with_any_value_and_separators_are_checked_by_the_writers(
         assert stored["custom.timestamp_log"] == held["custom.timestamp_log"]
         assert stored["custom.label"] == held["custom.label"]
         assert stored["kept"] == "yes"
+
+
+def test_long_escaped_text_under_an_ordinary_key_is_dropped_only_with_the_mark():
+    # As the collector checks it (TestSplitReadsLongEscapedTextAsNamingTheNamespace):
+    # text too long to resolve is read as JSON, and when it does not decode it
+    # is kept as sent unless it shows the mark.
+    long = "x" * _MAX_ESCAPED_LENGTH
+    held = {
+        "custom.prose": "note " + long + "\\n",
+        "custom.cut": '{"kept":"' + long + "\\n",
+        "custom.repr": "[{'role': 'user', 'content': '" + long + "\\n'}]",
+        "custom.marked": '{"fi.skill.files_read.path":"' + long + "\\n",
+        "kept": "yes",
+    }
+    expected = {key: value for key, value in held.items() if key != "custom.marked"}
+    for write in (sanitize_skill_files_read, nonspan_attributes_as_sent):
+        assert write(held) == expected
+    # Under a container key such text is still dropped.
+    assert file_attributes_as_sent({"fi": held["custom.cut"], "kept": "yes"}) == {
+        "kept": "yes"
+    }
+
+
+def test_container_keys_below_the_top_level_keep_text_and_lists_without_the_mark():
+    # As the collector keeps them (holderText and holderValue).
+    attributes = {
+        "labels": {"en": "Hello", "fi": "Hei"},
+        "custom.meta": {"labels": {"fi": ["Hei", "Moi"], "fi.skill": "plain"}},
+    }
+    assert sanitize_skill_files_read(attributes) is attributes
+    assert nonspan_attributes_as_sent(attributes) is attributes
+    assert file_attributes_as_sent(attributes) is attributes
+
+    marked = {"labels": {"fi": "see files_read", "fi.skill": ["files_read"]}}
+    assert sanitize_skill_files_read(marked) == {}

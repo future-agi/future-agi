@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for keys whose own name is in the file-read namespace, or is a container key, nested under an outer key whose path does not lead into the namespace, and for JSON text under an ordinary key that names the namespace. The Go adapter (Split) and Python ingestion (file_attributes_as_sent, directly and after OTLP conversion) load the same attributes and must store the expected attributes. Values are text only, so both sides read them alike; a top-level value stored as JSON text compares as the object it reads as. JSON text under an ordinary key is cleaned when it reads as an object or a list, and dropped when it only looks like JSON (its first character after whitespace is {, [ or \"); in a list such text becomes null. The cases named control: are stored as sent: keys outside the namespace that only contain the letters files_read, prose that mentions it, and JSON text without it.",
+  "description": "Shared cases for keys whose own name is in the file-read namespace, or is a container key, nested under an outer key whose path does not lead into the namespace, and for JSON text under an ordinary key that names the namespace. The Go adapter (Split) and Python ingestion (file_attributes_as_sent, directly and after OTLP conversion) load the same attributes and must store the expected attributes. Values are text only, so both sides read them alike; a top-level value stored as JSON text compares as the object it reads as. JSON text under an ordinary key is cleaned when it reads as an object or a list, and dropped when it only looks like JSON (its first character after whitespace is {, [ or \"); in a list such text becomes null. The cases named control: are stored as sent: keys outside the namespace that only contain the letters files_read, prose that mentions it, and JSON text without it. A case's long_text values are built by both loaders (head, then unit repeated times, then tail) and added to both its attributes and its expected attributes; each is over max_escaped_length and holds a backslash.",
   "cases": [
     {
       "name": "a dotted evidence key under a dotted container",
@@ -181,6 +181,28 @@
         "custom.items": ["files_read is a word", {"note": "see fi.skill.files_read.ordinal"}],
         "kept": "span-kept"
       }
+    },
+    {
+      "name": "control: a container key below the top level holding text or a list without the namespace",
+      "attributes": {
+        "labels": {"en": "Hello", "fi": "Hei"},
+        "custom.meta": {"labels": {"fi": ["Hei", "Moi"]}},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "labels": {"en": "Hello", "fi": "Hei"},
+        "custom.meta": {"labels": {"fi": ["Hei", "Moi"]}},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: text over the escaped length limit that does not decode and never shows the namespace",
+      "long_text": {
+        "input.value": {"head": "[{'role': 'user', 'content': '", "unit": "line\\n", "times": 180000, "tail": "'}]"},
+        "output.value": {"head": "{\"messages\": [{\"role\": \"assistant\", \"content\": \"", "unit": "line\\n", "times": 180000, "tail": ""}
+      },
+      "attributes": {"kept": "span-kept"},
+      "expected": {"kept": "span-kept"}
     },
     {
       "name": "control: JSON text without the namespace is kept as sent",

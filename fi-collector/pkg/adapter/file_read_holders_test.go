@@ -675,6 +675,13 @@ type nestedNameCase struct {
 	Name       string         `json:"name"`
 	Attributes map[string]any `json:"attributes"`
 	Expected   map[string]any `json:"expected"`
+	// Text built by the loader and added to both Attributes and Expected.
+	LongText map[string]struct {
+		Head  string `json:"head"`
+		Unit  string `json:"unit"`
+		Times int    `json:"times"`
+		Tail  string `json:"tail"`
+	} `json:"long_text"`
 }
 
 func readNestedNameCases(t *testing.T) []nestedNameCase {
@@ -691,6 +698,16 @@ func readNestedNameCases(t *testing.T) []nestedNameCase {
 	}
 	if len(fixture.Cases) == 0 {
 		t.Fatal("the shared fixture has no cases")
+	}
+	for _, tc := range fixture.Cases {
+		for key, spec := range tc.LongText {
+			text := spec.Head + strings.Repeat(spec.Unit, spec.Times) + spec.Tail
+			if len(text) <= maxEscapedLength || !strings.Contains(text, `\`) {
+				t.Fatalf("%s: long text %s is not over the escaped length limit with a backslash", tc.Name, key)
+			}
+			tc.Attributes[key] = text
+			tc.Expected[key] = text
+		}
 	}
 	return fixture.Cases
 }
@@ -1018,23 +1035,31 @@ func TestSplitKeepsProseThatMentionsTheNamespace(t *testing.T) {
 }
 
 // Text with a backslash that is too long to resolve counts as naming the
-// namespace (textNamesFileRead), so it is read as JSON: prose is kept as sent,
-// and JSON cut short is dropped though it never names the namespace.
+// namespace (textNamesFileRead), so under an ordinary key it is read as JSON.
+// When it does not decode it is kept as sent unless it shows the mark: prose
+// and JSON cut short that never name the namespace are kept, and JSON cut
+// short that holds the mark is dropped. Under a holder key such text is
+// dropped (TestHolderTextScaleBoundaries).
 func TestSplitReadsLongEscapedTextAsNamingTheNamespace(t *testing.T) {
 	prose := "note " + strings.Repeat("x", maxEscapedLength) + `\n`
 	cut := `{"kept":"` + strings.Repeat("x", maxEscapedLength) + `\n`
+	marked := `{"fi.skill.files_read.path":"` + strings.Repeat("x", maxEscapedLength) + `\n`
 	attrsString, overflow := splitAttrs(func(m pcommon.Map) {
 		m.PutStr("custom.prose", prose)
 		m.PutStr("custom.cut", cut)
+		m.PutStr("custom.marked", marked)
 	})
 	if got := attrsString["custom.prose"]; got != prose {
 		t.Fatal("long prose with a backslash was not kept as sent")
 	}
-	if _, ok := attrsString["custom.cut"]; ok {
-		t.Fatal("long JSON cut short was kept")
+	if got := attrsString["custom.cut"]; got != cut {
+		t.Fatal("long JSON cut short without the namespace was not kept as sent")
 	}
-	if _, ok := overflow["custom.cut"]; ok {
-		t.Fatal("long JSON cut short reached overflow")
+	if _, ok := attrsString["custom.marked"]; ok {
+		t.Fatal("long JSON cut short that names the namespace was kept")
+	}
+	if _, ok := overflow["custom.marked"]; ok {
+		t.Fatal("long JSON cut short that names the namespace reached overflow")
 	}
 }
 
