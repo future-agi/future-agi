@@ -50,13 +50,15 @@ def post_webhook(
     """POST once, refusing every redirect so the payload cannot change audience.
 
     Reuse the same public-address classification, DNS pinning, TLS hostname
-    verification, and Host header construction as ``safe_fetch``, without
-    reading the response body.
+    verification and proxy-independent connection pool as safe_fetch. Responses
+    are not consumed; their contents are not part of the notification contract.
     """
     parsed, port, address = _destination(url)
     host = parsed.hostname
+    host_header = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme == "https" else 80
-    host_header = host if port == default_port else f"{host}:{port}"
+    if port != default_port:
+        host_header = f"{host_header}:{port}"
     path = parsed.path or "/"
     if parsed.query:
         path += f"?{parsed.query}"
