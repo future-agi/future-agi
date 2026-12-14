@@ -85,7 +85,13 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
       } else {
         delete nextCheckConfig.remediation;
       }
-      if (Object.keys(nextCheckConfig).length > 0) {
+      // An emptied config is sent as {}: the update merges fields, so leaving
+      // it out would keep a stored remediation the user set back to None.
+      const hadCheckConfig =
+        guardrail?.config &&
+        typeof guardrail.config === "object" &&
+        Object.keys(guardrail.config).length > 0;
+      if (Object.keys(nextCheckConfig).length > 0 || hadCheckConfig) {
         config.config = nextCheckConfig;
       } else {
         delete config.config;

@@ -302,7 +302,13 @@ const GuardrailCheckDialog = ({
           cfg[key] = typeof val === "string" ? val.trim() : val;
         }
       });
-      if (Object.keys(cfg).length > 0) {
+      // An emptied config is sent as {} so the caller's
+      // `data.config ?? existing.config` does not restore removed keys
+      // (e.g. remediation set back to None).
+      if (
+        Object.keys(cfg).length > 0 ||
+        Object.keys(existingConfig).length > 0
+      ) {
         data.config = cfg;
       }
     }

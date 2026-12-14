@@ -4,10 +4,12 @@ import structlog
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from accounts.authentication import APIKeyAuthentication
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
@@ -33,6 +35,17 @@ class _IsAdminTokenOrConsoleOrg(BasePermission):
         user = getattr(request, "user", None)
         if not user or not getattr(user, "is_authenticated", False):
             user = getattr(raw_req, "user", None)
+        if not user or not getattr(user, "is_authenticated", False):
+            # The view has no authentication classes, so the gateway's admin
+            # token is never decoded as a JWT. A console user's Bearer JWT is
+            # authenticated here instead, once the admin-token check failed.
+            try:
+                authenticated = APIKeyAuthentication().authenticate(request)
+            except AuthenticationFailed:
+                return False
+            if not authenticated:
+                return False
+            user = authenticated[0]
         if not user or not getattr(user, "is_authenticated", False):
             return False
         org = (
