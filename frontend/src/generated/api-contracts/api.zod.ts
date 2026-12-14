@@ -78860,6 +78860,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
             measured_pass_rate: zod.number(),
           })
           .optional(),
+        has_step_trajectories: zod.boolean().optional(),
       }),
       status_counts: zod.object({
         queued: zod.number(),
@@ -117203,6 +117204,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         measured_pass_rate: zod.number(),
       })
       .optional(),
+    has_step_trajectories: zod.boolean().optional(),
   }),
   rows: zod.enum(["calls", "scenarios"]),
   count: zod.number().describe("Calls, or scenarios with rows=scenarios."),

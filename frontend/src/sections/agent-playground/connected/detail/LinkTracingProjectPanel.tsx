@@ -282,7 +282,7 @@ export default function LinkTracingProjectPanel({
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canEdit}
+              disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
               onClick={() => onModeChange("link")}
             >
               Change project

@@ -38563,9 +38563,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
-          409: {
-            $ref: "#/definitions/ApiErrorWithDetailsResponse",
-          },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
@@ -39025,9 +39022,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
-          409: {
-            $ref: "#/definitions/ApiErrorWithDetailsResponse",
-          },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
@@ -39052,9 +39046,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           404: {
-            $ref: "#/definitions/ApiErrorWithDetailsResponse",
-          },
-          409: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           500: {
@@ -55733,9 +55724,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ObservabilityProvider",
           },
-          409: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -55753,9 +55741,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ObservabilityProvider",
           },
-          409: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -55768,9 +55753,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
-          409: {
-            $ref: "#/definitions/ApiErrorResponse",
-          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -161192,6 +161174,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         live_web_metrics: {
           $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
+        has_step_trajectories: {
+          title: "Has step trajectories",
+          type: "boolean",
         },
       },
     },

@@ -310,6 +310,7 @@ from simulate.views.sandbox_logs import (
     sandbox_log_response,
 )
 from tfc.ee_gating import EEFeature, check_ee_feature
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
@@ -1240,6 +1241,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
 
     @viewer_denied("change observability")
+    @primary_required
     @validated_request(
         request_serializer=HarnessEnvironmentObservabilityRequestSerializer,
         responses={
@@ -1273,6 +1275,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.views.agent_definition import lock_request_agent
         from tfc.routers import force_primary
         from tracer.services.observability_switch import (
+            ObservabilityProjectError,
             ObservabilityRefused,
             observability_is_on,
             set_agent_observability,
@@ -1364,6 +1367,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         except ObservabilityRefused as error:
             return Response(obs_refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except ObservabilityProjectError as error:
+            return Response(
+                {"detail": str(error), "message": str(error)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except ProductionProjectConflict as error:
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:

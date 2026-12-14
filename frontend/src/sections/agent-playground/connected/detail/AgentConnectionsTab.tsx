@@ -1029,7 +1029,7 @@ export default function AgentConnectionsTab() {
               <LinkTracingProjectPanel
                 agent={agent}
                 mode={tracingPanelMode}
-                canEdit={canUpdate}
+                canEdit={canUpdate && !managed}
                 onModeChange={(nextMode) => setTracingPanelMode(nextMode)}
                 onClose={() => setTracingPanelMode(null)}
               />
