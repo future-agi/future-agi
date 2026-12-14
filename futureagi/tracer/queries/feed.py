@@ -911,8 +911,10 @@ def _set_cluster_update_fields(
 
     if payload.status is not None:
         _validate_status_transition(cluster.status, payload.status)
-        if cluster.status != payload.status:
-            cluster.status = payload.status
+        if cluster.status != payload.status or cluster.status_origin != "manual":
+            if not changed_only or cluster.status != payload.status:
+                cluster.status = payload.status
+                update_fields.append("status")
             cluster.status_origin = "manual"
             cluster.status_changed_at = timezone.now()
             cluster.status_changed_by_id = payload.actor_id
@@ -920,7 +922,6 @@ def _set_cluster_update_fields(
             cluster.escalation_next_evaluation_at = None
             update_fields.extend(
                 [
-                    "status",
                     "status_origin",
                     "status_changed_at",
                     "status_changed_by",

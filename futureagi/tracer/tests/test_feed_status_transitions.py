@@ -114,7 +114,7 @@ def test_patch_same_status_is_noop_for_revisions_and_events(
         issue_group="Runtime",
         source=ClusterSource.SCANNER,
         status=status,
-        status_origin="auto",
+        status_origin="manual",
         status_revision=5,
         status_changed_at=None,
     )
@@ -132,7 +132,7 @@ def test_patch_same_status_is_noop_for_revisions_and_events(
 
     cluster.refresh_from_db()
     assert cluster.status == status
-    assert cluster.status_origin == "auto"
+    assert cluster.status_origin == "manual"
     assert cluster.status_revision == 5
     assert cluster.status_changed_at is None
     assert (
