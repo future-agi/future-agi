@@ -167836,13 +167836,6 @@ export const v1SelfHostedActivationsCreateBodyVersionMax = 100;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeDefault = ``;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeMax = 50;
 
-export const v1SelfHostedActivationsCreateBodyLicenseKeyMax = 8192;
-
-export const v1SelfHostedActivationsCreateBodyActivationTimestampMin = 0;
-
-export const v1SelfHostedActivationsCreateBodyActivationProofRegExp =
-  new RegExp("^[0-9a-f]{64}$");
-
 export const v1SelfHostedActivationsCreateBodyLicenseKeyHashRegExp = new RegExp(
   "^[0-9a-f]{64}$",
 );
@@ -167857,20 +167850,6 @@ export const V1SelfHostedActivationsCreateBody = zod.object({
     .string()
     .max(v1SelfHostedActivationsCreateBodyDeploymentTypeMax)
     .default(v1SelfHostedActivationsCreateBodyDeploymentTypeDefault),
-  license_key: zod
-    .string()
-    .min(1)
-    .max(v1SelfHostedActivationsCreateBodyLicenseKeyMax)
-    .optional(),
-  activation_timestamp: zod
-    .number()
-    .min(v1SelfHostedActivationsCreateBodyActivationTimestampMin)
-    .optional(),
-  activation_proof: zod
-    .string()
-    .min(1)
-    .regex(v1SelfHostedActivationsCreateBodyActivationProofRegExp)
-    .optional(),
   license_key_hash: zod
     .string()
     .min(1)
@@ -167889,7 +167868,6 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
-  heartbeat_secret: zod.string().min(1).optional(),
 });
 
 export const webhooksDeliveriesListQueryEndpointMax = 40;
