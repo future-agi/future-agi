@@ -10,6 +10,7 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -88,7 +89,9 @@ def _bucket_key(entry, parse_datetime, key_id):
 
 def summarize(entries, *, parse_datetime, compute_cost, key_id_of):
     """Sum entries into per-minute counters keyed by (minute, key, model, provider)."""
-    totals = defaultdict(lambda: dict.fromkeys(_COUNTERS, 0))
+    totals: defaultdict[tuple, dict[str, Any]] = defaultdict(
+        lambda: dict.fromkeys(_COUNTERS, 0)
+    )
     for entry in entries:
         try:
             key = _bucket_key(entry, parse_datetime, key_id_of(entry))

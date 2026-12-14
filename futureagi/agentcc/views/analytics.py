@@ -1,4 +1,7 @@
+from typing import Any
+
 import structlog
+from django.db.models import QuerySet
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
@@ -44,7 +47,8 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
 
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccRequestLogSerializer  # for mixin model discovery
-    queryset = AgentccRequestLog.no_workspace_objects.all()
+    # Swapped for the counter table while get_metric_buckets scopes it.
+    queryset: QuerySet[Any] = AgentccRequestLog.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def get_queryset(self):
