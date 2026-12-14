@@ -3022,13 +3022,12 @@ def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
     entrypoints = matched_files[:4]
 
     placeholder_env, default_env = _read_env_template_vars(target_dir)
-    all_opt_env = (all_explicit_opt_env | all_bare_opt_env) - all_req_env
-    promoted_placeholders = (
-        placeholder_env & (all_req_env | all_bare_opt_env)
-    ) - all_explicit_opt_env
-    req_env = sorted(all_req_env | promoted_placeholders)
-    opt_env = sorted((all_opt_env | placeholder_env | default_env) - set(req_env))
-    all_env = sorted(set(req_env) | set(opt_env))
+    req_env = sorted(all_req_env)
+    opt_env = sorted(
+        (all_explicit_opt_env | all_bare_opt_env | placeholder_env | default_env)
+        - all_req_env
+    )
+    all_env = sorted(all_req_env | set(opt_env))
 
     if (target_dir / "bun.lock").is_file() or (target_dir / "bun.lockb").is_file():
         install_family, install_cmd, run_prefix = "bun", "bun install", "bun run"
@@ -3150,7 +3149,7 @@ _PY_FW_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
     ("crewai", frozenset({"crewai"}), frozenset({"Crew", "Agent"})),
     ("openai_agents", frozenset({"agents"}), frozenset({"Agent", "Runner"})),
     ("pydantic_ai", frozenset({"pydantic_ai"}), frozenset({"Agent"})),
-    ("google_adk", frozenset({"google"}), frozenset({"LlmAgent", "Agent"})),
+    ("google_adk", frozenset({"google.adk"}), frozenset({"LlmAgent", "Agent"})),
     (
         "autogen",
         frozenset({"autogen", "autogen_agentchat", "pyautogen"}),
@@ -3170,9 +3169,32 @@ _PY_FW_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
     ),
     ("pipecat", frozenset({"pipecat"}), frozenset({"Pipeline", "PipelineTask"})),
     (
+        "smolagents",
+        frozenset({"smolagents"}),
+        frozenset(
+            {
+                "CodeAgent",
+                "ToolCallingAgent",
+                "MultiStepAgent",
+                "ManagedAgent",
+                "ReactCodeAgent",
+                "ReactJsonAgent",
+            }
+        ),
+    ),
+    ("strands", frozenset({"strands"}), frozenset({"Agent", "BedrockModel"})),
+    (
         "langchain",
         frozenset(
-            {"langchain", "langchain_core", "langchain_openai", "langchain_anthropic"}
+            {
+                "langchain",
+                "langchain_core",
+                "langchain_openai",
+                "langchain_anthropic",
+                "langchain_aws",
+                "langchain_google_vertexai",
+                "langchain_google_genai",
+            }
         ),
         frozenset(
             {
@@ -3181,6 +3203,10 @@ _PY_FW_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
                 "create_openai_tools_agent",
                 "create_react_agent",
                 "bind_tools",
+                "ChatBedrock",
+                "ChatBedrockConverse",
+                "ChatVertexAI",
+                "ChatGoogleGenerativeAI",
             }
         ),
     ),
@@ -3188,6 +3214,57 @@ _PY_FW_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
         "anthropic_sdk",
         frozenset({"anthropic"}),
         frozenset({"Anthropic", "AsyncAnthropic"}),
+    ),
+    (
+        "custom_loop",
+        frozenset({"boto3", "botocore"}),
+        frozenset(
+            {
+                "converse",
+                "converse_stream",
+                "invoke_model",
+                "invoke_model_with_response_stream",
+                "invoke_agent",
+            }
+        ),
+    ),
+    (
+        "custom_loop",
+        frozenset(
+            {
+                "vertexai",
+                "google.cloud.aiplatform",
+                "google.genai",
+                "google.generativeai",
+            }
+        ),
+        frozenset(
+            {
+                "GenerativeModel",
+                "start_chat",
+                "generate_content",
+                "generate_content_stream",
+                "ReasoningEngine",
+                "AdkApp",
+            }
+        ),
+    ),
+    (
+        "custom_loop",
+        frozenset({"huggingface_hub", "transformers"}),
+        frozenset(
+            {
+                "InferenceClient",
+                "AsyncInferenceClient",
+                "chat_completion",
+                "text_generation",
+                "ReactCodeAgent",
+                "ReactJsonAgent",
+                "CodeAgent",
+                "ToolCallingAgent",
+                "AutoModelForCausalLM",
+            }
+        ),
     ),
     (
         "custom_loop",
@@ -3204,6 +3281,9 @@ _WEB_LLM_SIGNAL_TOKENS = frozenset(
         "langchain_core",
         "langchain_openai",
         "langchain_anthropic",
+        "langchain_aws",
+        "langchain_google_vertexai",
+        "langchain_google_genai",
         "crewai",
         "pydantic_ai",
         "autogen",
@@ -3218,6 +3298,15 @@ _WEB_LLM_SIGNAL_TOKENS = frozenset(
         "cohere",
         "google_adk",
         "adk",
+        "vertexai",
+        "aiplatform",
+        "google_genai",
+        "google_generativeai",
+        "bedrock",
+        "boto3",
+        "botocore",
+        "huggingface_hub",
+        "transformers",
         "agents",
         "agno",
         "smolagents",
@@ -3236,10 +3325,48 @@ _WEB_LLM_SIGNAL_TOKENS = frozenset(
         "ai",
     }
 )
-_WEB_NON_PY_JS_EXTS = (".go", ".rs", ".java", ".kt", ".cs", ".rb", ".php", ".swift")
 _PY_IGNORED_ENV_NAMES = _JS_IGNORED_ENV_NAMES | frozenset(
     {"PYTHONPATH", "PYTHONUNBUFFERED", "VIRTUAL_ENV", "USER", "SHELL", "LANG", "TERM"}
 )
+
+
+def _is_main_if_node(node: ast.If) -> bool:
+    test = node.test
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+        and len(test.comparators) == 1
+    ):
+        return False
+    left, right = test.left, test.comparators[0]
+    return (
+        isinstance(left, ast.Name)
+        and left.id == "__name__"
+        and isinstance(right, ast.Constant)
+        and right.value == "__main__"
+    ) or (
+        isinstance(right, ast.Name)
+        and right.id == "__name__"
+        and isinstance(left, ast.Constant)
+        and left.value == "__main__"
+    )
+
+
+def _is_os_environ_expr(
+    node: ast.AST,
+    *,
+    os_aliases: set[str],
+    environ_names: set[str],
+) -> bool:
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id in os_aliases
+    ):
+        return True
+    return isinstance(node, ast.Name) and node.id in environ_names
 
 
 def _py_ast_inspect(
@@ -3254,14 +3381,13 @@ def _py_ast_inspect(
     names: set[str] = set()
     req_env: set[str] = set()
     opt_env: set[str] = set()
+    written_env: set[str] = set()
+    os_aliases: set[str] = {"os"}
+    environ_names: set[str] = set()
+    getenv_names: set[str] = set()
     has_main = False
     guarded_nodes: set[int] = set()
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Try) and node.handlers:
-            for stmt in node.body:
-                for sub in ast.walk(stmt):
-                    guarded_nodes.add(id(sub))
+    try_star_type = getattr(ast, "TryStar", None)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -3269,24 +3395,75 @@ def _py_ast_inspect(
                 top = alias.name.split(".")[0]
                 imports.add(top)
                 submodules.add(alias.name)
+                if alias.name == "os":
+                    os_aliases.add(alias.asname or "os")
         elif isinstance(node, ast.ImportFrom):
             if node.module:
                 top = node.module.split(".")[0]
                 imports.add(top)
                 submodules.add(node.module)
-                if node.module == "google" and any(a.name == "adk" for a in node.names):
-                    submodules.add("google.adk")
+                if node.module == "google":
+                    for a in node.names:
+                        if a.name in ("adk", "genai", "generativeai"):
+                            submodules.add(f"google.{a.name}")
+                elif node.module == "google.cloud":
+                    for a in node.names:
+                        if a.name == "aiplatform":
+                            submodules.add("google.cloud.aiplatform")
+                elif node.module == "os":
+                    for a in node.names:
+                        if a.name == "environ":
+                            environ_names.add(a.asname or "environ")
+                        elif a.name == "getenv":
+                            getenv_names.add(a.asname or "getenv")
             for alias in node.names:
                 names.add(alias.name)
-        elif isinstance(node, ast.Call):
+
+    def _mark_subtree(root: ast.AST) -> None:
+        for sub in ast.walk(root):
+            guarded_nodes.add(id(sub))
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Try)
+            or (try_star_type is not None and isinstance(node, try_star_type))
+        ) and node.handlers:
+            for stmt in (*node.body, *node.handlers, *node.orelse):
+                _mark_subtree(stmt)
+        elif isinstance(node, ast.If):
+            if _is_main_if_node(node):
+                has_main = True
+                for stmt in node.orelse:
+                    _mark_subtree(stmt)
+            else:
+                for stmt in (*node.body, *node.orelse):
+                    _mark_subtree(stmt)
+        elif isinstance(node, ast.IfExp):
+            _mark_subtree(node.body)
+            _mark_subtree(node.orelse)
+        elif isinstance(node, ast.BoolOp):
+            for value in node.values[1:]:
+                _mark_subtree(value)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 names.add(node.func.id)
+                if (
+                    node.func.id in getenv_names
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    env_name = node.args[0].value.strip()
+                    if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
+                        opt_env.add(env_name)
             elif isinstance(node.func, ast.Attribute):
                 names.add(node.func.attr)
                 if (
                     node.func.attr == "getenv"
                     and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "os"
+                    and node.func.value.id in os_aliases
                     and node.args
                     and isinstance(node.args[0], ast.Constant)
                     and isinstance(node.args[0].value, str)
@@ -3295,41 +3472,51 @@ def _py_ast_inspect(
                     if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
                         opt_env.add(env_name)
                 elif (
-                    node.func.attr == "get"
-                    and isinstance(node.func.value, ast.Attribute)
-                    and node.func.value.attr == "environ"
+                    node.func.attr in ("get", "setdefault", "pop")
+                    and _is_os_environ_expr(
+                        node.func.value,
+                        os_aliases=os_aliases,
+                        environ_names=environ_names,
+                    )
                     and node.args
                     and isinstance(node.args[0], ast.Constant)
                     and isinstance(node.args[0].value, str)
                 ):
                     env_name = node.args[0].value.strip()
                     if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
-                        opt_env.add(env_name)
+                        if node.func.attr == "setdefault":
+                            written_env.add(env_name)
+                            opt_env.add(env_name)
+                        elif (
+                            node.func.attr == "get"
+                            or len(node.args) >= 2
+                            or bool(node.keywords)
+                            or id(node) in guarded_nodes
+                        ):
+                            opt_env.add(env_name)
+                        else:
+                            req_env.add(env_name)
         elif isinstance(node, ast.Subscript):
             if (
-                isinstance(node.value, ast.Attribute)
-                and node.value.attr == "environ"
+                _is_os_environ_expr(
+                    node.value,
+                    os_aliases=os_aliases,
+                    environ_names=environ_names,
+                )
                 and isinstance(node.slice, ast.Constant)
                 and isinstance(node.slice.value, str)
             ):
                 env_name = node.slice.value.strip()
                 if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
-                    if id(node) in guarded_nodes:
-                        opt_env.add(env_name)
-                    else:
-                        req_env.add(env_name)
-        elif isinstance(node, ast.If):
-            test = node.test
-            if (
-                isinstance(test, ast.Compare)
-                and isinstance(test.left, ast.Name)
-                and test.left.id == "__name__"
-                and len(test.comparators) == 1
-                and isinstance(test.comparators[0], ast.Constant)
-                and test.comparators[0].value == "__main__"
-            ):
-                has_main = True
+                    if isinstance(node.ctx, ast.Store):
+                        written_env.add(env_name)
+                    elif isinstance(node.ctx, ast.Load):
+                        if id(node) in guarded_nodes:
+                            opt_env.add(env_name)
+                        else:
+                            req_env.add(env_name)
 
+    req_env -= written_env
     has_http = bool(imports & _PY_HTTP_IMPORTS)
     return imports | submodules, names, req_env, opt_env - req_env, has_http, has_main
 
@@ -3365,19 +3552,14 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
     has_http = False
     has_main = False
     has_llm_signal = _manifest_has_web_llm_signal(target_dir)
-    has_other_runtime = False
-    has_subprojects = False
     hit_file_cap = False
     py_count = 0
     js_count = 0
-    subproject_dirs: set[str] = set()
 
     if (target_dir / "langgraph.json").is_file() or (
         target_dir / "root_agent.yaml"
     ).is_file():
         has_llm_signal = True
-    if (target_dir / "Dockerfile").is_file():
-        has_other_runtime = True
 
     for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
         dirnames[:] = sorted(
@@ -3390,15 +3572,6 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             low = fname.lower()
             full = Path(dirpath) / fname
             if full.is_symlink() or not full.is_file():
-                continue
-            if rel_dir != "." and low in (
-                "pyproject.toml",
-                "package.json",
-                "requirements.txt",
-            ):
-                subproject_dirs.add(rel_dir.replace(os.sep, "/"))
-            if low.endswith(_WEB_NON_PY_JS_EXTS):
-                has_other_runtime = True
                 continue
             if low.endswith(_JS_FALLBACK_SUFFIXES):
                 js_count += 1
@@ -3445,19 +3618,29 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             all_req_env |= f_req
             all_opt_env |= f_opt
             top_imports = {imp.split(".")[0] for imp in imports}
-            if top_imports & _WEB_LLM_SIGNAL_TOKENS:
+            if top_imports & _WEB_LLM_SIGNAL_TOKENS or any(
+                imp.startswith(
+                    (
+                        "google.adk",
+                        "google.genai",
+                        "google.generativeai",
+                        "google.cloud.aiplatform",
+                    )
+                )
+                for imp in imports
+            ):
                 has_llm_signal = True
             for fw_name, req_imps, req_names in _PY_FW_RULES:
-                if fw_name == "google_adk":
-                    matched_imp = "google.adk" in imports
-                else:
-                    matched_imp = bool(top_imports & req_imps)
+                matched_imp = any(
+                    imp in top_imports
+                    or any(mod == imp or mod.startswith(f"{imp}.") for mod in imports)
+                    for imp in req_imps
+                )
                 if matched_imp and (names & req_names):
                     fw_hits.setdefault(fw_name, []).append(rel)
         if hit_file_cap:
             break
 
-    has_subprojects = len(subproject_dirs) >= 2
     if fw_hits:
         primary_fw = next(
             (fw_name for fw_name, _, _ in _PY_FW_RULES if fw_name in fw_hits),
@@ -3541,16 +3724,10 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             "evidence": [],
         }
 
-    confident_non_agent = (
-        not hit_file_cap
-        and not has_llm_signal
-        and not has_other_runtime
-        and not has_subprojects
-    )
     return {
         "agent_found": False,
-        "agent_confidence": "high" if confident_non_agent else "low",
-        "has_llm_or_agent_signals": not confident_non_agent,
+        "agent_confidence": "low",
+        "has_llm_or_agent_signals": bool(has_llm_signal),
         "structural_negative_reason": "",
         "entrypoints": [],
         "candidate_entrypoints": [],
@@ -3565,7 +3742,7 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             "prompt_files": [],
             "prompt_source": "",
             "evidence": [],
-            "confidence": "high" if confident_non_agent else "low",
+            "confidence": "low",
         },
         "env_vars": {
             "required": [],
@@ -3573,7 +3750,7 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             "either_or_groups": [],
             "all_names": [],
             "evidence": {},
-            "confidence": "high" if confident_non_agent else "low",
+            "confidence": "low",
         },
         "run_mode": {
             "mode": "none",
@@ -3591,12 +3768,13 @@ def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
             "runtime_supported": True,
             "runtime_warnings": [],
             "runtime_blocks": [],
-            "confidence": "high" if confident_non_agent else "low",
+            "confidence": "low",
         },
         "agents": [],
         "truncated": hit_file_cap,
-        "confidence": {"overall": "high" if confident_non_agent else "low"},
+        "confidence": {"overall": "low"},
         "evidence": [],
+        "_fallback_only": True,
     }
 
 
@@ -4172,6 +4350,7 @@ def _normalize_analysis(
         "llm_fallback": llm_fallback,
         "llm_usage": llm_usage,
         "analyzer_unavailable": bool(raw.get("_analyzer_unavailable")),
+        "fallback_only": bool(raw.get("_fallback_only")),
     }
 
 
@@ -4382,7 +4561,21 @@ def _evaluate_directory(
             or _list_candidate_subfolders(repo_root)
             or archive_alt_subs
         )
-        if structural_neg:
+        if norm["fallback_only"]:
+            fix = (
+                f"Specify the agent entrypoint or select a subfolder such as `{candidate_subs[0]}` before building."
+                if candidate_subs
+                else "Verify the repository contains a runnable AI agent or specify the entrypoint before building."
+            )
+            warnings.append(
+                _make_issue(
+                    "uncertain_agent_entrypoint",
+                    "Fallback static inspection could not confirm an agent entrypoint; full analysis will run in the sandbox.",
+                    fix,
+                    candidate_subs[:5],
+                )
+            )
+        elif structural_neg:
             neg_msg, neg_fix = _STRUCTURAL_NEGATIVE_MESSAGES.get(
                 structural_neg,
                 (

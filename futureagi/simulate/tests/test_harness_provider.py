@@ -5216,16 +5216,15 @@ def test_required_wins_when_merging_scan_gate_and_gateway_detectors():
 
     assert readiness["missing"] == [
         "CEREBRAS_API_KEY",
-        "EXA_SEARCH_API_KEY",
         "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
         "SUPPORT_DB_URL",
     ]
     prompt = readiness["missing_env_prompt"]
     assert prompt["required"] == readiness["missing"]
     assert "CEREBRAS_API_KEY" not in prompt["optional"]
     assert "SUPPORT_DB_URL" not in prompt["optional"]
-    assert "OPENROUTER_API_KEY" not in prompt["optional"]
+    assert "OPENROUTER_API_KEY" in prompt["optional"]
+    assert "EXA_SEARCH_API_KEY" in prompt["optional"]
     assert "OPTIONAL_FLAG" in prompt["optional"]
     assert readiness["report"]["credential_choices"] == []
 

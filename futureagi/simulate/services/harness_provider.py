@@ -2038,23 +2038,22 @@ def _merge_required_env_detectors(
     hard_source = source_required - source_nullable
     conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
     effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
-    effective_gate_required = gate_required - (conditional_keys - model_provider_keys)
-    merged_scan_and_gate_required = effective_scan_required | effective_gate_required
     merged_required = (source_required & recognized_source_keys) | (
-        merged_scan_and_gate_required - family_aliases
+        effective_scan_required - family_aliases
     )
     strict_model_keys = (
         (hard_source & verifiable)
-        | ((effective_gate_required - family_aliases) - conditional_keys)
         | ((effective_scan_required - family_aliases) - conditional_keys)
     ) & model_provider_keys
-    merged_optional = (gate_optional - family_aliases) - merged_required
+    merged_optional = (
+        (gate_required | gate_optional) - family_aliases
+    ) - merged_required
     return (
         set(merged_required),
         set(merged_optional),
         set(conditional_keys),
         set(strict_model_keys),
-        set(merged_scan_and_gate_required),
+        set(effective_scan_required),
     )
 
 
@@ -2141,8 +2140,13 @@ def _connector_credential_readiness(
         model_provider_keys=MODEL_PROVIDER_API_KEYS,
         family_aliases=family_aliases,
     )
+    safe_gate_choice_names = {
+        name
+        for grp in gate_either_or_groups
+        for name in filter_user_environment_names(grp)
+    } - family_aliases
     safe_scan_choices = user_env_choices(
-        [*scan_required_choices, *gate_either_or_groups],
+        scan_required_choices,
         merged_required - conditional_keys,
     )
     file_aliases = (
@@ -2164,7 +2168,9 @@ def _connector_credential_readiness(
             *safe_optional_keys,
             *nullable_source_api_keys,
             *safe_scan_required,
+            *safe_gate_required,
             *safe_gate_optional,
+            *safe_gate_choice_names,
             *(name for choice in safe_scan_choices for name in choice),
         ],
         provided,
@@ -2209,7 +2215,13 @@ def _connector_credential_readiness(
             required_api_keys -= set(llm_options)
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
-        set() if remote else (merged_gate_optional - required_files - required_api_keys)
+        set()
+        if remote
+        else (
+            (merged_gate_optional | safe_gate_choice_names)
+            - required_files
+            - required_api_keys
+        )
     )
     api_keys = (
         []

@@ -955,11 +955,11 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
         },
     }
     source_analysis = _SourceAnalysis(
-        ([], [], 3, [], [], []),
+        ([], [], 3, ["CEREBRAS_API_KEY"], [], []),
         prebuild_gate=gate,
-        gate_required_envs=["CEREBRAS_API_KEY"],
+        gate_required_envs=["GATE_ONLY_ENV"],
         gate_optional_envs=["LOG_LEVEL"],
-        gate_either_or_groups=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        gate_either_or_groups=[["GATE_OPT_A", "GATE_OPT_B"]],
     )
     payload = {
         "source": {"kind": "github", "repository": "acme/pipecat-agent"},
@@ -973,7 +973,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     }
     monkeypatch.setattr(
         "simulate.services.harness_provider._scan_required_env_spec",
-        lambda *_a, **_kw: ([], []),
+        lambda *_a, **_kw: ([], [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]]),
     )
     monkeypatch.setattr(
         "simulate.services.harness_provider._preflight_credential_probe",
@@ -997,6 +997,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     assert exc_info.value.details is not None
     failed_report = exc_info.value.details["preflight_report"]
     assert "CEREBRAS_API_KEY" in failed_report["missing"]
+    assert "GATE_ONLY_ENV" not in failed_report["missing"]
     assert failed_report["prebuild_gate"]["framework"] == "pipecat"
 
     with pytest.raises(HostedHarnessError) as missing_choice_exc:
@@ -1025,6 +1026,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     choice_missing = missing_choice_exc.value.details["preflight_report"]["missing"]
     assert "OPENAI_API_KEY" in choice_missing
     assert "ANTHROPIC_API_KEY" in choice_missing
+    assert "GATE_OPT_A" not in choice_missing
 
     payload_full = {
         **payload,
@@ -1057,7 +1059,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     ]
     assert ok.report["prebuild_gate"]["framework"] == "pipecat"
     assert ok.report["warnings"][0]["code"] == "missing_lockfile"
-    assert ok.report["source_scan"]["gate_required_envs"] == ["CEREBRAS_API_KEY"]
+    assert ok.report["source_scan"]["gate_required_envs"] == ["GATE_ONLY_ENV"]
     assert ok.report["source_scan"]["gate_either_or_groups"] == [
-        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+        ["GATE_OPT_A", "GATE_OPT_B"]
     ]

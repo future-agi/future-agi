@@ -692,7 +692,6 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
     from simulate.services.harness_agent_versions import (
         CredentialSet,
         SubmittedCredentials,
-        agent_version_secret_ref,
         check_creation_credentials,
     )
     from simulate.services.harness_provider import _SourceAnalysis
@@ -712,7 +711,10 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
         encoding="utf-8",
     )
     (tmp_path / ".env.example").write_text(
-        "ENABLE_TRACING=\nOPTIONAL_MODE=\nREQUIRED_ASSERTED=\n",
+        "ENABLE_TRACING=\n"
+        "OPTIONAL_MODE=\n"
+        "NONBLANK_PLACEHOLDER=your_placeholder_here\n"
+        "REQUIRED_ASSERTED=\n",
         encoding="utf-8",
     )
     route_dir = tmp_path / "src" / "app" / "api" / "chat"
@@ -721,9 +723,10 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
         'import { streamText } from "ai";\n'
         'const tracing = process.env.ENABLE_TRACING === "true";\n'
         "const mode = process.env.OPTIONAL_MODE;\n"
+        "const nb = process.env.NONBLANK_PLACEHOLDER;\n"
         "const key = process.env.REQUIRED_ASSERTED!;\n"
         "export async function POST(req: Request) {\n"
-        "  return streamText({ model: key, prompt: `${tracing}:${mode}` });\n"
+        "  return streamText({ model: key, prompt: `${tracing}:${mode}:${nb}` });\n"
         "}\n",
         encoding="utf-8",
     )
@@ -738,8 +741,10 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
     assert gate["env_vars"]["required"] == ["REQUIRED_ASSERTED"]
     assert "ENABLE_TRACING" in gate["env_vars"]["optional"]
     assert "OPTIONAL_MODE" in gate["env_vars"]["optional"]
+    assert "NONBLANK_PLACEHOLDER" in gate["env_vars"]["optional"]
     assert "ENABLE_TRACING" not in gate["env_vars"]["required"]
     assert "OPTIONAL_MODE" not in gate["env_vars"]["required"]
+    assert "NONBLANK_PLACEHOLDER" not in gate["env_vars"]["required"]
 
     analysis = _SourceAnalysis(
         ([], [], 3, [], [], []),
@@ -753,9 +758,7 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
         "agent": {
             "connector": "auto",
             "config": {},
-            "secret_refs": {
-                "REQUIRED_ASSERTED": agent_version_secret_ref("REQUIRED_ASSERTED")
-            },
+            "secret_refs": {},
         },
         "source": {"kind": "upload", "upload_id": "upload-blank-template"},
         "runtime": {"engine": "hosted", "parallelism": 1},
@@ -768,15 +771,15 @@ def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
             None,
             payload,
             SubmittedCredentials(
-                secret_set=CredentialSet(env={"REQUIRED_ASSERTED": "secret-val"}),
+                secret_set=CredentialSet(env={}),
                 provider_secrets={},
             ),
             analysis,
         )
-    assert result.required_variable_names == ["REQUIRED_ASSERTED"]
+    assert result.required_variable_names == []
 
 
-def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_alk(
+def test_web_fallback_detects_python_agents_ignores_writes_and_warns_not_blocks_without_alk(
     monkeypatch, tmp_path
 ):
     monkeypatch.setitem(sys.modules, "fi.alk.harness.static_analyzer", None)
@@ -789,6 +792,15 @@ def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_al
     (py_agent / "app.py").write_text(
         "import os\n"
         "from langgraph.graph import StateGraph\n"
+        "os.environ['LANGSMITH_TRACING'] = 'true'\n"
+        "os.environ.setdefault('DEFAULT_REGION', 'us-east-1')\n"
+        "if 'GUARDED_KEY' in os.environ:\n"
+        "    g = os.environ['GUARDED_KEY']\n"
+        "t = os.environ['TERNARY_KEY'] if 'TERNARY_KEY' in os.environ else 'x'\n"
+        "b = 'BOOL_KEY' in os.environ and os.environ['BOOL_KEY']\n"
+        "def cleanup(req):\n"
+        "    del os.environ['DELETED_FLAG']\n"
+        "    return req.environ['REQUEST_ONLY']\n"
         "KEY = os.environ['OPENAI_API_KEY']\n"
         "OPT = os.getenv('SENTRY_DSN')\n"
         "graph = StateGraph(dict).compile()\n"
@@ -802,8 +814,61 @@ def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_al
     assert gate_agent["framework"] == "langgraph"
     assert gate_agent["entrypoints"] == ["app.py"]
     assert gate_agent["env_vars"]["required"] == ["OPENAI_API_KEY"]
-    assert "SENTRY_DSN" in gate_agent["env_vars"]["optional"]
+    for opt_name in (
+        "SENTRY_DSN",
+        "DEFAULT_REGION",
+        "GUARDED_KEY",
+        "TERNARY_KEY",
+        "BOOL_KEY",
+    ):
+        assert opt_name in gate_agent["env_vars"]["optional"]
+        assert opt_name not in gate_agent["env_vars"]["required"]
+    for excluded in ("LANGSMITH_TRACING", "DELETED_FLAG", "REQUEST_ONLY"):
+        assert excluded not in gate_agent["env_vars"]["required"]
+        assert excluded not in gate_agent["env_vars"]["optional"]
     assert gate_agent["verdict"] == "pass"
+
+    for name, req_txt, code, expected_fw in (
+        (
+            "bedrock",
+            "boto3>=1.35\n",
+            "import boto3\n"
+            "client = boto3.client('bedrock-runtime')\n"
+            "resp = client.converse(modelId='anthropic.claude-3-5-sonnet', messages=[])\n",
+            "custom_loop",
+        ),
+        (
+            "vertex",
+            "google-cloud-aiplatform>=1.60\n",
+            "from vertexai.generative_models import GenerativeModel\n"
+            "model = GenerativeModel('gemini-2.0-flash')\n"
+            "resp = model.generate_content('hello')\n",
+            "custom_loop",
+        ),
+        (
+            "hf_hub",
+            "huggingface-hub>=0.25\n",
+            "from huggingface_hub import InferenceClient\n"
+            "client = InferenceClient()\n"
+            "out = client.chat_completion(messages=[])\n",
+            "custom_loop",
+        ),
+        (
+            "smol",
+            "smolagents>=1.0\n",
+            "from smolagents import CodeAgent\n"
+            "agent = CodeAgent(tools=[], model=None)\n",
+            "smolagents",
+        ),
+    ):
+        sub = tmp_path / name
+        sub.mkdir()
+        (sub / "requirements.txt").write_text(req_txt, encoding="utf-8")
+        (sub / "main.py").write_text(code, encoding="utf-8")
+        res = evaluate_prebuild_gate(sub)
+        assert res["agent_found"] is True, name
+        assert res["framework"] == expected_fw, name
+        assert res["verdict"] != "block", name
 
     plain_lib = tmp_path / "plain_lib"
     plain_lib.mkdir()
@@ -816,8 +881,21 @@ def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_al
 
     gate_non_agent = evaluate_prebuild_gate(plain_lib)
     assert gate_non_agent["agent_found"] is False
-    assert gate_non_agent["verdict"] == "block"
-    assert gate_non_agent["blocks"][0]["code"] == "no_agent"
+    assert gate_non_agent["verdict"] == "warn"
+    assert gate_non_agent["blocks"] == []
+    assert gate_non_agent["should_start_sandbox"] is True
+
+    plain_s3 = tmp_path / "plain_s3"
+    plain_s3.mkdir()
+    (plain_s3 / "requirements.txt").write_text("boto3>=1.35\n", encoding="utf-8")
+    (plain_s3 / "sync.py").write_text(
+        "import boto3\ns3 = boto3.client('s3')\ns3.list_buckets()\n",
+        encoding="utf-8",
+    )
+    gate_s3 = evaluate_prebuild_gate(plain_s3)
+    assert gate_s3["agent_found"] is False
+    assert gate_s3["verdict"] == "warn"
+    assert gate_s3["blocks"] == []
 
     ambiguous = tmp_path / "ambiguous"
     ambiguous.mkdir()
@@ -829,6 +907,7 @@ def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_al
     gate_ambiguous = evaluate_prebuild_gate(ambiguous)
     assert gate_ambiguous["agent_found"] is False
     assert gate_ambiguous["verdict"] == "warn"
+    assert gate_ambiguous["blocks"] == []
 
 
 def test_zip_skips_committed_venv_symlink_without_blocking(tmp_path):
