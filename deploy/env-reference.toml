@@ -627,13 +627,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT"]
     default = "`5`"
     setups = ["S", "D", "H"]
-    text = "Default per-organization concurrent hosted job cap when no override or `max_hosted_sandbox_jobs` plan entitlement applies. Must be a positive integer and match across all admitting pods."
-
-    [[part.section.row]]
-    keys = ["HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES"]
-    default = "`{}`"
-    setups = ["S", "D", "H"]
-    text = "Optional JSON object mapping organization UUIDs to positive integer concurrent hosted job caps. Overrides the plan's `max_hosted_sandbox_jobs` entitlement. Must match across all admitting pods."
+    text = "Per-organization concurrent hosted job cap. On Future AGI Cloud it applies only where no `max_hosted_sandbox_jobs` plan entitlement is set. Must be a positive integer and match across all admitting pods."
 
     [[part.section.row]]
     keys = ["HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS"]

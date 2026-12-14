@@ -77,13 +77,6 @@ def default_org_hosted_job_limit() -> int:
     return max(1, int(getattr(settings, "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5)))
 
 
-def org_limit_overrides() -> dict[str, int]:
-    raw = getattr(settings, "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES", {})
-    if not isinstance(raw, dict):
-        return {}
-    return {str(k).strip().lower(): int(v) for k, v in raw.items()}
-
-
 def wait_poll_bounds() -> tuple[int, int]:
     lo = max(1, int(getattr(settings, "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5)))
     hi = max(lo, int(getattr(settings, "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS", 15)))
@@ -129,9 +122,7 @@ def resolve_org_hosted_job_limit(organization_id: UUID | str) -> int:
         if isinstance(organization_id, UUID)
         else UUID(str(organization_id))
     )
-    limit = org_limit_overrides().get(str(org_uuid).lower())
-    if limit is None and not is_oss():
-        limit = _plan_job_limit(org_uuid)
+    limit = None if is_oss() else _plan_job_limit(org_uuid)
     if limit is None:
         limit = default_org_hosted_job_limit()
     if limit <= 0:

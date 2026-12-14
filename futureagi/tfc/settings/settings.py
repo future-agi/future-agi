@@ -1708,32 +1708,6 @@ def _sandbox_int_range(name: str, default: int, *, minimum: int, maximum: int) -
     return number
 
 
-def _sandbox_positive_int_map(
-    name: str, default: dict[str, int], *, allow_empty: bool = False
-) -> dict[str, int]:
-    from django.core.exceptions import ImproperlyConfigured
-
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return dict(default)
-    try:
-        parsed = json.loads(raw)
-    except ValueError as exc:
-        raise ImproperlyConfigured(f"{name} must be valid JSON") from exc
-    if not isinstance(parsed, dict) or (not allow_empty and not parsed):
-        raise ImproperlyConfigured(f"{name} must be a JSON object")
-    out: dict[str, int] = {}
-    for key, val in parsed.items():
-        if not isinstance(key, str) or not key.strip():
-            raise ImproperlyConfigured(f"{name} keys must be non-empty strings")
-        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
-            raise ImproperlyConfigured(
-                f"{name}[{key!r}] must be a positive whole number, not {val!r}"
-            )
-        out[key.strip().lower()] = val
-    return out
-
-
 HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = _rl_positive_int(
     "HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT", 100
 )
@@ -1742,9 +1716,6 @@ HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
 )
 HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
     "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
-)
-HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = _sandbox_positive_int_map(
-    "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES", {}, allow_empty=True
 )
 HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS = _rl_positive_int(
     "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5

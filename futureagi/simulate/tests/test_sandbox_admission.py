@@ -161,7 +161,6 @@ def plan_limit(settings, monkeypatch):
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 50
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
-    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
     resolver = _FakeLimitResolver()
     previous = sandbox_limits.get_org_job_limit_resolver()
@@ -201,17 +200,6 @@ def test_a_failed_plan_lookup_falls_to_the_floor(
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = default
     plan_limit.boom = True
     assert sandbox_limits.resolve_org_hosted_job_limit(uuid.uuid4()) == expected
-
-
-def test_the_env_org_override_beats_the_plan_limit(plan_limit, settings):
-    org_id = uuid.uuid4()
-    plan_limit.limit = 3
-    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org_id): 12}
-    assert sandbox_limits.resolve_org_hosted_job_limit(org_id) == 12
-
-    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {str(org_id): 0}
-    with pytest.raises(sandbox_limits.OrgSandboxLimitDisabled):
-        sandbox_limits.resolve_org_hosted_job_limit(org_id)
 
 
 def test_oss_never_asks_for_a_plan_limit(plan_limit, monkeypatch):

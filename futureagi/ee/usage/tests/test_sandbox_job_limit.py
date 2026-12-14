@@ -21,7 +21,6 @@ def cloud(settings, monkeypatch):
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 50
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
-    settings.HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = {}
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
     monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
     monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: "boost")
@@ -46,10 +45,15 @@ def test_ee_registers_its_limit_resolver_at_startup():
     )
 
 
-def test_the_org_plan_picks_the_limit(org):
-    _row(3, plan="free")
-    _row(10)
-    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 10
+PLAN_ROWS = {"free": 3, "payg": 4, "boost": 6, "scale": 8, "enterprise": 9}
+
+
+@pytest.mark.parametrize("plan", PLAN_ROWS)
+def test_each_plan_gets_its_own_limit(org, monkeypatch, plan):
+    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: plan)
+    for name, value in PLAN_ROWS.items():
+        _row(value, plan=name)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == PLAN_ROWS[plan]
 
 
 def test_an_org_row_beats_its_plan_default(org):
@@ -77,3 +81,11 @@ def test_a_self_hosted_license_has_no_plan_cap(org, monkeypatch):
     monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: False))
     _row(10)
     assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 5
+
+
+def test_a_failed_entitlement_lookup_falls_to_the_floor(org, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("billing down")
+
+    monkeypatch.setattr(entitlements.Entitlements, "get_entitlement", fail)
+    assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == 2
