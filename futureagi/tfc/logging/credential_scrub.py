@@ -160,14 +160,16 @@ def is_credential_name(name: object) -> bool:
 _TRAILING = ".,;:!?)]"
 
 
-def _mask_auth_scheme(match: re.Match) -> str:
+def _mask_auth_scheme(match: re.Match[str]) -> str:
+    whole: str = match[0]
     word = match["value"].rstrip(_TRAILING)
     if word.isalpha() and len(word) < 20 and "=" not in match["sep"]:
-        return match[0]
+        return whole
     return f"{match['scheme']}{match['sep']}{MASK}"
 
 
-def _mask_assignment(match: re.Match) -> str:
+def _mask_assignment(match: re.Match[str]) -> str:
+    whole: str = match[0]
     if match["qname"] is not None:
         name, value, quote = match["qname"], match["qvalue"], match["vq"]
         head = f"{match['nq']}{name}{match['nq']}{match['qsep']}"
@@ -179,14 +181,14 @@ def _mask_assignment(match: re.Match) -> str:
             value, quote = match["value"], ""
         head = f"{name}{match['sep']}"
     if not is_credential_name(name):
-        return match[0]
+        return whole
     if (
         not value
         or value == MASK
         or value.startswith(_URL_MASK)
         or value.lower() in _SCHEME_WORDS
     ):
-        return match[0]
+        return whole
     return f"{head}{quote}{MASK}{quote}"
 
 
