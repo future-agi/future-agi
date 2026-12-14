@@ -111,8 +111,8 @@ var keyAdapterContentPrefixes = []string{
 //
 // A key is content when any of the following holds:
 //   - it starts with one of the adapter content prefixes (case-sensitive);
-//   - its lower-cased form is one of the exact content names, or span.input
-//     or span.output;
+//   - its lower-cased form is one of the exact content names, span.input,
+//     span.output, or a dotted child of user.metadata;
 //   - its lower-cased form does not end with a structural suffix (.role,
 //     .name, .model, ...) and contains a content substring (input.value,
 //     message, prompt, ...).
@@ -127,6 +127,12 @@ func IsContentKey(key string) bool {
 		}
 	}
 	lower := keyLower(key)
+	// Flattened end-user metadata arrives under dotted attribute names where
+	// even a structural suffix such as .name is free text (whole user.metadata
+	// is covered by IsWholeValueKey).
+	if strings.HasPrefix(lower, "user.metadata.") {
+		return true
+	}
 	if _, ok := keyContentExact[lower]; ok {
 		return true
 	}
