@@ -22,7 +22,7 @@ from simulate.services.harness_workers import (
     timed_messages,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
-from simulate.utils.verdicts import is_harness_result
+from simulate.utils.verdicts import is_harness_result, is_pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -197,6 +197,83 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
     return snapshot
 
 
+# What a grader writes and an eval-only rerun snapshots before it clears.
+EVAL_FIELDS = (
+    "eval_outputs",
+    "call_metadata",
+    "provider_call_data",
+    "overall_score",
+    "tool_outputs",
+)
+
+
+def reread_under_lock(call_executions) -> None:
+    """Lock the calls' rows and read again what a grader writes.
+
+    A grader may store a verdict after the calls were loaded. Read under the
+    lock, that verdict is snapshotted and kept, never saved over. Call inside
+    the transaction that clears the calls.
+    """
+    calls = list(call_executions)
+    current = {
+        row["id"]: row
+        for row in CallExecution.objects.select_for_update()
+        .filter(id__in=[call.id for call in calls])
+        .order_by("id")
+        .values("id", *EVAL_FIELDS)
+    }
+    for call in calls:
+        row = current.get(call.id)
+        if row is not None:
+            for field in EVAL_FIELDS:
+                setattr(call, field, row[field])
+
+
+def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
+    """Put calls back from their eval-only snapshots after the rerun's dispatch failed.
+
+    A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
+    (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A job still
+    running saves its own copy of the call's verdicts and writes over what is restored here.
+
+    The rows the rerun kept of the verdicts it replaced stay, even for the
+    calls put back: the job may have reached Temporal before the error came
+    back, and would then grade the calls again.
+    """
+    with transaction.atomic():
+        calls = (
+            CallExecution.objects.select_for_update()
+            .filter(id__in=call_execution_ids)
+            .order_by("id")
+        )
+        for call_execution in calls:
+            snapshot = (
+                CallExecutionSnapshot.objects.filter(
+                    call_execution=call_execution,
+                    rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            outputs = call_execution.eval_outputs
+            outputs = dict(outputs) if isinstance(outputs, dict) else {}
+            if snapshot:
+                for key, row in (snapshot.eval_outputs or {}).items():
+                    if not outputs.get(key):
+                        outputs[key] = row
+            call_execution.eval_outputs = outputs
+
+            metadata = call_execution.call_metadata
+            metadata = dict(metadata) if isinstance(metadata, dict) else {}
+            # A placeholder's writer set both flags with it; a call with a pending slot is not complete.
+            if not any(is_pending_placeholder(row) for row in outputs.values()):
+                metadata["eval_started"] = bool(outputs)
+                metadata["eval_completed"] = bool(outputs)
+            metadata["rerun_dispatch_failed"] = dispatch_error_message
+            call_execution.call_metadata = metadata
+            call_execution.save(update_fields=["eval_outputs", "call_metadata"])
+
+
 def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
     """The call's evaluation results as an eval-only rerun keeps them. Not saved."""
     return CallExecutionSnapshot(
@@ -218,6 +295,16 @@ def kept_on_eval_rerun(eval_outputs: Mapping[str, Any] | None) -> dict[str, Any]
         key: value
         for key, value in (eval_outputs or {}).items()
         if is_harness_result(value)
+    }
+
+
+def cleared_on_eval_rerun(eval_outputs: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What an evaluations-only rerun clears of a call's ``eval_outputs``: every slot ``kept_on_eval_rerun`` does not
+    keep. Only these are verdicts the rerun replaces."""
+    return {
+        key: value
+        for key, value in (eval_outputs or {}).items()
+        if not is_harness_result(value)
     }
 
 

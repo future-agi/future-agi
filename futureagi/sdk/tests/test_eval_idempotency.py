@@ -20,6 +20,7 @@ from django.core.cache import cache
 from django_redis.exceptions import ConnectionInterrupted
 
 from ee.usage.schemas.events import CheckResult
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from sdk.serializers.contracts import SDKStandaloneEvalV2RequestSerializer
 from sdk.tests import test_evaluations as evaluation_fixtures
@@ -253,7 +254,9 @@ def test_billed_run_whose_row_insert_fails_keeps_the_key(
     sdk_client, organization, eval_template, billing, workflow
 ):
     # The run is logged as a success and billed before its Evaluation row is
-    # written. If the insert fails, a retry must not bill again.
+    # written. Post-charge save failure still returns 200 with skipped_step
+    # not_stored, and a same-key retry must not re-run or bill again (or
+    # return an empty evaluations list).
     body = _body(eval_template, "single")
     key = str(uuid4())
     with patch.object(
@@ -261,17 +264,23 @@ def test_billed_run_whose_row_insert_fails_keeps_the_key(
     ):
         first = _post(sdk_client, body, key)
 
-    assert first.status_code == 500, first.data
+    assert first.status_code == 200, first.data
+    [entry] = first.json()["result"][0]["evaluations"]
+    assert entry["eval_id"] is None
+    assert entry["skipped_step"] == "not_stored"
     assert billing.run.call_count == 1
     assert billing.ledger.call_count == 1
     stored = cache.get(_key_for(organization, key))
     assert stored["state"] == "done"
-    assert stored["http_status"] == 500
+    assert stored["http_status"] == 200
     assert stored["eval_ids"] == []
+    assert stored["replay_unavailable"] is True
+    assert "insert failed" not in repr(stored)
 
     second = _post(sdk_client, body, key)
 
-    assert second.status_code == 500, second.data
+    assert second.status_code == 409, second.data
+    assert second.json()["code"] == "idempotency_replay_unavailable"
     assert billing.run.call_count == 1
     assert billing.ledger.call_count == 1
     assert _rows(eval_template) == 0
@@ -1909,3 +1918,536 @@ def test_every_write_uses_the_24h_ttl_and_stores_no_eval_data(
     text = repr(stored)
     for private in ("test input", "test output", "Evaluation completed"):
         assert private not in text
+
+
+@pytest.mark.django_db
+def test_post_charge_inline_trigger_failure_replays_exact_200_with_skipped_step(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    body = _body(eval_template, "single")
+    key = str(uuid4())
+    with patch(
+        "sdk.utils.evaluations.trigger_inline_eval",
+        side_effect=RuntimeError("temporal secret-99"),
+    ) as inline_mock:
+        first = _post(sdk_client, body, key)
+
+        assert first.status_code == 200, first.data
+        [entry] = first.json()["result"][0]["evaluations"]
+        assert entry["eval_id"] is not None
+        assert entry["skipped_step"] == "not_attached_to_span"
+        stored = cache.get(_key_for(organization, key))
+        assert stored["skipped_steps"] == ["not_attached_to_span"]
+        assert "secret-99" not in repr(stored)
+
+        second = _post(sdk_client, body, key)
+
+    assert second.status_code == 200, second.data
+    assert second.json() == first.json()
+    assert billing.run.call_count == 1
+    assert billing.ledger.call_count == 1
+    assert inline_mock.call_count == 1
+
+
+@pytest.mark.django_db
+def test_stopped_batch_500_after_rows_exist_replays_completed_results_without_rerunning(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    original_ledger = billing.ledger.side_effect
+    calls = {"n": 0}
+
+    def fail_second_ledger(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("billing db secret-777")
+        return original_ledger(**kwargs)
+
+    billing.ledger.side_effect = fail_second_ledger
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 500, first.data
+    assert first.json()["failed_index"] == 1
+    assert len(first.json()["completed_results"]) == 1
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first[0] == 1 and after_first[4] == 1
+    stored = cache.get(_key_for(organization, key))
+    assert stored["state"] == "done" and stored["http_status"] == 500
+    assert stored["error"]["kind"] == "batch_error"
+    assert stored["error"]["failed_index"] == 1
+    assert "secret-777" not in repr(stored)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 500, second.data
+    assert second.json()["failed_index"] == 1
+    assert second.json()["completed_results"] == first.json()["completed_results"]
+    assert "secret-777" not in second.content.decode()
+    assert _counts(billing, workflow, eval_template) == after_first
+
+
+@pytest.mark.django_db
+def test_stopped_batch_500_on_first_item_frees_key_for_retry(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    original_ledger = billing.ledger.side_effect
+    billing.ledger.side_effect = RuntimeError("transient ledger outage")
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 500, first.data
+    assert first.json()["completed_results"] == []
+    assert first.json()["failed_index"] == 0
+    assert cache.get(_key_for(organization, key)) is None
+
+    billing.ledger.side_effect = original_ledger
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 200, second.data
+    assert len(second.json()["result"][0]["evaluations"]) == 2
+    assert billing.run.call_count == 2
+
+
+@pytest.mark.django_db
+def test_batched_not_stored_item_marks_replay_unavailable_instead_of_truncating(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    real_create = Evaluation.objects.create
+    calls = {"n": 0}
+
+    def fail_first_create(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("db insert failed on item 0")
+        return real_create(*args, **kwargs)
+
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+    with patch.object(Evaluation.objects, "create", side_effect=fail_first_create):
+        first = _post(sdk_client, body, key)
+
+    assert first.status_code == 200, first.data
+    entries = first.json()["result"][0]["evaluations"]
+    assert len(entries) == 2
+    assert entries[0]["eval_id"] is None
+    assert entries[0]["skipped_step"] == "not_stored"
+    assert entries[1]["eval_id"] is not None
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first[0] == 2 and after_first[4] == 1
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 409, second.data
+    assert second.json()["code"] == "idempotency_replay_unavailable"
+    assert _counts(billing, workflow, eval_template) == after_first
+
+
+@pytest.mark.django_db
+def test_batched_not_stored_followed_by_500_marks_replay_unavailable(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    original_ledger = billing.ledger.side_effect
+    calls = {"n": 0}
+
+    def fail_second_ledger(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("second item pre-charge boom")
+        return original_ledger(**kwargs)
+
+    billing.ledger.side_effect = fail_second_ledger
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+    with patch.object(
+        Evaluation.objects, "create", side_effect=RuntimeError("item 0 save failed")
+    ):
+        first = _post(sdk_client, body, key)
+
+    assert first.status_code == 500, first.data
+    assert first.json()["failed_index"] == 1
+    assert len(first.json()["completed_results"]) == 1
+    assert first.json()["completed_results"][0]["skipped_step"] == "not_stored"
+    assert billing.run.call_count == 1
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 409, second.data
+    assert second.json()["code"] == "idempotency_replay_unavailable"
+    assert billing.run.call_count == 1
+    assert _rows(eval_template) == 0
+
+
+# Stands in for the enterprise refusal class, matched by its module and name.
+_TooLargeRefusal = type(
+    "InputTooLargeNotSent",
+    (RuntimeError,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": "input_too_large_not_sent",
+    },
+)
+
+
+@pytest.mark.django_db
+def test_batched_refused_too_large_item_replays_in_position_without_recharging(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    first_result = replace(standalone_eval_result, value=0.25, reason="graded item 0")
+    third_result = replace(standalone_eval_result, value=0.75, reason="graded item 2")
+    billing.run.side_effect = [
+        first_result,
+        _TooLargeRefusal("input exceeds cap for private-customer-text-555"),
+        third_result,
+    ]
+    body = {
+        "eval_name": eval_template.name,
+        "inputs": {
+            "input": ["secret-in-0", "secret-in-1", "secret-in-2"],
+            "output": ["out 0", "out 1", "out 2"],
+        },
+        "is_async": False,
+    }
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 200, first.data
+    first_entries = first.json()["result"][0]["evaluations"]
+    assert len(first_entries) == 3
+    assert first_entries[0]["eval_id"] is not None
+    assert first_entries[0]["output"] == 0.25
+    assert first_entries[1]["status"] == "not_graded"
+    assert first_entries[1]["error_code"] == "input_too_large_not_sent"
+    assert first_entries[1]["eval_id"] is None
+    assert first_entries[2]["eval_id"] is not None
+    assert first_entries[2]["output"] == 0.75
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first == (3, 3, 2, 0, 2)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 200, second.data
+    second_entries = second.json()["result"][0]["evaluations"]
+    assert len(second_entries) == 3
+    assert second_entries[0] == first_entries[0]
+    assert second_entries[2] == first_entries[2]
+    assert second_entries[1]["status"] == "not_graded"
+    assert second_entries[1]["error_code"] == "input_too_large_not_sent"
+    assert second_entries[1]["eval_id"] is None
+    assert second_entries[1]["output"] is None
+    assert second_entries[1]["runtime"] == 0
+    assert second_entries[1]["name"] == eval_template.name
+    assert second_entries[1]["output_type"] == eval_template.config.get(
+        "output", "score"
+    )
+    assert "not charged" in second_entries[1]["reason"]
+    assert "private-customer-text-555" not in second_entries[1]["reason"]
+    assert _counts(billing, workflow, eval_template) == after_first
+
+    stored = cache.get(_key_for(organization, key))
+    assert stored["state"] == "done"
+    assert stored["http_status"] == 200
+    assert stored["refused_indices"] == [1]
+    assert "eval_template_id" not in stored
+    assert len(stored["eval_ids"]) == 2
+    stored_text = repr(stored)
+    for private in (
+        "private-customer-text-555",
+        "secret-in-0",
+        "secret-in-1",
+        "secret-in-2",
+        "graded item 0",
+        "graded item 2",
+        eval_template.name,
+    ):
+        assert private not in stored_text
+
+
+@pytest.mark.django_db
+def test_stopped_batch_500_with_refused_item_replays_in_position_with_failed_index(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    original_ledger = billing.ledger.side_effect
+    ledger_calls = {"n": 0}
+
+    def fail_third_ledger(**kwargs):
+        ledger_calls["n"] += 1
+        if ledger_calls["n"] == 3:
+            raise RuntimeError("ledger outage secret-888")
+        return original_ledger(**kwargs)
+
+    billing.ledger.side_effect = fail_third_ledger
+    billing.run.side_effect = [
+        replace(standalone_eval_result, value=0.5, reason="graded item 0"),
+        _TooLargeRefusal("input exceeds cap for private-customer-text-666"),
+    ]
+    body = {
+        "eval_name": eval_template.name,
+        "inputs": {
+            "input": ["in 0", "in 1", "in 2"],
+            "output": ["out 0", "out 1", "out 2"],
+        },
+        "is_async": False,
+    }
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 500, first.data
+    assert first.json()["failed_index"] == 2
+    first_completed = first.json()["completed_results"]
+    assert len(first_completed) == 2
+    assert first_completed[0]["eval_id"] is not None
+    assert first_completed[1]["status"] == "not_graded"
+    assert first_completed[1]["error_code"] == "input_too_large_not_sent"
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first == (2, 3, 1, 0, 1)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 500, second.data
+    assert second.json()["failed_index"] == 2
+    second_completed = second.json()["completed_results"]
+    assert len(second_completed) == 2
+    assert second_completed[0] == first_completed[0]
+    assert second_completed[1]["status"] == "not_graded"
+    assert second_completed[1]["error_code"] == "input_too_large_not_sent"
+    assert second_completed[1]["eval_id"] is None
+    assert second_completed[1]["name"] == eval_template.name
+    assert "secret-888" not in second.content.decode()
+    assert "private-customer-text-666" not in second.content.decode()
+    assert _counts(billing, workflow, eval_template) == after_first
+
+    stored = cache.get(_key_for(organization, key))
+    assert stored["state"] == "done" and stored["http_status"] == 500
+    assert stored["refused_indices"] == [1]
+    assert stored["error"]["kind"] == "batch_error"
+    assert stored["error"]["failed_index"] == 2
+    assert "secret-888" not in repr(stored)
+    assert "private-customer-text-666" not in repr(stored)
+
+
+@pytest.mark.django_db
+def test_partial_denial_402_with_refused_item_replays_completed_results_in_position(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    billing.check.side_effect = [ALLOWED, ALLOWED, DENIED]
+    billing.run.side_effect = [
+        replace(standalone_eval_result, value=0.6, reason="graded item 0"),
+        _TooLargeRefusal("too large secret-denial-123"),
+    ]
+    body = {
+        "eval_name": eval_template.name,
+        "inputs": {
+            "input": ["in 0", "in 1", "in 2"],
+            "output": ["out 0", "out 1", "out 2"],
+        },
+        "is_async": False,
+    }
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 402, first.data
+    assert first.json()["failed_index"] == 2
+    first_completed = first.json()["completed_results"]
+    assert len(first_completed) == 2
+    assert first_completed[0]["eval_id"] is not None
+    assert first_completed[1]["status"] == "not_graded"
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first == (2, 2, 1, 0, 1)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 402, second.data
+    assert second.json()["failed_index"] == 2
+    second_completed = second.json()["completed_results"]
+    assert len(second_completed) == 2
+    assert second_completed[0] == first_completed[0]
+    assert second_completed[1]["status"] == "not_graded"
+    assert second_completed[1]["error_code"] == "input_too_large_not_sent"
+    assert second_completed[1]["eval_id"] is None
+    assert second_completed[1]["name"] == eval_template.name
+    assert "secret-denial-123" not in second.content.decode()
+    assert _counts(billing, workflow, eval_template) == after_first
+
+
+@pytest.mark.django_db
+def test_batched_refused_item_before_graded_skipped_step_preserves_alignment(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    billing.run.side_effect = [
+        _TooLargeRefusal("too large item 0"),
+        replace(standalone_eval_result, value=0.4, reason="graded item 1"),
+        replace(standalone_eval_result, value=0.8, reason="graded item 2"),
+    ]
+    inline_calls = {"n": 0}
+
+    def fail_first_inline(evaluation):
+        inline_calls["n"] += 1
+        if inline_calls["n"] == 1:
+            raise RuntimeError("inline temporal outage")
+
+    body = {
+        "eval_name": eval_template.name,
+        "inputs": {
+            "input": ["in 0", "in 1", "in 2"],
+            "output": ["out 0", "out 1", "out 2"],
+        },
+        "is_async": False,
+    }
+    key = str(uuid4())
+
+    with patch(
+        "sdk.utils.evaluations.trigger_inline_eval", side_effect=fail_first_inline
+    ):
+        first = _post(sdk_client, body, key)
+
+        assert first.status_code == 200, first.data
+        first_entries = first.json()["result"][0]["evaluations"]
+        assert first_entries[0]["status"] == "not_graded"
+        assert first_entries[1]["skipped_step"] == "not_attached_to_span"
+        assert "skipped_step" not in first_entries[2]
+        after_first = _counts(billing, workflow, eval_template)
+
+        second = _post(sdk_client, body, key)
+
+    assert second.status_code == 200, second.data
+    second_entries = second.json()["result"][0]["evaluations"]
+    assert len(second_entries) == 3
+    assert second_entries[0]["status"] == "not_graded"
+    assert second_entries[0]["error_code"] == "input_too_large_not_sent"
+    assert second_entries[1] == first_entries[1]
+    assert second_entries[1]["skipped_step"] == "not_attached_to_span"
+    assert second_entries[2] == first_entries[2]
+    assert "skipped_step" not in second_entries[2]
+    assert _counts(billing, workflow, eval_template) == after_first
+
+    stored = cache.get(_key_for(organization, key))
+    assert stored["refused_indices"] == [0]
+    assert stored["skipped_steps"] == ["not_attached_to_span", None]
+
+
+@pytest.mark.django_db
+def test_all_refused_batch_replays_without_rerunning(
+    sdk_client, organization, eval_template, billing, workflow
+):
+    billing.run.side_effect = [
+        _TooLargeRefusal("too large 0"),
+        _TooLargeRefusal("too large 1"),
+    ]
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 200, first.data
+    first_entries = first.json()["result"][0]["evaluations"]
+    assert len(first_entries) == 2
+    assert all(e["status"] == "not_graded" for e in first_entries)
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first == (2, 2, 0, 0, 0)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 200, second.data
+    second_entries = second.json()["result"][0]["evaluations"]
+    assert len(second_entries) == 2
+    for entry in second_entries:
+        assert entry["status"] == "not_graded"
+        assert entry["error_code"] == "input_too_large_not_sent"
+        assert entry["eval_id"] is None
+        assert entry["output"] is None
+        assert entry["runtime"] == 0
+        assert entry["name"] == eval_template.name
+    assert _counts(billing, workflow, eval_template) == after_first
+
+    stored = cache.get(_key_for(organization, key))
+    assert stored["refused_indices"] == [0, 1]
+    assert stored["eval_template_id"] == str(eval_template.id)
+    assert eval_template.name not in repr(stored)
+
+    EvalTemplate.no_workspace_objects.filter(id=eval_template.id).update(deleted=True)
+    third = _post(sdk_client, body, key)
+
+    assert third.status_code == 409, third.data
+    assert third.json()["code"] == "idempotency_replay_unavailable"
+    assert _counts(billing, workflow, eval_template) == after_first
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad_indices",
+    [[5], [-1], [0, 0], [True], "bad"],
+)
+def test_corrupted_refused_indices_fails_closed_with_409(
+    sdk_client, user, organization, eval_template, billing, workflow, bad_indices
+):
+    row = Evaluation.objects.create(
+        user=user,
+        organization=organization,
+        workspace=eval_template.workspace,
+        eval_template=eval_template,
+        input_data={"input": "in 1"},
+        value="0.5",
+        reason="ok",
+        output_type="score",
+        runtime=10,
+        status="completed",
+    )
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+    cache.set(
+        _key_for(organization, key),
+        {
+            "state": "done",
+            "body_hash": _body_hash(body, organization),
+            "http_status": 200,
+            "eval_ids": [str(row.id)],
+            "value_types": ["float"],
+            "refused_indices": bad_indices,
+        },
+        timeout=IDEMPOTENCY_TTL_SECONDS,
+    )
+
+    response = _post(sdk_client, body, key)
+
+    assert response.status_code == 409, response.data
+    assert response.json()["code"] == "idempotency_replay_unavailable"
+    billing.run.assert_not_called()
+    billing.ledger.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_batched_not_stored_with_refused_item_marks_replay_unavailable(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    billing.run.side_effect = [
+        replace(standalone_eval_result, value=0.5, reason="graded item 0"),
+        _TooLargeRefusal("too large item 1"),
+    ]
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+    with patch.object(
+        Evaluation.objects, "create", side_effect=RuntimeError("db insert failed")
+    ):
+        first = _post(sdk_client, body, key)
+
+    assert first.status_code == 200, first.data
+    entries = first.json()["result"][0]["evaluations"]
+    assert entries[0]["skipped_step"] == "not_stored"
+    assert entries[1]["status"] == "not_graded"
+    after_first = _counts(billing, workflow, eval_template)
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 409, second.data
+    assert second.json()["code"] == "idempotency_replay_unavailable"
+    assert _counts(billing, workflow, eval_template) == after_first
+    stored = cache.get(_key_for(organization, key))
+    assert stored["replay_unavailable"] is True
+    assert "refused_indices" not in stored

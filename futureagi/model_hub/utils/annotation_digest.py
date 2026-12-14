@@ -26,15 +26,18 @@ from django.utils import timezone
 from accounts.models.organization_membership import OrganizationMembership
 from model_hub.models.annotation_queues import (
     AnnotationNotificationState,
+    AnnotationQueue,
     AnnotationQueueAnnotator,
     QueueItem,
     annotation_queue_role_q,
     annotation_queues_in_user_scope_q,
+    user_has_annotation_queue_admin_access,
 )
 from model_hub.models.choices import (
     AnnotatorRole,
     QueueItemStatus,
 )
+from tfc.routers import primary_required
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import ANNOTATION_DIGEST
 
@@ -57,6 +60,7 @@ DAILY_MIN_GAP = timedelta(hours=12)
 # ---------------------------------------------------------------------------
 
 
+@primary_required
 def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:
     """Return ``{queue_id: {queue, count, oldest}}`` for items assigned to ``user``.
 
@@ -87,11 +91,12 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
         # delta may include slightly older rows on first run.
         qs = qs.filter(created_at__gt=since)
 
-    aggregated = (
+    aggregated = list(
         qs.values("queue_id", "queue__name")
         .annotate(count=Count("id"), oldest=Min("created_at"))
         .order_by("-count")
     )
+    workable = _queues_user_can_annotate(user, {row["queue_id"] for row in aggregated})
     return {
         str(row["queue_id"]): {
             "queue_id": str(row["queue_id"]),
@@ -100,7 +105,39 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
             "oldest_at": row["oldest"],
         }
         for row in aggregated
+        if row["queue_id"] in workable
     }
+
+
+def _queues_user_can_annotate(user, queue_ids) -> set:
+    """The ``queue_ids`` where ``user`` may still submit work: an annotator or
+    manager row on the queue, or org/workspace admin access to it.
+
+    Removing someone from a queue keeps their item assignments, so the
+    assignment alone does not make the work theirs.
+    """
+    if not queue_ids:
+        return set()
+    workable = set(
+        AnnotationQueueAnnotator.objects.filter(
+            annotation_queue_role_q(
+                AnnotatorRole.ANNOTATOR.value,
+                AnnotatorRole.MANAGER.value,
+            ),
+            user=user,
+            queue_id__in=queue_ids,
+            deleted=False,
+        ).values_list("queue_id", flat=True)
+    )
+    others = set(queue_ids) - workable
+    if others:
+        queues = AnnotationQueue.no_workspace_objects.select_related(
+            "organization", "workspace"
+        )
+        for queue in queues.filter(pk__in=others):
+            if user_has_annotation_queue_admin_access(queue, user):
+                workable.add(queue.pk)
+    return workable
 
 
 def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:

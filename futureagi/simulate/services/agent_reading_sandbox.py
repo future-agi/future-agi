@@ -63,6 +63,7 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.reading_archive import scope_archive_to_subfolder
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -119,6 +120,7 @@ class ReadOutcome:
     retryable: bool = False
     spend: dict[str, Any] | None = None
     commit_sha: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -567,6 +569,9 @@ def read_version(
         version_source(runtime),
         label=str(version_id),
     )
+    subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    if subfolder:
+        source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
         "futureagi.agent_version": str(version_id),
         "futureagi.reading": "agent",
@@ -597,6 +602,7 @@ def read_version(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     return _store_reading(
         runtime, definition, agent, contract, spend, document_only=document_only
@@ -764,6 +770,10 @@ def read_version_contract(
         label=str(version_id),
     )
     source = job_document["source"]
+    if not hosted and source.get("subfolder"):
+        source_archive = scope_archive_to_subfolder(
+            source_archive, str(source["subfolder"])
+        )
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
 
@@ -796,6 +806,7 @@ def read_version_contract(
             message=str(failure["message"])[:2000],
             retryable=bool(failure["retryable"]),
             spend=spend,
+            details=dict(failure.get("details") or {}),
         )
     outcome = _store_contract_reading(
         runtime, runtime.agent_definition, agent, contract, spend

@@ -12,6 +12,7 @@ const {
   compareRunsKey,
   compareRunsParams,
   mapCompareResponse,
+  mapCompareRun,
   useCompareRuns,
 } = await import("../compareRuns");
 const { compareRunsKeyPrefix } = await import("../runEvals");
@@ -93,6 +94,36 @@ describe("compareRunsKey", () => {
     expect(compareRunsKey("env-1", RUN_IDS, { groupBy: "status" })).not.toEqual(
       base,
     );
+  });
+});
+
+describe("mapCompareRun", () => {
+  it("sets checkLabel from fix_run.label, defaults blank to check, and is null without fix_run", () => {
+    const [base] = compareRunsResponse().runs;
+    expect(mapCompareRun(base).checkLabel).toBeNull();
+
+    const labelled = {
+      ...base,
+      execution: {
+        ...base.execution,
+        ordinal: null,
+        fix_run: { id: "fix-1", label: "c2-target" },
+      },
+    };
+    expect(mapCompareRun(labelled)).toMatchObject({
+      ordinal: null,
+      checkLabel: "c2-target",
+    });
+
+    const blank = {
+      ...base,
+      execution: {
+        ...base.execution,
+        ordinal: null,
+        fix_run: { id: "fix-1", label: "" },
+      },
+    };
+    expect(mapCompareRun(blank).checkLabel).toBe("check");
   });
 });
 

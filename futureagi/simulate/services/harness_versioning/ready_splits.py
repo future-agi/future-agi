@@ -25,6 +25,7 @@ from simulate.models.harness_versioning import TaskSplit
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     grades_nothing,
+    has_sub_goal_catalogue,
     sub_goal_catalogue,
 )
 
@@ -104,18 +105,22 @@ def suite_splits(
         return _declared(declared)
     catalogue_body = read(CATALOGUE)
     try:
-        catalogue = sub_goal_catalogue(
+        raw_sub_goals = (
             (json.loads(catalogue_body) or {}).get("sub_goals")
             if catalogue_body
             else None
         )
+        catalogue = sub_goal_catalogue(raw_sub_goals)
+        has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
         tasks = []
         for entry in manifest.get("scenarios") or []:
             body = read(f"{entry['path']}/scenario.json")
             if body is None:
                 raise _unreadable("a scenario file is missing")
             scenario = json.loads(body)
-            if grades_nothing(scenario.get("sub_goals"), catalogue):
+            if grades_nothing(
+                scenario.get("sub_goals"), catalogue, has_catalogue=has_catalogue
+            ):
                 continue
             key = str(entry["key"])
             tasks.append(

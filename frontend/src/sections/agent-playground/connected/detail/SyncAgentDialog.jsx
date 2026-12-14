@@ -5,6 +5,7 @@ import { Box, Stack, Switch, TextField, Typography } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { promptLength } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import CurrentVersionShell from "./CurrentVersionShell";
 import SavedVersionChoice from "./SavedVersionChoice";
@@ -102,7 +103,7 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
           label="System prompt"
           required
           error={shown("prompt")}
-          helper={`${PROMPT_HELP[kind]} ${values.prompt.length.toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
+          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
         >
           <TextField
             id="sync-agent-prompt"
@@ -178,7 +179,7 @@ SyncForm.propTypes = {
   onSave: PropTypes.func.isRequired,
 };
 
-export default function SyncAgentDialog({ agent, onClose }) {
+export default function SyncAgentDialog({ agent, onClose, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   // The save and the saved version are held here, not in the form: the form
   // and its loading state start again when production changes, even while a
@@ -190,6 +191,7 @@ export default function SyncAgentDialog({ agent, onClose }) {
   const save = (body) =>
     change.mutate(body, {
       onSuccess: (data) => {
+        if (!data.up_to_date) onMade?.(data.version.id);
         const label = data.version.version_name_display;
         enqueueSnackbar(
           data.up_to_date
@@ -240,4 +242,5 @@ export default function SyncAgentDialog({ agent, onClose }) {
 SyncAgentDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
+  onMade: PropTypes.func,
 };

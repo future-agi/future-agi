@@ -146,7 +146,11 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 			state.messageID = generateMsgID()
 		}
 
-		startUsage := responseUsage(chunk.Usage)
+		start := chunk.Usage
+		if start == nil {
+			start = chunk.ProvisionalUsage
+		}
+		startUsage := responseUsage(start)
 		state.startStatedCache = startUsage.CacheReadInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",

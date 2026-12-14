@@ -27,6 +27,7 @@ export const WORLD_FACTS_COPY = {
 
 export const TOOL_STATUS_ORDER = [
   "simulated",
+  "surface",
   "in_process",
   "unsupported",
   "unknown",
@@ -36,6 +37,10 @@ const TOOL_STATUS_GROUP = {
   simulated: {
     label: "Simulated",
     note: "The test world answers these calls during a run.",
+  },
+  surface: {
+    label: "Simulated surface",
+    note: "These actions drive the simulated browser or desktop surface.",
   },
   in_process: {
     label: "Runs inside the agent",
@@ -101,12 +106,20 @@ export function worldTableCount(env) {
     .filter((table) => table?.name && !table.internal).length;
 }
 
+// An agent with its own database can have no seeded rows yet still a world: its
+// tables are in the contract's schema and its tools are answered by the world.
+const contractHasWorld = (env) =>
+  Object.keys(env?.dataSchema || {}).length > 0 ||
+  (Array.isArray(env?.toolStatus) &&
+    env.toolStatus.some((tool) => tool?.status === "simulated"));
+
 export function hasNoWorld(env) {
   if (isConnectOnly(env)) return true;
   return (
     Boolean(env?.detailReady) &&
     env?.buildStatus === "ready" &&
-    worldTableCount(env) === 0
+    worldTableCount(env) === 0 &&
+    !contractHasWorld(env)
   );
 }
 
@@ -195,15 +208,63 @@ function withTypedColumns(tables = [], columns) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+function surfaceSummaryBase(actionCount, noun, worldSurface) {
+  const track = worldSurface?.url_gym?.track;
+  if (track) {
+    const host = worldSurface.url_gym.target_host || "the captured site";
+    if (track === "replay") {
+      return `${plural(actionCount, noun)} replay a sealed offline capture of ${host}.`;
+    }
+    if (track === "hybrid") {
+      return `${plural(actionCount, noun)} replay a sealed offline capture of ${host} with live write handlers.`;
+    }
+    if (track === "clone") {
+      return `${plural(actionCount, noun)} run against a full-stack clone of ${host}.`;
+    }
+  }
+  if (
+    worldSurface?.live_sites === true ||
+    Boolean(worldSurface?.remote_browser)
+  ) {
+    return `${plural(actionCount, noun)} run against live websites (eval-only).`;
+  }
+  return `${plural(actionCount, noun)} run against simulated sites.`;
+}
+
 export const WORLD_STRIP_COPY = {
-  summary: (agent, total, answered) => {
+  summary: (
+    agent,
+    total,
+    answered,
+    { surfaceCount = 0, worldSurface = null } = {},
+  ) => {
     const who = agent ? `Agent ${agent}` : "Your agent";
     if (!total) return `${who} calls no tools.`;
-    if (answered === total)
-      return `${who} calls ${plural(total, "tool")}; the world answers every one.`;
+    if (worldSurface && (surfaceCount > 0 || answered === 0)) {
+      const surfaceWord =
+        worldSurface.works_by === "screen" || worldSurface.kind === "desktop"
+          ? "desktop"
+          : "browser";
+      const actionCount = surfaceCount || total;
+      const base = surfaceSummaryBase(
+        actionCount,
+        `${surfaceWord} action`,
+        worldSurface,
+      );
+      if (answered > 0) {
+        return `${base} The world answers ${plural(answered, "additional tool")}.`;
+      }
+      return base;
+    }
+    const effectiveTotal = Math.max(0, total - surfaceCount);
+    if (effectiveTotal === 0) {
+      return surfaceSummaryBase(surfaceCount, "surface action", worldSurface);
+    }
+    if (answered === effectiveTotal)
+      return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers every one.`;
     if (!answered)
-      return `${who} calls ${plural(total, "tool")}; the world answers none of them.`;
-    return `${who} calls ${plural(total, "tool")}; the world answers ${answered} of them.`;
+      return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers none of them.`;
+    return `${who} calls ${plural(effectiveTotal, "tool")}; the world answers ${answered} of them.`;
   },
   kind: "Simulated",
   kindTip:
@@ -228,6 +289,10 @@ export const WORLD_CARD_COPY = {
     simulated: {
       word: "Simulated",
       note: "Answered by the world: reads and writes its seeded data, consistent across every call in a run.",
+    },
+    surface: {
+      word: "Simulated surface",
+      note: "Runs against simulated browser or desktop sites, reset between trials.",
     },
     in_process: {
       word: "Runs inside the agent",

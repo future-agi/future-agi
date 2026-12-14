@@ -106,9 +106,31 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
-const readHarnessJob = async (envId, held) => {
-  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
+// A design's progress comes from its whole chat, but a plain read holds only the
+// newest events, so a design's first read takes the rest from the start. A finished
+// design shows no progress, so it skips this. If it fails, the newest events show.
+const readFirst = async (envId) => {
+  const job = await getHarnessJob(envId);
+  const { conversation } = job;
+  if (
+    !designOf(job.job?.metadata) ||
+    job.status?.stage === "completed" ||
+    !(conversation?.events?.[0]?.sequence > 1)
+  )
+    return job;
   try {
+    return await readNewer(envId, {
+      conversation_id: conversation.conversation_id,
+      events: [{ sequence: 0 }],
+    });
+  } catch {
+    return job;
+  }
+};
+
+const readHarnessJob = async (envId, held) => {
+  try {
+    if (!held?.conversation?.events?.length) return await readFirst(envId);
     return await readNewer(envId, held.conversation);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
@@ -279,6 +301,20 @@ export function harnessJobToEnvironment(item) {
   const job = item?.job || {};
   const status = item?.status || {};
   const world = stageOutputsToWorld(item?.stage_outputs) ?? {};
+  const jobStatus = jobStatusFor(status, job);
+  const writtenScenarios = Array.isArray(item?.scenarios)
+    ? item.scenarios.length
+    : 0;
+  const targetScenarios =
+    typeof job.scenario_count === "number" && job.scenario_count > 0
+      ? job.scenario_count
+      : null;
+  const scenarioCount =
+    jobStatus === ENV_STATUS.BUILDING && targetScenarios != null
+      ? targetScenarios
+      : writtenScenarios > 0
+        ? writtenScenarios
+        : targetScenarios;
 
   const env = {
     id: job.job_id,
@@ -287,7 +323,7 @@ export function harnessJobToEnvironment(item) {
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status, job),
+    status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
     awaitingApproval:
       status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
@@ -306,14 +342,16 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    // A design has no versions until an agent is connected onto it.
     versioning: designOf(job.metadata)
-      ? { ...item?.versioning, enabled: false }
+      ? { ...item?.versioning, enabled: false, untilAgent: true }
       : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(scenarioCount != null ? { counts: { scenarios: scenarioCount } } : {}),
     ...(item?.benchmark_release
       ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
       : {}),
@@ -351,6 +389,7 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "containerImage",
   "benchmarkRelease",
   "upstreamUpdate",
 ];
@@ -361,6 +400,9 @@ const withEarlyDetail = (env, detailEnv) => {
   EARLY_DETAIL_FIELDS.forEach((key) => {
     if (detailEnv[key] != null) early[key] = detailEnv[key];
   });
+  if (env.counts == null && detailEnv.counts != null) {
+    early.counts = detailEnv.counts;
+  }
   return { ...env, ...early };
 };
 

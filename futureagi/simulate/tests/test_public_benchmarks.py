@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.conf import settings as django_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -894,6 +895,12 @@ class TestE2BThinControlPlaneBenchmarkFlow:
             idempotency_key=f"bench-run-{uuid.uuid4()}",
         )
         assert run_job.environment_id == env_job.id
+        # A locked benchmark run asks for parallel worlds; admission still clamps them.
+        assert env_job.payload["runtime"]["parallelism"] == 1
+        assert (
+            run_job.payload["runtime"]["parallelism"]
+            == django_settings.HARNESS_MAX_WORLD_SLOTS
+        )
 
         # Repeats override on locked release refused (400)
         with pytest.raises(HostedHarnessError) as exc_info:
@@ -1099,6 +1106,56 @@ class TestE2BJobFailureAndReconciliation:
         assert imp.status == BenchmarkImportStatus.PARITY_FAILED
         assert imp.parity_matched is False
         assert imp.job_failure["code"] == "sandbox_disappeared"
+
+    def test_output_streaming_past_its_limit_fails_parity_and_deletes_the_sandbox(
+        self, auth_client, dispatch_spy, monkeypatch
+    ):
+        from simulate.services.hosted_harness import register_attempt
+        from simulate.services.public_benchmark_runtime import e2b_jobs
+        from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+        p_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        ).json()
+        p_job = HostedHarnessJob.no_workspace_objects.get(id=p_resp["parity_job_id"])
+        attempt = register_attempt(
+            p_job.id,
+            endpoint_base_url="https://platform.test.futureagi.com",
+            provider_ref="e2b-output-over-limit-sbx",
+        ).attempt
+        monkeypatch.setattr(e2b_jobs, "BENCHMARK_OUTPUT_MAX_BYTES", 1024)
+        client = _Daytona()
+        streamed = []
+
+        def download_file_stream(path, timeout=None):
+            # Larger than the size checked when it was packed.
+            streamed.append(path)
+            yield b"\0" * 1025
+
+        client.sandbox.fs.download_file_stream = download_file_stream
+
+        settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+        assert streamed == ["/tmp/benchmark-output.tar.gz"]
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "benchmark_result_missing"
+        attempt.refresh_from_db()
+        assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+        assert attempt.cleanup_verified_at is not None
+        assert client.lifecycle == ["delete"]
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        assert imp.status == BenchmarkImportStatus.PARITY_FAILED
+        assert imp.job_failure["code"] == "benchmark_result_missing"
 
     def test_scheduler_outage_reverts_import_and_returns_503(
         self, auth_client, monkeypatch

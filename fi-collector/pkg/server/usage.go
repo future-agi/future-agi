@@ -108,6 +108,10 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 	s.emitPendingUsage(u, false)
 }
 
+// checkUsage runs the request's quota check. A request carries no resolved
+// key only when the server runs without an authenticator; with one, the HTTP
+// middleware and gRPC auth refuse a request before it gets here. A check the
+// quota backend could not answer is not ok (CheckResult.Unavailable).
 func (s *Server) checkUsage(ctx context.Context) (auth.CheckResult, bool) {
 	result := auth.FromContext(ctx)
 	if result == nil {

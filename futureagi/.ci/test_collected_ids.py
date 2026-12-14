@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import textwrap
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
@@ -399,9 +400,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
         # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
-        # change-discovery tests added later, each under an exact, ticketed,
+        # change-discovery tests added later, plus four ready-copy source cases
+        # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 286)
+        self.assertEqual(self.MEASURED["total"], 290)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -892,6 +894,49 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(checker.malformed_inventory(bad), bad)
 
 
+@unittest.skipUnless(plugin, "the plugin needs pytest")
+class WorkerNeutralReasonTest(unittest.TestCase):
+    """Under pytest-xdist a skip reason must match the rule one process matches."""
+
+    REASON = (
+        "Skipped: refusing to run outside the ch_rehearsal harness "
+        "(CH25_DATABASE={!r}); set CH25_DATABASE=ch_rehearsal"
+    )
+    WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
+
+    def rehearsal_rule(self):
+        (rule,) = [
+            rule
+            for rule in checker.read_runtime_skip_rules(
+                today=datetime.date(2026, 12, 9)
+            )
+            if "tracer/tests/test_ch25_session_trace_ids_sliceD.py" in rule["files"]
+        ]
+        return rule["pattern"]
+
+    def test_a_worker_s_database_reads_as_the_one_process_database(self):
+        raw = self.REASON.format("test_tfc_gw2")
+        neutral = plugin.worker_neutral_reason(raw, self.WORKER)
+        self.assertEqual(neutral, self.REASON.format("test_tfc"))
+        # The committed rule stays exact: it matches the one-process words only.
+        self.assertTrue(self.rehearsal_rule().search(neutral))
+        self.assertFalse(self.rehearsal_rule().search(raw))
+
+    def test_one_process_reasons_are_unchanged(self):
+        for environ in (
+            {},
+            {"CH25_DATABASE": "test_tfc"},
+            {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc"},
+        ):
+            with self.subTest(environ=environ):
+                reason = self.REASON.format("test_tfc_gw2")
+                self.assertEqual(plugin.worker_neutral_reason(reason, environ), reason)
+
+    def test_another_worker_s_database_is_not_rewritten(self):
+        reason = self.REASON.format("test_tfc_gw1")
+        self.assertEqual(plugin.worker_neutral_reason(reason, self.WORKER), reason)
+
+
 class JobPrefixTest(unittest.TestCase):
     """The shard job names a run's receipts are looked up under."""
 
@@ -1115,7 +1160,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(
                     ValueError,
-                    "after 90 s of reading, the run's listings still do not show"
+                    "after 180 s of reading, the run's listings still do not show"
                     " job 'pytest shard 2', artifact collected-ids-main-2",
                 ),
             ):
@@ -1855,7 +1900,7 @@ class ListingSettleTest(unittest.TestCase):
             ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
         )
         self.assertEqual(pauses, list(checker.SETTLE_PAUSES))
-        self.assertEqual(sum(pauses), 90)
+        self.assertEqual(sum(pauses), 180)
         self.assertEqual(len(reads), 2 * (len(checker.SETTLE_PAUSES) + 1))
 
     def test_only_a_finished_job_of_this_attempt_counts(self):
@@ -2107,7 +2152,7 @@ class GhApiRetryTest(unittest.TestCase):
             "        verify_run()\n",
             source.split('if __name__ == "__main__":\n', 1)[1],
         )
-        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60)
         clock = FakeClock()
         run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
         with (
@@ -2575,6 +2620,196 @@ class PluginProtocolTest(unittest.TestCase):
             for row in skips:
                 self.assertIn("missing", str(row["skips"]))
 
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_xdist_receipts_match_one_process(self):
+        # Backend CI's BACKEND_PYTEST_WORKERS runs the shard with -n. The
+        # workers and the controller all load this plugin: each receipt must
+        # still hold every test once, as in one process.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_cases.py").write_text(
+                textwrap.dedent("""\
+                    import os
+                    import pytest
+                    import unittest
+
+                    # As tfc/settings/xdist_isolation.py names each worker's
+                    # ClickHouse database.
+                    worker = os.environ.get("PYTEST_XDIST_WORKER")
+                    os.environ["CH25_DATABASE"] = (
+                        f"test_tfc_{worker}" if worker else "test_tfc"
+                    )
+                    if worker:
+                        os.environ["FI_XDIST_BASE_CH_DATABASE"] = "test_tfc"
+
+                    def test_names_its_database():
+                        database = os.environ["CH25_DATABASE"]
+                        pytest.skip(f"outside the harness (CH25_DATABASE={database!r})")
+
+                    @pytest.mark.parametrize("value", range(6))
+                    def test_value(value): pass
+
+                    @pytest.mark.skip(reason="declared")
+                    def test_declared(): pass
+
+                    def test_runtime(): pytest.skip("missing service")
+
+                    @pytest.mark.xfail(strict=True)
+                    def test_expected_failure(): assert False
+
+                    class Cases(unittest.TestCase):
+                        def test_sub(self):
+                            for value in (1, 2):
+                                with self.subTest(value=value):
+                                    self.assertGreater(value, 0)
+                    """)
+            )
+            inventory = root / "expected.json"
+            self.pytest_run(root, "--collect-only", f"--ci-eligible-ids={inventory}")
+            expected = json.loads(inventory.read_text())
+            receipts = {}
+            for workers in ("0", "3"):
+                collected = root / f"collected-{workers}.txt"
+                terminal = root / f"terminal-{workers}.jsonl"
+                failed = root / f"failed-{workers}.txt"
+                self.pytest_run(
+                    root,
+                    "-p",
+                    "xdist",
+                    "-n",
+                    workers,
+                    "--max-worker-restart=0",
+                    "--dist",
+                    "worksteal",
+                    f"--ci-collected-ids={collected}",
+                    f"--ci-terminal-ids={terminal}",
+                    f"--ci-failed-ids={failed}",
+                )
+                rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+                checker.check_terminals(expected, rows)
+                self.assertEqual(failed.read_text(), "")
+                receipts[workers] = (
+                    collected.read_text(),
+                    sorted(map(json.dumps, rows)),
+                )
+            self.assertEqual(len(receipts["3"][1]), len(expected))
+            # A skip that names the worker's database reads as in one process.
+            terminal = "".join(receipts["3"][1])
+            self.assertIn("CH25_DATABASE='test_tfc')", terminal)
+            self.assertNotIn("test_tfc_gw", terminal)
+            self.assertEqual(receipts["3"], receipts["0"])
+
+    # One xdist worker running one test under the run's test lock.
+    HOLDER = textwrap.dedent("""\
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("collected_ids", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lock, name, exclusive, seconds, log = sys.argv[2:]
+        with module.hold_test_lock(lock, exclusive=exclusive == "1"):
+            with open(log, "a") as out:
+                out.write(name + "-start\\n")
+            time.sleep(float(seconds))
+            with open(log, "a") as out:
+                out.write(name + "-end\\n")
+        """)
+
+    def hold(self, lock, name, exclusive, seconds, log):
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                self.HOLDER,
+                str(CI / "collected_ids.py"),
+                str(lock),
+                name,
+                "1" if exclusive else "0",
+                str(seconds),
+                str(log),
+            ]
+        )
+
+    def lock_order(self, *tests):
+        """Start each (name, exclusive, seconds) once the previous one waits or runs."""
+        with tempfile.TemporaryDirectory() as temp:
+            lock, log = pathlib.Path(temp) / "run.lock", pathlib.Path(temp) / "log"
+            log.touch()
+            workers = []
+            for test in tests:
+                workers.append(self.hold(lock, *test, log))
+                time.sleep(0.4)
+            for worker in workers:
+                self.assertEqual(worker.wait(timeout=30), 0)
+            return log.read_text().split()
+
+    def test_shared_tests_run_together(self):
+        self.assertEqual(
+            self.lock_order(("a", False, 1.5), ("b", False, 0.1)),
+            ["a-start", "b-start", "b-end", "a-end"],
+        )
+
+    def test_an_exclusive_test_waits_for_running_tests_and_goes_before_new_ones(self):
+        # c asks while a runs and x waits: without the gate flock lets c in at
+        # once, and x could wait for as long as other tests keep coming.
+        self.assertEqual(
+            self.lock_order(("a", False, 2.0), ("x", True, 1.0), ("c", False, 0.1)),
+            ["a-start", "a-end", "x-start", "x-end", "c-start", "c-end"],
+        )
+
+    def test_the_lock_of_a_worker_that_died_is_released(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lock = pathlib.Path(temp) / "run.lock"
+            dead = self.hold(lock, "a", True, 60, os.devnull)
+            time.sleep(0.4)
+            dead.kill()
+            dead.wait()
+            with plugin.hold_test_lock(str(lock), exclusive=True):
+                pass
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_exclusive_test_runs_alone_under_xdist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            log = root / "log"
+            (root / "pytest.ini").write_text(
+                "[pytest]\nmarkers =\n    exclusive: runs alone\n"
+            )
+            (root / "test_cases.py").write_text(
+                textwrap.dedent(f"""\
+                    import time
+                    import pytest
+
+                    def log(event):
+                        with open({str(log)!r}, "a") as out:
+                            out.write(event + "\\n")
+
+                    @pytest.mark.exclusive
+                    def test_alone():
+                        log("x-start")
+                        time.sleep(1)
+                        log("x-end")
+
+                    @pytest.mark.parametrize("value", range(9))
+                    def test_busy(value):
+                        log(f"b{{value}}-start")
+                        time.sleep(0.3)
+                        log(f"b{{value}}-end")
+                    """)
+            )
+            self.pytest_run(root, "-p", "xdist", "-n", "3", "--dist", "worksteal")
+            events = log.read_text().split()
+            alone = events.index("x-start")
+            self.assertEqual(events[alone + 1], "x-end")
+            # Every busy test that started before it had ended.
+            for event in events[:alone]:
+                if event.endswith("-start"):
+                    self.assertIn(event[: -len("start")] + "end", events[:alone])
+            # In one process the marker changes nothing and nothing waits.
+            log.unlink()
+            self.pytest_run(root)
+            self.assertEqual(len(log.read_text().split()), 20)
+
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -2995,6 +3230,495 @@ class WorkflowTest(unittest.TestCase):
             (variant("success", fallback, "success", preempted_after_fallback), False),
         ]
         return cases
+
+
+# A small repository for the impact recorder: futureagi/ is pytest's rootdir.
+IMPACT_FILES = {
+    "futureagi/pytest.ini": "[pytest]\n",
+    "futureagi/conftest.py": (
+        "import pytest\n"
+        "from app import boot\n\n"
+        "boot.start()\n\n\n"
+        "@pytest.fixture(scope='session')\n"
+        "def shared():\n"
+        "    from app import session_helper\n"
+        "    return session_helper.make()\n"
+    ),
+    "futureagi/app/__init__.py": "VALUE = 1\n",
+    "futureagi/app/boot.py": "def start():\n    return 1\n",
+    "futureagi/app/session_helper.py": "def make():\n    return 2\n",
+    "futureagi/app/logic.py": "def f():\n    return 3\n",
+    "futureagi/app/data.json": "{}\n",
+    "futureagi/app/fixtures/one.txt": "x\n",
+    "futureagi/app/tests/test_a.py": (
+        "import json, os, pathlib\n"
+        "from app import logic\n\n"
+        "HERE = pathlib.Path(__file__).parents[1]\n\n\n"
+        "def test_a(shared):\n"
+        "    assert logic.f() == 3\n"
+        "    json.load(open(HERE / 'data.json'))\n"
+        "    os.listdir(HERE / 'fixtures')\n"
+    ),
+    "futureagi/app/tests/test_b.py": (
+        "import subprocess, sys\n\n\n"
+        "def test_b():\n"
+        "    subprocess.run([sys.executable, '-c', 'pass'], check=True)\n\n\n"
+        "def test_b_fails():\n"
+        "    assert False\n"
+    ),
+    "futureagi/other/views.py": (
+        "from app.logic import f\n\n\n"
+        "def view():\n    return f()\n\n\n"
+        "def ping():\n    return 0\n"
+    ),
+    "futureagi/other/tests/test_c.py": (
+        "from other import views\n\n\ndef test_c():\n    assert views.ping() == 0\n"
+    ),
+    "futureagi/third/tests/test_d.py": "def test_d():\n    pass\n",
+}
+A, B, C, D = (
+    "futureagi/app/tests/test_a.py",
+    "futureagi/app/tests/test_b.py",
+    "futureagi/other/tests/test_c.py",
+    "futureagi/third/tests/test_d.py",
+)
+
+
+@unittest.skipUnless(plugin, "run with the shard pytest installation")
+class ImpactRecorderTest(unittest.TestCase):
+    """--ci-impact-map from a pytest run, through merge_impact_map, to the arms."""
+
+    def run_pytest(self, *args):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path, text in IMPACT_FILES.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text)
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "collected_ids", *args],
+            cwd=root / "futureagi",
+            env={
+                **os.environ,
+                "PYTHONPATH": str(CI),
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_ADDOPTS": "",
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return root, result
+
+    def record(self):
+        root, result = self.run_pytest("--ci-impact-map=piece.json")
+        piece = json.loads((root / "futureagi/piece.json").read_text())
+        return root, result, piece
+
+    def test_each_test_file_keeps_what_it_ran_read_and_listed(self):
+        _root, result, piece = self.record()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        paths = piece["paths"]
+
+        def named(record):
+            return {
+                kind: {paths[i] for i in record[kind]}
+                for kind in ("ran", "read", "listed")
+            } | {"opaque": record["opaque"]}
+
+        self.assertEqual(set(piece["tests"]), {A, B, C, D})
+        a, b, c = (named(piece["tests"][key]) for key in (A, B, C))
+        self.assertEqual(a["ran"], {"futureagi/app/logic.py", A})
+        self.assertEqual(a["read"], {"futureagi/app/data.json"})
+        self.assertEqual(a["listed"], {"futureagi/app/fixtures"})
+        self.assertFalse(a["opaque"])
+        self.assertTrue(b["opaque"])
+        self.assertEqual(c["ran"], {C, "futureagi/other/views.py"})
+        session = named(piece["session"])
+        # The root conftest's import-time call, and the session fixture.
+        self.assertLessEqual(
+            {
+                "futureagi/app/boot.py",
+                "futureagi/app/session_helper.py",
+                "futureagi/conftest.py",
+            },
+            session["ran"],
+        )
+        # Module bodies (app/__init__.py) never count as ran.
+        every = set().union(session["ran"], *(x["ran"] for x in (a, b, c)))
+        self.assertNotIn("futureagi/app/__init__.py", every)
+
+    def test_without_the_option_nothing_is_recorded_and_outcomes_are_the_same(self):
+        root, result = self.run_pytest()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        self.assertFalse((root / "futureagi/piece.json").exists())
+
+    def test_without_sys_monitoring_the_recorder_does_not_start(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        with patch.object(plugin.sys, "monitoring", None):
+            self.assertFalse(recorder.start())
+        self.assertFalse(recorder.active)
+
+    def test_a_hook_error_never_raises_and_is_reported_once(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        recorder.active = True
+        recorder.disable = None
+        recorder._started(None, 0)
+        recorder._audit("open", ())
+        self.assertEqual(recorder.faults, 2)
+        recorder.tool = recorder.TOOL_IDS[0]
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stderr(stderr),
+            patch.object(plugin.sys, "monitoring", MagicMock()),
+            patch.object(recorder, "write"),
+        ):
+            recorder.pytest_sessionfinish(None, 0)
+        self.assertEqual(stderr.getvalue().count("ci-impact: 2 recorder errors"), 1)
+        self.assertIn("AttributeError", stderr.getvalue())
+
+    def test_a_relative_name_follows_the_current_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp).resolve()
+            for name in ("a", "b"):
+                (root / name).mkdir()
+            recorder = plugin.ImpactRecorder("piece.json", root)
+            for name in ("a", "b"):
+                with contextlib.chdir(root / name):
+                    self.assertEqual(recorder.relative("x.json"), f"{name}/x.json")
+            self.assertEqual(recorder.relative("<frozen os>"), "")
+            self.assertEqual(recorder.relative(str(root / ".venv/lib/m.py")), "")
+
+    def test_the_merged_map_drives_arms_one_and_two(self):
+        root, _result, piece = self.record()
+        merger = load("merge_impact_map")
+        impact = runpy.run_path(str(ROOT / ".github/scripts/ci_impact.py"))
+        files = {path for path in IMPACT_FILES if path.endswith(".py")}
+        document = merger.build(
+            [piece],
+            merger.importer_table(files, lambda path: (root / path).read_bytes()),
+            "a" * 40,
+            datetime.datetime(2026, 12, 8, tzinfo=datetime.UTC),
+        )
+        found = impact["Impact"](document)
+        seconds = {A: 10.0, B: 10.0, C: 100.0, D: 100.0}
+
+        def arm(number, *paths):
+            return impact["select"](
+                number,
+                set(paths),
+                {A, B, C, D},
+                seconds,
+                found,
+                on_base=lambda path: True,
+                changed_declaration=lambda path: True,
+            )
+
+        # Ran it: test_a. Opaque, on any backend Python change: test_b.
+        logic = arm(1, "futureagi/app/logic.py")
+        self.assertEqual(logic["skipped"], [C, D])
+        self.assertEqual(logic["why"], {A: "executed", B: "opaque"})
+        # Read it (and its app): test_a and test_b. Listed above it: test_a.
+        self.assertEqual(arm(1, "futureagi/app/data.json")["skipped"], [C, D])
+        self.assertEqual(arm(1, "futureagi/app/fixtures/two.txt")["why"][A], "read")
+        # Ran before any test: every test runs.
+        self.assertEqual(
+            arm(1, "futureagi/app/boot.py")["full"],
+            "session input: futureagi/app/boot.py",
+        )
+        # Arm 2: other/views.py imports app/logic.py, and test_c ran a
+        # function in views.py (not in logic.py).
+        self.assertEqual(
+            document["importers"]["futureagi/app/logic.py"],
+            [A, "futureagi/other/views.py"],
+        )
+        two = arm(2, "futureagi/app/logic.py")
+        self.assertEqual(two["skipped"], [D])
+        self.assertEqual(two["why"][C], "importer")
+
+
+class HybridAndPerSuiteParityTest(unittest.TestCase):
+    def _line(self, nodeid: str) -> str:
+        digest = hashlib.sha256(nodeid.encode("utf-8")).hexdigest()[:24]
+        return f"{digest} {nodeid}"
+
+    def _write_shard(
+        self,
+        root: pathlib.Path,
+        suite: str,
+        group: int,
+        lines: list[str],
+        *,
+        shared_lines: list[str] | None = None,
+        plan_sha: str | None = None,
+    ) -> str:
+        shard_dir = root / f"collected-ids-{suite}-{group}"
+        shard_dir.mkdir(parents=True, exist_ok=True)
+        record = shard_dir / "collected-ids.txt"
+        record.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if shared_lines is not None:
+            (shard_dir / "collected-ids-shared.txt").write_text(
+                ("\n".join(shared_lines) + "\n") if shared_lines else "",
+                encoding="utf-8",
+            )
+        if plan_sha is not None:
+            (shard_dir / "shard-plan.sha256").write_text(
+                plan_sha + "\n", encoding="utf-8"
+            )
+        return str(record)
+
+    def test_per_suite_mode_b_main_plus_mode_a_metrics_passes_and_catches_overlaps(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            plan_sha = "a" * 64
+            s1, s2 = self._line("heavy.py::test_1"), self._line("heavy.py::test_2")
+            o1, o2 = self._line("a.py::test_1"), self._line("b.py::test_1")
+            m1 = self._line("tracer/tests/test_metric_x.py::test_m")
+
+            p_main_1 = self._write_shard(
+                root, "main", 1, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, o2], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            p_metrics_1 = self._write_shard(root, "metrics", 1, [m1])
+            p_metrics_2 = self._write_shard(root, "metrics", 2, [m1])
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 0, out.getvalue())
+
+            # Duplicate owned test across Mode B shards fails closed.
+            p_dup = self._write_shard(
+                root, "main", 2, [s1, s2, o1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_dup])
+            self.assertEqual(rc, 1)
+            self.assertIn("duplicate owned test", out.getvalue())
+
+            # Mixed Mode A + Mode B within the same suite fails closed.
+            (root / "collected-ids-main-2/shard-plan.sha256").unlink()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(["check_collected_ids.py", "2", p_main_1, p_main_2])
+            self.assertEqual(rc, 1)
+            self.assertIn("mixed shard-plan", out.getvalue())
+
+            # Cross-suite overlap fails closed.
+            p_main_2 = self._write_shard(
+                root, "main", 2, [s1, s2, m1], shared_lines=[s1, s2], plan_sha=plan_sha
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = checker.main(
+                    [
+                        "check_collected_ids.py",
+                        "4",
+                        p_main_1,
+                        p_main_2,
+                        p_metrics_1,
+                        p_metrics_2,
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("Suites collected overlapping tests", out.getvalue())
+
+    def test_verify_artifact_mode_b_returns_plan_identity_and_requires_inventory_on_every_shard(
+        self,
+    ):
+        plan_sha = "b" * 64
+        shared_bytes = b"shared-1\n"
+        shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+
+        def make_zip(*, include_inventory: bool, group: int):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr(
+                    "receipt.json", json.dumps({"group": group, "suite": "main"})
+                )
+                archive.writestr("terminal.jsonl", "[]\n")
+                archive.writestr("collected-ids.txt", "shared-1\nowned-1\n")
+                archive.writestr("shard-plan.sha256", plan_sha + "\n")
+                archive.writestr("collected-ids-shared.txt", shared_bytes)
+                if include_inventory:
+                    archive.writestr("eligible.json", json.dumps([["h1", "t1", None]]))
+                    archive.writestr("inventory-exit.txt", b"0\n")
+            raw = buf.getvalue()
+            return raw, {
+                "id": group,
+                "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            }
+
+        # Shard 2 in Mode B MUST carry eligible.json + inventory-exit.txt == 0.
+        raw_ok, art_ok = make_zip(include_inventory=True, group=2)
+        done_ok = subprocess.CompletedProcess([], 0, stdout=raw_ok, stderr=b"")
+        with patch.object(checker.subprocess, "run", return_value=done_ok):
+            receipt, _records, collection, inventory = checker.verify_artifact(
+                art_ok, "repo"
+            )
+        self.assertEqual(receipt["group"], 2)
+        self.assertEqual(collection, ("plan", plan_sha, shared_sha))
+        self.assertEqual(inventory, [["h1", "t1", None]])
+
+        raw_missing, art_missing = make_zip(include_inventory=False, group=2)
+        done_missing = subprocess.CompletedProcess(
+            [], 0, stdout=raw_missing, stderr=b""
+        )
+        with (
+            patch.object(checker.subprocess, "run", return_value=done_missing),
+            self.assertRaises((ValueError, KeyError)),
+        ):
+            checker.verify_artifact(art_missing, "repo")
+
+    def test_verify_run_mode_b_concatenates_per_shard_inventories_and_rejects_mixed_modes(
+        self,
+    ):
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": 1},
+                    {"suite": "main", "name": "pytest", "group": 2},
+                    {"suite": "metrics", "name": "metrics", "group": 1},
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ID": "200",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "d" * 40,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "SHARDS": matrix,
+        }
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "run": "200",
+            "attempt": 1,
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        jobs = [
+            {
+                "name": name,
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": "2026-12-09T10:00:00Z",
+                "completed_at": "2026-12-09T10:05:00Z",
+            }
+            for name in ("pytest shard 1", "pytest shard 2", "metrics shard 1")
+        ]
+        artifacts = [
+            {
+                "name": "collected-ids-main-1",
+                "id": 1,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-main-2",
+                "id": 2,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+            {
+                "name": "collected-ids-metrics-1",
+                "id": 3,
+                "digest": "sha256:fixture",
+                "created_at": "2026-12-09T10:04:00Z",
+            },
+        ]
+        plan_col = ("plan", "a" * 64, "b" * 64)
+        ok_phases = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        by_id = {
+            1: (
+                {**common, "suite": "main", "group": 1},
+                [
+                    ["s1", "heavy.py::test_1", ok_phases],
+                    ["o1", "a.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [
+                    ["s1", "heavy.py::test_1", "pass"],
+                    ["s2", "heavy.py::test_2", "pass"],
+                    ["o1", "a.py::test_1", "pass"],
+                ],
+            ),
+            2: (
+                {**common, "suite": "main", "group": 2},
+                [
+                    ["s2", "heavy.py::test_2", ok_phases],
+                    ["o2", "b.py::test_1", ok_phases],
+                ],
+                plan_col,
+                [["o2", "b.py::test_1", "pass"]],
+            ),
+            3: (
+                {**common, "suite": "metrics", "group": 1},
+                [["m1", "tracer/tests/test_metric_x.py::test_m", ok_phases]],
+                "c" * 64,
+                [["m1", "tracer/tests/test_metric_x.py::test_m", "pass"]],
+            ),
+        }
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(
+                checker,
+                "pages",
+                side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
+            ),
+            patch.object(
+                checker, "verify_artifact", side_effect=lambda a, _r: by_id[a["id"]]
+            ),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 12, 9)),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            # Mode B main (2 shards) + Mode A metrics (1 shard) qualifies cleanly.
+            checker.verify_run()
+
+            # Mixed Mode A + Mode B inside main fails closed.
+            mixed = {**by_id, 2: (by_id[2][0], by_id[2][1], "e" * 64, by_id[2][3])}
+            with (
+                patch.object(
+                    checker, "verify_artifact", side_effect=lambda a, _r: mixed[a["id"]]
+                ),
+                self.assertRaisesRegex(
+                    ValueError, "disagree on inputs or collection order"
+                ),
+            ):
+                checker.verify_run()
+
+            # Missing Mode B shard 2 inventory fails closed.
+            missing_inv = {**by_id, 2: (by_id[2][0], by_id[2][1], plan_col, None)}
+            with (
+                patch.object(
+                    checker,
+                    "verify_artifact",
+                    side_effect=lambda a, _r: missing_inv[a["id"]],
+                ),
+                self.assertRaisesRegex(ValueError, "expected 2 shard inventories"),
+            ):
+                checker.verify_run()
 
 
 if __name__ == "__main__":

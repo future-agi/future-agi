@@ -5,7 +5,7 @@ records what it did on the version's side row and can run again."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -236,11 +236,15 @@ def _reuse_parent_reading(
     runtime: HarnessAgentVersionRuntime, parent: HarnessAgentVersionRuntime
 ) -> bool:
     """A version on the same code as its parent takes the parent's document and
-    contract; no reading runs."""
+    contract; no reading runs. A code version reuses its parent's reading only
+    when the parent also has a stored contract."""
     document = stored_agent(
         parent.agent_version_id, with_raw_setup=True, include_stale=True
     )
     if document is None:
+        return False
+    contract = stored_read_contract(parent.agent_version_id)
+    if runtime.source_kind in CODE_KINDS and contract is None:
         return False
     setup = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=parent.agent_version_id
@@ -260,20 +264,24 @@ def _reuse_parent_reading(
             code=exc.code,
         )
         return False
-    contract = stored_read_contract(parent.agent_version_id)
     if contract:
-        store_version_contract(
+        stored = store_version_contract(
             organization_id=runtime.organization_id,
             agent_version_id=runtime.agent_version_id,
             contract=contract,
         )
+        if runtime.source_kind in CODE_KINDS and not stored:
+            return False
     return True
 
 
-def _has_stored_document(version_id: Any) -> bool:
-    return AgentVersionSetup.no_workspace_objects.filter(
+def _has_stored_document(version_id: Any, *, require_contract: bool = False) -> bool:
+    qs = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=version_id, status=AgentVersionSetup.Status.STORED
-    ).exists()
+    )
+    if require_contract:
+        qs = qs.exclude(contract_object_key="")
+    return qs.exists()
 
 
 def reuse_parent_reading(version_id: Any) -> str | None:
@@ -281,7 +289,11 @@ def reuse_parent_reading(version_id: Any) -> str | None:
     the same code; the parent's version id when that happened, else None and the
     version is to be read."""
     runtime = _side_row(version_id)
-    if runtime is None or not runtime.parent_id or _has_stored_document(version_id):
+    if runtime is None or not runtime.parent_id:
+        return None
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         return None
     parent = (
         HarnessAgentVersionRuntime.no_workspace_objects.defer("credential_blob")
@@ -305,7 +317,9 @@ def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
     runtime = _side_row(version_id)
     if runtime is None or runtime.preflight_status != Status.PENDING:
         return StepOutcome("skipped", code="not_pending")
-    if _has_stored_document(version_id):
+    if _has_stored_document(
+        version_id, require_contract=runtime.source_kind in CODE_KINDS
+    ):
         _note(version_id, reading={"status": "stored"})
         return StepOutcome("skipped", code="already_read")
     _note(version_id, step=STEP_READING)
@@ -319,16 +333,16 @@ def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
         return StepOutcome("done")
     if outcome.status == "skipped":
         return StepOutcome("skipped", code=outcome.code)
-    _note(
-        version_id,
-        reading={
-            "status": "failed",
-            "code": outcome.code,
-            "message": outcome.message,
-            "retryable": outcome.retryable,
-            "spend": outcome.spend,
-        },
-    )
+    reading_note: dict[str, Any] = {
+        "status": "failed",
+        "code": outcome.code,
+        "message": outcome.message,
+        "retryable": outcome.retryable,
+        "spend": outcome.spend,
+    }
+    if outcome.details:
+        reading_note["details"] = dict(outcome.details)
+    _note(version_id, reading=reading_note)
     return StepOutcome(
         "failed",
         code=outcome.code,
@@ -477,6 +491,47 @@ _REPORT_ERROR_MESSAGES: dict[str, str] = {
 }
 
 
+def format_missing_credentials(
+    missing: Iterable[str],
+    credential_choices: Iterable[Mapping[str, Any]] = (),
+) -> list[str]:
+    """Human-readable missing credential clauses: strict names as-is, and each
+    unsatisfied OR choice collapsed to ``one of A or B``."""
+    missing_list = [str(name) for name in missing if name]
+    missing_set = set(missing_list)
+    unsatisfied = [
+        choice
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+        and not choice.get("satisfied")
+        and choice.get("options")
+        and any(
+            str(alias) in missing_set
+            for option in choice.get("options") or []
+            for alias in option
+        )
+    ]
+    if not unsatisfied:
+        return missing_list
+    choice_aliases = {
+        str(alias)
+        for choice in unsatisfied
+        for option in choice.get("options") or []
+        for alias in option
+    }
+    strict = [name for name in missing_list if name not in choice_aliases]
+    choice_clauses = [
+        "one of "
+        + " or ".join(
+            " + ".join(str(alias) for alias in option)
+            for option in choice["options"]
+            if option
+        )
+        for choice in unsatisfied
+    ]
+    return [*strict, *choice_clauses]
+
+
 def preflight_failure_message(
     report: Mapping[str, Any] | None,
     *,
@@ -492,7 +547,10 @@ def preflight_failure_message(
         )
     missing = sorted(str(name) for name in data.get("missing") or [] if name)
     if missing:
-        return "Missing credentials: " + ", ".join(missing)
+        formatted = format_missing_credentials(
+            missing, data.get("credential_choices") or ()
+        )
+        return "Missing credentials: " + ", ".join(formatted)
     failed = failed_check
     if failed is None:
         failed = next(
@@ -557,13 +615,68 @@ def preflight_failure_message(
         )
     if check_id == "credentials_present":
         if check_missing:
-            return "Missing required target credentials: " + ", ".join(check_missing)
+            formatted = format_missing_credentials(
+                check_missing, data.get("credential_choices") or ()
+            )
+            return "Missing required target credentials: " + ", ".join(formatted)
         return "Required target credentials are missing."
     if check_id == "credential_files":
         if check_missing:
             return "Missing required credential files: " + ", ".join(check_missing)
         return "Required credential file is missing."
     return f"{label} check failed." if label else "Agent check failed."
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
+    """The ``(calls, call_limit)`` of the stage that ran out of calls, else of the
+    stage that made the most: each stage's limit is its own session's budget, so
+    calls are never added up across stages."""
+    stages = spend.get("stages") if isinstance(spend, Mapping) else None
+    if not isinstance(stages, list):
+        return None
+    counted = [
+        (_positive_int(stage.get("calls")), _positive_int(stage.get("call_limit")))
+        for stage in stages
+        if isinstance(stage, Mapping)
+    ]
+    counted = [one for one in counted if one[0] is not None]
+    if not counted:
+        return None
+    exhausted = [
+        one for one in counted if one[1] is not None and (one[0] or 0) >= one[1]
+    ]
+    return max(exhausted or counted, key=lambda one: one[0] or 0)
+
+
+def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
+    """Safe positive integer ``calls`` / ``limit`` from a reading record's
+    failure ``details`` or ``spend`` summary."""
+    if not isinstance(reading, Mapping):
+        return {}
+    details = reading.get("details")
+    calls = (
+        _positive_int(details.get("calls")) if isinstance(details, Mapping) else None
+    )
+    limit = (
+        _positive_int(details.get("limit")) if isinstance(details, Mapping) else None
+    )
+    if calls is None or limit is None:
+        stage = _call_limit_stage(reading.get("spend"))
+        if stage is not None:
+            calls = calls if calls is not None else stage[0]
+            limit = limit if limit is not None else stage[1]
+    counts: dict[str, int] = {}
+    if calls is not None:
+        counts["calls"] = calls
+    if limit is not None:
+        counts["limit"] = limit
+    return counts
 
 
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
@@ -589,6 +702,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "code": str(reading["code"]),
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
+            **reading_call_counts(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])
@@ -601,9 +715,12 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
         files = [name for name in missing if name in credential_file_names(report)]
+        formatted = format_missing_credentials(
+            missing, report.get("credential_choices") or ()
+        )
         return {
             "code": "credentials_missing",
-            "message": "Missing credentials: " + ", ".join(missing),
+            "message": "Missing credentials: " + ", ".join(formatted),
             "retryable": False,
             "missing": missing,
             **({"invalid": invalid} if invalid else {}),

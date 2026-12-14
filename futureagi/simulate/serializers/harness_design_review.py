@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from simulate.serializers.harness_environment import DesignUntestableRuleSerializer
 from simulate.serializers.harness_source_review import (
     HarnessSourceReviewAcceptSerializer,
 )
@@ -141,6 +142,9 @@ class DesignReviewSerializer(serializers.Serializer):
     brief = DesignBriefSerializer()
     actors = DesignActorSerializer(many=True)
     unsupported = DesignUnsupportedSerializer(many=True)
+    untestable_rules = DesignUntestableRuleSerializer(
+        many=True, required=False, default=list
+    )
     edits = DesignEditSerializer(many=True)
     revision = serializers.CharField()
     created_at = serializers.DateTimeField(allow_null=True)

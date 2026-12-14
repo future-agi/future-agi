@@ -1,8 +1,9 @@
 """Every issuer of access rows still signs in, and a reset row does not.
 
-Password, second-step, SOS, marketplace and refresh rows come from the real
-issuing code. The OAuth and SAML rows are built in the shape their callbacks
-store, so a change to those callbacks is not covered here."""
+Password, second-step, SOS and refresh rows come from the real issuing code.
+The OAuth and SAML rows are built in the shape their callbacks store, so a
+change to those callbacks is not covered here. AWS Marketplace launch issues
+no access row (see test_aws_marketplace_launch)."""
 
 from unittest.mock import patch
 from uuid import uuid4
@@ -98,14 +99,6 @@ def _issued_access(issuer: str, api_client, user) -> str:
         from accounts.services.sos_service import start_sos_session
 
         return start_sos_session(user, source="test")["access"]
-    if issuer == "aws_marketplace":
-        from accounts.aws_marketplace_utils import (
-            _create_access_token,
-            _create_refresh_token,
-        )
-
-        _create_refresh_token(user)
-        return _create_access_token(user)
     if issuer == "refresh_exchange":
         return _refresh_exchange(
             api_client, _password_sign_in(api_client, user)["refresh"]
@@ -122,7 +115,6 @@ ISSUERS: list[str] = [
     "password_sign_in",
     "issue_tokens",
     "support_session",
-    "aws_marketplace",
     "refresh_exchange",
     "oauth_sign_in",
     "saml",

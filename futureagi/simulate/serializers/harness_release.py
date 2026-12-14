@@ -237,9 +237,23 @@ class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     change = serializers.CharField(
         max_length=4000,
+        required=False,
+        allow_blank=True,
+        default="",
         help_text="What should change in the copy, in the person's words.",
     )
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     idempotency_key = serializers.CharField(max_length=255)
+
+    def validate(self, attrs):
+        selection = attrs.get("source_selection")
+        if selection is not None and not (
+            selection["document_ids"] or selection["knowledge_base"]
+        ):
+            raise serializers.ValidationError("Choose files or organization knowledge.")
+        if not attrs["change"].strip() and not selection:
+            raise serializers.ValidationError("Describe a change or attach sources.")
+        return attrs
 
 
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):

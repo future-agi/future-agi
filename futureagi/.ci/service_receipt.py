@@ -207,8 +207,13 @@ def collect(reader):
         },
         "services": {},
     }
-    names = reader.run((*COMPOSE, "config", "--services"), "compose services")
-    for service in sorted((names or "").split()):
+    requested = os.environ.get("SERVICES", "").split()
+    if requested:
+        service_names = sorted(set(requested))
+    else:
+        names = reader.run((*COMPOSE, "config", "--services"), "compose services")
+        service_names = sorted((names or "").split())
+    for service in service_names:
         receipt["services"][service] = service_entry(reader, service)
     return receipt
 

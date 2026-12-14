@@ -47,20 +47,31 @@ func TestGenAIEmbedIsBilledOnlyWhenItSucceeds(t *testing.T) {
 	cases := []struct {
 		name           string
 		upstreamStatus int
+		location       string
 		refused        bool
 		wantStatus     int
 		wantCharacters string
 	}{
-		{"an embedding made", http.StatusOK, false, http.StatusOK, "5"},
-		{"a call failed upstream", http.StatusBadRequest, false, http.StatusBadRequest, ""},
-		{"a call the gateway refused", http.StatusOK, true, http.StatusTooManyRequests, ""},
+		{"an embedding made", http.StatusOK, "", false, http.StatusOK, "5"},
+		{"the provider redirects", http.StatusFound, "", false, http.StatusBadGateway, ""},
+		{"the provider redirects to an embedding", http.StatusFound, "/embedding-result", false, http.StatusBadGateway, ""},
+		{"a call failed upstream", http.StatusBadRequest, "", false, http.StatusBadRequest, ""},
+		{"a call the gateway refused", http.StatusOK, "", true, http.StatusTooManyRequests, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.location != "" && r.URL.Path == tc.location {
+					t.Error("embedding redirect destination received a request")
+					io.WriteString(w, `{"embedding":{"values":[0.1,0.2]}}`)
+					return
+				}
 				if !strings.HasSuffix(r.URL.Path, ":embedContent") {
 					io.WriteString(w, `{"data":[]}`) // the startup probe
 					return
+				}
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.upstreamStatus)

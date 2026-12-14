@@ -643,13 +643,14 @@ class TestExportToDatasetErrors:
                 "dataset_name": "Dup Export DS",
                 "column_mapping": [
                     {"field": f1["id"], "column": "SharedCol", "enabled": True},
-                    {"field": f2["id"], "column": "SharedCol", "enabled": True},
+                    {"field": f2["id"], "column": "sharedcol", "enabled": True},
                 ],
             },
             format="json",
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "Duplicate export column name" in str(resp.data)
+        assert not Dataset.objects.filter(name="Dup Export DS").exists()
 
     def test_all_columns_disabled_rejected(self, auth_client):
         queue_id = _create_queue(auth_client, name="Empty Export Q")
@@ -666,6 +667,21 @@ class TestExportToDatasetErrors:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "at least one export column" in str(resp.data).lower()
+        assert not Dataset.objects.filter(name="Empty Export DS").exists()
+
+    def test_unknown_fields_rejected(self, auth_client):
+        queue_id = _create_queue(auth_client, name="Unknown Field Q")
+        resp = auth_client.post(
+            _export_to_dataset_url(queue_id),
+            {
+                "dataset_name": "Unknown Field DS",
+                "column_mapping": [{"field": "unrecognized_field"}],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at least one export column" in str(resp.data).lower()
+        assert not Dataset.objects.filter(name="Unknown Field DS").exists()
 
 
 # ===========================================================================
@@ -1184,7 +1200,7 @@ class TestDiscussionInvalidUuid:
 
 @pytest.mark.django_db
 class TestImportInvalidScoreSource:
-    def test_invalid_score_source_is_skipped(
+    def test_invalid_score_source_is_rejected(
         self, auth_client, organization, workspace
     ):
         queue_id = _create_queue(auth_client, name="Import Src Q")
@@ -1208,8 +1224,8 @@ class TestImportInvalidScoreSource:
             },
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert _result(resp)["imported"] == 0
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "score_source must be 'imported'" in str(resp.data)
         assert not Score.objects.filter(queue_item=item, label=label).exists()
 
 

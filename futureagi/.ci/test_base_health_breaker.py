@@ -9,6 +9,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/base-health-breaker.yml"
 SCRIPT = ".github/scripts/devflow_tick.py"
 SELF_TEST = "python3 -I .github/scripts/test_devflow_tick.py -v"
+# The train's tests, its chaos regression tests and the chaos smoke run.
+TRAIN_SELF_TESTS = (
+    "python3 -I .github/scripts/test_devflow_train.py",
+    "python3 -I .github/scripts/test_devflow_chaos_repros.py",
+    "python3 -I .github/scripts/test_devflow_chaos.py",
+)
 ON = (
     "  push:",
     "    branches: [dev]",
@@ -18,6 +24,9 @@ ON = (
     '      - ".github/scripts/test_devflow_tick.py"',
     '      - ".github/scripts/devflow_train.py"',
     '      - ".github/scripts/test_devflow_train.py"',
+    '      - ".github/scripts/devflow_chaos.py"',
+    '      - ".github/scripts/test_devflow_chaos.py"',
+    '      - ".github/scripts/test_devflow_chaos_repros.py"',
     '      - ".github/scripts/gce_route.py"',
     '      - ".github/scripts/fixtures/devflow_gce/**"',
     '      - ".github/workflows/base-health-breaker.yml"',
@@ -147,9 +156,11 @@ class BaseHealthBreakerWorkflowTest(unittest.TestCase):
         job = self.jobs["self-test"]
         lines = job.split("\n")
         self.assertIn("    if: github.event_name == 'pull_request'", lines)
-        self.assertIn("      - run: " + SELF_TEST, lines)
-        runs = re.findall(r"(?m)^\s*(?:- )?run:", job)
-        self.assertEqual(runs, ["      - run:"])
+        # Only self-tests run on a pull request: the breaker's, then the
+        # train's and the chaos simulator's. No step runs the breaker itself.
+        runs = re.findall(r"(?m)^\s*- run: (.+)$", job)
+        self.assertEqual(runs, [SELF_TEST, *TRAIN_SELF_TESTS])
+        self.assertEqual(len(re.findall(r"(?m)^\s*(?:- )?run:", job)), len(runs))
         self.assertNotIn(SCRIPT, job)
         self.assertNotIn("--breaker-only", job)
 

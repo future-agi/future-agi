@@ -9,6 +9,7 @@ answer to a refusal.
 from django.db.models import Q
 
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
@@ -44,6 +45,44 @@ def visible_eval_template_query(user_organization, workspace):
         ) | Q(organization=user_organization, workspace__isnull=True)
 
     return template_query | workspace_query
+
+
+def visible_eval_group_query(user_organization, workspace):
+    """Eval groups of the active workspace plus the sample groups.
+
+    The scope the eval group apply and detail views read a group by. Sample
+    groups are shared with every organization. With no workspace, the
+    organization's groups saved without a workspace are the ones it owns.
+    """
+    return Q(organization=user_organization, workspace=workspace) | Q(is_sample=True)
+
+
+def resolve_eval_groups(evaluations_config, user_organization, workspace):
+    """Map each ``eval_group`` id in ``evaluations_config`` to its group.
+
+    Only non-deleted groups from ``visible_eval_group_query`` resolve. Returns
+    ``None`` when any id is unknown or outside that scope, so the caller can
+    answer before writing anything.
+    """
+    group_ids = {
+        str(eval_config_data["eval_group"])
+        for eval_config_data in evaluations_config
+        if eval_config_data.get("eval_group")
+    }
+    if not group_ids:
+        return {}
+
+    groups = {
+        str(group.id): group
+        for group in EvalGroup.no_workspace_objects.filter(
+            visible_eval_group_query(user_organization, workspace),
+            id__in=group_ids,
+            deleted=False,
+        )
+    }
+    if set(groups) != group_ids:
+        return None
+    return groups
 
 
 def update_eval_config(

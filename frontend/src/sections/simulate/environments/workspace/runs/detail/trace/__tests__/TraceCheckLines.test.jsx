@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TraceCheckLines from "../TraceCheckLines";
 import StatusFilterChips from "../StatusFilterChips";
+import { SUB_GOAL_VERDICT } from "../subGoalTooltip.constants";
 
 const goals = (verdicts) =>
   verdicts.map((passed, index) => ({ name: `goal_${index + 1}`, passed }));
@@ -143,6 +144,99 @@ describe("TraceCheckLines", () => {
     expect(screen.getByTestId("trace-check-group-evals")).toHaveTextContent(
       "Required evals · 0 of 1 passed · 1 couldn't score",
     );
+  });
+
+  it("opens a failed sub-goal tooltip with No reason recorded on keyboard focus", async () => {
+    const user = userEvent.setup();
+    render(
+      <TraceCheckLines
+        subGoals={[
+          {
+            name: "resolves_due_dates",
+            display_name: "resolves_due_dates",
+            passed: false,
+            verdict: SUB_GOAL_VERDICT.FAILED,
+            reason: "",
+          },
+        ]}
+      />,
+    );
+
+    await user.tab();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("resolves_due_dates");
+    expect(tooltip).toHaveTextContent("Failed");
+    expect(tooltip).toHaveTextContent("No reason recorded");
+  });
+
+  it("shows passed verdict, grader reason, and cited turn on hover", async () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          {
+            name: "assigns_team",
+            display_name: "assigns_team",
+            passed: true,
+            verdict: SUB_GOAL_VERDICT.PASSED,
+            reason: "Assigned to support.",
+            evidence: ["world_state"],
+            cited_turn: 2,
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.mouseOver(screen.getByText("assigns_team").parentElement);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("assigns_team");
+    expect(tooltip).toHaveTextContent("Passed");
+    expect(tooltip).toHaveTextContent("Assigned to support.");
+    expect(tooltip).toHaveTextContent("Turn 2");
+    expect(tooltip).toHaveTextContent("From the world");
+  });
+
+  it("shows skipped verdict and grader reason on hover", async () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          {
+            name: "applies_waiver",
+            display_name: "applies_waiver",
+            passed: null,
+            verdict: SUB_GOAL_VERDICT.SKIPPED,
+            result: "not_applicable",
+            reason: "No waiver requested.",
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.mouseOver(screen.getByText("applies_waiver").parentElement);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("applies_waiver");
+    expect(tooltip).toHaveTextContent("Skipped");
+    expect(tooltip).toHaveTextContent("No waiver requested.");
+  });
+
+  it("shows Grading… on hover when a sub-goal is pending", async () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          {
+            name: "confirms_email",
+            display_name: "confirms_email",
+            passed: null,
+            verdict: SUB_GOAL_VERDICT.PENDING,
+            reason: "",
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.mouseOver(screen.getByText("confirms_email").parentElement);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("confirms_email");
+    expect(tooltip).toHaveTextContent("Grading…");
   });
 });
 

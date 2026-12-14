@@ -602,6 +602,15 @@ describe("T29 Environment Catalogue", () => {
       1,
     );
     expect(within(retailCard).getByText("Ready to run")).toBeInTheDocument();
+    // Drawer card style: agent type chip, support status leads the meta line,
+    // compact outlined actions.
+    expect(within(retailCard).getByText("Chat")).toBeInTheDocument();
+    expect(retailCard).toHaveTextContent(
+      "Ready to run · 220 tasks · Train / Validation / Test · RL ready",
+    );
+    expect(
+      within(retailCard).getByRole("button", { name: "Use with my agent" }),
+    ).toHaveClass("MuiButton-outlined");
     // Valid HTML: no <p> tags inside card <button>.
     expect(retailCard.querySelector("button p")).toBeNull();
 
@@ -832,34 +841,6 @@ describe("T29 Environment Catalogue", () => {
     ).toBeInTheDocument();
     expect(addedCard).toHaveTextContent("Not runnable");
     expect(addedCard).not.toHaveTextContent(/tasks/i);
-  });
-
-  it("opens Public benchmarks dialog and filters catalogue to public benchmarks", async () => {
-    renderWithQuery(<EnvironmentCatalogueView onBack={vi.fn()} />);
-    await findCardByKey("release:rel-retail");
-
-    fireEvent.click(screen.getByRole("button", { name: "Import benchmark" }));
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Public benchmarks")).toBeInTheDocument();
-    expect(
-      await within(dialog).findByText("τ-bench · Retail"),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("Terminal-Bench")).toBeInTheDocument();
-
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: "View all public benchmarks",
-      }),
-    );
-
-    await waitFor(() =>
-      expect(window.location.search).toContain("source=public_benchmark"),
-    );
-    expect(
-      within(screen.getByLabelText("Active filters")).getByText(
-        "Source: Public benchmark",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("opens ReadyEnvironmentPanel inside the drawer for release-backed cards", async () => {

@@ -6,6 +6,8 @@ interactions and voice CSAT evaluation. These are resource-intensive
 operations that run on the tasks_xl queue with long timeouts.
 """
 
+import asyncio
+
 import structlog
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
@@ -333,6 +335,323 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
         return FetchClientCallOutput(
             success=False,
             error=str(e),
+        )
+
+
+@activity.defn(name="fetch_verified_client_call_data")
+async def fetch_verified_client_call_data(
+    input: FetchClientCallInput,
+) -> FetchClientCallOutput:
+    """
+    Fetch and persist the customer's leg of a verified Vapi call result.
+
+    SIP outbound (``read_initiated_call``): the customer leg is the initiated
+    call itself, read by its id with the customer's key. Inbound and web
+    bridge: the leg is discovered in the customer's account, anchored on the
+    stored primary payload, which must be the initiated call; the candidate is
+    read by its id. A discovered leg writes only customer-side fields and its
+    tool calls; it never fills the primary's recording, analysis, summary,
+    ended reason or availability columns.
+
+    A transient read error raises so Temporal retries the attempt. A permanent
+    answer returns success=False and writes nothing.
+
+    Timeout: 10 minutes (with heartbeats)
+    Queue: tasks_xl
+    """
+    # Release stale DB connections to prevent PgBouncer pool exhaustion
+    close_old_connections()
+
+    from tracer.models.observability_provider import ProviderChoices
+
+    activity.logger.info(
+        "Fetching verified client call data for call_id=%s, client_provider=%s",
+        input.call_id,
+        input.client_provider,
+    )
+
+    # livekit_bridge has no external customer account; Bland and Retell results
+    # are stored by the main fetch.
+    if input.client_provider in {
+        "livekit_bridge",
+        ProviderChoices.BLAND.value,
+        ProviderChoices.RETELL.value,
+    }:
+        return FetchClientCallOutput(success=True)
+    if input.client_provider != ProviderChoices.VAPI.value:
+        return FetchClientCallOutput(
+            success=False,
+            error="Client call enrichment reads Vapi customer accounts only.",
+        )
+    expected_id = input.expected_provider_call_id
+    if not expected_id:
+        return FetchClientCallOutput(
+            success=False, error="The initiated call id is required."
+        )
+    if not input.client_api_key:
+        return FetchClientCallOutput(
+            success=False,
+            error="Client call enrichment requires the customer's API key.",
+        )
+
+    from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
+    from ee.voice.semantics import FAGICallData
+    from ee.voice.services.types.voice import FindClientCallInput, GetCallInput
+    from ee.voice.services.vapi_service import (
+        CALL_RESULT_READ_BUDGET_SECONDS,
+        VapiService,
+        is_permanent_call_read_error,
+    )
+    from ee.voice.services.voice_engine import CALL_RESULT_READ_ATTEMPTS
+    from simulate.semantics import CallExecutionStatus, CallType
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    vapi_key = ProviderChoices.VAPI.value
+    try:
+        async with Heartbeater() as heartbeater:
+            heartbeater.details = ("fetching_client_data", input.call_id)
+            call = await CallExecution.objects.aget(id=input.call_id)
+            stored_primary = (call.provider_call_data or {}).get(vapi_key)
+            primary_is_initiated = (
+                isinstance(stored_primary, dict)
+                and stored_primary.get("id") == expected_id
+            )
+            customer_service = VapiService(api_key=input.client_api_key)
+
+            if input.read_initiated_call:
+                client_call_id: str | None = expected_id
+                customer_leg_only = False
+            else:
+                if not isinstance(stored_primary, dict) or not primary_is_initiated:
+                    return FetchClientCallOutput(
+                        success=False,
+                        error="Stored provider call ID must match the initiated call.",
+                    )
+                started_at = stored_primary.get("startedAt")
+                if not isinstance(started_at, str) or not started_at:
+                    return FetchClientCallOutput(
+                        success=False,
+                        error="Client call discovery requires the verified start time.",
+                    )
+                our_call_data = FAGICallData(
+                    call_id=str(call.id),
+                    call_type=CallType(input.call_type),
+                    status=CallExecutionStatus(call.status),
+                    assistant_id=input.system_assistant_id or "",
+                    system_phone_number=input.system_phone_number or "",
+                    customer_phone_number=input.customer_phone_number or "",
+                    system_phone_number_id=input.system_phone_number_id or "",
+                    transcript_available=call.transcript_available,
+                    recording_available=call.recording_available,
+                    recording_url=call.recording_url,
+                    log_url=None,
+                    ended_reason=None,
+                    summary=None,
+                    transcript={},
+                    recording={},
+                    performance_metrics={},
+                    cost_breakdown={},
+                    analysis_data={},
+                    evaluation_data={},
+                    metadata={},
+                    created_at=(
+                        call.created_at.isoformat() if call.created_at else None
+                    ),
+                    updated_at=(
+                        call.updated_at.isoformat() if call.updated_at else None
+                    ),
+                    started_at=started_at,
+                    ended_at=call.ended_at.isoformat() if call.ended_at else None,
+                    duration_seconds=call.duration_seconds or 0.0,
+                    cost=call.cost_cents / 100.0 if call.cost_cents else 0.0,
+                    raw_log={vapi_key: stored_primary},
+                )
+                client_call_id = await sync_to_async(
+                    customer_service.find_client_call, thread_sensitive=False
+                )(
+                    FindClientCallInput(
+                        customer_api_key=input.client_api_key,
+                        customer_assistant_id=input.client_assistant_id or "",
+                        our_call_data=our_call_data,
+                        customer_voice_service_provider=input.client_provider,
+                        time_window_seconds=10,
+                    )
+                )
+                customer_leg_only = True
+
+            if not client_call_id:
+                return FetchClientCallOutput(
+                    success=False, error="Could not find matching client call"
+                )
+
+            heartbeater.details = ("fetching_call_details", input.call_id)
+            unavailable = "Client call data unavailable."
+            try:
+                client_call_data = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        customer_service.get_call,
+                        GetCallInput(call_id=client_call_id, call_data_stored=True),
+                        max_attempts=CALL_RESULT_READ_ATTEMPTS,
+                    ),
+                    timeout=CALL_RESULT_READ_BUDGET_SECONDS,
+                )
+            except TimeoutError:
+                raise VapiCallDataFetchError(unavailable) from None
+            except (
+                VapiApiError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                if is_permanent_call_read_error(exc):
+                    activity.logger.warning(
+                        "Client call read refused for call_id=%s: %s",
+                        input.call_id,
+                        type(exc).__name__,
+                    )
+                    return FetchClientCallOutput(
+                        success=False, error="Client call data was refused."
+                    )
+                raise VapiCallDataFetchError(unavailable) from None
+
+            customer_metrics_result = await sync_to_async(
+                customer_service.get_customer_metrics, thread_sensitive=False
+            )(client_call_data)
+            client_metrics = customer_metrics_result.system_metrics
+            client_cost_breakdown = customer_metrics_result.cost_breakdown
+            client_total_cost = customer_metrics_result.total_cost
+            client_raw_data = client_call_data.raw_log.get(vapi_key, {})
+            recording_urls = customer_service.get_recording_urls(client_raw_data)
+
+            heartbeater.details = ("persisting_client_data", input.call_id)
+            update_fields = [
+                "customer_call_id",
+                "customer_cost_breakdown",
+                "customer_latency_metrics",
+                "provider_call_data",
+            ]
+            call.customer_call_id = client_call_id
+            if client_cost_breakdown:
+                call.customer_cost_breakdown = client_cost_breakdown
+            if client_metrics:
+                turn_latencies = []
+                if client_call_data.performance_metrics:
+                    provider_perf_metrics = client_call_data.performance_metrics.get(
+                        vapi_key, {}
+                    )
+                    if isinstance(provider_perf_metrics, dict):
+                        turn_latencies = provider_perf_metrics.get("turnLatencies", [])
+                call.customer_latency_metrics = {
+                    "systemMetrics": client_metrics,
+                    "turnLatencies": turn_latencies,
+                }
+            if client_raw_data:
+                provider_call_data = call.provider_call_data or {}
+                # The rehosted recording carries over only from the initiated
+                # call's own payload.
+                if (
+                    primary_is_initiated
+                    and isinstance(stored_primary, dict)
+                    and stored_primary.get("recording")
+                ):
+                    client_raw_data["recording"] = stored_primary["recording"]
+                provider_call_data[vapi_key] = client_raw_data
+                call.provider_call_data = provider_call_data
+
+            if not customer_leg_only:
+                # The initiated call's own fields, filled only where empty.
+                if client_call_data.analysis_data and not call.analysis_data:
+                    client_analysis = client_call_data.analysis_data.get(vapi_key, {})
+                    if client_analysis:
+                        call.analysis_data = client_analysis
+                        update_fields.append("analysis_data")
+                if client_call_data.summary and not call.call_summary:
+                    call.call_summary = client_call_data.summary
+                    update_fields.append("call_summary")
+                if client_call_data.recording_url and not call.recording_url:
+                    call.recording_url = client_call_data.recording_url
+                    update_fields.append("recording_url")
+                stereo_url = recording_urls.get("stereo")
+                if stereo_url and not call.stereo_recording_url:
+                    call.stereo_recording_url = stereo_url
+                    update_fields.append("stereo_recording_url")
+                if client_call_data.ended_reason and not call.ended_reason:
+                    call.ended_reason = client_call_data.ended_reason
+                    update_fields.append("ended_reason")
+                if (
+                    client_call_data.recording_available
+                    and not call.recording_available
+                ):
+                    call.recording_available = client_call_data.recording_available
+                    update_fields.append("recording_available")
+                if (
+                    client_call_data.transcript_available
+                    and not call.transcript_available
+                ):
+                    call.transcript_available = client_call_data.transcript_available
+                    update_fields.append("transcript_available")
+
+            client_log_url = client_call_data.log_url
+            if client_log_url and not call.customer_log_url:
+                call.customer_log_url = client_log_url
+                update_fields.append("customer_log_url")
+
+            await call.asave(update_fields=update_fields)
+
+            # The customer's tool calls join the transcript for tool evaluation.
+            from simulate.temporal.activities.xl import _inject_client_tool_calls
+
+            await _inject_client_tool_calls(call, client_raw_data)
+
+            if client_log_url:
+                heartbeater.details = ("ingesting_client_logs", input.call_id)
+                await _ingest_customer_logs(call, client_log_url, client_call_id)
+
+            return FetchClientCallOutput(
+                success=True,
+                client_call_id=client_call_id,
+                client_metrics=client_metrics,
+                client_cost_breakdown=client_cost_breakdown,
+                client_total_cost=client_total_cost,
+                client_raw_data=None,
+            )
+
+    except CallExecution.DoesNotExist:
+        activity.logger.error("Call not found: %s", input.call_id)
+        return FetchClientCallOutput(
+            success=False,
+            error=f"Call not found: {input.call_id}",
+        )
+
+
+async def _ingest_customer_logs(
+    call: CallExecution, client_log_url: str, client_call_id: str
+) -> None:
+    """Ingest the customer's call log once; a failed ingest is logged only."""
+    from django.db import DatabaseError
+
+    from ee.voice.tasks.call_log_tasks import _ingest_call_logs
+    from simulate.models import CallLogEntry
+
+    try:
+        already_ingested = await CallLogEntry.objects.filter(
+            call_execution=call,
+            source=CallLogEntry.LogSource.CUSTOMER,
+        ).aexists()
+        if not already_ingested:
+            await sync_to_async(_ingest_call_logs, thread_sensitive=False)(
+                str(call.id),
+                client_log_url,
+                source=CallLogEntry.LogSource.CUSTOMER,
+                call_id=client_call_id,
+            )
+    except (DatabaseError, OSError, ValueError, KeyError, TypeError) as log_err:
+        activity.logger.warning(
+            "Failed to ingest client logs for call_id=%s: %s",
+            call.id,
+            type(log_err).__name__,
         )
 
 

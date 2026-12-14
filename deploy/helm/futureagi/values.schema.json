@@ -223,7 +223,7 @@
         },
         "recaptcha": {
           "type": "boolean",
-          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail)."
+          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail)."
         },
         "otel": {
           "type": "boolean",
@@ -981,7 +981,7 @@
             },
             "maxmemoryPolicy": {
               "type": "string",
-              "description": "Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state."
+              "description": "Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure."
             },
             "persistence": {
               "type": "object",
@@ -2966,7 +2966,7 @@
         },
         "allowInternetEgress": {
           "type": "boolean",
-          "description": "With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS."
+          "description": "Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress."
         },
         "extraEnv": {
           "type": "object",
