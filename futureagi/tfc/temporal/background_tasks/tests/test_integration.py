@@ -231,7 +231,21 @@ class TestDatabaseConnectionHandling:
             executor.shutdown(wait=True)
 
 
+@pytest.fixture
+def open_db_connection(db):
+    """Ensure pytest-django's shared test DB connection stays open."""
+    from django.db import connection
+
+    connection.ensure_connection()
+    yield connection
+    assert not connection.closed_in_transaction
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        assert cursor.fetchone() == (1,)
+
+
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestActivityErrorHandling:
     """Integration tests for error handling in activities."""
 
@@ -245,7 +259,7 @@ class TestActivityErrorHandling:
         mock_run.side_effect = Exception("Email service error")
 
         with pytest.raises(Exception, match="Email service error"):
-            run_post_registration_activity("user-123", "pass123")
+            run_post_registration_activity._original_func("user-123", "pass123")
 
     @patch("model_hub.views.utils.hugginface.process_huggingface_dataset")
     def test_huggingface_activity_handles_errors(self, mock_process):
@@ -257,7 +271,7 @@ class TestActivityErrorHandling:
         mock_process.side_effect = ValueError("Invalid dataset")
 
         with pytest.raises(ValueError, match="Invalid dataset"):
-            process_huggingface_dataset_activity(
+            process_huggingface_dataset_activity._original_func(
                 "ds-123", "bad/dataset", None, "train", "org-456", 0, [], {}
             )
 

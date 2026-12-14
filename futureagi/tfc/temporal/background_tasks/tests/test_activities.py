@@ -10,7 +10,21 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
+@pytest.fixture
+def open_db_connection(db):
+    """Ensure pytest-django's shared test DB connection stays open."""
+    from django.db import connection
+
+    connection.ensure_connection()
+    yield connection
+    assert not connection.closed_in_transaction
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        assert cursor.fetchone() == (1,)
+
+
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestRunPostRegistrationActivity:
     """Tests for run_post_registration_activity."""
 
@@ -23,7 +37,9 @@ class TestRunPostRegistrationActivity:
 
         mock_run.return_value = {"status": "success"}
 
-        result = run_post_registration_activity("user-123", "password123")
+        result = run_post_registration_activity._original_func(
+            "user-123", "password123"
+        )
 
         mock_run.assert_called_once_with("user-123", "password123")
         assert result == {"status": "success"}
@@ -38,10 +54,11 @@ class TestRunPostRegistrationActivity:
         mock_run.side_effect = Exception("Email service unavailable")
 
         with pytest.raises(Exception, match="Email service unavailable"):
-            run_post_registration_activity("user-123", "password123")
+            run_post_registration_activity._original_func("user-123", "password123")
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestProcessHuggingFaceDatasetActivity:
     """Tests for process_huggingface_dataset_activity."""
 
@@ -54,7 +71,7 @@ class TestProcessHuggingFaceDatasetActivity:
 
         mock_process.return_value = {"processed": True}
 
-        result = process_huggingface_dataset_activity(
+        result = process_huggingface_dataset_activity._original_func(
             dataset_id="ds-123",
             huggingface_dataset_name="test/dataset",
             huggingface_dataset_config="default",
@@ -86,7 +103,7 @@ class TestProcessHuggingFaceDatasetActivity:
 
         mock_process.return_value = None
 
-        result = process_huggingface_dataset_activity(
+        result = process_huggingface_dataset_activity._original_func(
             dataset_id="ds-123",
             huggingface_dataset_name="test/dataset",
             huggingface_dataset_config=None,
@@ -101,6 +118,7 @@ class TestProcessHuggingFaceDatasetActivity:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestDeleteCompareFolderActivity:
     """Tests for delete_compare_folder_activity."""
 
@@ -120,7 +138,7 @@ class TestDeleteCompareFolderActivity:
         folder.mkdir()
         (folder / "test.json").write_text("{}", encoding="utf-8")
 
-        delete_compare_folder_activity(test_compare_id)
+        delete_compare_folder_activity._original_func(test_compare_id)
 
         assert not folder.exists()
         mock_s3_delete.assert_called_once_with(test_compare_id)
@@ -135,13 +153,14 @@ class TestDeleteCompareFolderActivity:
         )
 
         monkeypatch.setenv("COMPARE_DATASET_LOCAL_ROOT", str(tmp_path / "missing"))
-        delete_compare_folder_activity("nonexistent-123")
+        delete_compare_folder_activity._original_func("nonexistent-123")
 
         mock_s3_delete.assert_called_once_with("nonexistent-123")
         assert not (tmp_path / "missing").exists()
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestPrepareCompareDatasetActivity:
     """Tests for prepare_compare_dataset_activity."""
 
@@ -154,7 +173,7 @@ class TestPrepareCompareDatasetActivity:
 
         mock_impl.return_value = {"table": []}
 
-        result = prepare_compare_dataset_activity(
+        result = prepare_compare_dataset_activity._original_func(
             dataset_id="ds-123",
             common_base_values=["val1", "val2"],
             base_column_name="base_col",
@@ -174,6 +193,7 @@ class TestPrepareCompareDatasetActivity:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestIngestKbFilesActivity:
     """Tests for ingest_kb_files_activity."""
 
@@ -184,7 +204,7 @@ class TestIngestKbFilesActivity:
 
         mock_impl.return_value = {"ingested": True}
 
-        result = ingest_kb_files_activity(
+        result = ingest_kb_files_activity._original_func(
             file_metadata={"file-1": {"name": "test.pdf", "extension": "pdf"}},
             kb_id="kb-123",
             org_id="org-456",
@@ -202,7 +222,7 @@ class TestIngestKbFilesActivity:
 
         mock_impl.return_value = None
 
-        result = ingest_kb_files_activity(
+        result = ingest_kb_files_activity._original_func(
             file_metadata={},
             kb_id="kb-123",
             org_id="org-456",
