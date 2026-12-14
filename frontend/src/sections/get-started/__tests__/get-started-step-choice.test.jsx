@@ -26,6 +26,12 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { organization_role: "Owner" } }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationId: "org-1" }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "ws-1" }),
+}));
 vi.mock("src/utils/Mixpanel", () => ({
   trackEvent: vi.fn(),
   resetUser: vi.fn(),
@@ -89,10 +95,11 @@ const renderView = (seed) => {
   );
 };
 
+const QUERY_KEY = ["get-started", "first-checks", "org-1", "ws-1"];
 const openStep = () => screen.getByTestId("open-step").textContent;
 const tabInUrl = () => new URLSearchParams(window.location.search).get("tab");
 const checkUpdates = () =>
-  client.getQueryState(["currentLabel"])?.dataUpdateCount ?? 0;
+  client.getQueryState(QUERY_KEY)?.dataUpdateCount ?? 0;
 
 beforeEach(() => {
   checks = { ...NO_DATASET_YET };
@@ -146,7 +153,7 @@ describe("Get started step choice", () => {
     const cached = response(NO_DATASET_YET);
     checks = { ...NO_DATASET_YET, dataset: true };
     renderView((queryClient) =>
-      queryClient.setQueryData(["currentLabel"], cached, {
+      queryClient.setQueryData(QUERY_KEY, cached, {
         updatedAt: Date.now() - 30 * 1000,
       }),
     );

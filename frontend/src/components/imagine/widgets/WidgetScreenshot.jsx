@@ -27,23 +27,7 @@ const STATUS_ROLE = {
   error: "danger",
 };
 
-function ClickMarker({
-  x,
-  y,
-  step,
-  label,
-  action,
-  status,
-  containerWidth,
-  containerHeight,
-  imageWidth,
-  imageHeight,
-}) {
-  // Scale coordinates if image dimensions are known
-  const scaleX = imageWidth ? containerWidth / imageWidth : 1;
-  const scaleY = imageHeight ? containerHeight / imageHeight : 1;
-  const cx = x * scaleX;
-  const cy = y * scaleY;
+function ClickMarker({ x, y, cx, cy, step, label, action, status }) {
   const theme = useTheme();
   const color = STATUS_ROLE[status]
     ? statusColors(theme, STATUS_ROLE[status]).solid
@@ -121,14 +105,12 @@ function ClickMarker({
 ClickMarker.propTypes = {
   x: PropTypes.number.isRequired,
   y: PropTypes.number.isRequired,
+  cx: PropTypes.number.isRequired,
+  cy: PropTypes.number.isRequired,
   step: PropTypes.number,
   label: PropTypes.string,
   action: PropTypes.string,
   status: PropTypes.string,
-  containerWidth: PropTypes.number,
-  containerHeight: PropTypes.number,
-  imageWidth: PropTypes.number,
-  imageHeight: PropTypes.number,
 };
 
 const WEB_PROTOCOLS = new Set(["http:", "https:"]);
@@ -160,6 +142,7 @@ export default function WidgetScreenshot({ config }) {
 
   const containerRef = React.useRef(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  const [loadedImage, setLoadedImage] = useState(null);
   const [approvedExternalSrc, setApprovedExternalSrc] = useState(null);
   const imageState = classifyScreenshotUrl(screenshotUrl);
   const externalApproved =
@@ -195,6 +178,32 @@ export default function WidgetScreenshot({ config }) {
     );
   }
 
+  // Natural dimensions belong only to the URL that finished loading.
+  const imageDimensions =
+    loadedImage && loadedImage.url === screenshotUrl
+      ? loadedImage
+      : { width: imageWidth, height: imageHeight };
+  const hasImageDimensions =
+    imageDimensions.width > 0 && imageDimensions.height > 0;
+  // Match the image's centered object-fit:contain transform for every overlay.
+  const scale = hasImageDimensions
+    ? Math.min(
+        dimensions.width / imageDimensions.width,
+        dimensions.height / imageDimensions.height,
+      )
+    : 1;
+  const offsetX = hasImageDimensions
+    ? (dimensions.width - imageDimensions.width * scale) / 2
+    : 0;
+  const offsetY = hasImageDimensions
+    ? (dimensions.height - imageDimensions.height * scale) / 2
+    : 0;
+  const positionedClicks = clicks.map((click) => ({
+    ...click,
+    cx: click.x * scale + offsetX,
+    cy: click.y * scale + offsetY,
+  }));
+
   return (
     <Box
       ref={containerRef}
@@ -212,6 +221,16 @@ export default function WidgetScreenshot({ config }) {
           src={imageState.src}
           alt="Agent screenshot"
           referrerPolicy="no-referrer"
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setLoadedImage({
+                url: screenshotUrl,
+                width: naturalWidth,
+                height: naturalHeight,
+              });
+            }
+          }}
           sx={{
             width: "100%",
             height: "100%",
@@ -281,18 +300,16 @@ export default function WidgetScreenshot({ config }) {
           viewBox={`0 0 ${dimensions.width} ${dimensions.height}`}
         >
           {/* Connection lines between clicks */}
-          {clicks.length > 1 &&
-            clicks.slice(1).map((click, i) => {
-              const prev = clicks[i];
-              const scaleX = imageWidth ? dimensions.width / imageWidth : 1;
-              const scaleY = imageHeight ? dimensions.height / imageHeight : 1;
+          {positionedClicks.length > 1 &&
+            positionedClicks.slice(1).map((click, i) => {
+              const prev = positionedClicks[i];
               return (
                 <line
                   key={`line-${i}`}
-                  x1={prev.x * scaleX}
-                  y1={prev.y * scaleY}
-                  x2={click.x * scaleX}
-                  y2={click.y * scaleY}
+                  x1={prev.cx}
+                  y1={prev.cy}
+                  x2={click.cx}
+                  y2={click.cy}
                   stroke="rgba(123,86,219,0.3)"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
@@ -301,19 +318,17 @@ export default function WidgetScreenshot({ config }) {
             })}
 
           {/* Click markers */}
-          {clicks.map((click, i) => (
+          {positionedClicks.map((click, i) => (
             <ClickMarker
               key={click.id || i}
               x={click.x}
               y={click.y}
+              cx={click.cx}
+              cy={click.cy}
               step={click.step ?? i + 1}
               label={click.label}
               action={click.action}
               status={click.status}
-              containerWidth={dimensions.width}
-              containerHeight={dimensions.height}
-              imageWidth={imageWidth}
-              imageHeight={imageHeight}
             />
           ))}
         </svg>
