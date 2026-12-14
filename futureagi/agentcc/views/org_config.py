@@ -11,6 +11,10 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
+    restore_guardrail_config_secrets,
+)
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -168,6 +172,16 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
                 previous = active.guardrails if active else {}
+                # A read shows each guardrail secret as the placeholder; one
+                # sent back keeps the active version's value. The section the
+                # policy below saves restores from the policy's encrypted blob.
+                routed = (
+                    "checks" if checks_map else "rules" if policy is not None else None
+                )
+                if unresolved := restore_guardrail_config_secrets(
+                    guardrails, previous, routed_section=routed
+                ):
+                    raise GuardrailSecretNotKept(unresolved)
                 # A read shows each saved MCP server credential as the
                 # placeholder; one sent back keeps the active version's value.
                 # URL credentials and header values are put back first: the
@@ -287,7 +301,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except (MCPCredentialNotKept, MCPTextRefused) as e:
+        except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
             return self._gm.custom_error_response(

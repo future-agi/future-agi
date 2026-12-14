@@ -11,6 +11,7 @@ from agentcc.guardrail_config_validation import (
     duplicate_check_identity,
     is_pairs_list_config,
     mask_policy_check_secrets,
+    restore_policy_check_secrets,
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
@@ -471,6 +472,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         checks = validated_data.get("checks")
         if checks is not None:
             existing_secrets = _decrypt_secrets(instance.encrypted_check_configs)
+            # A read masks a secret a legacy row still stores in plain text;
+            # sent back, the placeholder keeps that stored value.
+            restore_policy_check_secrets(checks, instance.checks)
 
             # Capture which sensitive keys the user *explicitly* sent as the
             # sentinel — those mean "keep existing encrypted value". Must do

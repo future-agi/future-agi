@@ -19,9 +19,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
     canonical_check_name,
     check_collision_error,
     guardrail_check_config_error,
+    restore_guardrail_config_secrets,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -919,6 +921,14 @@ class AgentccGatewayViewSet(ViewSet):
                             value = normalize_guardrail_settings(value)
                         except ValueError:
                             raise SettingsRefused(GUARDRAIL_SETTINGS_REFUSED) from None
+                        # A read shows each guardrail secret as the placeholder;
+                        # one sent back keeps the stored value.
+                        if unresolved := restore_guardrail_config_secrets(
+                            value, existing
+                        ):
+                            raise SettingsRefused(
+                                str(GuardrailSecretNotKept(unresolved))
+                            )
                     if field == "guardrails":
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.

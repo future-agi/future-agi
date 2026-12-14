@@ -446,6 +446,7 @@ def builtin_config_error(name, config, threshold=None):
 
 
 _GUARDRAIL_ENCRYPTED_SENTINEL = "__encrypted__"
+# The keys the policy serializer encrypts into its blob and a push injects.
 _GUARDRAIL_SENSITIVE_KEYS = frozenset(
     {"api_key", "secret_key", "access_key", "password"}
 )
@@ -479,10 +480,18 @@ def _is_guardrail_secret_key(key: object) -> bool:
     )
 
 
-def _has_secret_value(value: object) -> bool:
-    if isinstance(value, str):
-        return bool(value.strip())
-    return value not in (None, [], {})
+def _has_secret_value(key: object, value: object) -> bool:
+    """Whether a read masks ``value`` stored under the secret-named ``key``.
+
+    The blob keys use the save path's own test (any truthy value). Other
+    secret-named keys mask text only, so flags and limits such as
+    ``detect_secrets: true`` read as stored.
+    """
+    if value == _GUARDRAIL_ENCRYPTED_SENTINEL:
+        return False
+    if key in _GUARDRAIL_SENSITIVE_KEYS:
+        return bool(value)
+    return isinstance(value, str) and bool(value.strip())
 
 
 def is_pairs_list_config(value: object) -> bool:
@@ -546,19 +555,19 @@ def guardrail_check_config_error(
 
 
 def _mask_check_config(config: Any) -> Any:
+    """Mask secret-named text values at any depth of one check config.
+
+    A save puts each masked value back from storage (see
+    ``restore_guardrail_config_secrets``). Legacy ``[[key, value]]`` pairs
+    lists are masked the same way; every save path refuses them.
+    """
     if isinstance(config, dict):
         masked: dict[Any, Any] = {}
         for key, value in config.items():
-            if isinstance(value, dict):
+            if isinstance(value, (dict, list)):
                 masked[key] = _mask_check_config(value)
-            elif (
-                _is_guardrail_secret_key(key)
-                and _has_secret_value(value)
-                and value != _GUARDRAIL_ENCRYPTED_SENTINEL
-            ):
+            elif _is_guardrail_secret_key(key) and _has_secret_value(key, value):
                 masked[key] = _GUARDRAIL_ENCRYPTED_SENTINEL
-            elif isinstance(value, list):
-                masked[key] = _mask_check_config(value)
             else:
                 masked[key] = value
         return masked
@@ -569,8 +578,7 @@ def _mask_check_config(config: Any) -> Any:
                 isinstance(item, (list, tuple))
                 and len(item) == 2
                 and _is_guardrail_secret_key(item[0])
-                and _has_secret_value(item[1])
-                and item[1] != _GUARDRAIL_ENCRYPTED_SENTINEL
+                and _has_secret_value(item[0], item[1])
             ):
                 masked_list.append([item[0], _GUARDRAIL_ENCRYPTED_SENTINEL])
             elif (
@@ -631,3 +639,176 @@ def mask_guardrail_config_secrets(guardrails: Any) -> Any:
                 if section in policy:
                     policy[section] = _mask_check_collection(policy[section])
     return masked
+
+
+class GuardrailSecretNotKept(ValueError):
+    """A save sent the read placeholder for a guardrail secret with nothing
+    stored to keep. Worded from field paths only, never a value."""
+
+    def __init__(self, paths: list[str]):
+        super().__init__(
+            f"{paths[0]} is the saved-secret placeholder, but no saved value "
+            "exists to keep. Enter the secret again."
+        )
+
+
+def _entries(entries: Any) -> list[tuple[Any, Any]]:
+    """``(name, entry)`` for each check of a map or a list collection."""
+    if isinstance(entries, dict):
+        return list(entries.items())
+    if isinstance(entries, list):
+        return [
+            (entry.get("name") if isinstance(entry, dict) else None, entry)
+            for entry in entries
+        ]
+    return []
+
+
+def _restore_config(
+    config: Any,
+    stored: Any,
+    path: str,
+    unresolved: list[str],
+    *,
+    blob_restores: bool,
+    top: bool = True,
+) -> None:
+    """Put stored values back where ``config`` holds a read placeholder.
+
+    Walks the same keys and depth a read masks. A placeholder with nothing
+    stored is reported, except a top-level blob key the policy blob or a push
+    restores (``blob_restores``).
+    """
+    if isinstance(config, dict):
+        saved = stored if isinstance(stored, dict) else {}
+        for key, value in config.items():
+            child = f"{path}.{key}"
+            if isinstance(value, (dict, list)):
+                _restore_config(
+                    value,
+                    saved.get(key),
+                    child,
+                    unresolved,
+                    blob_restores=blob_restores,
+                    top=False,
+                )
+                continue
+            if value != _GUARDRAIL_ENCRYPTED_SENTINEL or not (
+                _is_guardrail_secret_key(key)
+            ):
+                continue
+            stored_value = saved.get(key)
+            if _has_secret_value(key, stored_value):
+                config[key] = stored_value
+            elif not (
+                top
+                and key in _GUARDRAIL_SENSITIVE_KEYS
+                and (blob_restores or stored_value == _GUARDRAIL_ENCRYPTED_SENTINEL)
+            ):
+                unresolved.append(child)
+    elif isinstance(config, list):
+        saved_list = stored if isinstance(stored, list) else []
+        for index, item in enumerate(config):
+            if isinstance(item, (dict, list)) and not (
+                isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)
+            ):
+                _restore_config(
+                    item,
+                    saved_list[index] if index < len(saved_list) else None,
+                    f"{path}[{index}]",
+                    unresolved,
+                    blob_restores=blob_restores,
+                    top=False,
+                )
+
+
+def _restore_check_collection(
+    entries: Any,
+    stored: Any,
+    path: str,
+    unresolved: list[str],
+    *,
+    routed: bool = False,
+) -> None:
+    stored_by_name: dict[Any, Any] = {}
+    for name, entry in _entries(stored):
+        if name is not None:
+            stored_by_name.setdefault(name, entry)
+    for index, (name, entry) in enumerate(_entries(entries)):
+        if not isinstance(entry, dict) or not isinstance(entry.get("config"), dict):
+            continue
+        saved = stored_by_name.get(name) if name is not None else None
+        saved_cfg = saved.get("config") if isinstance(saved, dict) else None
+        label = name if isinstance(entries, dict) else index
+        _restore_config(
+            entry["config"],
+            saved_cfg,
+            f"{path}.{label}.config",
+            unresolved,
+            blob_restores=routed or bool(entry.get("_policy")),
+        )
+
+
+def restore_policy_check_secrets(checks: Any, stored_checks: Any) -> Any:
+    """Put stored plaintext secrets back where ``checks`` sends the placeholder.
+
+    Changes ``checks`` in place. A top-level blob key's placeholder is left
+    for the encrypted blob to restore.
+    """
+    _restore_check_collection(checks, stored_checks, "checks", [], routed=True)
+    return checks
+
+
+def restore_guardrail_config_secrets(
+    guardrails: Any, stored: Any, *, routed_section: str | None = None
+) -> list[str]:
+    """Put stored secrets back where ``guardrails`` sends the read placeholder.
+
+    Covers every section a read masks: ``checks``, ``rules`` and inline
+    ``key_policies`` / ``keyPolicies`` (matched by policy id, else position).
+    Changes ``guardrails`` in place and returns the paths of placeholders with
+    nothing to restore from. ``routed_section`` names the section a save sends
+    through the policy serializer, whose encrypted blob restores top-level
+    blob keys, so those placeholders there are not reported.
+    """
+    unresolved: list[str] = []
+    if not isinstance(guardrails, dict):
+        return unresolved
+    stored = stored if isinstance(stored, dict) else {}
+    for section in ("checks", "rules"):
+        _restore_check_collection(
+            guardrails.get(section),
+            stored.get(section),
+            f"guardrails.{section}",
+            unresolved,
+            routed=section == routed_section,
+        )
+    for field in ("key_policies", "keyPolicies"):
+        policies = guardrails.get(field)
+        if not isinstance(policies, list):
+            continue
+        saved = stored.get(field)
+        saved = saved if isinstance(saved, list) else []
+        saved_by_id = {
+            policy["id"]: policy
+            for policy in saved
+            if isinstance(policy, dict) and isinstance(policy.get("id"), str)
+        }
+        for index, policy in enumerate(policies):
+            if not isinstance(policy, dict):
+                continue
+            policy_id = policy.get("id")
+            match = (
+                saved_by_id.get(policy_id)
+                if isinstance(policy_id, str)
+                else (saved[index] if index < len(saved) else None)
+            )
+            match = match if isinstance(match, dict) else {}
+            for section in ("checks", "rules"):
+                _restore_check_collection(
+                    policy.get(section),
+                    match.get(section),
+                    f"guardrails.{field}[{index}].{section}",
+                    unresolved,
+                )
+    return unresolved

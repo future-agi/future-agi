@@ -626,3 +626,231 @@ class TestLegacyPairsListNeverEchoedOrPushed:
         assert active.guardrails == {"checks": {}}
         assert SYNTHETIC_SECRET not in json.dumps(active.guardrails)
         gw_client.return_value.set_org_config.assert_not_called()
+
+
+KEY_POLICY_SECRET = "synthetic-key-policy-key-9044"
+
+
+def _result(response):
+    body = response.json()
+    return body.get("result", body)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestMaskedReadRoundTripKeepsSecrets:
+    """A read sent back as a save keeps every secret it showed as the placeholder."""
+
+    def test_policy_get_then_put_keeps_secrets_and_unmasked_values(
+        self, user, organization, workspace
+    ):
+        config = {
+            "api_key": SYNTHETIC_SECRET,
+            "project_id": "proj-keep",
+            "client_secret": "synthetic-client-secret",
+            "detect_secrets": True,
+            "token_limit": 512,
+            "headers": {"Authorization": "Bearer synthetic-header", "X-Trace": "t"},
+        }
+        client = _jwt_client(user, organization, workspace)
+        with patch(
+            "agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False
+        ):
+            created = client.post(
+                POLICIES_URL,
+                {
+                    "name": "round-trip-policy",
+                    "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                    "is_active": False,
+                    "checks": [
+                        {
+                            "name": "lakera-guard",
+                            "enabled": True,
+                            "action": "block",
+                            "config": copy.deepcopy(config),
+                        }
+                    ],
+                },
+                format="json",
+            )
+            assert created.status_code in (200, 201), created.content
+            policy = AgentccGuardrailPolicy.no_workspace_objects.get(
+                organization=organization, name="round-trip-policy"
+            )
+            read = client.get(f"{POLICIES_URL}{policy.id}/")
+            assert read.status_code == status.HTTP_200_OK, read.content
+            read_checks = _result(read)["checks"]
+            # Secret-named text reads as the placeholder at any depth; flags
+            # and numbers read as stored.
+            assert read_checks[0]["config"] == {
+                **config,
+                "api_key": ENCRYPTED_SENTINEL,
+                "client_secret": ENCRYPTED_SENTINEL,
+                "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
+            }
+            for secret in ("synthetic-client-secret", "synthetic-header"):
+                assert secret not in read.content.decode()
+            saved = client.patch(
+                f"{POLICIES_URL}{policy.id}/",
+                {"checks": read_checks},
+                format="json",
+            )
+        assert saved.status_code == status.HTTP_200_OK, saved.content
+        policy.refresh_from_db()
+        assert policy.checks[0]["config"] == {**config, "api_key": ENCRYPTED_SENTINEL}
+        assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
+            "lakera-guard": {"api_key": SYNTHETIC_SECRET}
+        }
+
+    def test_policy_put_keeps_legacy_plaintext_secret(
+        self, user, organization, workspace
+    ):
+        policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+            organization=organization,
+            name="legacy-plaintext-policy",
+            scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+            is_active=False,
+            checks=[
+                {
+                    "name": "lakera-guard",
+                    "enabled": True,
+                    "action": "block",
+                    "config": {"api_key": SYNTHETIC_SECRET, "project_id": "p"},
+                }
+            ],
+        )
+        client = _jwt_client(user, organization, workspace)
+        with patch(
+            "agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False
+        ):
+            read = client.get(f"{POLICIES_URL}{policy.id}/")
+            assert SYNTHETIC_SECRET not in read.content.decode()
+            saved = client.patch(
+                f"{POLICIES_URL}{policy.id}/",
+                {"checks": _result(read)["checks"]},
+                format="json",
+            )
+        assert saved.status_code == status.HTTP_200_OK, saved.content
+        policy.refresh_from_db()
+        assert policy.checks[0]["config"]["api_key"] == ENCRYPTED_SENTINEL
+        assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
+            "lakera-guard": {"api_key": SYNTHETIC_SECRET}
+        }
+
+    def _save_and_read_back(self, client):
+        guardrails = {
+            "checks": {
+                "lakera-guard": {
+                    "enabled": True,
+                    "action": "block",
+                    "config": {"api_key": SYNTHETIC_SECRET, "project_id": "p"},
+                }
+            },
+            "key_policies": [
+                {
+                    "id": "kp-1",
+                    "key_ids": ["gw-key-1"],
+                    "checks": {
+                        "lakera-guard": {
+                            "enabled": True,
+                            "action": "block",
+                            "config": {
+                                "api_key": KEY_POLICY_SECRET,
+                                "headers": {"Authorization": "Bearer synthetic-kp"},
+                            },
+                        }
+                    },
+                }
+            ],
+        }
+        first = client.post(ORG_CONFIGS_URL, {"guardrails": guardrails}, format="json")
+        assert first.status_code == status.HTTP_200_OK, first.content
+        read = client.get(f"{ORG_CONFIGS_URL}active/")
+        assert read.status_code == status.HTTP_200_OK, read.content
+        rendered = read.content.decode()
+        for secret in (SYNTHETIC_SECRET, KEY_POLICY_SECRET, "synthetic-kp"):
+            assert secret not in rendered
+        return _result(read)["guardrails"]
+
+    def _assert_secrets_kept(self, organization):
+        saved = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True
+        )
+        assert saved.version == 2
+        assert saved.guardrails["key_policies"][0]["checks"]["lakera-guard"][
+            "config"
+        ] == {
+            "api_key": KEY_POLICY_SECRET,
+            "headers": {"Authorization": "Bearer synthetic-kp"},
+        }
+        pushed = _build_payload(str(organization.id), saved)
+        assert (
+            pushed["guardrails"]["checks"]["lakera-guard"]["config"]["api_key"]
+            == SYNTHETIC_SECRET
+        )
+        assert ENCRYPTED_SENTINEL not in json.dumps(pushed["guardrails"])
+
+    def test_org_config_get_then_save_keeps_key_policy_secrets(
+        self, user, organization, workspace
+    ):
+        client = _jwt_client(user, organization, workspace)
+        with patch("agentcc.services.config_push.get_gateway_client"):
+            read_guardrails = self._save_and_read_back(client)
+            resaved = client.post(
+                ORG_CONFIGS_URL, {"guardrails": read_guardrails}, format="json"
+            )
+        assert resaved.status_code == status.HTTP_200_OK, resaved.content
+        self._assert_secrets_kept(organization)
+
+    def test_gateway_update_config_keeps_key_policy_secrets(
+        self, user, organization, workspace
+    ):
+        client = _jwt_client(user, organization, workspace)
+        with patch("agentcc.services.config_push.get_gateway_client"):
+            read_guardrails = self._save_and_read_back(client)
+            resaved = client.post(
+                f"{GATEWAY_URL}/update-config/",
+                {"guardrails": read_guardrails},
+                format="json",
+            )
+        assert resaved.status_code == status.HTTP_200_OK, resaved.content
+        self._assert_secrets_kept(organization)
+
+    def test_org_config_refuses_placeholder_with_nothing_stored(
+        self, user, organization, workspace
+    ):
+        _active_config(organization, version=1, is_active=True)
+        client = _jwt_client(user, organization, workspace)
+        with patch("agentcc.services.config_push.get_gateway_client") as gw_client:
+            response = client.post(
+                ORG_CONFIGS_URL,
+                {
+                    "guardrails": {
+                        "checks": {},
+                        "key_policies": [
+                            {
+                                "id": "kp-1",
+                                "key_ids": ["gw-key-1"],
+                                "checks": {
+                                    "lakera-guard": {
+                                        "enabled": True,
+                                        "action": "block",
+                                        "config": {"api_key": ENCRYPTED_SENTINEL},
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "no saved value exists to keep" in response.content.decode()
+        assert (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+        gw_client.return_value.set_org_config.assert_not_called()
