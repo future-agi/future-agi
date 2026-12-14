@@ -47,6 +47,8 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
     # ── Gateway ──
     GATEWAY_REQUEST = "gateway_request"
     GATEWAY_CACHE_HIT = "gateway_cache_hit"
+    # Payload bytes of stored request-log rows (native unit: bytes).
+    GATEWAY_LOG_BYTES = "gateway_log_bytes"
 
     # ── Simulation ──
     VOICE_CALL = "voice_call"

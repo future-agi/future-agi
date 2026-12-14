@@ -97,9 +97,21 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
         )
 
 
+# Call types the cloud overlay adds in its own change. Until an overlay has
+# one, its events are dropped by that overlay's consumer, which is what it
+# did before; an overlay branch without it skips the case (main never does).
+OVERLAY_PENDING_CALL_TYPES = {BillingEventType.GATEWAY_LOG_BYTES.value}
+
+
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
 def test_every_event_type_is_an_api_call_type(billing, event_type):
     _skip_if_overlay_predates_new_keys(billing, event_type.value in NEW_CALL_TYPES)
+    if (
+        event_type.value in OVERLAY_PENDING_CALL_TYPES
+        and event_type.value not in billing.get_all_call_types()
+        and not _testing_main()
+    ):
+        pytest.skip(f"the cloud overlay checked out has no {event_type.value} yet")
     assert event_type.value in billing.get_all_call_types()
 
 

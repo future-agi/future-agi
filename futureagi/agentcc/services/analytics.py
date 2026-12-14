@@ -6,9 +6,8 @@ organization/workspace by the ViewSet mixin) plus time range parameters,
 and returns a plain Python dictionary ready for JSON serialization.
 """
 
-import math
 from collections import defaultdict
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 
 from django.db.models import (
@@ -110,9 +109,7 @@ def _parse_dt(raw, default):
     if dt is None:
         return default
     if dt.tzinfo is None:
-        from datetime import timezone as dt_tz
-
-        dt = dt.replace(tzinfo=dt_tz.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -128,7 +125,7 @@ def get_trunc_class(granularity):
 def _compute_percentiles(values_list, percentiles=(0.50, 0.90, 0.95, 0.99)):
     """Compute percentiles from a sorted list of numeric values."""
     if not values_list:
-        return {p: 0.0 for p in percentiles}
+        return dict.fromkeys(percentiles, 0.0)
     n = len(values_list)
     result = {}
     for p in percentiles:
@@ -254,8 +251,55 @@ def _truncate_dt(dt, granularity):
 # ---------------------------------------------------------------------------
 
 
-def get_overview_kpis(queryset, period_start, period_end):
-    """Return high-level KPIs with trend comparison vs previous period."""
+def _unstored_totals(metric_buckets, start, end):
+    """Totals of the requests counted without a stored row (log storage off)."""
+    if metric_buckets is None:
+        return None
+    qs = metric_buckets.filter(bucket_start__gte=start, bucket_start__lte=end)
+    totals = qs.aggregate(
+        total_requests=Coalesce(
+            Sum("request_count"), Value(0), output_field=IntegerField()
+        ),
+        total_tokens=Coalesce(
+            Sum("total_tokens"), Value(0), output_field=IntegerField()
+        ),
+        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+        latency_ms_sum=Coalesce(
+            Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
+        ),
+        error_count=Coalesce(Sum("error_count"), Value(0), output_field=IntegerField()),
+        cache_hit_count=Coalesce(
+            Sum("cache_hit_count"), Value(0), output_field=IntegerField()
+        ),
+    )
+    totals["models"] = set(
+        qs.filter(request_count__gt=0).values_list("model", flat=True).distinct()
+    )
+    return totals
+
+
+def _add_unstored(stored, unstored):
+    """Fold unstored-request totals into a stored-row aggregate, in place."""
+    if not unstored or not unstored["total_requests"]:
+        return
+    stored_count = stored["total_requests"]
+    count = stored_count + unstored["total_requests"]
+    latency_total = stored["avg_latency_ms"] * stored_count + unstored["latency_ms_sum"]
+    stored["avg_latency_ms"] = latency_total / count if count else 0.0
+    stored["total_requests"] = count
+    stored["total_tokens"] += unstored["total_tokens"]
+    stored["total_cost"] += unstored["total_cost"]
+    stored["error_count"] += unstored["error_count"]
+    stored["cache_hit_count"] += unstored["cache_hit_count"]
+
+
+def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
+    """Return high-level KPIs with trend comparison vs previous period.
+
+    ``metric_buckets`` holds the counters of requests whose log is not stored
+    (Gateway log storage off). They add to every count, sum and average here.
+    P95 latency is read from stored rows only.
+    """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
     )
@@ -271,6 +315,8 @@ def get_overview_kpis(queryset, period_start, period_end):
         error_count=Count("id", filter=Q(is_error=True)),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
+    current_unstored = _unstored_totals(metric_buckets, period_start, period_end)
+    _add_unstored(current, current_unstored)
 
     total_requests = current["total_requests"]
     error_rate = (
@@ -292,7 +338,13 @@ def get_overview_kpis(queryset, period_start, period_end):
     p95_latency = percentiles[0.95]
 
     # Active models
-    active_models = current_qs.values("model").distinct().count()
+    if current_unstored and current_unstored["models"]:
+        active_models = len(
+            set(current_qs.values_list("model", flat=True).distinct())
+            | current_unstored["models"]
+        )
+    else:
+        active_models = current_qs.values("model").distinct().count()
 
     # Previous period
     delta = period_end - period_start
@@ -310,6 +362,8 @@ def get_overview_kpis(queryset, period_start, period_end):
         error_count=Count("id", filter=Q(is_error=True)),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
+    prev_unstored = _unstored_totals(metric_buckets, prev_start, prev_end)
+    _add_unstored(prev, prev_unstored)
 
     prev_total = prev["total_requests"]
     prev_error_rate = (
@@ -327,7 +381,13 @@ def get_overview_kpis(queryset, period_start, period_end):
     prev_percentiles = _compute_percentiles(prev_latency_values, (0.95,))
     prev_p95 = prev_percentiles[0.95]
 
-    prev_active_models = prev_qs.values("model").distinct().count()
+    if prev_unstored and prev_unstored["models"]:
+        prev_active_models = len(
+            set(prev_qs.values_list("model", flat=True).distinct())
+            | prev_unstored["models"]
+        )
+    else:
+        prev_active_models = prev_qs.values("model").distinct().count()
 
     return {
         "total_requests": {
@@ -372,10 +432,89 @@ def get_overview_kpis(queryset, period_start, period_end):
 # ---------------------------------------------------------------------------
 
 
-def get_usage_timeseries(
-    queryset, period_start, period_end, granularity, group_by=None
+def _unstored_usage_rows(
+    metric_buckets, period_start, period_end, TruncClass, group_by
 ):
-    """Return time-bucketed usage data for charts."""
+    """Usage rows, shaped like the stored-row ones, from unstored-request counters.
+
+    The counters keep model and provider; a metadata tag group puts them under
+    the unknown group, as a stored row without that tag is.
+    """
+    if metric_buckets is None:
+        return []
+    qs = metric_buckets.filter(
+        bucket_start__gte=period_start, bucket_start__lte=period_end
+    ).annotate(bucket=TruncClass("bucket_start"))
+    fields = ["bucket"]
+    if group_by in ("model", "provider"):
+        fields.append(group_by)
+    rows = list(
+        qs.values(*fields).annotate(
+            request_count=Coalesce(
+                Sum("request_count"), Value(0), output_field=IntegerField()
+            ),
+            total_tokens=Coalesce(
+                Sum("total_tokens"), Value(0), output_field=IntegerField()
+            ),
+            input_tokens=Coalesce(
+                Sum("input_tokens"), Value(0), output_field=IntegerField()
+            ),
+            output_tokens=Coalesce(
+                Sum("output_tokens"), Value(0), output_field=IntegerField()
+            ),
+            total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+            error_count=Coalesce(
+                Sum("error_count"), Value(0), output_field=IntegerField()
+            ),
+            latency_ms_sum=Coalesce(
+                Sum("latency_ms_sum"), Value(0), output_field=IntegerField()
+            ),
+        )
+    )
+    if group_by in TAG_GROUPS:
+        for row in rows:
+            row[group_by] = UNKNOWN_GROUP
+    return [row for row in rows if row["request_count"]]
+
+
+def _merge_usage_rows(rows, unstored_rows, group_by):
+    """Add unstored-request rows to stored-row usage rows of the same bucket and group."""
+    if not unstored_rows:
+        return rows
+    by_key = {
+        (row["bucket"], row.get(group_by) if group_by else None): row for row in rows
+    }
+    for extra in unstored_rows:
+        key = (extra["bucket"], extra.get(group_by) if group_by else None)
+        latency_sum = extra.pop("latency_ms_sum")
+        row = by_key.get(key)
+        if row is None:
+            extra["avg_latency_ms"] = (
+                latency_sum / extra["request_count"] if extra["request_count"] else 0.0
+            )
+            rows.append(extra)
+            by_key[key] = extra
+            continue
+        count = row["request_count"] + extra["request_count"]
+        row["avg_latency_ms"] = (
+            (row["avg_latency_ms"] * row["request_count"] + latency_sum) / count
+            if count
+            else 0.0
+        )
+        for field in USAGE_SUMMED_FIELDS:
+            row[field] += extra[field]
+    rows.sort(key=lambda row: row["bucket"])
+    return rows
+
+
+def get_usage_timeseries(
+    queryset, period_start, period_end, granularity, group_by=None, metric_buckets=None
+):
+    """Return time-bucketed usage data for charts.
+
+    ``metric_buckets`` holds the counters of requests whose log is not stored
+    (Gateway log storage off); they add to the same buckets.
+    """
     TruncClass = get_trunc_class(granularity)
 
     filtered_qs = queryset.filter(
@@ -411,6 +550,13 @@ def get_usage_timeseries(
 
     rows = list(
         annotated.values(*values_fields).annotate(**base_annotate).order_by("bucket")
+    )
+    rows = _merge_usage_rows(
+        rows,
+        _unstored_usage_rows(
+            metric_buckets, period_start, period_end, TruncClass, group_by
+        ),
+        group_by,
     )
     if group_by in TAG_GROUPS:
         rows = _fold_small_usage_groups(rows, group_by)
