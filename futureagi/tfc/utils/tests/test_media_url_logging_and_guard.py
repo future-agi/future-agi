@@ -449,16 +449,18 @@ def test_ee_eval_media_failure_handlers_redact_urls():
 
         with patch.object(
             ee_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {pdf_url}"),
-        ):
+        ) as guarded_fetch:
             assert ee_file_processor._extract_pdf_text(pdf_url) is None
+        assert guarded_fetch.call_args.args == (pdf_url,)
         with patch.object(
             ee_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {txt_url}"),
-        ):
+        ) as guarded_fetch:
             assert ee_file_processor._fetch_text_content(txt_url) is None
+        assert guarded_fetch.call_args.args == (txt_url,)
 
     url_events = [
         ev
