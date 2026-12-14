@@ -11,7 +11,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -26,7 +25,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import {
   useErrorFeedEscalationSettings,
   useUpdateErrorFeedEscalationSettings,
@@ -320,9 +319,10 @@ export default function EscalationSettingsDialog({
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={requestClose}
+        closeLabel="Close escalation settings"
         fullWidth
         aria-labelledby="escalation-settings-title"
         PaperProps={{
@@ -386,14 +386,6 @@ export default function EscalationSettingsDialog({
                 </Typography>
               )}
             </Box>
-            <IconButton
-              aria-label="Close escalation settings"
-              onClick={requestClose}
-              disabled={mutation.isPending}
-              sx={{ p: 0.5 }}
-            >
-              <Iconify icon="line-md:close" width={20} />
-            </IconButton>
           </Stack>
         </DialogTitle>
         <DialogContent sx={{ px: 3, pt: 0.5, pb: 2.5 }}>
@@ -671,7 +663,7 @@ export default function EscalationSettingsDialog({
             </LoadingButton>
           )}
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <ConfirmDialog
         open={discardOpen}
         title="Discard changes?"

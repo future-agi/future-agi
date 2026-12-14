@@ -1,9 +1,16 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+  userEvent,
+} from "src/utils/test-utils";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
 import GuardrailConfigTab from "./GuardrailConfigTab";
+import { MASK_ACTION_WARNING } from "./guardrailChecks";
 
 vi.mock("src/utils/logger", () => ({
   logger: { warn: vi.fn() },
@@ -94,6 +101,94 @@ describe("GuardrailConfigTab -> dialog (TH-3989 repro)", () => {
   });
 });
 
+describe("GuardrailCheckDialog action", () => {
+  const pii = {
+    checkName: "pii-detection",
+    providerMeta: { label: "PII Detection" },
+  };
+  const savedMask = {
+    enabled: true,
+    action: "mask",
+    confidence_threshold: 0.6,
+    config: { remediation: "mask" },
+  };
+  const actionSelect = () => screen.getByRole("combobox", { name: "Action" });
+
+  it("offers Block, Warn and Log, not Mask, for a new rule", async () => {
+    renderDialog(pii);
+
+    expect(actionSelect()).toHaveTextContent("Block");
+    await userEvent.click(actionSelect());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Warn", "Log"]);
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+  });
+
+  it("shows a saved Mask with the warning and keeps it on an unrelated save", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    expect(actionSelect()).toHaveTextContent("Mask");
+    expect(screen.getByText(MASK_ACTION_WARNING)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith("pii-detection", {
+      enabled: true,
+      action: "mask",
+      confidence_threshold: 0.6,
+    });
+
+    // Shown as saved, but not a choice.
+    await userEvent.click(actionSelect());
+    expect(screen.getByRole("option", { name: "Mask" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("drops the warning once a supported action is chosen", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Log" }));
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({ action: "log" }),
+    );
+  });
+
+  it("in a policy, applies nothing until a supported action replaces Mask", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      ...pii,
+      onSave,
+      initialData: savedMask,
+      selectedPolicyEditor: true,
+    });
+    expect(
+      screen.getByText(/Policies accept Block, Warn or Log; choose one to save/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      action: "warn",
+      confidence_threshold: 0.6,
+      config: { remediation: "mask" },
+    });
+  });
+});
+
 describe("GuardrailConfigTab -> dialog Base URL", () => {
   const openCard = async (label, guardrails) => {
     const onChange = vi.fn();
@@ -137,15 +232,17 @@ describe("GuardrailConfigTab -> dialog Base URL", () => {
     const onChange = await openCard("Future AGI Eval", { checks: {} });
 
     fireEvent.change(screen.getByRole("textbox", { name: "Base URL" }), {
-      target: { value: "https://dev.api.futureagi.com" },
+      target: { value: "https://api.futureagi.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const saved = onChange.mock.calls[0][0].checks["futureagi-eval"];
-    expect(saved.config.base_url).toBe("https://dev.api.futureagi.com");
+    expect(saved.config.base_url).toBe("https://api.futureagi.com");
   });
 
-  it.each(["https://api.futureagi.com", "https://dev.api.futureagi.com"])(
+  // The backend accepts only these two kinds of Base URL: Future AGI's API,
+  // and this platform's own (http on a self-hosted install).
+  it.each(["https://api.futureagi.com", "http://localhost:8000"])(
     "preserves an explicitly saved Future AGI Eval URL: %s",
     async (baseUrl) => {
       const onChange = await openCard("Future AGI Eval", {

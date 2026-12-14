@@ -35,6 +35,13 @@ def test_a_minimum_is_enforced():
             env_int("N", 7, env={"N": raw}, minimum=1)
 
 
+def test_a_maximum_is_enforced():
+    assert env_int("N", 7, env={"N": "10"}, minimum=1, maximum=10) == 10
+    for raw in ("11", str(sys.maxsize)):
+        with pytest.raises(ImproperlyConfigured, match=r"^N must be between 1 and 10$"):
+            env_int("N", 7, env={"N": raw}, minimum=1, maximum=10)
+
+
 def test_a_minimum_of_zero_is_enforced():
     assert env_int("N", 7, env={"N": "0"}, minimum=0) == 0
     with pytest.raises(ImproperlyConfigured, match=r"^N must be between 0 and "):

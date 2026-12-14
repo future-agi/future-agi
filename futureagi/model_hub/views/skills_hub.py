@@ -20,6 +20,7 @@ from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.selectors import skills_hub as selectors
 from model_hub.selectors.skills_hub_v12 import get_resource
 from model_hub.serializers import skills_hub as s
+from model_hub.serializers.skills_schema import UnionVariantsInspector
 from model_hub.services.skills_hub import (
     checks,
     compare,
@@ -251,7 +252,7 @@ def zip_response(request, bundles, *, skipped=None):
 
 
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.LibraryQuery)
+    @contract(s.SkillPage, query=s.SkillLibraryQuery)
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
@@ -272,12 +273,19 @@ class SkillListView(SkillsView):
             request.workspace,
             None if request.skill_principal.kind == "system_key" else request.user,
         )
+        from simulate.services.agent_skills import skills_used_by_counts
+
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
             latest_versions={v.skill_id: v for v in latest},
+            used_by_counts=skills_used_by_counts(
+                ids,
+                organization_id=request.organization.pk,
+                workspace_id=request.workspace.pk,
+            ),
         )
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
@@ -299,6 +307,13 @@ class SkillTemplatesView(SkillsView):
         )
 
 
+class SkillLimitsView(SkillsView):
+    @contract(s.Limits)
+    def get(self, request):
+        # The module holds the bounds loaded from the SKILLS_MAX_* settings.
+        return self.output(request, s.Limits, limits)
+
+
 class SkillChecksView(SkillsView):
     @contract(s.ChecksResult, body=s.ChecksRequest)
     def post(self, request):
@@ -311,13 +326,42 @@ class SkillChecksView(SkillsView):
 
 
 class SkillPushView(SkillsView):
-    @contract(s.PushResult, body=s.PushRequest, status=201)
+    @contract(
+        s.PushResult,
+        body=s.PushRequest,
+        status=201,
+        responses={
+            200: s.envelope(s.PushOutcome),
+            422: s.SkillsUnprocessableError,
+        },
+        # Registers the PushPreview definition that only the 200 x-anyOf names.
+        field_inspectors=[UnionVariantsInspector],
+        operation_description="Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
+    )
     def post(self, request):
+        # Body-only fields in the query string would otherwise be ignored, and a
+        # misplaced dry_run or head precondition must never become a real write.
+        misplaced = sorted(set(request.query_params) & set(s.PushRequest().fields))
+        if misplaced:
+            return GeneralMethods().custom_error_response(
+                400,
+                {field: ["Send this field in the JSON body."] for field in misplaced},
+                code="invalid_selector",
+            )
+        data = dict(request.validated_data)
+        if data.pop("dry_run", False):
+            preview = versions.preview_publish_by_name(
+                organization=request.organization,
+                workspace=request.workspace,
+                actor=self.actor(request),
+                **data,
+            )
+            return self.output(request, s.PushPreview, preview)
         result = versions.publish_by_name(
             organization=request.organization,
             workspace=request.workspace,
             actor=self.actor(request),
-            **request.validated_data,
+            **data,
         )
         return self.output(
             request,
@@ -419,7 +463,9 @@ class SkillDownloadView(SkillsView):
             )
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         bundles, skipped, fetched = [], [], []
         for name in names:
@@ -648,9 +694,13 @@ class SkillDraftView(SkillsView):
         )
         return self.output(request, s.DraftOut, result)
 
-    @contract(body=s.EmptyRequest, status=204)
+    @contract(body=s.EmptyRequest, query=s.DiscardDraftQuery, status=204)
     def delete(self, request, skill_id):
-        drafts.discard_draft(skill=self.skill(request, skill_id), user=request.user)
+        drafts.discard_draft(
+            skill=self.skill(request, skill_id),
+            user=request.user,
+            **request.validated_query_data,
+        )
         return Response(status=204)
 
 
@@ -838,7 +888,8 @@ class SkillImportView(SkillsView):
                     files=item["files"],
                     note="",
                     labels=data["labels"],
-                    tags=existing.tags if existing else [],
+                    # Tags omitted: an existing skill keeps its tags under the
+                    # row lock, and a new skill starts untagged.
                     acknowledge_warnings=data["acknowledge_warnings"],
                     expected_release_revision=data["expected_release_revisions"].get(
                         key, MISSING

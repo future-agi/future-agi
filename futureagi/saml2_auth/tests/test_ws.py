@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -7,15 +8,35 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from saml2_auth.tests.ws_helpers import (
     graph_socket,
     no_outbound_frame,
     receive_close_code,
 )
 from sockets.saml_guard import SamlSocketGuard
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.integration]
+
+
+def _seat(user, workspace):
+    """A seat for ``user`` in ``workspace``. A member with no seat in the
+    socket's organization is refused at connect, before any frame."""
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization_id=workspace.organization_id
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
 
 
 @pytest.mark.asyncio
@@ -59,12 +80,16 @@ async def test_graph_consumer_foreign_project_frame_denied(
     _row, token = await sync_to_async(make_saml_token)(
         saml_tenants.ab, saml_tenants.org_a, idp_a
     )
+    await sync_to_async(_seat)(saml_tenants.ab, saml_tenants.workspace_a)
+    frozen = gc.get_freeze_count()
     socket = await graph_socket(token)
     try:
         await socket.send_json_to({"projectId": str(project_b.id), "graph": ""})
         close_code = await receive_close_code(socket)
 
         assert close_code == 4003
+        # Loading the app leaves the test heap collectable.
+        assert gc.get_freeze_count() == frozen
     finally:
         await socket.disconnect()
 

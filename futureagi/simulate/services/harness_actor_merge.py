@@ -125,6 +125,29 @@ def id_from(name: str, taken: set[str]) -> str:
     return made
 
 
+def role_as_written(role: str, cast: list[ActorRecord], actor_id: str) -> str:
+    """A role with its spacing collapsed, or another actor's role as written there when the two differ only in case
+    or spacing, so the cast groups by role; the harness's builder applies the same rule."""
+    role = " ".join(role.split())
+    return next(
+        (
+            one["role"]
+            for one in cast
+            if one.get("id") != actor_id
+            and isinstance(one.get("role"), str)
+            and " ".join(one["role"].split()).casefold() == role.casefold()
+        ),
+        role,
+    )
+
+
+def role_note(sent: str, written: str) -> str:
+    """What the write says when a typed role took another actor's spelling, as the harness's builder says it."""
+    if written == " ".join(sent.split()):
+        return ""
+    return f"Role written as {written!r}, as for the others in that part."
+
+
 def _lines(values: list[str]) -> list[str]:
     """Each line typed, trimmed, without the empty ones."""
     return [

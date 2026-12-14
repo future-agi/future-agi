@@ -23,7 +23,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 }));
 
 const releases = vi.fn();
-vi.mock("src/api/harness/releases", () => ({
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => releases(),
   createHarnessAdaptation: vi.fn(),
   useHarnessReleaseFit: () => ({}),
@@ -62,6 +63,9 @@ const LOADED = {
 
 const onWayChange = vi.fn();
 const client = new QueryClient();
+client.setQueryData(["agents", "connect", "availability"], {
+  reading_enabled: true,
+});
 const drawer = (way) => (
   <QueryClientProvider client={client}>
     <BuildEnvironmentDrawer

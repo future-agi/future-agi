@@ -3004,8 +3004,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """Build a lightweight eval-pass-rate query for a page of user IDs.
 
         Runs AFTER the main ``build()`` query returns the paginated page.
-        Only joins eval_logger against the page's users (not all users),
-        avoiding the expensive full-table FINAL scan in the hot path.
+        Only joins eval_logger against the page's users (not all users), so
+        the main page query never touches eval_logger. The eval table is
+        still read under FINAL here; the join compares its trace_id, in its
+        declared type, to the page key cast to that type. Users with no
+        matching eval row are absent and filled in by the caller.
         """
         project_config_map = {
             str(project_id): tuple(
@@ -3066,8 +3069,15 @@ class UserListQueryBuilder(BaseQueryBuilder):
             avg(eval_scan.output_float) AS avg_output_float
         FROM {eval_table} AS eval_scan FINAL
         INNER JOIN user_traces AS ut
-            ON eval_scan.trace_id = toUUIDOrNull(ut.trace_id)
+            -- Legacy loggers may store text. Inspect the declared type without
+            -- reading a logger row, and cast only keys from the bounded page.
+            ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id,
+                toTypeName(assumeNotNull((SELECT probe.trace_id FROM {eval_table} AS probe LIMIT 0))))
         WHERE {eval_nd}
+          -- A String logger stores trace-less evals as ''; an empty page key
+          -- must not match them. With the page key non-empty, the equality
+          -- cannot reach an eval-side '' row, so no eval-side filter is needed.
+          AND ut.trace_id != ''
           AND {eval_scope_filter}
         GROUP BY ut.end_user_id
         """

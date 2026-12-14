@@ -9,6 +9,7 @@ from typing import Any
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    filtered_window_statement,
 )
 from tracer.services.clickhouse.query_builders.graph_monetary_usage import (
     graph_monetary_rows_sql,
@@ -838,7 +839,7 @@ class UserDetailTimeSeriesQueryBuilderV2(V2RewriteMixin, BaseQueryBuilder):
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
-        return query, self.params
+        return filtered_window_statement(query, self.params, self.filters)
 
 
 __all__ = [

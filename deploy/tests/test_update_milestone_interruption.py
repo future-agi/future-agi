@@ -201,6 +201,52 @@ class InterruptionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(row['causes'], [dict(exception_type='ManualRelease', reason='suite_timed_out',
             location='processes.py:123')])
 
+    def test_helper_exit_code_stderr_class_and_state_cross_the_real_recovery_fork(self):
+        from deploy.update.processes import ProcessError
+        driver = self.driver
+        def recover():
+            if driver.output.name != 'interruption-extract_intent':
+                return
+            try:
+                raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=2,
+                                   stderr_class='unexpected_eof', helper_state='running')
+            except ProcessError as cause:
+                raise GuardRefused(ReasonCode.RECOVERY_REQUIRED) from cause
+        driver.recover = recover
+        row = self.run_failed()[-1]
+        self.assertEqual(row['boundary'], 'extract_intent')
+        self.assertEqual(row['collection_status'], 'collected')
+        self.assertEqual([row['causes'][0][k] for k in ('exception_type', 'reason')],
+                         ['GuardRefused', 'recovery_required'])
+        cause = row['causes'][-1]
+        keys = ('exception_type', 'reason', 'exit_code', 'stderr_class', 'helper_state')
+        self.assertEqual({k: cause[k] for k in keys},
+                         dict(exception_type='ProcessError', reason='process_failed', exit_code=2,
+                              stderr_class='unexpected_eof', helper_state='running'))
+
+    def test_helper_fields_are_closed_values_and_anything_else_is_filtered(self):
+        base = dict(exception_type='ProcessError', reason='process_failed', location='processes.py:285')
+        row = self.projection(dict(causes=[dict(base, exit_code=-15, stderr_class='tar_error', helper_state='exited')]))
+        self.assertEqual(row['collection_status'], 'collected')
+        self.assertEqual(row['causes'], [dict(base, exit_code=-15, stderr_class='tar_error', helper_state='exited')])
+        for field, value in (('exit_code', '2'), ('exit_code', 2.0), ('exit_code', True), ('exit_code', 100000),
+                             ('stderr_class', PRIVATE), ('stderr_class', ['tar_error']),
+                             ('helper_state', PRIVATE), ('helper_state', None)):
+            with self.subTest(field=field, value=value):
+                row = self.projection(dict(causes=[dict(base, **{field: value})]))
+                self.assertEqual(row['collection_status'], 'filtered')
+                self.assertEqual(row['causes'], [base])
+                self.assertNotIn(PRIVATE, json.dumps(row))
+
+    def test_process_fields_are_only_taken_from_process_errors(self):
+        from deploy.update.processes import ProcessError
+        self.assertEqual(m.interruption_process_fields(ProcessError(ReasonCode.PROCESS_FAILED)), {})
+        self.assertEqual(m.interruption_process_fields(ProcessError(ReasonCode.PROCESS_FAILED, returncode=0,
+            stderr_class='none')), dict(exit_code=0, stderr_class='none'))
+        lookalike = RuntimeError(PRIVATE)
+        lookalike.returncode, lookalike.stderr_class = 2, PRIVATE
+        self.assertEqual(m.interruption_process_fields(lookalike), {})
+
     def test_malformed_shapes_nonregular_files_and_io_errors_are_bounded(self):
         for document in (None, [], {}, {'causes': []}, {'causes': {}}, {'causes': [None]},
                          {'causes': [dict(exception_type='ProcessError'), None]}):

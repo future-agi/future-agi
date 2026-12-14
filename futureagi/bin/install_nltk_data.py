@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import ssl
 import time
 import urllib.request
 import zipfile
@@ -156,6 +157,12 @@ def _download(package_path: str, *, sleep: Callable[[int], None] = time.sleep) -
                 if not 500 <= exc.code < 600:
                     raise
                 exc.close()
+            elif isinstance(exc, URLError) and isinstance(
+                exc.reason, ssl.SSLCertVerificationError
+            ):
+                # A certificate the build host does not trust fails the same way
+                # on every attempt; waiting ~65 s for it only delays the error.
+                raise
             delay = next(delays, None)
             if delay is None:
                 raise RuntimeError(f"Failed to download {package_path}") from exc

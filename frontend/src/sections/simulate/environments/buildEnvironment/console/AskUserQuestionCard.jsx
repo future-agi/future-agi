@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Box,
   Stack,
@@ -7,6 +7,7 @@ import {
   Button,
   TextField,
   Checkbox,
+  Radio,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 
@@ -80,9 +81,12 @@ export default function AskUserQuestionCard({
   resolved: resolvedProp = false,
   answerText,
   answerFailed,
+  closed,
 }) {
+  const groupName = useId();
   const [answer, setAnswer] = useState({ pick: null, picks: [], other: "" });
   const [resolved, setResolved] = useState(null);
+  const otherInput = useRef(null);
 
   const otherIndex = question.options.length;
   const otherActive = answer.other.trim().length > 0;
@@ -108,7 +112,8 @@ export default function AskUserQuestionCard({
         };
       });
     } else {
-      setAnswer((a) => ({ ...a, pick: i }));
+      // One choice: picking an option clears a typed answer.
+      setAnswer((a) => ({ ...a, pick: i, other: "" }));
     }
   };
 
@@ -133,6 +138,10 @@ export default function AskUserQuestionCard({
 
   // Resolved either by this session's submit (internal state) or because the
   // conversation came back already answered (props) — e.g. after a page refresh.
+  if (closed && !resolved && !resolvedProp) {
+    return <ClosedSummary question={question} reason={closed.reason} />;
+  }
+
   if (resolved || resolvedProp) {
     return (
       <ResolvedSummary
@@ -158,7 +167,7 @@ export default function AskUserQuestionCard({
       {/* header */}
       <Stack
         direction="row"
-        alignItems="center"
+        alignItems="flex-start"
         spacing={1}
         sx={{ px: 2, py: 1.5 }}
       >
@@ -181,7 +190,12 @@ export default function AskUserQuestionCard({
       </Stack>
 
       {/* options */}
-      <Stack spacing={0.5} sx={{ px: 1.5, pb: 1 }}>
+      <Stack
+        spacing={0.75}
+        role={question.multiSelect ? "group" : "radiogroup"}
+        aria-label={question.prompt}
+        sx={{ px: 1.5, pb: 1 }}
+      >
         {question.options.map((opt, i) => (
           <AskOptionRow
             key={opt.label}
@@ -189,8 +203,8 @@ export default function AskUserQuestionCard({
             description={opt.description}
             selected={rowIsSelected(i)}
             multi={question.multiSelect}
-            index={i + 1}
             onSelect={() => pick(i)}
+            groupName={groupName}
           />
         ))}
         {!question.optionsOnly && (
@@ -198,20 +212,26 @@ export default function AskUserQuestionCard({
             label="Other"
             selected={otherActive}
             multi={question.multiSelect}
-            index={otherIndex + 1}
-            onSelect={() => {
-              /* focused when the user types */
-            }}
+            // Picked by typing: the row hands focus to its text box.
+            onSelect={() => otherInput.current?.focus()}
             bottomChildren={
               <TextField
                 size="small"
                 fullWidth
                 variant="outlined"
                 value={answer.other}
-                onChange={(e) =>
-                  setAnswer((a) => ({ ...a, other: e.target.value }))
-                }
+                onChange={(e) => {
+                  const other = e.target.value;
+                  // One choice: typing an answer clears the picked option.
+                  setAnswer((a) => ({
+                    ...a,
+                    other,
+                    pick: question.multiSelect || !other.trim() ? a.pick : null,
+                  }));
+                }}
                 placeholder="Type your own answer here"
+                inputRef={otherInput}
+                inputProps={{ "aria-label": "Other answer" }}
                 InputProps={{
                   sx: {
                     typography: "m3",
@@ -262,6 +282,44 @@ AskUserQuestionCard.propTypes = {
   answerText: PropTypes.string,
   // The server did not take the answer: shown failed with its reason.
   answerFailed: PropTypes.shape({ reason: PropTypes.string }),
+  closed: PropTypes.shape({ reason: PropTypes.string }),
+};
+
+function ClosedSummary({ question, reason }) {
+  return (
+    <Box
+      data-testid="question-closed"
+      sx={{
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.neutral",
+        px: 2,
+        py: 1.5,
+      }}
+    >
+      <Prompt text={question.prompt} />
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        spacing={0.75}
+        sx={{ mt: 0.75 }}
+      >
+        <Iconify
+          icon="solar:clock-circle-linear"
+          width={14}
+          sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
+        />
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {reason}
+        </Typography>
+      </Stack>
+    </Box>
+  );
+}
+ClosedSummary.propTypes = {
+  question: PropTypes.object.isRequired,
+  reason: PropTypes.string,
 };
 
 function AskOptionRow({
@@ -269,67 +327,85 @@ function AskOptionRow({
   description,
   selected,
   multi,
-  index,
   onSelect,
   bottomChildren,
+  groupName,
 }) {
+  const descriptionId = useId();
   return (
+    // The row is the control: it takes the click, the keys and the checked state.
     <Box
-      onClick={onSelect}
+      role={multi ? "checkbox" : "radio"}
+      aria-label={label}
+      aria-describedby={description ? descriptionId : undefined}
+      aria-checked={Boolean(selected)}
+      tabIndex={0}
+      onClick={(event) => {
+        if (bottomChildren && event.target.closest("input")) return;
+        onSelect();
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === " " || event.key === "Enter") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       sx={{
         p: 1.5,
         borderRadius: "8px",
         cursor: "pointer",
-        bgcolor: "background.neutral",
-        "&:hover": { bgcolor: "action.hover" },
+        border: "1px solid",
+        borderColor: selected ? "text.primary" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
+        "&:hover": { bgcolor: selected ? "action.selected" : "action.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "text.primary",
+          outlineOffset: 2,
+        },
       }}
     >
-      <Stack direction="row" alignItems="flex-start" spacing={1.5}>
-        <Box flex={1} minWidth={0}>
-          <Typography
-            sx={{ typography: "s1", fontWeight: 500, color: "text.primary" }}
-          >
-            {label}
-          </Typography>
-          {description && (
-            <Typography
-              sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-            >
-              {description}
-            </Typography>
-          )}
-        </Box>
+      <Stack direction="row" alignItems="flex-start" spacing={1.25}>
         {multi ? (
-          // The theme's checkbox as a display: the row owns the click.
           <Checkbox
             checked={Boolean(selected)}
             tabIndex={-1}
             size="small"
             onChange={() => {}}
             inputProps={{ "aria-hidden": true }}
-            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
           />
         ) : (
-          <Box
+          <Radio
+            checked={Boolean(selected)}
+            tabIndex={-1}
+            size="small"
+            name={groupName}
+            onChange={() => {}}
+            inputProps={{ "aria-hidden": true }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
+          />
+        )}
+        <Box flex={1} minWidth={0}>
+          <Typography
             sx={{
-              minWidth: 24,
-              height: 20,
-              px: 0.75,
-              borderRadius: "4px",
-              flexShrink: 0,
-              mt: "1px",
-              display: "grid",
-              placeItems: "center",
-              bgcolor: selected ? "text.primary" : "action.selected",
-              color: selected ? "background.paper" : "text.secondary",
-              typography: "s3",
-              fontWeight: 500,
-              fontVariantNumeric: "tabular-nums",
+              typography: "s1",
+              fontWeight: selected ? 500 : 400,
+              color: "text.primary",
             }}
           >
-            {index}
-          </Box>
-        )}
+            {label}
+          </Typography>
+          {description && (
+            <Typography
+              id={descriptionId}
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+            >
+              {description}
+            </Typography>
+          )}
+        </Box>
       </Stack>
       {bottomChildren}
     </Box>
@@ -340,9 +416,9 @@ AskOptionRow.propTypes = {
   description: PropTypes.string,
   selected: PropTypes.bool,
   multi: PropTypes.bool,
-  index: PropTypes.number,
   onSelect: PropTypes.func,
   bottomChildren: PropTypes.node,
+  groupName: PropTypes.string,
 };
 
 /**

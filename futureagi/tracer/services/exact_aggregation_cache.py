@@ -23,6 +23,8 @@ from uuid import UUID, uuid4
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 logger = structlog.get_logger(__name__)
 
@@ -31,6 +33,9 @@ logger = structlog.get_logger(__name__)
 # namespace could otherwise serve results computed by pre-deploy code.
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
 _CACHE_VERSION = 5
+SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
+ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
+GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"
 # Admission is a shared resource guard, not a result contract. Preserve its
 # deployed key across semantic cache bumps so rolling workers do not each get
 # an independent allowance for the same project's expensive queries.
@@ -238,6 +243,28 @@ end
 return removed
 """
 
+# What a cache round trip can raise: django-redis wraps redis failures in
+# ConnectionInterrupted (not a RedisError), a raw ``eval`` raises RedisError,
+# and socket-level failures are OSError.
+_SLOT_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
+
+_REDIS_FENCED_RELEASE_SLOT_SCRIPT = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+
+
+class ExactRefreshBusy(RuntimeError):
+    """An exact read found its single-flight slot held by another read.
+
+    Busy is temporary capacity, not a query failure: the worker finishes the
+    refresh claim without recording a failed state or publishing anything, so
+    the next poll schedules it again (as for a deferred admission).
+    """
+
 
 @dataclass(frozen=True)
 class ExactAggregationSnapshot:
@@ -279,12 +306,37 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+# B7 (SKILLS_LOAD_VIA_DENYLIST) is applied in the SQL, which only runs on a
+# miss. An identity that can read skill loads (a SKILL filter item, a
+# skill.* column, a skill-version split) therefore keys on the active
+# denylist, so a change reads as a miss rather than serving loads it now
+# denies. The match is deliberately broad: a false positive only costs one
+# recompute after a denylist change. Other identities, and every identity
+# while the denylist is empty, keep their keys byte for byte. A worker whose
+# denylist differs mid-restart computes other lock keys, so its refresh is
+# fenced out at activation and cannot publish under this key.
+_SKILL_IDENTITY_MARKER = "skill"
+
+
+def _skill_load_via_key_suffix() -> str:
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_load_via_denylist_fingerprint,
+    )
+
+    fingerprint = skill_load_via_denylist_fingerprint()
+    # Canonical JSON escapes control characters, so no identity ends in "\n".
+    return f"\nskill-load-via-denylist:{fingerprint}" if fingerprint else ""
+
+
 def snapshot_cache_key(namespace: str, identity: Any) -> str:
     """Return a tenant-safe fixed-width key for one normalized query."""
 
     if not namespace:
         raise ValueError("snapshot namespace is required")
-    digest = hashlib.sha256(_canonical_json(identity).encode("utf-8")).hexdigest()
+    canonical = _canonical_json(identity)
+    if _SKILL_IDENTITY_MARKER in canonical.lower():
+        canonical += _skill_load_via_key_suffix()
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return f"exact-aggregation:v{_CACHE_VERSION}:{namespace}:{digest}"
 
 
@@ -615,6 +667,7 @@ def _claim_exact_refresh_admission(
     *,
     lease_seconds: int,
     limit: int | None = None,
+    strict: bool = False,
 ) -> bool:
     """Admit a bounded number of distinct exact jobs per tenant scope.
 
@@ -664,6 +717,8 @@ def _claim_exact_refresh_admission(
             )
             return True
     except Exception:
+        if strict:
+            raise
         logger.warning(
             "exact_aggregation_scope_admission_failed",
             exc_info=True,
@@ -678,6 +733,7 @@ def _renew_exact_refresh_admission(
     token: str,
     *,
     lease_seconds: int,
+    strict: bool = False,
 ) -> bool:
     admission_key = _scope_admission_key(identity)
     if admission_key is None:
@@ -713,6 +769,8 @@ def _renew_exact_refresh_admission(
             )
             return True
     except Exception:
+        if strict:
+            raise
         logger.warning(
             "exact_aggregation_scope_admission_renew_failed",
             exc_info=True,
@@ -847,6 +905,16 @@ def _refresh_status_timeout_seconds() -> float:
     return min(2.0, max(0.05, configured))
 
 
+def exact_refresh_workers_ready(namespace: str) -> bool:
+    if namespace in {
+        ORDERED_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    }:
+        return settings.DASHBOARD_V1_REFRESH_WORKERS_READY
+    return True
+
+
 def _configured_exact_aggregation_task_queue() -> str | None:
     from tfc.temporal.queues import configured_exact_aggregation_task_queue
 
@@ -869,6 +937,33 @@ def _decorate(snapshot: ExactAggregationSnapshot) -> Any:
     raise TypeError("exact aggregation payload must be a mapping or list")
 
 
+def _normalize_cached_graph_buckets(namespace: str, payload: Any) -> None:
+    """Older workers stored naive UTC bucket strings. Adapt only the response copy."""
+    if namespace not in {
+        "observe-system-graph",
+        "observe-session-system-graph",
+        "observe-user-system-graph",
+        "observe-eval-graph",
+        "observe-eval-chart-series",
+        "observe-annotation-graph",
+    }:
+        return
+    series_list = payload if isinstance(payload, list) else [payload]
+    for series in series_list:
+        if not isinstance(series, dict) or not isinstance(series.get("data"), list):
+            continue
+        for point in series["data"]:
+            stamp = point.get("timestamp") if isinstance(point, dict) else None
+            if not isinstance(stamp, str) or stamp.endswith(("+00:00", "Z")):
+                continue
+            try:
+                bucket = datetime.fromisoformat(stamp)
+            except ValueError:
+                continue
+            if bucket.tzinfo is None:
+                point["timestamp"] = bucket.replace(tzinfo=UTC).isoformat()
+
+
 def read_exact_snapshot(namespace: str, identity: Any) -> Any | None:
     key = snapshot_cache_key(namespace, identity)
     try:
@@ -886,13 +981,15 @@ def read_exact_snapshot(namespace: str, identity: Any) -> Any | None:
     payload = stored.get("payload")
     if not isinstance(completed_at, str) or not isinstance(payload, (dict, list)):
         return None
-    return _decorate(
+    response = _decorate(
         ExactAggregationSnapshot(
             payload=payload,
             completed_at=completed_at,
             cache_hit=True,
         )
     )
+    _normalize_cached_graph_buckets(namespace, response)
+    return response
 
 
 def publish_exact_snapshot(namespace: str, identity: Any, payload: Any) -> Any:
@@ -937,6 +1034,56 @@ def _redis_cache_client() -> Any | None:
         return cache.client
     except AttributeError:
         return None
+
+
+def claim_single_flight_slot(key: str, *, timeout_seconds: int) -> str | None:
+    """Take a token-owned slot with ``cache.add``, or ``None`` while it is held.
+
+    The slot expires after ``timeout_seconds``, so a holder that crashed
+    cannot block longer than that. Release it with ``release_single_flight_slot``
+    and the returned token.
+    """
+
+    if type(timeout_seconds) is not int or timeout_seconds <= 0:
+        raise ValueError("single-flight slot timeout must be a positive int")
+    token = uuid4().hex
+    if cache.add(key, token, timeout=timeout_seconds):
+        return token
+    return None
+
+
+def release_single_flight_slot(key: str, token: str) -> bool:
+    """Release the slot only while ``token`` still owns it.
+
+    A holder whose slot expired and was taken by another read cannot delete
+    the new owner's slot. A cache transport error (``_SLOT_CACHE_ERRORS``) is
+    logged, not raised: the slot's own timeout frees it. Anything else is a
+    programming error and propagates.
+    """
+
+    if not token:
+        return False
+    try:
+        redis_client = _redis_cache_client()
+        if redis_client is None:
+            # LocMemCache in unit tests: one fenced critical section.
+            with _CACHE_FENCE_FALLBACK_LOCK:
+                if cache.get(key) != token:
+                    return False
+                cache.delete(key)
+                return True
+        raw_client = redis_client.get_client(write=True)
+        return bool(
+            raw_client.eval(
+                _REDIS_FENCED_RELEASE_SLOT_SCRIPT,
+                1,
+                redis_client.make_key(key),
+                redis_client.encode(token),
+            )
+        )
+    except _SLOT_CACHE_ERRORS:
+        logger.warning("exact_aggregation_single_flight_release_failed", exc_info=True)
+        return False
 
 
 def _publish_fenced_snapshot(
@@ -1205,9 +1352,11 @@ def _recover_ambiguous_redis_refresh_claim(
 def begin_exact_refresh(namespace: str, identity: Any) -> str | None:
     """Atomically claim the pre-activity dispatch lease for a query.
 
-    The worker must call :func:`activate_exact_refresh` before doing any work.
-    If no compatible Temporal worker starts the activity, both keys expire and
-    the next ordinary poll can safely enqueue a fresh, uniquely fenced claim.
+    The worker must call :func:`start_exact_refresh` and do work only when it
+    returns ``"started"``; :func:`activate_exact_refresh` then renews the lease
+    while the work runs. If no compatible Temporal worker starts the activity,
+    both keys expire and the next ordinary poll can safely enqueue a fresh,
+    uniquely fenced claim.
     """
 
     token = uuid4().hex
@@ -1346,6 +1495,37 @@ def record_exact_refresh_dispatch(
         return False
 
 
+def _promote_exact_refresh(namespace: str, identity: Any, token: str) -> int | None:
+    """Return the running lease duration, or None if this token does not own it."""
+
+    if not token:
+        return None
+    lock_key = _refresh_lock_key(namespace, identity)
+    state_key = _refresh_state_key(namespace, identity)
+    running_state = {"status": "running", "token": token, "phase": "running"}
+    running_seconds = _refresh_lock_seconds()
+    redis_client = _redis_cache_client()
+    if redis_client is None:
+        with _CACHE_FENCE_FALLBACK_LOCK:
+            if cache.get(lock_key) != token:
+                return None
+            cache.set(lock_key, token, timeout=running_seconds)
+            cache.set(state_key, running_state, timeout=running_seconds)
+            return running_seconds
+
+    raw_client = redis_client.get_client(write=True)
+    activated = raw_client.eval(
+        _REDIS_FENCED_ACTIVATE_SCRIPT,
+        2,
+        redis_client.make_key(lock_key),
+        redis_client.make_key(state_key),
+        redis_client.encode(token),
+        running_seconds * 1000,
+        redis_client.encode(running_state),
+    )
+    return running_seconds if activated else None
+
+
 def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
     """Promote a current dispatch lease to the long running-query lease.
 
@@ -1354,35 +1534,9 @@ def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
     if a later poll has already claimed and queued a replacement refresh.
     """
 
-    if not token:
-        return False
     try:
-        lock_key = _refresh_lock_key(namespace, identity)
-        state_key = _refresh_state_key(namespace, identity)
-        running_state = {"status": "running", "token": token, "phase": "running"}
-        running_seconds = _refresh_lock_seconds()
-        redis_client = _redis_cache_client()
-        if redis_client is None:
-            with _CACHE_FENCE_FALLBACK_LOCK:
-                if cache.get(lock_key) != token:
-                    return False
-                cache.set(lock_key, token, timeout=running_seconds)
-                cache.set(state_key, running_state, timeout=running_seconds)
-                activated = True
-        else:
-            raw_client = redis_client.get_client(write=True)
-            activated = bool(
-                raw_client.eval(
-                    _REDIS_FENCED_ACTIVATE_SCRIPT,
-                    2,
-                    redis_client.make_key(lock_key),
-                    redis_client.make_key(state_key),
-                    redis_client.encode(token),
-                    running_seconds * 1000,
-                    redis_client.encode(running_state),
-                )
-            )
-        if not activated:
+        running_seconds = _promote_exact_refresh(namespace, identity, token)
+        if running_seconds is None:
             return False
         return _renew_exact_refresh_admission(
             identity,
@@ -1400,6 +1554,41 @@ def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
             exc_info=True,
         )
         return False
+
+
+def start_exact_refresh(namespace: str, identity: Any, token: str) -> str:
+    """Promote and admit an initial delivery before any query starts."""
+
+    try:
+        running_seconds = _promote_exact_refresh(namespace, identity, token)
+        if running_seconds is None:
+            return "not_current"
+        if _renew_exact_refresh_admission(
+            identity, token, lease_seconds=running_seconds, strict=True
+        ) or _claim_exact_refresh_admission(
+            identity, token, lease_seconds=running_seconds, strict=True
+        ):
+            return "started"
+    except Exception:
+        logger.warning(
+            "exact_aggregation_refresh_activation_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+        return "error"
+
+    logger.info("exact_aggregation_refresh_activation_deferred", namespace=namespace)
+    try:
+        finish_exact_refresh(namespace, identity, token, succeeded=True)
+    except Exception:
+        # Capacity was refused even if cleanup failed. The activity's finally
+        # will attempt the same fenced, non-failing disposition again.
+        logger.warning(
+            "exact_aggregation_refresh_finish_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+    return "deferred"
 
 
 def finish_exact_refresh(
@@ -1875,10 +2064,13 @@ def read_or_schedule_exact_snapshot(
             return None
         return snapshot
 
+    # State before snapshot, for the same reason as the re-read below: a
+    # publish between the reads is then seen as running or as the new snapshot,
+    # never as an older snapshot with no refresh in progress.
+    state = exact_refresh_state(namespace, normalized_identity)
     previous = read_servable(normalized_identity)
     if previous is None and stale_identity is not None:
         previous = read_servable(stale_identity)
-    state = exact_refresh_state(namespace, normalized_identity)
     if (
         revalidate_open_window
         and previous is not None
@@ -1912,10 +2104,8 @@ def read_or_schedule_exact_snapshot(
         )
 
     task_queue = _configured_exact_aggregation_task_queue()
-    if task_queue is None:
-        # A typo must never create a long-lived claim for a queue with no
-        # worker. Preserve an existing exact snapshot, otherwise expose only
-        # the existing sanitized failed-refresh envelope.
+    if task_queue is None or not exact_refresh_workers_ready(namespace):
+        # Claim work only when the configured queue can serve this namespace.
         if previous is not None:
             return _decorate_refresh_state(previous, "failed")
         return _decorate_refresh_state(pending_payload, "failed")
@@ -1966,8 +2156,12 @@ def read_or_schedule_exact_snapshot(
     # Eager test execution (or an exceptionally fast worker) may have already
     # published before enqueue returned. Re-read once; production requests do
     # not wait or poll here.
-    current = read_servable(normalized_identity)
+    # Read the refresh state before the snapshot. A worker publishes the
+    # snapshot and clears the state in one fenced step; reading the snapshot
+    # first could miss a publish that lands between the two reads and then
+    # find no state, which reads as a refresh that was never queued.
     current_state = exact_refresh_state(namespace, normalized_identity)
+    current = read_servable(normalized_identity)
     if current is not None:
         return _decorate_refresh_state(current, current_state)
     if previous is not None:
@@ -1993,9 +2187,12 @@ __all__ = [
     "EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS",
+    "ExactRefreshBusy",
     "activate_exact_refresh",
     "begin_exact_refresh",
+    "claim_single_flight_slot",
     "exact_refresh_state",
+    "exact_refresh_workers_ready",
     "exact_payload_is_complete",
     "finish_exact_refresh",
     "mark_refresh_failed",
@@ -2009,5 +2206,7 @@ __all__ = [
     "raw_observe_identity_key",
     "read_exact_snapshot",
     "refresh_failure_seconds",
+    "release_single_flight_slot",
     "snapshot_cache_key",
+    "start_exact_refresh",
 ]

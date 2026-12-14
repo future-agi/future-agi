@@ -35,7 +35,12 @@ class LicenseDetailsSerializer(serializers.Serializer):
     )
 
 
+class HostedRunLimitsSerializer(serializers.Serializer):
+    max_executions_per_run = serializers.IntegerField()
+
+
 class CapabilitiesResponseSerializer(serializers.Serializer):
+    run_limits = HostedRunLimitsSerializer(required=False)
     deployment_flavor = serializers.ChoiceField(
         choices=[flavor.value for flavor in DeploymentFlavor],
     )

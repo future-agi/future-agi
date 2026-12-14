@@ -116,7 +116,6 @@ dependencies = [
     "protobuf",
     "xmlsec",
     "pysaml2",
-    "mixpanel",
     "posthog>=7.9.0",
     "minio",
     "django-celery-beat",

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -47,4 +47,26 @@ test('the required catalog check runs the harness regressions once per stack; do
   assert.equal(manifest.scripts['selftest:docs'], `node --test ${docsSuite}`);
   const docs = readFileSync(new URL(`../${docsSuite}`, import.meta.url), 'utf8');
   assert.match(docs, /if \(!root\) throw new Error/);
+});
+
+test('E2E CI runs every mock provider self-test, with its packages kept to that step', () => {
+  const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e-ci.yml', import.meta.url), 'utf8'));
+  const steps = workflow.jobs['skill-packages'].steps;
+  const step = steps.find(s => s.name === 'Check the mock sign-in providers');
+  assert.ok(step);
+  // A failed self-test fails the job.
+  assert.equal(step.if, undefined);
+  assert.equal(step['continue-on-error'], undefined);
+  const lines = step.run.trim().split('\n');
+  assert.equal(lines.at(-1),
+    `"$RUNNER_TEMP/mock-providers/bin/python3" -I -m unittest discover -s e2e/stack/mock-google -p 'test_*.py'`);
+  assert.ok(existsSync(new URL('../stack/mock-google/test_server.py', import.meta.url)));
+  // PyJWT and cryptography are pinned and go into the step's own environment.
+  assert.equal(lines[0], 'uv venv --python 3.11 "$RUNNER_TEMP/mock-providers"');
+  assert.match(lines[1], /^uv pip install --python "\$RUNNER_TEMP\/mock-providers\/bin\/python" /);
+  assert.match(lines[1], / 'PyJWT==[0-9.]+'/);
+  assert.match(lines[1], / 'cryptography==[0-9.]+'/);
+  for (const other of steps.filter(s => s !== step)) {
+    assert.doesNotMatch(other.run ?? '', /pyjwt|cryptography/i, other.name);
+  }
 });

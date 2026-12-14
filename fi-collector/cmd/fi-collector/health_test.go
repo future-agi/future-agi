@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"testing"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -53,6 +54,72 @@ func TestHealthBodyReportsSimulationRouting(t *testing.T) {
 	}
 }
 
+// Lost span rows mark /healthz degraded in the body only: the status code stays
+// what the BatchesFailed rule decides, so a ClickHouse outage does not take the
+// pod out of service.
+func TestHealthDegradedOnLostRowsKeepsStatusCode(t *testing.T) {
+	cases := []struct {
+		name        string
+		stats       chwriter.Stats
+		wantCode    int
+		wantStatus  string
+		wantReasons []string
+	}{
+		{"no loss", chwriter.Stats{BatchesInserted: 200}, 200, "ok", nil},
+		{"rows lost", chwriter.Stats{BatchesInserted: 200, RowsLost: 1}, 200, "ok", []string{"rows_lost"}},
+		{"one row lost only", chwriter.Stats{RowsLost: 1}, 200, "ok", []string{"rows_lost"}},
+		{"many rows lost", chwriter.Stats{BatchesInserted: 200, RowsLost: 4}, 200, "ok", []string{"rows_lost"}},
+		{"dead-letter write failed", chwriter.Stats{DeadLetterWriteFailures: 1}, 200, "ok", []string{"dead_letter_write_failures"}},
+		{"both", chwriter.Stats{BatchesInserted: 200, RowsLost: 4, DeadLetterWriteFailures: 1}, 200, "ok", []string{"rows_lost", "dead_letter_write_failures"}},
+		{"half failed", chwriter.Stats{BatchesInserted: 51, BatchesFailed: 51}, 200, "ok", nil},
+		{"100 batches", chwriter.Stats{BatchesInserted: 49, BatchesFailed: 51}, 200, "ok", nil},
+		{"most failed", chwriter.Stats{BatchesInserted: 50, BatchesFailed: 51}, 503, "unhealthy", nil},
+		{"most failed and rows lost", chwriter.Stats{BatchesInserted: 50, BatchesFailed: 51, RowsLost: 7, DeadLetterWriteFailures: 2}, 503, "unhealthy", []string{"rows_lost", "dead_letter_write_failures"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, status := healthStatus(tc.stats)
+			if code != tc.wantCode || status != tc.wantStatus {
+				t.Fatalf("healthStatus = %d %q, want %d %q", code, status, tc.wantCode, tc.wantStatus)
+			}
+			raw, err := json.Marshal(healthBody(status, tc.stats, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			if body["status"] != tc.wantStatus {
+				t.Fatalf("body = %s", raw)
+			}
+			if tc.wantReasons == nil {
+				// Without loss the body is what it was.
+				_, degraded := body["degraded"]
+				_, reasons := body["degraded_reasons"]
+				if degraded || reasons {
+					t.Fatalf("degraded without loss: %s", raw)
+				}
+				return
+			}
+			var got struct {
+				Degraded bool     `json:"degraded"`
+				Reasons  []string `json:"degraded_reasons"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Degraded || !slices.Equal(got.Reasons, tc.wantReasons) {
+				t.Fatalf("degraded = %v %v, want true %v: %s", got.Degraded, got.Reasons, tc.wantReasons, raw)
+			}
+		})
+	}
+}
+
+type usageStub auth.UsageSnapshot
+
+func (u usageStub) UsageSnapshot() auth.UsageSnapshot { return auth.UsageSnapshot(u) }
+
 func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	t.Setenv("FI_BUILD_REVISION", "0123456789abcdef0123456789abcdef01234567")
 	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
@@ -62,9 +129,12 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	defer writer.Close()
 	srv := server.New(server.Config{BatchMaxRows: 17}, writer, nil, nil, nil)
 	rec := httptest.NewRecorder()
-	adminHandler(writer, nil, srv).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, srv, usageStub{Queued: 1, Written: 2, Failed: 3, Dropped: 4}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d", rec.Code)
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte(`"degraded`)) {
+		t.Fatalf("degraded without loss: %s", rec.Body.String())
 	}
 	var body struct {
 		Status  string         `json:"status"`
@@ -77,6 +147,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 			MaxHTTPBodyBytes int   `json:"max_http_body_bytes"`
 		} `json:"limits"`
 		Admission *server.Admission   `json:"admission"`
+		Usage     map[string]uint64   `json:"usage"`
 		Writer    *chwriter.Policy    `json:"writer"`
 		Ingest    *server.IngestStats `json:"ingest"`
 	}
@@ -85,6 +156,11 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	}
 	if body.Status != "ok" || body.Limits.MaxPendingRows != 0 || body.Limits.BatchMaxRows != 17 || body.Limits.BatchMaxAgeMS != 5000 || body.Limits.MaxHTTPBodyBytes != 16<<20 {
 		t.Fatalf("limits not reported as in force: %s", rec.Body.String())
+	}
+	for key, want := range map[string]uint64{"queued": 1, "written": 2, "failed": 3, "dropped": 4} {
+		if n := body.Usage[key]; n != want {
+			t.Errorf("usage.%s = %d, want %d", key, n, want)
+		}
 	}
 	// Backlog counts are observational, separate from effective byte admission.
 	if body.Admission == nil || body.Admission.MaxPendingRows != 0 || body.Admission.BufferedRows != 0 || body.Admission.PendingRows != 0 {
@@ -114,7 +190,10 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	}
 	// Zero is a legacy row field only; dev's byte budget remains effective.
 	rec = httptest.NewRecorder()
-	adminHandler(writer, nil, server.New(server.Config{}, writer, nil, nil, nil)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, server.New(server.Config{}, writer, nil, nil, nil), nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if bytes.Contains(rec.Body.Bytes(), []byte(`"usage":`)) {
+		t.Fatalf("disabled usage worker reported: %s", rec.Body.String())
+	}
 	if !bytes.Contains(rec.Body.Bytes(), []byte(`"max_pending_rows":0`)) {
 		t.Fatalf("default budget not reported: %s", rec.Body.String())
 	}
@@ -130,7 +209,7 @@ func TestAdminHealthFeedsTheBenchmarkBacklogSampler(t *testing.T) {
 	}
 	defer writer.Close()
 	srv := server.New(server.Config{IngestBudgetMiB: 77}, writer, nil, nil, nil)
-	admin := httptest.NewServer(adminHandler(writer, nil, srv))
+	admin := httptest.NewServer(adminHandler(writer, nil, srv, nil))
 	defer admin.Close()
 	resp, err := http.Get(admin.URL + "/healthz")
 	if err != nil {

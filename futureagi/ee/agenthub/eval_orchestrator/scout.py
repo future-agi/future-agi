@@ -18,6 +18,7 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.turing.client import TuringClient
 from ee.agenthub.eval_orchestrator.prompts import SCOUT_SYSTEM_PROMPT
+from ee.agenthub.eval_orchestrator.usage import usage_entry
 
 logger = structlog.get_logger(__name__)
 
@@ -145,6 +146,11 @@ class EvalScout:
         if self._is_turing:
             return self.turing_client.token_usage
         return self.llm.token_usage if self.llm else {}
+
+    def billable_usage(self) -> list[dict]:
+        """Tokens the scout's model call used, by model (see usage.py)."""
+        entry = usage_entry(self._model_name, self.get_token_usage())
+        return [entry] if entry else []
 
     # ------------------------------------------------------------------
     # Private helpers

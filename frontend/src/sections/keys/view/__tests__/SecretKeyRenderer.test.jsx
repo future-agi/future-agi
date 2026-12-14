@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import SecretKeyRenderer from "../SecretKeyRenderer";
 
 describe("SecretKeyRenderer", () => {
@@ -14,6 +14,29 @@ describe("SecretKeyRenderer", () => {
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent(/create a new key/i);
     expect(masked).toHaveAccessibleDescription(/only be copied when created/i);
+  });
+
+  it("gives a row of two masked keys one tab stop", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <SecretKeyRenderer value="abcd**********1234" />
+        <SecretKeyRenderer value="wxyz**********9876" focusable={false} />
+      </>,
+    );
+
+    const first = screen.getByText("abcd**********1234");
+    const second = screen.getByText("wxyz**********9876");
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(second).not.toHaveAttribute("tabindex");
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab();
+    expect(second).not.toHaveFocus();
+    // The second key still explains itself on hover.
+    await user.hover(second);
+    await waitFor(() => expect(second).toHaveAttribute("aria-describedby"));
+    expect(second).toHaveAccessibleDescription(/only be copied/i);
   });
 
   it("masks raw fallback values defensively", () => {

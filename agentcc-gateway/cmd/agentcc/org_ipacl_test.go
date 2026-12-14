@@ -9,9 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 )
 
 // An org's own ip_acl applies whether or not the global ip_acl is enabled.
@@ -172,7 +175,7 @@ func TestOrgIPACLUpdateAppliesToNextRequest(t *testing.T) {
 			t.Run(pluginsName+" via "+via, func(t *testing.T) {
 				// The admin API cases load the settings once at startup: a
 				// periodic sync would put the control plane's copy back.
-				g := startOrgIPACLGateway(t, extra, `{"org-local":`+remoteOnly+`}`, via != "admin API")
+				g := startOrgIPACLGateway(t, extra, `{"org-local":`+remoteOnly+`}`, "{}", via != "admin API")
 				update := func(cfgJSON string) {
 					if via == "admin API" {
 						setOrgIPACL(t, g.url, "org-local", cfgJSON)
@@ -233,8 +236,9 @@ func (g *orgIPACLGateway) syncOrgs(t *testing.T, orgsJSON string) {
 // startOrgIPACLGateway runs the gateway's main in a child process with one
 // org key (org-local), extraYAML appended to its config, and orgsJSON served
 // as the control plane's org settings, loaded at startup and, with
-// periodicSync, again every 100ms. It returns once the settings were fetched.
-func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON string, periodicSync bool) *orgIPACLGateway {
+// periodicSync, again every 100ms. spendJSON holds prior spend by org.
+// It returns once the settings were fetched.
+func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON, spendJSON string, periodicSync bool) *orgIPACLGateway {
 	t.Helper()
 	g := &orgIPACLGateway{}
 	g.orgs.Store(orgsJSON)
@@ -246,6 +250,8 @@ func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON string, periodicSync
 	}))
 	t.Cleanup(provider.Close)
 
+	orgsLoaded := make(chan struct{})
+	var loadedOnce sync.Once
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -253,7 +259,19 @@ func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON string, periodicSync
 			fmt.Fprint(w, `{"status":true,"result":`+g.orgs.Load().(string)+`}`)
 			g.synced.Add(1)
 		case "/agentcc/api-keys/bulk/":
+			// Startup sync requests keys after merging the org settings.
+			loadedOnce.Do(func() { close(orgsLoaded) })
 			fmt.Fprint(w, `{"status":true,"result":[]}`)
+		case "/agentcc/spend-summary/":
+			// Exercise seeding an already loaded budget, without a timing sleep.
+			// The gateway restores only a summary of the current window.
+			select {
+			case <-orgsLoaded:
+				start := budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339)
+				fmt.Fprint(w, `{"status":true,"result":{"period":"monthly",`+
+					`"period_start":"`+start+`","orgs":`+spendJSON+`}}`)
+			case <-r.Context().Done():
+			}
 		default:
 			fmt.Fprint(w, `{}`)
 		}

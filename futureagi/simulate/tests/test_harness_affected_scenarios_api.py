@@ -1,6 +1,7 @@
 import pytest
 
 from accounts.models import Organization
+from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.models import (
     HarnessEnvironmentVersion,
     HarnessSuiteMember,
@@ -12,6 +13,7 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.services import harness_readiness
 from simulate.services.harness_readiness import selection
+from simulate.services.harness_tool_reach import blocked_tools
 from simulate.tests.test_harness_affected_scenarios import (
     LOOKUP_KEYS,
     REFUND_KEYS,
@@ -49,6 +51,21 @@ def _post(auth_client, environment_id, **body):
 
 
 class TestApi:
+    def test_viewer_can_read_selected_readiness_but_cannot_run(
+        self, user, organization, workspace, storage
+    ):
+        environment = _ten_certified(user, workspace, storage, "viewer-selection")
+        viewer = _viewer_client(organization, workspace)
+        selection = {"scenario_ids": [LOOKUP_KEYS[0]], "trials": 1}
+
+        report = _post(viewer, environment.id, **selection)
+        assert report.status_code == 200, report.content
+        assert report.json()["selection"]["excluded"]["count"] == 9
+
+        run = viewer.post(f"{BASE}/{environment.id}/run/", selection, format="json")
+        assert run.status_code == 403, run.content
+        assert run.json()["code"] == "viewer_read_only"
+
     def test_post_selection_matches_get(self, user, workspace, storage, auth_client):
         environment = _ten_certified(user, workspace, storage, "as-api-post")
         _built(environment, contract=PRODUCTION_ONLY)
@@ -197,7 +214,12 @@ def _redirected(environment):
     """E2: the environment version after the refund tool is pointed at the test world."""
     version = environment.environment_version
     documents = dict(version.documents)
-    documents["contract"] = {}
+    documents["contract"] = {
+        "tools": [{"name": "issue_refund"}],
+        "tool_entrypoints": [
+            {"tool": "issue_refund", "mode": "service", "service": "tools-api"}
+        ],
+    }
     return HarnessEnvironmentVersion.no_workspace_objects.create(
         job=environment,
         organization_id=version.organization_id,
@@ -244,15 +266,17 @@ class TestDoneWhen:
         assert before["selection"]["blocked"] == 4
 
         e2 = _redirected(environment)
+        e2_pairing = harness_readiness.resolve_pairing(
+            environment, environment_version_id=e2.id
+        )
         _certify(
             environment,
             storage,
-            pairing=harness_readiness.resolve_pairing(
-                environment, environment_version_id=e2.id
-            ),
+            pairing=e2_pairing,
         )
         # A validation of the new pairing certifies it and proves its cases.
         _proved_on(environment, e2)
+        assert blocked_tools(environment, e2_pairing) == []
         after = _get(auth_client, environment.id, environment_version_id=e2.id).json()
 
         routing = _rows(after)["tool_routing"]

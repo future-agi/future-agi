@@ -20,6 +20,7 @@ from model_hub.models.dataset_optimization_trial_item import (
     DatasetOptimizationTrialItem,
 )
 from model_hub.models.optimize_dataset import OptimizeDataset
+from model_hub.utils.not_measured import is_not_measured, merge_not_measured_rows
 
 logger = structlog.get_logger(__name__)
 
@@ -277,9 +278,8 @@ def store_single_trial(
     )
 
     if not created:
+        previous_metadata = trial.metadata
         trial.average_score = trial_data.get("average_score", trial.average_score)
-        trial.metadata = metadata
-        trial.save(update_fields=["average_score", "metadata", "updated_at"])
 
         if individual_results:
             existing_row_ids = set(trial.trial_items.values_list("row_id", flat=True))
@@ -295,11 +295,15 @@ def store_single_trial(
                     total_items=len(existing_row_ids) + len(new_results),
                 )
 
+        _note_not_measured_rows(trial, metadata, previous_metadata, individual_results)
+        trial.save(update_fields=["average_score", "metadata", "updated_at"])
         return trial
 
     # Create TrialItem records for each row result
     if individual_results:
         _create_trial_items(trial, individual_results, user_eval_metrics)
+    _note_not_measured_rows(trial, metadata, None, individual_results)
+    trial.save(update_fields=["metadata", "updated_at"])
 
     logger.info(
         "Stored new trial",
@@ -317,6 +321,14 @@ def store_single_trial(
     )
 
     return trial
+
+
+def _note_not_measured_rows(trial, metadata, previous_metadata, individual_results):
+    """Merge the rows run with nothing graded into the trial's metadata."""
+    graded_row_ids = set(trial.trial_items.values_list("row_id", flat=True))
+    trial.metadata = merge_not_measured_rows(
+        metadata, previous_metadata, individual_results, graded_row_ids
+    )
 
 
 def _create_trial_items(
@@ -341,6 +353,10 @@ def _create_trial_items(
     eval_metrics_list = list(user_eval_metrics) if user_eval_metrics else []
 
     for row_id, eval_result in individual_results.items():
+        if is_not_measured(eval_result):
+            # Nothing was graded for this row: it gets no item (its score
+            # would read as a real 0). The trial's metadata notes it.
+            continue
         # Extract data from EvaluationResult (can be dict or object)
         if isinstance(eval_result, dict):
             score = eval_result.get("score", 0)
@@ -401,9 +417,18 @@ def _create_trial_items(
             eval_metadata = getattr(eval_result, "metadata", {}) or {}
 
         individual_scores = eval_metadata.get("individual_scores", [])
+        # Evals refused unsent keep their place in individual_scores (the
+        # scores match the metrics by position) and are marked here; they
+        # get no evaluation record, never a 0.
+        refused_positions = {
+            refused.get("position")
+            for refused in eval_metadata.get("not_measured") or []
+        }
 
         # Create evaluation records for each eval metric score
         for idx, (score, reason) in enumerate(individual_scores):
+            if idx in refused_positions:
+                continue
             if idx < len(eval_metrics_list):
                 eval_metric = eval_metrics_list[idx]
                 item_evaluations_to_create.append(

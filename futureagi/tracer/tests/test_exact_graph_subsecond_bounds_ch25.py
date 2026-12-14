@@ -68,6 +68,11 @@ WINDOWS = {
     ),
 }
 
+# Raw-lane trace traffic counts each trace once by its root rows in the
+# window, so the two unmerged versions of ``r`` are one trace where both fall
+# inside it (the whole second). Span traffic keeps counting physical rows.
+RAW_LANE_TRACES = {"one-microsecond": 2, "fractional-both-edges": 4, "whole-second": 5}
+
 
 def _window_filter(start: datetime, end: datetime) -> dict:
     return {
@@ -242,8 +247,13 @@ def test_every_exact_route_counts_the_exact_window(
             graph_dispatch, "_affordable_raw_graph_seed", lambda **_: (None, 0)
         )
         for observe_type in ("span", "trace"):
+            raw_traffic = (
+                RAW_LANE_TRACES[window]
+                if observe_type == "trace"
+                else raw_filtered_traffic
+            )
             for metric_id, expected in (
-                ("traffic", raw_filtered_traffic),
+                ("traffic", raw_traffic),
                 ("cost", filtered_traffic),
             ):
                 graph = graph_dispatch.fetch_system_metric_graph_ch(

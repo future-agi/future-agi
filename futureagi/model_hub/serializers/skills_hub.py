@@ -92,16 +92,38 @@ class PublishOptions(ReleaseRequest):
     force = s.BooleanField(default=False)
 
 
+class StrictBoolean(s.BooleanField):
+    """Accept only a JSON true or false; never coerce 0, 1 or strings."""
+
+    def to_internal_value(self, data):
+        if type(data) is not bool:
+            self.fail("invalid", input=data)
+        return data
+
+
 class PushRequest(ReleaseRequest):
     files = FileInput(many=True)
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
     )
+    # Omitted tags keep the skill's current tags; only a supplied list replaces them.
     tags = s.ListField(
-        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, default=list
+        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, required=False
     )
     acknowledge_warnings = s.BooleanField(default=False)
+    # Optional compare-and-swap on the published head, unlike expected_digest
+    # (the candidate). Omitted skips the check; null requires no published version.
+    # Version numbers restart when a name is archived and reused: send the digest
+    # with the version so the check also binds the content that was pulled.
+    expected_head_version = s.IntegerField(min_value=1, allow_null=True, required=False)
+    expected_head_digest = s.RegexField(
+        r"^sha256:[0-9a-f]{64}$", allow_null=True, required=False
+    )
+    # True runs every pre-write check and returns a PushPreview; nothing is written.
+    # Only a JSON boolean is accepted: a coerced false-like value such as 0 or
+    # "off" would otherwise turn a requested dry run into a real publish.
+    dry_run = StrictBoolean(default=False)
 
 
 class PublishVersionRequest(PublishOptions):
@@ -125,6 +147,11 @@ class DraftRequest(HubSerializer):
     revision = s.IntegerField(min_value=0)
 
 
+class DiscardDraftQuery(HubSerializer):
+    # Same compare-and-swap as a save: zero means "I hold no live draft".
+    revision = s.IntegerField(min_value=0)
+
+
 class RestoreRequest(HubSerializer):
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
 
@@ -136,6 +163,7 @@ class RemoveLabelRequest(ArchiveRequest):
 class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     version = s.IntegerField(min_value=1)
     note = s.CharField(max_length=500, allow_blank=True, default="")
+    require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
 class PageQuery(HubSerializer):
@@ -153,6 +181,74 @@ class LibraryQuery(PageQuery):
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
 
 
+FRONTMATTER_VALUE_OPS = {"equals", "contains", "not_equals", "not_contains"}
+FRONTMATTER_PRESENCE_OPS = {"is_set", "is_not_set"}
+
+
+class SkillLibraryQuery(LibraryQuery):
+    """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
+
+    frontmatter_key = s.RegexField(
+        limits.FRONTMATTER_KEY_RE,
+        max_length=limits.MAX_FRONTMATTER_KEY,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "SKILL.md frontmatter key in the latest version. Use dots for nested "
+            "keys, such as metadata.owner: up to 4 segments of letters, digits, "
+            "_ or -."
+        ),
+    )
+    frontmatter_op = s.ChoiceField(
+        choices=[
+            "equals",
+            "contains",
+            "is_set",
+            "not_equals",
+            "not_contains",
+            "is_not_set",
+        ],
+        required=False,
+        help_text=(
+            "How frontmatter_key is matched; defaults to equals. contains ignores "
+            "case. not_equals and not_contains also match skills whose latest "
+            "frontmatter lacks the key. Skills without a published version never "
+            "match."
+        ),
+    )
+    frontmatter_value = s.CharField(
+        max_length=limits.MAX_FRONTMATTER_VALUE,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Value for equals, contains and their negations; omit it for is_set "
+            "and is_not_set. Non-text values compare by their JSON text."
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        for field in ("frontmatter_key", "frontmatter_value"):
+            if attrs.get(field) == "":
+                attrs.pop(field)
+        if "frontmatter_key" not in attrs:
+            if "frontmatter_op" in attrs or "frontmatter_value" in attrs:
+                raise s.ValidationError(
+                    {"frontmatter_key": "Choose a frontmatter key to filter by."}
+                )
+            return attrs
+        op = attrs.get("frontmatter_op", "equals")
+        if op in FRONTMATTER_VALUE_OPS and "frontmatter_value" not in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Enter a value for this frontmatter match."}
+            )
+        if op in FRONTMATTER_PRESENCE_OPS and "frontmatter_value" in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Leave the value empty for presence matches."}
+            )
+        return attrs
+
+
 class SelectorQuery(HubSerializer):
     label = s.CharField(required=False)  # type: ignore[assignment]  # DRF removes field declarations.
     version = s.IntegerField(min_value=1, required=False)
@@ -168,7 +264,7 @@ class ResolveQuery(SelectorQuery):
     include_content = s.BooleanField(default=False)
     file_offset = s.IntegerField(
         min_value=0,
-        max_value=limits.MAX_FILES,
+        max_value=limits.STORED_MAX_FILES,
         default=0,
         help_text="Zero-based file offset. Pin version when following next_file_offset.",
     )
@@ -191,7 +287,9 @@ class DownloadQuery(SelectorQuery):
             raise s.ValidationError("Choose skill names or a tag.")
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         if "version" in attrs and (len(names) != 1 or attrs.get("tag")):
             raise s.ValidationError(
@@ -329,7 +427,9 @@ class ImportRequest(ImportPreviewRequest):
             attrs[field] = value
         if len(attrs["selected"]) > limits.MAX_IMPORT_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Import up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Import up to {limits.MAX_IMPORT_SKILLS} skills at a time.",
+                status=413,
             )
         return attrs
 
@@ -487,6 +587,7 @@ class SkillSummary(HubSerializer):
     created_at = s.DateTimeField()
     fetches_7d = s.SerializerMethodField()
     file_count = s.SerializerMethodField()
+    used_by = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
     def get_latest_version(self, obj):
@@ -504,6 +605,20 @@ class SkillSummary(HubSerializer):
             counts.get(obj.pk, 0)
             if counts is not None
             else fetches_7d_map([obj.pk]).get(obj.pk, 0)
+        )
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        from simulate.services.agent_skills import skills_used_by_counts
+
+        return int(
+            skills_used_by_counts(
+                [obj.pk],
+                organization_id=obj.organization_id,
+                workspace_id=obj.workspace_id,
+            ).get(obj.pk, 0)
         )
 
     def _latest_version(self, obj):
@@ -540,6 +655,36 @@ class SkillPermissions(HubSerializer):
     can_run_tests = s.BooleanField()
 
 
+class SkillAttachedAgentSelector(HubSerializer):
+    label = s.CharField(required=False)  # type: ignore[assignment]
+    version_id = s.UUIDField(required=False)
+
+
+class SkillAttachedAgentProject(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    name = s.CharField()
+
+
+class SkillAttachedAgent(HubSerializer):
+    agent_id = s.UUIDField()
+    agent_name = s.CharField()
+    agent_version_id = s.UUIDField()
+    agent_version_number = s.IntegerField()
+    source = s.CharField(allow_null=True)  # type: ignore[assignment]
+    managed_by_environment = s.BooleanField(default=False)
+    observe_project = SkillAttachedAgentProject(allow_null=True)
+    selector = SkillAttachedAgentSelector()
+    selector_kind = s.ChoiceField(choices=["label", "version"])
+    label = s.CharField(allow_null=True)  # type: ignore[assignment]
+    resolved_version_id = s.UUIDField(allow_null=True)
+    resolved_version_number = s.IntegerField(allow_null=True)
+    display = s.CharField()
+    attached_at = s.DateTimeField()
+
+
 class SkillDetail(SkillSummary):
     source = s.JSONField()  # type: ignore[assignment]
     created_by = Person(allow_null=True)
@@ -547,6 +692,7 @@ class SkillDetail(SkillSummary):
     latest = s.SerializerMethodField()
     drafts = s.SerializerMethodField()
     permissions = s.SerializerMethodField()
+    agents = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=DraftSummary(many=True))
     def get_drafts(self, obj):
@@ -562,6 +708,24 @@ class SkillDetail(SkillSummary):
     def get_latest(self, obj):
         latest = self._latest_version(obj)
         return VersionSummary(latest).data if latest else None
+
+    def _agents(self, obj):
+        cache = self.context.setdefault("_agents_by_skill", {})
+        if obj.pk not in cache:
+            from simulate.services.agent_skills import agents_using_skill
+
+            cache[obj.pk] = agents_using_skill(obj)
+        return cache[obj.pk]
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        return len(self._agents(obj))
+
+    @swagger_serializer_method(serializer_or_field=SkillAttachedAgent(many=True))
+    def get_agents(self, obj):
+        return SkillAttachedAgent(self._agents(obj), many=True).data
 
 
 class Stats(HubSerializer):
@@ -760,6 +924,81 @@ class CompareResult(HubSerializer):
         }
 
 
+class PushChanges(CompareSummary):
+    class Meta:
+        # Inline, so the documented schema keeps its nullability.
+        ref_name = None
+
+
+class PushPreview(HubSerializer):
+    """What a push by name would publish; a dry_run push never writes.
+
+    changes is null when the current head is not eligible for distribution
+    (for example quarantined): nothing derived from its files is reported.
+    """
+
+    dry_run = s.BooleanField()
+    action = s.ChoiceField(choices=["create", "publish", "unchanged"])
+    name = s.CharField()
+    skill_id = s.UUIDField(allow_null=True)
+    head_version = s.IntegerField(allow_null=True)
+    head_digest = s.CharField(allow_null=True)
+    release_revision = s.IntegerField()
+    candidate_digest = s.CharField()
+    next_version = s.IntegerField(allow_null=True)
+    labels = s.ListField(child=s.CharField())
+    tags = s.ListField(child=s.CharField())
+    file_count = s.IntegerField()
+    total_bytes = s.IntegerField()
+    changes = PushChanges(allow_null=True)
+    checks = ChecksResult()
+
+
+class PushOutcome(HubSerializer):
+    """The 200 result of publish/: an unchanged PushResult or a dry-run PushPreview.
+
+    Swagger 2 has no anyOf. The outer object lists the union of both variants'
+    fields, all optional and closed, so it accepts either result (as
+    SkillsHubUnprocessableDetail does); x-anyOf keeps the exact alternatives for
+    the generated clients. UnionVariantsInspector registers both variant
+    definitions. Never used to render output.
+
+    Runtime response validation does not use the optional fields: a result whose
+    dry_run is true must be a complete PushPreview, and any other result a
+    complete PushResult.
+    """
+
+    swagger_variants = (PushResult, PushPreview)
+
+    class Meta:
+        ref_name = "SkillsHubPushOutcome"
+        swagger_schema_fields = {
+            "additionalProperties": False,
+            "x-anyOf": [
+                {"$ref": "#/definitions/SkillsHubPushResult"},
+                {"$ref": "#/definitions/SkillsHubPushPreview"},
+            ],
+        }
+
+    def get_fields(self):
+        # Fresh unbound copies on every call; the first variant to declare a
+        # name supplies it. Optional, because each result carries only its own.
+        fields: dict[str, s.Field] = {}
+        for variant in self.swagger_variants:
+            for name, field in variant().get_fields().items():
+                if name not in fields:
+                    field.required = False
+                    fields[name] = field
+        return fields
+
+    def to_internal_value(self, data):
+        is_preview = isinstance(data, dict) and data.get("dry_run") is True
+        chosen = (PushPreview if is_preview else PushResult)(data=data)
+        if not chosen.is_valid():
+            raise s.ValidationError(chosen.errors)
+        return chosen.validated_data
+
+
 class UsageDay(HubSerializer):
     day = s.DateField()
     version = s.IntegerField()
@@ -818,6 +1057,19 @@ class Template(HubSerializer):
     description = s.CharField()
     tags = s.ListField(child=s.CharField())
     files = TemplateFile(many=True)
+
+
+class Limits(HubSerializer):
+    """The configured bounds the UI states and checks, read from the limits module."""
+
+    max_tags = s.IntegerField(source="MAX_TAGS")
+    max_files = s.IntegerField(source="MAX_FILES")
+    max_file_bytes = s.IntegerField(source="MAX_FILE_BYTES")
+    max_version_bytes = s.IntegerField(source="MAX_VERSION_BYTES")
+    max_zip_bytes = s.IntegerField(source="MAX_ZIP_BYTES")
+    max_unzipped_bytes = s.IntegerField(source="MAX_UNZIPPED_BYTES")
+    max_import_skills = s.IntegerField(source="MAX_IMPORT_SKILLS")
+    max_loose_files = s.IntegerField(source="MAX_LOOSE_FILES")
 
 
 class ImportOmission(HubSerializer):
@@ -895,6 +1147,13 @@ class ConflictDetail(HubSerializer):
     release_revision = s.IntegerField(required=False)
     retry_at = s.DateTimeField(required=False, allow_null=True)
     reason = s.CharField(required=False)
+    # Push-by-name head compare-and-swap: stale_base on publish (including its
+    # dry run), and release_conflict when a head precondition was also sent.
+    # Equal latest_digest and candidate_digest mean the requested bytes are
+    # already at head, not that this request's labels or evidence committed.
+    latest_digest = s.CharField(required=False, allow_null=True)
+    candidate_digest = s.CharField(required=False)
+    expected_head_digest = s.CharField(required=False, allow_null=True)
 
 
 class SkillsErrorDetail(s.JSONField):
@@ -932,6 +1191,50 @@ class SkillsConflictError(SkillsError):
 
 class SkillsChecksError(SkillsError):
     detail = ChecksResult()  # type: ignore[assignment]
+
+
+class UnprocessableDetail(HubSerializer):
+    """Check diagnostics, or an empty object for a refusal without diagnostics.
+
+    A push can be refused with checks_failed/warnings_unacknowledged (a full
+    ChecksResult) or with an empty detail object (context_quarantined, or a
+    storage pre-check refusal that carries no diagnostics).
+
+    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields, all
+    optional and closed, so it accepts both bodies (as SkillsHubConflictDetail
+    does); x-anyOf keeps the exact alternatives for the generated clients.
+    Runtime validation does not use the optional fields: a non-empty detail must
+    be a complete ChecksResult.
+    """
+
+    class Meta:
+        ref_name = "SkillsHubUnprocessableDetail"
+        swagger_schema_fields = {
+            "additionalProperties": False,
+            "x-anyOf": [
+                {"$ref": "#/definitions/SkillsHubChecksResult"},
+                {"type": "object", "additionalProperties": False, "maxProperties": 0},
+            ],
+        }
+
+    items = Check(many=True, required=False)
+    summary = CheckSummary(required=False)
+    tokens = Tokens(required=False)
+    frontmatter = s.JSONField(required=False, allow_null=True)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            raise s.ValidationError("Expected a check result or an empty object.")
+        if data:
+            detail = ChecksResult(data=data)
+            if set(data) - set(detail.fields):
+                raise s.ValidationError("Unknown check result fields.")
+            detail.is_valid(raise_exception=True)
+        return data
+
+
+class SkillsUnprocessableError(SkillsError):
+    detail = UnprocessableDetail()  # type: ignore[assignment]
 
 
 @cache

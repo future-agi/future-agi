@@ -327,6 +327,9 @@ _SENSITIVE_HARNESS_PATHS = [
         "/simulate/api/harness-jobs/sources",
         "/simulate/api/harness-jobs/secret-files",
         "/simulate/api/harness-jobs/secret-values",
+        "/simulate/api/harness-environment-designs/documents",
+        "/simulate/api/harness-environments/example-environment/sources/uploads/prepare",
+        "/simulate/api/harness-source-reviews/example-review/accept",
         # A coding agent's attempt: its tree is refused by size before the view reads it.
         "/simulate/api/agent-fix-runs/coding-agent-attempts",
     )
@@ -421,9 +424,7 @@ def test_heartbeat_payload_shape_matches_contract(counts):
     assert not extras, f"heartbeat payload added off-contract fields: {extras}"
 
 
-def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch):
-    """The log line an operator reads after opting out must not understate
-    what still leaves the install."""
+def test_opt_out_disclosure_says_nothing_is_sent(monkeypatch):
     from structlog.testing import capture_logs
 
     from tfc.deployment_telemetry import sender
@@ -434,7 +435,5 @@ def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch
         sender._log_disclosure()
 
     (record,) = [r for r in records if r["event"] == "deployment_telemetry_disclosure"]
-    sent = set(build_minimal_registration_payload(uuid4()))
-    # schema_version and telemetry_disabled describe the ping, not the install.
-    for field in sent - {"schema_version", "telemetry_disabled"}:
-        assert field.replace("_", " ") in record["sends"], field
+    assert record["mode"] == "opt_out"
+    assert record["sends"] == "nothing"

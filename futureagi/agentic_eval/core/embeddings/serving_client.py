@@ -157,7 +157,9 @@ class ModelServingClient:
             raise TimeoutError(f"Request timed out after {request_timeout}s")
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
-            mark_serving_unavailable(self.base_url)
+            # A fresh probe decides the shared verdict: one reset on a healthy
+            # service must not fail every other call until the TTL expires.
+            serving_available(self.base_url, use_cache=False)
             raise ConnectionError(f"Failed to connect to serving service: {e}")
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")
@@ -469,6 +471,18 @@ class ModelServingClient:
 
                 logger.info("Successfully received embeddings.")
                 return response_json["embeddings"]
+            elif response.status_code == 422:
+                # The model server refused the request's model or parameters;
+                # pass its reason on (for example a size limit) instead of a
+                # bare status line.
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                raise ValueError(
+                    f"The model server refused model '{model_name}': "
+                    f"{detail or response.reason}"
+                )
             else:
                 response.raise_for_status()  # Raise an exception for bad status codes
 

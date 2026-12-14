@@ -30,7 +30,9 @@ class EpisodicMemory:
         episodic_memories = []
         for analysis in recent_analyses:
             error_details = self.db.get_error_details_for_analysis(analysis)
-            error_annotations = self.db.get_error_annotations_for_trace(analysis.trace)
+            error_annotations = self.db.get_error_annotations_for_trace(
+                analysis.trace, project_id=analysis.project_id
+            )
             error_spans = self.db.get_error_spans_for_trace(analysis.trace)
 
             episodic_memories.append(

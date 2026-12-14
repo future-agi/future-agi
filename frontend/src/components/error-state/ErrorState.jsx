@@ -11,6 +11,15 @@ import { statusColors } from "src/utils/runStatus";
 // status.danger, a plain-language title, the detail in tertiary text and a
 // Retry action when a retry function exists.
 
+/**
+ * @param {{
+ *   title?: import("react").ReactNode,
+ *   detail?: import("react").ReactNode,
+ *   onRetry?: () => unknown,
+ *   sx?: object,
+ *   [key: string]: unknown,
+ * }} props
+ */
 export default function ErrorState({
   title = "Something went wrong",
   detail,

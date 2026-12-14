@@ -87,59 +87,96 @@ def effective_operation(doc, method, path):
     return {**inline_reusable(doc, op), 'parameters': parameters}
 
 
-def schema_parts(doc, schema, visiting=()):
-    """A schema as the objects that together define it, $ref aliases followed and every allOf
-    branch composed at any depth: a list of (part, path), where path holds the definitions
-    entered on the way to that part. A $ref already on its own path is a cycle; the same
-    definition reached along another path (an allOf branch and a property, say) is not."""
+def schema_parts(doc, schema, paths=(frozenset(),)):
+    """Resolve refs and flatten allOf. Each part keeps the sets of refs visited on its paths:
+    a repeated ref is a cycle on that path, but another declaration may still reach it."""
     schema = schema if isinstance(schema, dict) else {}
     ref = schema.get('$ref')
     if ref:
-        if ref in visiting:
-            return []
-        return schema_parts(doc, inline_reusable(doc, referenced(doc, ref)), (*visiting, ref))
-    parts = [(schema, visiting)]
-    for branch in schema.get('allOf') or ():
-        parts += schema_parts(doc, inline_reusable(doc, branch), visiting)
-    return parts
+        paths = {path | {ref} for path in paths if ref not in path}
+        if not paths:
+            # Stop descending, but don't mistake a recursive map value for an empty schema.
+            return [({'$ref': ref}, paths)]
+        return schema_parts(doc, inline_reusable(doc, referenced(doc, ref)), paths)
+    branches = [(branch, paths) for branch in schema.get('allOf') or ()]
+    return [(schema, paths), *_combined_parts(doc, branches)]
 
 
-def extra_keys(value):
-    """How an object treats keys it does not declare (additionalProperties)."""
-    if value is None:
-        return None              # unspecified
-    if value is True or value == {}:
-        return 'any'
-    if value is False:
-        return 'none'
-    return 'typed'
+_SCHEMA_ANNOTATIONS = {
+    'default', 'deprecated', 'description', 'example', 'externalDocs', 'readOnly', 'title', 'writeOnly', 'x-nullable',
+}
 
 
-def schema_inputs(doc, schema, prefix, required, inputs, visiting=()):
+def _schema_json(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'))
+
+
+def _composed(parts, key):
+    """Compose a scalar constraint without allowing allOf order to select it."""
+    values = [part[key] for part, _ in parts if key in part]
+    if not values:
+        return None
+    if key == 'enum':
+        # allOf intersects enum constraints. Canonicalising each member also makes member order irrelevant.
+        common = set.intersection(*({_schema_json(item) for item in value} for value in values))
+        return tuple(sorted(common))
+    if key == 'x-nullable':
+        return all(values)
+    distinct = {_schema_json(value) for value in values}
+    if len(distinct) == 1:
+        return values[0]
+    return ('__conflict__', tuple(sorted(distinct)))
+
+
+def _combined_parts(doc, declarations):
+    """Compose child declarations as allOf, resolving identical schemas once across their paths."""
+    if len(declarations) == 1:
+        return schema_parts(doc, *declarations[0])
+    unique = {}
+    for schema, paths in declarations:
+        _, visited = unique.setdefault(_schema_json(schema), (schema, set()))
+        visited.update(paths)
+    return [part for schema, paths in unique.values() for part in schema_parts(doc, schema, paths)]
+
+
+def _extra_parts(doc, parts):
+    """How an object treats keys it does not declare, and the resolved map-value constraints."""
+    if any(part.get('additionalProperties') is False for part, _ in parts):
+        return 'none', []
+    declarations = [(part['additionalProperties'], paths) for part, paths in parts
+                    if isinstance(part.get('additionalProperties'), dict)]
+    resolved = _combined_parts(doc, declarations)
+    if all(part.keys() <= _SCHEMA_ANNOTATIONS | {'allOf'} for part, _ in resolved):
+        return 'any', []  # omitted, true or a schema without constraints
+    return 'typed', resolved
+
+
+def schema_inputs(doc, parts, prefix, required, inputs):
     """Record each input a request can send under `prefix`:
     (required, type, format, enum, nullable, additionalProperties kind).
     Walks definitions, allOf, object properties, array items and map values; readOnly fields
     (declared inline or on the referenced definition) are not inputs."""
-    parts = schema_parts(doc, schema, visiting)
-    first = lambda key: next(((part[key], path) for part, path in parts if key in part), (None, visiting))
-    enum, extra = first('enum')[0], first('additionalProperties')
-    inputs[prefix] = (required, first('type')[0], first('format')[0],
-                      None if enum is None else tuple(sorted(map(json.dumps, enum))),
-                      bool(first('x-nullable')[0]), extra_keys(extra[0]))
+    schema_type = _composed(parts, 'type')
+    schema_format = _composed(parts, 'format')
+    enum = _composed(parts, 'enum')
+    nullable = _composed(parts, 'x-nullable')
+    extra, extra_parts = _extra_parts(doc, parts)
+    inputs[prefix] = (required, schema_type, schema_format, enum, bool(nullable), extra)
     needed = {field for part, _ in parts for field in part.get('required') or ()}
-    fields = {}  # field -> (schema, the path of the part that declares it)
-    for part, path in parts:
-        fields.update({field: (child, path) for field, child in (part.get('properties') or {}).items()})
+    fields = {}  # field -> all declarations and their reference paths
+    for part, paths in parts:
+        for field, child in (part.get('properties') or {}).items():
+            fields.setdefault(field, []).append((child, paths))
     for field in sorted({*fields, *needed}):
-        child, path = fields.get(field, ({}, visiting))
-        if any(part.get('readOnly') for part, _ in schema_parts(doc, child, path)):
+        child = _combined_parts(doc, fields.get(field, []))
+        if any(part.get('readOnly') for part, _ in child):
             continue
-        schema_inputs(doc, child, (*prefix, field), field in needed, inputs, path)
-    items = first('items')
-    if isinstance(items[0], dict):
-        schema_inputs(doc, items[0], (*prefix, '[]'), False, inputs, items[1])
-    if isinstance(extra[0], dict) and extra[0]:
-        schema_inputs(doc, extra[0], (*prefix, '{}'), False, inputs, extra[1])
+        schema_inputs(doc, child, (*prefix, field), field in needed, inputs)
+    items = [(part['items'], paths) for part, paths in parts if isinstance(part.get('items'), dict)]
+    if items:
+        schema_inputs(doc, _combined_parts(doc, items), (*prefix, '[]'), False, inputs)
+    if extra == 'typed':
+        schema_inputs(doc, extra_parts, (*prefix, '{}'), False, inputs)
 
 
 def skills_inputs(doc, method, path):
@@ -152,13 +189,84 @@ def skills_inputs(doc, method, path):
     for (location, name), param in op['parameters'].items():
         prefix = ('body',) if location == 'body' else (location, name)
         schema = param.get('schema') if location == 'body' else {k: v for k, v in param.items() if k != 'required'}
-        schema_inputs(doc, schema, prefix, bool(param.get('required')), inputs)
+        schema_inputs(doc, schema_parts(doc, schema), prefix, bool(param.get('required')), inputs)
     return inputs
 
 
 def parent_of(key):
     top = 1 if key[0] == 'body' else 2
     return key[:-1] if len(key) > top else ()
+
+
+def _map_child_covered(before, after, key):
+    """Whether a missing map-value input is covered by the map-level comparison."""
+    for index, component in enumerate(key):
+        if component != '{}':
+            continue
+        map_key = key[:index]
+        if map_key not in before or map_key not in after:
+            continue
+        before_kind, after_kind = before[map_key][-1], after[map_key][-1]
+        if before_kind != 'typed' or after_kind not in ('any', 'none'):
+            continue
+        if after_kind == 'none':
+            return True  # the narrowing is reported at the map itself
+        # Opening the map is a pure widening only if every field the product now declares
+        # directly under it accepts everything the shipped map value accepted, at any depth:
+        # its whole input tree is compared against the map value's, as the guard compares
+        # two operations. A struct whose fields differ anywhere is a replacement.
+        value = (*map_key, '{}')
+        added = [k for k in after if len(k) == index + 1 and k[:index] == map_key and k not in before]
+        if all(not _input_tree_problems(_rebased(before, value, field), _subtree(after, field), field)
+               for field in added):
+            return True
+    return False
+
+
+def _subtree(inputs, root):
+    return {k: v for k, v in inputs.items() if k[:len(root)] == root}
+
+
+def _rebased(inputs, root, new_root):
+    """The inputs under `root`, renamed to sit under `new_root`."""
+    return {(*new_root, *k[len(root):]): v for k, v in inputs.items() if k[:len(root)] == root}
+
+
+def _input_tree_problems(before, after, top=None):
+    """What a client of `before` would break on in `after`, for one operation's inputs.
+    Keys are input paths; `top` is the root of a rebased subtree, whose own required flag
+    counts (a map value is never required, but a declared field can be)."""
+    name = lambda key: f'{key[0]} input ' + repr('.'.join(key[1:]) or key[0])
+    problems = []
+    for key, (required, *kind) in sorted(before.items()):
+        if key not in after:
+            if _map_child_covered(before, after, key):
+                continue
+            if parent_of(key) not in after and parent_of(key) and key != top:
+                continue  # reported once, at the outermost input that is gone
+            problems.append(f'{"required" if required else "optional"} {name(key)} was removed or renamed')
+            continue
+        _, kind_type, kind_format, values, nullable, extra = after[key]
+        if kind_type is not None and kind_type != kind[0]:
+            problems.append(f'{name(key)} changed type')
+        elif kind_format is not None and kind_format != kind[1]:
+            problems.append(f'{name(key)} changed format')
+        elif values is not None and (kind[2] is None or not set(kind[2]) <= set(values)):
+            problems.append(f'{name(key)} accepts fewer values')
+        elif kind[3] and not nullable:
+            problems.append(f'{name(key)} no longer accepts null')
+        elif (kind[4] == 'any' and extra in ('none', 'typed')) or (kind[4] == 'typed' and extra == 'none'):
+            problems.append(f'{name(key)} accepts fewer keys')
+    for key, (required, *_) in sorted(after.items()):
+        # A new required field matters when the client already sends its parent object.
+        parent = parent_of(key)
+        if key == top:
+            if required:
+                problems.append(f'{name(key)} is newly required')
+            continue
+        if required and not (before.get(key) or (False,))[0] and (not parent or parent in before):
+            problems.append(f'{name(key)} is newly required')
+    return problems
 
 
 def breaking_skills_changes(shipped, product, exposed=None):
@@ -182,29 +290,7 @@ def breaking_skills_changes(shipped, product, exposed=None):
             if after is None:
                 problems.append(f'{where} is no longer served')
                 continue
-            name = lambda key: f'{key[0]} input ' + repr('.'.join(key[1:]) or key[0])
-            for key, (required, *kind) in sorted(before.items()):
-                if key not in after:
-                    if parent_of(key) not in after and parent_of(key):
-                        continue  # reported once, at the outermost input that is gone
-                    problems.append(f'{where}: {"required" if required else "optional"} {name(key)} was removed or renamed')
-                    continue
-                _, kind_type, kind_format, values, nullable, extra = after[key]
-                if kind_type is not None and kind_type != kind[0]:
-                    problems.append(f'{where}: {name(key)} changed type')
-                elif kind_format is not None and kind_format != kind[1]:
-                    problems.append(f'{where}: {name(key)} changed format')
-                elif values is not None and (kind[2] is None or not set(kind[2]) <= set(values)):
-                    problems.append(f'{where}: {name(key)} accepts fewer values')
-                elif kind[3] and not nullable:
-                    problems.append(f'{where}: {name(key)} no longer accepts null')
-                elif (kind[4] == 'any' and extra in ('none', 'typed')) or (kind[4] == 'typed' and extra == 'none'):
-                    problems.append(f'{where}: {name(key)} accepts fewer keys')
-            for key, (required, *_) in sorted(after.items()):
-                # A new required field matters when the client already sends its parent object.
-                parent = parent_of(key)
-                if required and not (before.get(key) or (False,))[0] and (not parent or parent in before):
-                    problems.append(f'{where}: {name(key)} is newly required')
+            problems += [f'{where}: {problem}' for problem in _input_tree_problems(before, after)]
     return problems
 
 

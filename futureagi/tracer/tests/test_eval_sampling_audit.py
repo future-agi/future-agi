@@ -442,3 +442,32 @@ def test_archived_closed_audit_cannot_bypass_admission_with_a_live_task(
 def test_anonymous_audit_denied(api_client):
     response = api_client.get(AUDIT, {"eval_task_id": str(uuid.uuid4())})
     assert response.status_code in (401, 403)
+
+
+def test_non_scalar_balance_category_is_present_but_has_no_text():
+    import json
+
+    from tracer.services.eval_tasks.sampling.audit import _balance, parse_stratum
+
+    rows = []
+    for present, value in [(1, None), (0, ""), (1, ""), (1, "null")]:
+        encoded = json.dumps(["default", [json.dumps([present, value])]])
+        assert parse_stratum(encoded) == (
+            "default",
+            [(bool(present), value if present else None)],
+        )
+        rows.append(
+            {
+                "stratum": encoded,
+                "population_size": 1,
+                "achieved": 1,
+                "design_weight": 1.0,
+            }
+        )
+    balance = _balance({"group_by": [{"key": "input.value"}]}, rows)
+    assert {(r["present"], r["value"]) for r in balance[1]["categories"]} == {
+        (True, None),
+        (False, None),
+        (True, ""),
+        (True, "null"),
+    }

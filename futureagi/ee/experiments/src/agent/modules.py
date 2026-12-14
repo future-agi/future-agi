@@ -1,8 +1,8 @@
-import os
-
 import dspy
 from dsp import LM
 from openai import OpenAI
+
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 # load_dotenv()
 
@@ -12,7 +12,7 @@ class OpenRouter(LM):
         self.model_name = model_name
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.kwargs = kwargs
         self.max_tokens = kwargs.get("max_tokens", 8196)

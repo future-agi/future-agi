@@ -69,8 +69,22 @@ test('ALERT-E2E-004: an alert recipient unsubscribes from one monitor and an ope
     await page.goto(ALERTS);
     await page.getByPlaceholder('Search').first().fill(current, { timeout: UI_READY });
     const listed = page.locator(`[data-alert-row-id="${monitor.id}"][data-alert-row-name="${current}"]`);
-    await listed.click({ timeout: UI_READY });
-    await page.getByRole('button', { name: 'Edit Rule', exact: true }).click({ timeout: UI_READY });
+    const editRule = page.getByRole('button', { name: 'Edit Rule', exact: true });
+    let rowClicked = false;
+    // AlertsSheetView disables this button until the detail request has populated
+    // alertRuleDetails, so it is both the drawer-readiness and data-readiness signal.
+    await expect(async () => {
+      // A row click can land before the data-table row is interactive. Only
+      // re-click when the detail view is not visible, avoiding clicks through an
+      // already-open drawer while the detail request is still settling.
+      if (!rowClicked || !(await editRule.isVisible())) {
+        await listed.click({ timeout: 5_000 });
+        rowClicked = true;
+      }
+      await expect(editRule).toBeVisible({ timeout: 2_000 });
+      await expect(editRule).toBeEnabled({ timeout: 2_000 });
+    }).toPass({ timeout: UI_READY });
+    await editRule.click({ timeout: UI_READY });
     await expect(page.getByPlaceholder('Enter alert name', { exact: true })).toHaveValue(current, { timeout: UI_READY });
   };
   const saveEditor = async () => {

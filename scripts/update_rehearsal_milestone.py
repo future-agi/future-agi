@@ -158,6 +158,8 @@ def validate_interruption_results(results, requested=INTERRUPTION_BOUNDARIES):
 # Only these local source files may contribute path-free traceback locations.
 # Neither exception messages nor the private refusal document are public data.
 INTERRUPTION_DIAGNOSTIC_BYTES = 16*1024
+# Every key a projected cause may carry; anything else marks the row filtered.
+INTERRUPTION_CAUSE_KEYS = ('exception_type', 'reason', 'location', 'exit_code', 'stderr_class', 'helper_state')
 INTERRUPTION_CAUSE_TYPES = frozenset({
     'GuardRefused', 'RuntimeRefused', 'ProcessError', 'RecoveryError', 'RestoreError',
     'BackupError', 'StoreError', 'RehearsalError', 'ManualRelease', 'CommandError',
@@ -205,7 +207,24 @@ def _interruption_cause_projection(item):
         name, _, line = location.rpartition(':')
         if name in INTERRUPTION_CAUSE_SOURCES.values() and re.fullmatch(r'[1-9][0-9]{0,5}', line):
             result['location'] = location
+    from deploy.update.processes import HELPER_STATES, STDERR_CLASSES
+    code = item.get('exit_code')
+    if type(code) is int and -255 <= code <= 255:
+        result['exit_code'] = code
+    for key, allowed in (('stderr_class', STDERR_CLASSES), ('helper_state', HELPER_STATES)):
+        value = item.get(key)
+        if type(value) is str and value in allowed:
+            result[key] = value
     return result
+
+
+def interruption_process_fields(exc):
+    """Closed child diagnostics a ProcessError carries; never its output text."""
+    from deploy.update.processes import ProcessError
+    if not isinstance(exc, ProcessError):
+        return {}
+    fields = dict(exit_code=exc.returncode, stderr_class=exc.stderr_class, helper_state=exc.helper_state)
+    return {key: value for key, value in fields.items() if value is not None}
 
 
 def interruption_diagnostic(directory, result, ledger):
@@ -240,7 +259,7 @@ def interruption_diagnostic(directory, result, ledger):
             raise ValueError('invalid cause document')
         causes = document['causes']
         data['causes'] = [_interruption_cause_projection(item) for item in causes[:8]]
-        filtered = any(projected != {key: item[key] for key in ('exception_type', 'reason', 'location') if key in item}
+        filtered = any(projected != {key: item[key] for key in INTERRUPTION_CAUSE_KEYS if key in item}
                        for item, projected in zip(causes, data['causes']))
         data['collection_status'] = 'truncated' if len(causes) > 8 else 'filtered' if filtered else 'collected'
     except FileNotFoundError:
@@ -1523,6 +1542,7 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
                             if isinstance(cause,p.RehearsalError): item['detail']=str(cause)[:512]
                             location=interruption_cause_location(cause)
                             if location is not None: item['location']=location
+                            item.update(interruption_process_fields(cause))
                             causes.append(item); cause=cause.__cause__
                         self.record('fresh-recovery-refusal.json',label(milestone='interruption_restore',causes=causes))
                     self.retain_authority()

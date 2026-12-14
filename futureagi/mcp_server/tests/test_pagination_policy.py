@@ -22,6 +22,7 @@ TIGHTER_PAGE_SIZE_CEILINGS = {
     "list_skill_versions": 25,
     "list_agent_contexts": 25,
     "list_agent_context_versions": 25,
+    "list_agent_runs": 20,
 }
 PAGINATED_TOOLS = [
     (tool, field)

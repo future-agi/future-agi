@@ -3,7 +3,9 @@
 import copy
 import hashlib
 import json
+import os
 import runpy
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -11,7 +13,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).parent
-resolve = runpy.run_path(str(HERE / 'resolve-skill-refs.py'))['resolve']
+RESOLVER = runpy.run_path(str(HERE / 'resolve-skill-refs.py'))
+resolve, candidates_for = RESOLVER['resolve'], RESOLVER['candidates_for']
 checker = runpy.run_path(str(HERE / 'check-skill-contract.py'))
 check_slice = checker['check_slice']
 
@@ -66,6 +69,85 @@ class BranchTests(unittest.TestCase):
         self.assertEqual(refs['sdk']['branch'], 'feature/x')  # not a fallback to dev
         self.assertEqual(run.call_count, 4)
         self.assertEqual([c.args for c in sleep.call_args_list], [(5,), (15,)])
+
+
+# The satellites as they stood when #4548 (release-please--branches--main into
+# main) was tested: each has its own pending release-please branch of the same
+# name, and the release train's pointer for the release main's tip shipped.
+RELEASE_HEAD = 'release-please--branches--main'
+POINTER = 'release/dev-5ed0640ef'
+SATELLITES = {
+    'sdk': {
+        RELEASE_HEAD: 'ba7b02ae7e134b0213ce6ec7a93aa848383c603d',
+        POINTER: 'ccfd86d69c8f14ca375e1b6cc7dbe31ab8adba5b',
+        'dev': 'ccfd86d69c8f14ca375e1b6cc7dbe31ab8adba5b',
+        'main': 'f0a1221f98b608d6fdf03abb8f07c0d134162d96',
+    },
+    'traceai': {
+        RELEASE_HEAD: 'af45ce798e5f35b1b60b5292c96ca041646c6280',
+        POINTER: '171cd666c37f6c4f7450b6228351929b4e506396',
+        'dev': '171cd666c37f6c4f7450b6228351929b4e506396',
+        'main': '9ecb078122b38e80d943c7c3767788ddc0c34165',
+    },
+}
+
+
+def satellite(component, *without):
+    return ''.join(f'{sha}\trefs/heads/{name}\n' for name, sha in SATELLITES[component].items() if name not in without)
+
+
+class ReleasePointerTests(unittest.TestCase):
+    def test_release_please_into_main_pairs_with_the_pointer_not_the_same_named_branch(self):
+        with patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]):
+            refs = resolve(RELEASE_HEAD, 'main', POINTER)
+        for component in ('sdk', 'traceai'):
+            self.assertEqual(refs[component], {'branch': POINTER, 'commit': SATELLITES[component][POINTER]})
+            self.assertNotEqual(refs[component]['commit'], SATELLITES[component][RELEASE_HEAD])
+
+    def test_replay_of_4548_without_a_pointer_fails_instead_of_pairing_wrongly(self):
+        with patch('subprocess.check_output') as run, self.assertRaisesRegex(ValueError, 'needs the release pointer'):
+            resolve(RELEASE_HEAD, 'main')
+        run.assert_not_called()
+
+    def test_absent_pointer_fails_closed_without_falling_back_to_dev(self):
+        with patch('subprocess.check_output', side_effect=[satellite('sdk', POINTER), satellite('traceai')]), \
+                self.assertRaisesRegex(ValueError, 'No matching'):
+            resolve(RELEASE_HEAD, 'main', POINTER)
+
+    def test_release_please_name_is_never_a_candidate(self):
+        self.assertEqual(candidates_for(RELEASE_HEAD, 'dev'), ['dev', 'main'])
+        self.assertEqual(candidates_for(RELEASE_HEAD, RELEASE_HEAD), ['dev', 'main'])  # a dispatch on the branch
+        with patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]):
+            refs = resolve(RELEASE_HEAD, 'dev')
+        self.assertEqual([ref['branch'] for ref in refs.values()], ['dev', 'dev'])
+
+    def test_other_heads_and_queue_targets_keep_the_existing_order(self):
+        self.assertEqual(candidates_for('feature/x', 'dev'), ['feature/x', 'dev', 'main'])
+        self.assertEqual(candidates_for('feature/x', 'main'), ['feature/x', 'main', 'dev'])
+        self.assertEqual(candidates_for('dev', ''), ['dev', 'main'])  # merge group into dev; push to dev
+        self.assertEqual(candidates_for('main', ''), ['main', 'dev'])
+        self.assertEqual(candidates_for('release/dev-5ed0640ef', 'main'), ['release/dev-5ed0640ef', 'main', 'dev'])
+
+    def test_pointer_is_validated_and_only_accepted_for_a_release_into_main(self):
+        for value in ('release/dev-5ED0640EF', 'release/dev-5ed0640', 'dev', 'release/dev-5ed0640ef '):
+            with self.subTest(pointer=value), self.assertRaisesRegex(ValueError, 'Invalid release pointer'):
+                candidates_for(RELEASE_HEAD, 'main', value)
+        for head, base in (('feature/x', 'main'), (RELEASE_HEAD, 'dev')):
+            with self.subTest(head=head, base=base), self.assertRaisesRegex(ValueError, 'applies only'):
+                candidates_for(head, base, POINTER)
+
+    def test_command_line_passes_the_pointer_before_the_positional_separator(self):
+        script = str(HERE / 'resolve-skill-refs.py')
+        with patch('sys.argv', [script, f'--release-pointer={POINTER}', '--', RELEASE_HEAD, 'main']), \
+                patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]), \
+                patch('builtins.print') as printed:
+            runpy.run_path(script, run_name='__main__')
+        self.assertEqual(json.loads(printed.call_args.args[0])['sdk']['branch'], POINTER)
+        with patch('sys.argv', [script, '--release-pointer=', '--', 'feature/x', 'dev']), \
+                patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]), \
+                patch('builtins.print') as printed:
+            runpy.run_path(script, run_name='__main__')
+        self.assertEqual(json.loads(printed.call_args.args[0])['sdk']['branch'], 'dev')
 
 
 class ContractTests(unittest.TestCase):
@@ -483,6 +565,120 @@ class ContractTests(unittest.TestCase):
             with self.subTest(case=index, expected=expected[:1]):
                 self.assertEqual(breaking(shipped, product), expected)
 
+    def test_typed_map_changes_report_the_map_or_its_removed_field(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/maps/'
+
+        def contract(extra):
+            schema = {'type': 'object', 'additionalProperties': extra}
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {}}
+
+        shipped = contract({'type': 'string'})
+        self.assertEqual(breaking(shipped, contract({})), [])
+        self.assertEqual(breaking(shipped, contract(False)), [
+            "POST /model-hub/skills/maps/: body input 'body' accepts fewer keys"])
+        with_x = contract({'type': 'object', 'properties': {'x': {'type': 'string'}}})
+        self.assertEqual(breaking(with_x, contract({'type': 'object'})), [
+            "POST /model-hub/skills/maps/: optional body input '{}.x' was removed or renamed"])
+        # Replacing a typed map by a struct is a widening only if the new fields accept the
+        # map value: an integer field where the map took strings is refused.
+        def struct(field):
+            schema = {'type': 'object', 'properties': {'x': field}}
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {}}
+
+        self.assertEqual(breaking(shipped, struct({'type': 'integer'})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        self.assertEqual(breaking(shipped, struct({'type': 'string'})), [])
+        self.assertEqual(breaking(shipped, struct({'type': 'string', 'enum': ['a']})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        # The same holds below the top level: the new field's whole schema is compared with
+        # the shipped map value's.
+        removed = ["POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"]
+        nested_cases = [
+            ({'type': 'array', 'items': {'type': 'string'}},
+             {'type': 'array', 'items': {'type': 'integer'}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'integer'}}}, removed),
+            ({'type': 'object'}, {'type': 'object', 'additionalProperties': False}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'required': ['a'], 'properties': {'a': {'type': 'string'}}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'integer'}}}, []),
+        ]
+        for value, field, expected in nested_cases:
+            with self.subTest(value=value, field=field):
+                self.assertEqual(breaking(contract(value), struct(field)), expected)
+        required_field = struct({'type': 'string'})
+        required_field['paths'][path]['post']['parameters'][0]['schema']['required'] = ['x']
+        self.assertEqual(breaking(shipped, required_field), [
+            *removed, "POST /model-hub/skills/maps/: body input 'x' is newly required"])
+        node = {'$ref': '#/definitions/Node'}
+        recursive = contract(node)
+        recursive['definitions']['Node'] = {'type': 'object', 'additionalProperties': node}
+        inputs = checker['skills_inputs'](recursive, 'post', path)
+        self.assertEqual(inputs[('body', '{}')][-1], 'typed')  # a cycle cutoff does not open the map
+
+    def test_open_additional_properties_forms_are_equivalent_but_constraints_narrow(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/open-maps/'
+        omitted = object()
+
+        def contract(extra):
+            schema = {'type': 'object'}
+            if extra is not omitted:
+                schema['additionalProperties'] = extra
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {'Empty': {}, 'Any': {'description': 'Any JSON value'}, 'Text': {'type': 'string'}}}
+
+        open_forms = (omitted, True, {}, {'description': 'Any JSON value'}, {'$ref': '#/definitions/Empty'},
+                      {'$ref': '#/definitions/Any'}, {'allOf': [{'$ref': '#/definitions/Any'}, {}]})
+        for before in open_forms:
+            for after in open_forms:
+                with self.subTest(before=before, after=after):
+                    self.assertEqual(breaking(contract(before), contract(after)), [])
+            for narrower in (False, {'allOf': [{'$ref': '#/definitions/Text'}]}):
+                with self.subTest(before=before, narrower=narrower):
+                    self.assertEqual(breaking(contract(before), contract(narrower)), [
+                        "POST /model-hub/skills/open-maps/: body input 'body' accepts fewer keys"])
+
+    def test_all_of_order_is_compatible_but_conflicting_branches_are_detected(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/choices/'
+
+        def contract(branches):
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True,
+                                                               'schema': {'allOf': branches}}]}}},
+                    'definitions': {}}
+
+        first = [{'type': 'string', 'enum': ['a', 'b']}, {'enum': ['b']}]
+        self.assertEqual(breaking(contract(first), contract(list(reversed(first)))), [])
+        conflicting = [{'type': 'string'}, {'type': 'integer'}]
+        changed_type = ["POST /model-hub/skills/choices/: body input 'body' changed type"]
+        self.assertEqual(breaking(contract(conflicting), contract([conflicting[0]])), changed_type)
+        self.assertEqual(breaking(contract([conflicting[0]]), contract(conflicting)), changed_type)
+        self.assertEqual(breaking(contract(conflicting), contract(list(reversed(conflicting)))), [])
+
+    def test_all_of_child_refs_keep_their_own_cycle_paths(self):
+        left, right = {'$ref': '#/definitions/Left'}, {'$ref': '#/definitions/Right'}
+        body = {'in': 'body', 'name': 'body', 'schema': {'allOf': [left, right]}}
+        doc = {'paths': {self.path: {'post': {'parameters': [body]}}}, 'definitions': {
+            'Left': {'properties': {'same': left, 'other': right, 'left': {'type': 'string'}}},
+            'Right': {'properties': {'same': left, 'other': left, 'right': {'type': 'integer'}}},
+        }}
+        inputs = checker['skills_inputs'](doc, 'post', self.path)
+        # The identical ref at 'same' is a cycle only from Left. The distinct refs at 'other'
+        # each reach the opposite definition once; neither may follow a second hop back.
+        self.assertIn(('body', 'same', 'left'), inputs)
+        self.assertIn(('body', 'other', 'left'), inputs)
+        self.assertIn(('body', 'other', 'right'), inputs)
+        self.assertFalse(any(len(key) > 3 for key in inputs))
+
     def test_one_sdk_exposure_rule(self):
         op = lambda path, surfaces: {'id': path, 'operation': {'method': 'GET', 'path': path}, 'surfaces': surfaces}
         catalog = {'operations': [op('/a/', {'sdk': {}}), op('/b/', {'sdk': {}, 'mcp': {'name': 'b'}}),
@@ -565,3 +761,147 @@ class ContractTests(unittest.TestCase):
             (root / 'new_resource.py').touch()
             with self.assertRaisesRegex(ValueError, 'new_resource.py'):
                 checker['check_changes'](root)
+
+
+class BuildSkillPairTests(unittest.TestCase):
+    def test_traceai_packs_sequentially_in_dependency_order_and_exports_pnpm(self):
+        script_src = (HERE / 'build-skill-pair.sh').read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            product, sdk, traceai = base / 'product', base / 'sdk', base / 'traceai'
+            dist = base / 'dist'
+            fake_bin = base / 'bin'
+            fake_bin.mkdir()
+            state_dir = base / 'state'
+            state_dir.mkdir()
+            github_output = base / 'github_output'
+            github_output.write_text('')
+
+            product_sha = commit(product, {
+                'e2e/stack/build-skill-pair.sh': script_src,
+                'e2e/stack/check-skill-contract.py': b'print("{}")\n',
+                'e2e/stack/verify-skill-packages.py': b'import sys\nassert "--require-sums" in sys.argv\n',
+            })
+            (product / 'e2e/stack/build-skill-pair.sh').chmod(0o755)
+            sdk_sha = commit(sdk, {
+                'python/pyproject.toml': b'[project]\nname = "futureagi"\n',
+                'typescript/futureagi/pnpm-lock.yaml': b"lockfileVersion: '9.0'\n",
+            })
+            trace_sha = commit(traceai, {
+                'python/pyproject.toml': b'[project]\nname = "fi-instrumentation-otel"\n',
+                'typescript/pnpm-lock.yaml': b"lockfileVersion: '9.0'\n",
+                'typescript/packages/fi-semantic-conventions/package.json': b'{"name":"@traceai/fi-semantic-conventions"}\n',
+                'typescript/packages/fi-core/package.json': b'{"name":"@traceai/fi-core"}\n',
+            })
+
+            def write_exe(path: Path, body: str) -> None:
+                path.write_text(body)
+                path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            write_exe(fake_bin / 'uv', """#!/usr/bin/env bash
+set -euo pipefail
+out=""
+src=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out-dir) out="$2"; shift 2 ;;
+    --python) shift 2 ;;
+    build|--wheel) shift ;;
+    *) src="$1"; shift ;;
+  esac
+done
+if [[ "$src" == */sdk/python ]]; then
+  printf 'sdk-wheel' > "$out/futureagi-0.8.1-py3-none-any.whl"
+else
+  printf 'trace-wheel' > "$out/fi_instrumentation_otel-1.5.2-py3-none-any.whl"
+fi
+""")
+
+            write_exe(fake_bin / 'npm', f"""#!/usr/bin/env bash
+set -euo pipefail
+cmd="${{1:-}}"
+shift || true
+if [[ "$cmd" == "install" ]]; then
+  prefix=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prefix) prefix="$2"; shift 2 ;;
+      --cache) shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  mkdir -p "$prefix/node_modules/.bin"
+  cat > "$prefix/node_modules/.bin/pnpm" <<'PNPM_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state_dir="{state_dir}"
+dir=""
+out=""
+action=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir) dir="$2"; shift 2 ;;
+    --pack-destination) out="$2"; shift 2 ;;
+    pack) action="pack"; shift ;;
+    *) shift ;;
+  esac
+done
+if [[ "$action" == "pack" ]]; then
+  case "$dir" in
+    packages/fi-semantic-conventions)
+      : > "$state_dir/semconv.packing"
+      sleep 0.2
+      rm -f "$state_dir/semconv.packing"
+      : > "$state_dir/semconv.packed"
+      printf 'semconv' > "$out/traceai-fi-semantic-conventions-1.3.0.tgz"
+      ;;
+    packages/fi-core)
+      if [[ -e "$state_dir/semconv.packing" || ! -e "$state_dir/semconv.packed" ]]; then
+        echo "TS2307 simulated race: fi-core packed before fi-semantic-conventions finished" >&2
+        exit 1
+      fi
+      printf 'core' > "$out/traceai-fi-core-1.4.2.tgz"
+      ;;
+  esac
+fi
+PNPM_EOF
+  chmod +x "$prefix/node_modules/.bin/pnpm"
+elif [[ "$cmd" == "pack" ]]; then
+  pnpm_path="$(command -v pnpm || true)"
+  [[ "$pnpm_path" == */node_modules/.bin/pnpm ]] || {{
+    echo "pinned pnpm not first on PATH during npm pack: $pnpm_path" >&2
+    exit 1
+  }}
+  out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --pack-destination) out="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  printf 'sdk-ts' > "$out/future-agi-sdk-0.3.1.tgz"
+fi
+""")
+
+            env = {
+                **os.environ,
+                'PATH': f'{fake_bin}:{os.environ["PATH"]}',
+                'GITHUB_SHA': product_sha,
+                'GITHUB_OUTPUT': str(github_output),
+                'SKILL_REFS': json.dumps({
+                    'sdk': {'branch': 'dev', 'commit': sdk_sha},
+                    'traceai': {'branch': 'dev', 'commit': trace_sha},
+                }),
+            }
+            result = subprocess.run(
+                [str(product / 'e2e/stack/build-skill-pair.sh'), str(sdk), str(traceai), str(dist)],
+                cwd=product,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+            pair = json.loads((dist / 'pair.json').read_text())
+            self.assertEqual(set(pair['artifacts']), {'sdk_python', 'traceai_python', 'sdk_ts', 'traceai_ts', 'semconv_ts'})
+            self.assertIn('pair_sha256=', github_output.read_text())

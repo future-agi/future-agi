@@ -43,7 +43,6 @@ asgiref==3.11.0
     #   django
     #   django-cors-headers
     #   django-structlog
-    #   mixpanel
     #   opentelemetry-instrumentation-asgi
 asn1crypto==1.5.1
     # via webauthn
@@ -312,7 +311,6 @@ httpx==0.28.1
     #   langsmith
     #   litellm
     #   mcp
-    #   mixpanel
     #   openai
     #   retell-sdk
 httpx-sse==0.4.3
@@ -403,8 +401,6 @@ markupsafe==3.0.3
 mcp==1.30.0
     # via core-backend
 minio==7.2.20
-    # via core-backend
-mixpanel==5.0.0
     # via core-backend
 msgpack==1.2.4
     # via channels-redis
@@ -671,7 +667,6 @@ pydantic==2.13.5
     #   langsmith
     #   litellm
     #   mcp
-    #   mixpanel
     #   openai
     #   pydantic-settings
     #   retell-sdk
@@ -765,7 +760,6 @@ requests==2.32.5
     #   huggingface-hub
     #   langfuse
     #   langsmith
-    #   mixpanel
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2

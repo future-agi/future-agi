@@ -1,10 +1,10 @@
 import json
-import os
 import uuid
 
 from openai import OpenAI
 
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 # NOTE: chromadb is lazy-loaded in Tags.__init__ to avoid loading onnxruntime at startup
 
@@ -28,7 +28,7 @@ class Tags:
         self.chroma_client = chromadb.Client()
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.embedding_model = get_embedding_model()
         self.tag_db = self.chroma_client.get_or_create_collection(

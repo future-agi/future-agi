@@ -187,11 +187,12 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 	}
 	resolved := keyPolicyResolutionFromContext(ctx, orgID, keyID)
 	if resolved == nil {
-		org := p.tenantStore.Get(orgID)
-		if org == nil || org.Guardrails == nil {
+		// The request's snapshot of the org, as everywhere key policies are read.
+		cfg := p.orgSnapshotFor(rc, orgID).guardrailConfig()
+		if cfg == nil {
 			return pipeline.ResultContinue()
 		}
-		resolved = p.resolveKeyPolicies(orgID, keyID, org.Guardrails)
+		resolved = p.resolveKeyPolicies(orgID, keyID, cfg)
 	}
 	for _, entry := range resolved.policies {
 		if strings.EqualFold(entry.policy.Mode, "monitor") {

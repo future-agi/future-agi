@@ -7,6 +7,7 @@ counterpart of ``tracer.utils.filters.FilterEngine`` which operates on
 Django ORM querysets.
 """
 
+import functools
 import math
 import re
 import uuid
@@ -16,6 +17,12 @@ from datetime import datetime
 from itertools import islice
 from typing import Any, NamedTuple
 
+from tfc.settings.skill_load_via import (
+    ALL_WORKSPACES,
+    SKILL_LOAD_VIA_VALUES,
+    parse_skill_load_via_denylist,
+    skill_load_via_denylist_digest,
+)
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
@@ -301,6 +308,190 @@ def resolve_failed_skill_names(
         for skill_workspace, name in skills
         if workspace == skill_workspace
     ]
+
+
+class SkillLoadViaExclusions(NamedTuple):
+    """B7 ``via`` denials resolved for one compiler's project scope (§7.4)."""
+
+    # Denied in every workspace ("*").
+    global_vias: tuple[str, ...]
+    # (project ids, vias denied only in those projects' workspace).
+    project_groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
+
+
+def skill_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """The live ``SKILLS_LOAD_VIA_DENYLIST``, re-checked by the settings parser.
+
+    A bad value raises ImproperlyConfigured: it never means "deny nothing".
+    """
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return parse_skill_load_via_denylist(
+            getattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+        )
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+def skill_load_via_denylist_fingerprint() -> str:
+    """Digest of the live denylist, "" when it denies nothing.
+
+    Every cache of load-derived answers (exact snapshots, Runtime trace sets,
+    the skill-version graph) keys on it: the SQL denial only runs on a miss.
+    """
+    return skill_load_via_denylist_digest(skill_load_via_denylist())
+
+
+def denied_load_vias(workspace_id, denylist=None) -> tuple[str, ...]:
+    """Vias denied for one workspace: its own entry plus the "*" entry.
+
+    A None workspace gets only the "*" entry.
+    """
+    if denylist is None:
+        denylist = skill_load_via_denylist()
+    denied = set(denylist.get(ALL_WORKSPACES, ()))
+    if workspace_id is not None:
+        denied.update(denylist.get(str(workspace_id), ()))
+    return tuple(sorted(denied))
+
+
+def _skill_load_via_project_ids(project_ids) -> list[str]:
+    identifiers = []
+    for value in project_ids or ():
+        try:
+            identifiers.append(str(uuid.UUID(str(value))))
+        except ValueError:
+            continue
+    return identifiers
+
+
+def _every_workspace_vias(denylist, global_vias) -> tuple[str, ...]:
+    """Every workspace-keyed via that "*" does not already deny."""
+    return tuple(
+        sorted(
+            {
+                via
+                for scope, vias in denylist.items()
+                if scope != ALL_WORKSPACES
+                for via in vias
+            }
+            - set(global_vias)
+        )
+    )
+
+
+def every_workspace_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
+    """Fail-closed B7 denials for when the projects' workspaces cannot be read.
+
+    Every project takes every workspace's denials, as an unplaced project does
+    in resolve_skill_load_via_exclusions. It reads no database.
+    """
+    denylist = skill_load_via_denylist()
+    global_vias = denied_load_vias(None, denylist)
+    identifiers = _skill_load_via_project_ids(project_ids)
+    every_workspace_via = _every_workspace_vias(denylist, global_vias)
+    if not identifiers or not every_workspace_via:
+        return SkillLoadViaExclusions(global_vias, ())
+    return SkillLoadViaExclusions(
+        global_vias, ((tuple(sorted(set(identifiers))), every_workspace_via),)
+    )
+
+
+def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
+    """Resolve each project's workspace denials; no query without workspace keys.
+
+    A project with no workspace belongs to its organization's default
+    workspace, the rule ``projects_in_scope`` uses to admit it. The lookup is
+    unfiltered (soft-deleted and simulation projects included), because
+    Observe, dashboard and sampling compilers take project ids from places
+    other than ``projects_in_scope``. An id it still cannot place gets every
+    workspace-keyed via, so the switch never denies too little.
+    """
+    denylist = skill_load_via_denylist()
+    global_vias = denied_load_vias(None, denylist)
+    identifiers = _skill_load_via_project_ids(project_ids)
+    if not identifiers or not set(denylist) - {ALL_WORKSPACES}:
+        return SkillLoadViaExclusions(global_vias, ())
+    from accounts.models.workspace import Workspace
+    from tracer.services.skill_load_via_projects import project_workspace_rows
+
+    projects = project_workspace_rows(identifiers)
+    organizations = {org for _, workspace, org in projects if workspace is None}
+    defaults = (
+        dict(
+            Workspace.all_objects.filter(
+                organization_id__in=organizations, is_default=True
+            ).values_list("organization_id", "id")
+        )
+        if organizations
+        else {}
+    )
+    every_workspace_via = _every_workspace_vias(denylist, global_vias)
+    groups: dict[tuple[str, ...], list[str]] = {}
+    unplaced: set[str] = set()
+    for project, workspace, organization in projects:
+        if workspace is None:
+            workspace = defaults.get(organization)
+        if workspace is None:
+            # Fail closed: no workspace and no default workspace to fall back on.
+            unplaced.add(str(project))
+            continue
+        extra = tuple(
+            via
+            for via in denied_load_vias(workspace, denylist)
+            if via not in global_vias
+        )
+        if extra:
+            groups.setdefault(extra, []).append(str(project))
+    # Fail closed: an id with no project row (hard-deleted), or a project that
+    # cannot be placed in any workspace, takes every workspace's denials.
+    unresolved = (
+        set(identifiers) - {str(project) for project, _, _ in projects}
+    ) | unplaced
+    if every_workspace_via:
+        for identifier in sorted(unresolved):
+            groups.setdefault(every_workspace_via, []).append(identifier)
+    return SkillLoadViaExclusions(
+        global_vias,
+        tuple(sorted((tuple(sorted(ids)), extra) for extra, ids in groups.items())),
+    )
+
+
+def skill_load_via_exclusion_sql(
+    column: str, exclusions: SkillLoadViaExclusions
+) -> str:
+    """Render B7 denials as `` AND ...`` literals, or "" when nothing is denied.
+
+    Literals, not binds: callers splice this into statements they bind in
+    several different ways. Each value is re-checked here against the via enum
+    and UUID syntax, so no client or free-form text reaches the SQL. The
+    fragment has no ``%``. A row with no via ('') is never excluded.
+    """
+
+    def vias(values) -> str:
+        if not values or any(
+            not isinstance(value, str) or value not in SKILL_LOAD_VIA_VALUES
+            for value in values
+        ):
+            raise ValueError("Skill load via exclusions must be known via values")
+        return ", ".join(f"'{value}'" for value in sorted(set(values)))
+
+    sql = ""
+    if exclusions.global_vias:
+        sql += f" AND {column} NOT IN ({vias(exclusions.global_vias)})"
+    for project_ids, extra in exclusions.project_groups:
+        if not project_ids:
+            raise ValueError("Skill load via exclusions must name their projects")
+        projects = ", ".join(
+            f"'{uuid.UUID(str(project))}'" for project in sorted(project_ids)
+        )
+        sql += (
+            f" AND NOT (toString(project_id) IN ({projects})"
+            f" AND {column} IN ({vias(extra)}))"
+        )
+    return sql
 
 
 def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
@@ -803,12 +994,27 @@ def _coerce_strict_bool(v: Any) -> int:
     )
 
 
+def _finite_float(value: Any) -> float:
+    """Return ``value`` as a finite float, or raise ``ValueError``.
+
+    Oversized integers and non-finite text (``inf``, ``nan``) are refused
+    rather than bound as a query parameter.
+    """
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("number is out of range") from exc
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
 _SPAN_ATTR_TYPE_META: dict[str, tuple[str, Callable[[Any], Any]]] = {
     FilterType.TEXT.value: (
         "span_attr_str",
         lambda v: v if isinstance(v, str) else str(v),
     ),
-    FilterType.NUMBER.value: ("span_attr_num", lambda v: float(v)),
+    FilterType.NUMBER.value: ("span_attr_num", lambda v: _finite_float(v)),
     FilterType.BOOLEAN.value: ("span_attr_bool", _coerce_strict_bool),
 }
 
@@ -1141,10 +1347,25 @@ class ClickHouseFilterBuilder:
         metric_read_scopes: dict | None = None,
         metric_candidates=None,
         metric_outer_column: str | None = None,
+        eval_relation_root_window: tuple[datetime, datetime] | None = None,
+        root_row_metrics: bool = False,
+        span_version_scope: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
         self.eval_count_mode = eval_count_mode
+        # Trace mode only. When the outer statement already reads exactly one
+        # root row per result row, compare root-only metric leaves on that row
+        # instead of through a ``trace_id IN (...)`` subquery. The row then
+        # matches in its own project version, and every such leaf holds on the
+        # same root. Default off keeps the subquery SQL byte-identical.
+        self.root_row_metrics = bool(root_row_metrics)
+        # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
+        # of a system-metric leaf also requires ``project_version_id =
+        # %(project_version_id)s``, so a version-scoped list matches only
+        # spans of its own project version. The caller binds that param.
+        # Default off keeps the subquery SQL byte-identical.
+        self.span_version_scope = bool(span_version_scope)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -1187,6 +1408,16 @@ class ClickHouseFilterBuilder:
         # legitimately-matching trace is dropped. Opt-in (default False) so
         # builders that don't bind ``%(start_date)s`` keep byte-identical SQL.
         self.span_date_scope = span_date_scope
+        # Root-start interval of the statement this ``has_eval`` relation
+        # seeds, as ``(start, end)``. Only the trace-list candidate seed sets
+        # it, because there the outer statement itself requires a live,
+        # project-scoped root span in this interval; see
+        # ``_has_eval_root_window_clauses``. ``None`` keeps byte-identical SQL.
+        if eval_relation_root_window is not None:
+            window_start, window_end = eval_relation_root_window
+            if not window_start < window_end:
+                raise ValueError("eval relation root window must be non-empty")
+        self.eval_relation_root_window = eval_relation_root_window
         if (
             candidate_ids_param is not None
             and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", candidate_ids_param) is None
@@ -1952,10 +2183,41 @@ class ClickHouseFilterBuilder:
                     " AND (attrs_string['fi.skill.id'], attrs_string['fi.skill.version_id'], "
                     "attrs_string['fi.skill.digest']) IN (SELECT identity.1, identity.2, identity.3 FROM skill_identity_set)"
                 )
+        # Budget only: a denied key must not use up the key cap or paged
+        # budget. The elected row is checked again in skill_live_rows_sql.
+        denied_via = self._skill_load_via_predicate("attrs_string['fi.skill.load.via']")
         return (
             f"{self._project_scope_predicate()} AND {self._skill_key_window(window)}"
             f"{self._skill_candidate_filter()} AND is_deleted = 0 AND {witness} AND name = 'skill.load'"
+            f"{denied_via}"
         )
+
+    @functools.cached_property
+    def _skill_load_via_exclusions(self) -> SkillLoadViaExclusions:
+        # One snapshot per compiler, so key nomination and the elected-row
+        # check always render the same B7 denials.
+        return resolve_skill_load_via_exclusions(self.project_ids or ())
+
+    def prime_skill_load_via_exclusions(self) -> SkillLoadViaExclusions:
+        """Resolve this compiler's B7 denials now (they may read Postgres).
+
+        Call it on the request thread before handing the compiler to a worker
+        thread, so the worker never opens its own database connection.
+        """
+        return self._skill_load_via_exclusions
+
+    def deny_every_workspace_skill_load_via(self) -> SkillLoadViaExclusions:
+        """Fail closed when priming could not read Postgres.
+
+        This compiler's projects take every workspace's denials from now on.
+        """
+        exclusions = every_workspace_skill_load_via_exclusions(self.project_ids or ())
+        # Replaces the cached snapshot, so every later SQL renders the same.
+        self._skill_load_via_exclusions = exclusions
+        return exclusions
+
+    def _skill_load_via_predicate(self, column: str) -> str:
+        return skill_load_via_exclusion_sql(column, self._skill_load_via_exclusions)
 
     @staticmethod
     def _capped_skill_keys(distinct_keys_sql: str) -> str:
@@ -2218,6 +2480,9 @@ class ClickHouseFilterBuilder:
                 outcome += f" AND ({skill_window.loaded_identity_condition})"
             if identity_cte:
                 outcome += " AND (skill_id, skill_version_id, skill_digest) IN (SELECT identity.1, identity.2, identity.3 FROM skill_identity_set)"
+        # B7 kill switch: judged on the winning revision's via, for every
+        # branch above and for both outcomes.
+        denied_via = self._skill_load_via_predicate("load_via")
         return f"""
             {identity_cte}SELECT {projection}, latest_deleted AS is_deleted, live_version AS _version
             FROM (
@@ -2238,7 +2503,7 @@ class ClickHouseFilterBuilder:
                        argMax(name, _version) AS latest_name, argMax(is_deleted, _version) AS latest_deleted,
                        max(_version) AS live_version
                 {replay} GROUP BY project_id, trace_id, id
-            ) WHERE latest_deleted = 0 AND latest_name = 'skill.load' AND ({window}) AND {outcome}{admitted_version}
+            ) WHERE latest_deleted = 0 AND latest_name = 'skill.load' AND ({window}) AND {outcome}{admitted_version}{denied_via}
         """.strip()
 
     def skill_cohort_rows_sql(
@@ -3168,6 +3433,8 @@ class ClickHouseFilterBuilder:
             and mapped_col is not None
             and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
         )
+        if is_root_only and self.root_row_metrics:
+            return inner
 
         # TODO: make sure parent_span_id is not empty string in the data and remove the `OR parent_span_id = ''` check
         root_clause = (
@@ -3184,11 +3451,17 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
+        version_filter = (
+            " AND project_version_id = %(project_version_id)s"
+            if self.span_version_scope
+            else ""
+        )
         return (
             f"trace_id IN ("
             f"SELECT trace_id FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
-            f"{self._span_membership_date_filter()} "
+            f"{self._span_membership_date_filter()}"
+            f"{version_filter} "
             f"{candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"
@@ -4131,8 +4404,8 @@ class ClickHouseFilterBuilder:
             and len(filter_value) == 2
         ):
             try:
-                lo = float(filter_value[0]) / 100.0
-                hi = float(filter_value[1]) / 100.0
+                lo = _finite_float(filter_value[0]) / 100.0
+                hi = _finite_float(filter_value[1]) / 100.0
             except (ValueError, TypeError):
                 return "0 = 1"
             p_lo = self._next_param("eval_lo")
@@ -4146,7 +4419,7 @@ class ClickHouseFilterBuilder:
 
         if filter_op in ("in", "not_in"):
             try:
-                raw_values = tuple(float(value) / 100.0 for value in values)
+                raw_values = tuple(_finite_float(value) / 100.0 for value in values)
             except (ValueError, TypeError):
                 return "0 = 1"
             if not raw_values:
@@ -4161,14 +4434,16 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         param = self._next_param("eval")
         try:
-            raw_val = (
-                float(single_value)
-                if not isinstance(single_value, (int, float))
-                else single_value
-            )
-            self._params[param] = raw_val / 100.0
+            number = float(single_value)
+        except OverflowError:
+            return "0 = 1"
         except (ValueError, TypeError):
             self._params[param] = filter_value
+        else:
+            if not math.isfinite(number):
+                # Oversized or non-finite numbers match nothing.
+                return "0 = 1"
+            self._params[param] = number / 100.0
         return eval_value_subquery(f"output_float {op} %({param})s")
 
     def _build_annotation_condition(
@@ -4330,6 +4605,12 @@ class ClickHouseFilterBuilder:
             eval_project_clause = (
                 f"AND eval_scan.custom_eval_config_id IN %({project_config_param})s "
             )
+        span_window_clause = ""
+        if (
+            self.eval_relation_root_window is not None
+            and self.query_mode != self.QUERY_MODE_SPAN
+        ):
+            eval_date_clause, span_window_clause = self._has_eval_root_window_clauses()
         if self.query_mode == self.QUERY_MODE_SPAN:
             candidate_filter = self._candidate_span_entity_filter(
                 "eval_scan.trace_id", "eval_scan.observation_span_id"
@@ -4361,6 +4642,17 @@ class ClickHouseFilterBuilder:
             )
 
         candidate_filter = self._candidate_filter("eval_scan.trace_id")
+        # The join key is ``sp.trace_id = toString(latest_eval.trace_id)`` and
+        # the eval side is already limited to the candidate trace ids, so the
+        # same bare bound on the span side admits exactly the same rows. It
+        # lets the span read use the trace-id index instead of building its
+        # join side from every span the project ever retained, once per
+        # classifier batch.
+        span_candidate_clause = (
+            f"AND sp.trace_id IN %({self.candidate_ids_param})s "
+            if self.candidate_ids_param is not None
+            else ""
+        )
         return (
             f"trace_id {membership_op} ("
             "SELECT DISTINCT toString(latest_eval.trace_id) "
@@ -4379,8 +4671,63 @@ class ClickHouseFilterBuilder:
             "ON sp.trace_id = toString(latest_eval.trace_id) "
             f"WHERE {eval_not_deleted} "
             "AND sp.is_deleted = 0 "
+            f"{span_candidate_clause}"
+            f"{span_window_clause}"
             f"AND {self._project_scope_predicate('sp')})"
         )
+
+    def _has_eval_root_window_clauses(self) -> tuple[str, str]:
+        """Bound a seeding ``has_eval`` relation by its statement's root window.
+
+        Only valid where the outer statement requires a live, parentless span
+        of the project whose ``start_time`` is inside
+        ``eval_relation_root_window`` (the trace-list candidate seed). Returns
+        ``(eval_clause, span_clause)``.
+
+        * Eval side: only evals of traces that have such a root are read. The
+          outer statement can admit no other trace, so this removes nothing
+          it could publish, whenever the eval itself was written. The bound is
+          a trace-id set, so the legacy table (sorted by ``trace_id``) reads
+          only the slice's traces instead of every eval of the configs.
+          ``toUUIDOrZero`` keeps a non-UUID span trace id from failing the
+          statement; the zero UUID is already excluded above.
+        * Span side: the join matches any live project span of the eval's
+          trace. Every root the outer statement can admit is such a span and
+          starts inside the window, so restricting the join side to spans that
+          start inside the window removes no admissible trace either.
+
+        The candidate classifier never sets the window, so publication still
+        replays the unbounded latest-state relation for every candidate.
+        Bounds are bound as epoch microseconds, like the outer seed's slice,
+        so no root in a slice's final fractional second is lost.
+        """
+
+        from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+
+        assert self.eval_relation_root_window is not None
+        window_start, window_end = self.eval_relation_root_window
+        start_param = self._next_param("has_eval_root_start_us")
+        end_param = self._next_param("has_eval_root_end_us")
+        self._params[start_param] = _unix_microseconds(window_start)
+        self._params[end_param] = _unix_microseconds(window_end)
+        eval_clause = (
+            "AND eval_scan.trace_id IN ("
+            "SELECT toUUIDOrZero(eval_root.trace_id) "
+            f"FROM {self.table} AS eval_root "
+            f"PREWHERE {self._project_scope_predicate('eval_root')} "
+            "AND eval_root.is_deleted = 0 "
+            "AND (eval_root.parent_span_id IS NULL "
+            "OR eval_root.parent_span_id = '') "
+            "AND eval_root.start_time >= "
+            f"fromUnixTimestamp64Micro(%({start_param})s) "
+            "AND eval_root.start_time < "
+            f"fromUnixTimestamp64Micro(%({end_param})s)) "
+        )
+        span_clause = (
+            f"AND sp.start_time >= fromUnixTimestamp64Micro(%({start_param})s) "
+            f"AND sp.start_time < fromUnixTimestamp64Micro(%({end_param})s) "
+        )
+        return eval_clause, span_clause
 
     def _build_has_annotation_condition(
         self,

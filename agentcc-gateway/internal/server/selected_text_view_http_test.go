@@ -248,12 +248,11 @@ func TestSelectedTextViewR4StaticLegacyRealHTTP(t *testing.T) {
 				}
 				f := newTextViewR4Fixture(t, &tenant.GuardrailConfig{}, reply, config.GuardrailRuleConfig{Name: name, Stage: stage, Action: "block", Threshold: .5, Config: cfg})
 				status, body, bodies := f.send(t, "unselected", input)
+				// Static rules read the text parts of array content the same way
+				// they read a string.
 				want, calls := 403, 0
 				if post {
 					calls = 1
-				}
-				if array {
-					want, calls = 200, 1
 				}
 				if status != want || len(bodies) != calls {
 					t.Fatalf("legacy static status=%d calls=%d body=%s", status, len(bodies), body)
@@ -344,7 +343,8 @@ func TestSelectedTextViewR4LegacyAndUnsupportedRealHTTP(t *testing.T) {
 				f := newTextViewR4Fixture(t, gr, textViewR4Reply("safe reply"))
 				status, body, bodies := f.send(t, key, content)
 				want, calls := 200, 1
-				if scope == "selected" || (scope == "org" && shape == "string") {
+				// Org rules read text parts; parts without text leave nothing to check.
+				if scope == "selected" || (scope == "org" && (shape == "string" || shape == "array" || shape == "mixed")) {
 					want, calls = 403, 0
 				}
 				t.Logf("text_view_r4_legacy scope=%s shape=%s status=%d provider_calls=%d body=%s", scope, shape, status, len(bodies), body)

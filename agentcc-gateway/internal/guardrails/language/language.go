@@ -2,7 +2,6 @@ package language
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -160,20 +159,9 @@ func extractUserText(input *guardrails.CheckInput) string {
 		if m.Role != "user" {
 			continue
 		}
-		if t, ok := extractContentText(m.Content); ok {
+		if t, ok := guardrails.ExtractContentText(m.Content); ok {
 			parts = append(parts, t)
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	return "", false
 }

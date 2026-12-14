@@ -29,6 +29,9 @@ export const stages = [
   "queued",
   "acquiring_source",
   "understanding_agent",
+  "capturing_site",
+  "classifying_site",
+  "compiling_replay",
   "generating_environment",
   "building_environment",
   "generating_data",
@@ -51,6 +54,9 @@ export const stages = [
 // scenarios, and grouping it under environment sends the working tab backwards mid-run.
 const EVENT_STAGE_GROUPS = {
   understand: ["understanding_agent"],
+  capturing_site: ["capturing_site"],
+  classifying_site: ["classifying_site"],
+  compiling_replay: ["compiling_replay"],
   environment: [
     "generating_environment",
     "building_environment",
@@ -196,6 +202,9 @@ export const stageState = (status, index, events = []) => {
 // really "Running scenarios" and "Grading results".
 const STAGE_LABELS = {
   acquiring_source: "Preparing source",
+  capturing_site: "Capturing website",
+  classifying_site: "Classifying capture",
+  compiling_replay: "Compiling offline replay",
   running: "Running scenarios",
   grading: "Grading results",
 };
@@ -226,6 +235,59 @@ export const shortDigest = (digest) => {
 // How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).
 export const isAdaptationApproval = (question) =>
   String(question?.prompt || "").startsWith("Use this binding for ");
+
+// A design's steps (environment-releases.md §7.9), each done once the builder's tool for it
+// succeeded. Building starts only after the person approves the proposal, so the first build
+// tool to succeed marks the design approved.
+export const DESIGN_STEPS = [
+  {
+    key: "approved",
+    label: "Design approved",
+    activeLabel: "Preparing your design",
+    tools: [
+      "create_schema",
+      "define_tool",
+      "add_policy_rule",
+      "import_rows",
+      "save_world",
+    ],
+  },
+  {
+    key: "world",
+    label: "World, tools and rules built",
+    activeLabel: "Building the world, tools and rules",
+    tools: ["save_world"],
+  },
+  {
+    key: "suite",
+    label: "Scenarios written and proved",
+    activeLabel: "Writing and proving scenarios",
+    tools: ["check_design"],
+  },
+  {
+    key: "sealed",
+    label: "Sealed as your environment",
+    activeLabel: "Sealing your environment",
+    tools: ["finish_design"],
+  },
+];
+
+// The failure codes of a design that can be continued from its checkpoint.
+export const CONTINUABLE_DESIGN_CODES = ["design_waiting", "design_unfinished"];
+
+export const designProgress = (conversation) => {
+  const done = new Set();
+  for (const event of conversation?.events || []) {
+    if (event?.kind !== "tool_result" || event?.payload?.is_error) continue;
+    const tool = String(event?.payload?.tool || "");
+    for (const step of DESIGN_STEPS) {
+      if (step.tools.some((one) => tool === one || tool.endsWith(`__${one}`))) {
+        done.add(step.key);
+      }
+    }
+  }
+  return done;
+};
 
 // The answers that workbench takes as yes; any other keeps the binding open.
 const ADAPTATION_YES = new Set(["yes", "y", "true", "approve", "approved", "ok"]);
@@ -266,7 +328,7 @@ export const agentTypeIcon = (item) => {
   return { src: "/assets/icons/ic_bot.svg", label: "Not detected" };
 };
 
-export const errorMessage = (error) => {
+export const errorMessage = (error, fallback = "Something went wrong") => {
   if (typeof error === "string" && error.trim()) return error;
   // Axios keeps the actionable API payload under response.data. Contract
   // validation errors instead expose their explanation directly on the Error.
@@ -285,5 +347,5 @@ export const errorMessage = (error) => {
     return payload.error;
   if (typeof error?.message === "string" && error.message.trim())
     return error.message;
-  return "Something went wrong";
+  return fallback;
 };

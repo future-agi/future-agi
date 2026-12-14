@@ -198,7 +198,7 @@ def evaluate(
         Fraction(frozen) if frozen is not None else Fraction(counts.historical, 24)
     )
     entry, recovery = policy.thresholds(baseline)
-    if origin != "system" or status not in {"for_review", "escalating"}:
+    if origin != "system" or status not in {"for_review", "reopened", "escalating"}:
         return Decision(status, dict(state), baseline, entry, recovery)
 
     previous = (
@@ -216,13 +216,13 @@ def evaluate(
     reset = changed_policy or (not consecutive and not same_boundary)
     if reset:
         entry_checks = recovery_checks = 0
-    if reset and status == "for_review":
+    if reset and status in {"for_review", "reopened"}:
         frozen = None
         baseline = Fraction(counts.historical, 24)
         entry, recovery = policy.thresholds(baseline)
 
     new_status = status
-    if status == "for_review":
+    if status in {"for_review", "reopened"}:
         recovery_checks = 0
         if counts.current >= entry:
             if not same_boundary:

@@ -1,10 +1,13 @@
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { useEpochSocket, usePageVisible } from "src/hooks/useEpochSocket";
 import axios, { endpoints } from "src/utils/axios";
 import {
   FIX_LIVE_STATES,
-  FIX_POLL_MS,
+  FIX_POLL_DISCONNECTED_MS,
+  FIX_POLL_FALLBACK_MS,
   useFixRun,
 } from "src/api/simulate-environments/fixRuns";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
@@ -16,7 +19,7 @@ import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEn
 // The job's phase, derived by the server: before the epoch, launched, or ended.
 const LIVE_PHASES = new Set(["drafting", "measuring"]);
 
-const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
+export const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
 export const issueEpochPlanKey = (projectId, clusterId, environmentId) => [
   ISSUE_EPOCH_PLAN,
   projectId,
@@ -45,6 +48,7 @@ const epochOfJob = (epoch) =>
         step: epoch.step,
         failure: epoch.failure_code ? { code: epoch.failure_code } : null,
         retryable: epoch.retryable,
+        continuable: epoch.continuable,
         limited_validation: epoch.limited_validation,
         summary: true,
       }
@@ -63,6 +67,7 @@ export function issueEpochStatus(job, epoch = null) {
     evidenceImport: job.evidence_import ?? null,
     baseline: job.baseline ?? null,
     defaults: job.defaults ?? null,
+    diagnosisOverride: job.diagnosis_override ?? null,
     epoch: epoch ?? epochOfJob(job.epoch),
   };
 }
@@ -137,8 +142,14 @@ export function useIssueEpochPlan(
 
 // An epoch runs only on a code agent: one uploaded or from GitHub. The server says
 // which environments those are (`epoch_pickable`), as the plan decides it; one not
-// ready yet is listed too, and once picked the plan says what to do.
+// ready yet is listed too (and LinkProjectModal lists building code environments as
+// well), so the plan can explain that the build is in progress instead of showing an
+// empty state.
 const PICKER_PAGE = 100;
+const READY_ENV_STATUSES = new Set(["completed", "ready"]);
+
+export const isReadyEnvironment = (env) =>
+  READY_ENV_STATUSES.has(env?.status) || env?.state === "ready";
 
 export function useCodeAgentEnvironments({ enabled }) {
   return useQuery({
@@ -154,18 +165,70 @@ export function useCodeAgentEnvironments({ enabled }) {
 // projects. Asks nothing when the org lacks Epoch, since the API answers 402. A
 // failed read is reported, so a page never offers Run Epoch over a job it can't see.
 export function useIssueEpochs(clusterIds) {
+  const queryClient = useQueryClient();
   const { allowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const ids = [...new Set(clusterIds.filter(Boolean))];
+  const pageVisible = usePageVisible();
+  const [hasLive, setHasLive] = useState(false);
+  const resultsRef = useRef([]);
+  const debounceRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    },
+    [],
+  );
+
+  const { connected } = useEpochSocket({
+    enabled: allowed && ids.length > 0 && (hasLive || pageVisible),
+    onEvent: (msg) => {
+      const scheduleInvalidate = () => {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        debounceRef.current = setTimeout(() => {
+          debounceRef.current = null;
+          queryClient.invalidateQueries({ queryKey: [ISSUE_EPOCHS] });
+        }, 400);
+      };
+      if (msg?.type === "reconnected") {
+        queryClient.invalidateQueries({ queryKey: issueEpochsKey(ids) });
+        return;
+      }
+      if (msg?.type === "issue_epoch_update") {
+        scheduleInvalidate();
+        return;
+      }
+      if (msg?.type === "epoch_update") {
+        const matchesPage = resultsRef.current.some(
+          (one) =>
+            (msg.data?.fix_run_id &&
+              String(one.job?.epoch?.id) === String(msg.data.fix_run_id)) ||
+            (msg.data?.environment_id &&
+              String(one.job?.environment?.id) ===
+                String(msg.data.environment_id)),
+        );
+        if (matchesPage) scheduleInvalidate();
+      }
+    },
+  });
+
   const { data, isError, isLoading } = useQuery({
     queryKey: issueEpochsKey(ids),
     queryFn: () => listIssueEpochs(ids),
     enabled: allowed && ids.length > 0,
     refetchInterval: (query) =>
       (query.state.data?.results ?? []).some((one) => isLiveJob(one.job))
-        ? FIX_POLL_MS
+        ? connected
+          ? FIX_POLL_FALLBACK_MS
+          : FIX_POLL_DISCONNECTED_MS
         : false,
     meta: { errorHandled: true },
   });
+  resultsRef.current = data?.results ?? [];
+  const nextHasLive = resultsRef.current.some((one) => isLiveJob(one.job));
+  useEffect(() => {
+    setHasLive(nextHasLive);
+  }, [nextHasLive]);
   const jobs = {};
   for (const one of data?.results ?? []) {
     jobs[issueKey(one.project_id, one.cluster_id)] = one.job;
@@ -174,14 +237,52 @@ export function useIssueEpochs(clusterIds) {
 }
 
 export function useIssueEpochJob(jobId) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const [socketWanted, setSocketWanted] = useState(false);
+  const dataRef = useRef(null);
+
+  const { connected } = useEpochSocket({
+    enabled: Boolean(jobId && socketWanted),
+    onEvent: (msg) => {
+      if (!jobId) return;
+      if (msg?.type === "reconnected") {
+        queryClient.invalidateQueries({ queryKey: issueEpochJobKey(jobId) });
+        return;
+      }
+      if (msg?.type === "issue_epoch_update") {
+        if (String(msg.data?.job_id) === String(jobId)) {
+          queryClient.invalidateQueries({ queryKey: issueEpochJobKey(jobId) });
+        }
+        return;
+      }
+      if (
+        msg?.type === "epoch_update" &&
+        dataRef.current?.epoch?.id &&
+        String(msg.data?.fix_run_id) === String(dataRef.current.epoch.id)
+      ) {
+        queryClient.invalidateQueries({ queryKey: issueEpochJobKey(jobId) });
+      }
+    },
+  });
+
+  const query = useQuery({
     queryKey: issueEpochJobKey(jobId),
     queryFn: () => getIssueEpoch(jobId),
     enabled: !!jobId,
-    refetchInterval: (query) =>
-      isLiveJob(query.state.data) ? FIX_POLL_MS : false,
+    refetchInterval: (q) =>
+      isLiveJob(q.state.data)
+        ? connected
+          ? FIX_POLL_FALLBACK_MS
+          : FIX_POLL_DISCONNECTED_MS
+        : false,
     meta: { errorHandled: true },
   });
+  dataRef.current = query.data;
+  const nextSocketWanted = Boolean(jobId && isLiveJob(query.data));
+  useEffect(() => {
+    setSocketWanted(nextSocketWanted);
+  }, [nextSocketWanted]);
+  return query;
 }
 
 // One issue's epoch, as the issue page shows it: its latest job, and the epoch's own

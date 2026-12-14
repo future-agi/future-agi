@@ -157,6 +157,7 @@ class TraceErrorDetail(BaseModel):
 class FeedIssueStatus(models.TextChoices):
     ESCALATING = "escalating"
     FOR_REVIEW = "for_review"
+    REOPENED = "reopened", "Reopened"
     ACKNOWLEDGED = "acknowledged"
     RESOLVED = "resolved"
 

@@ -123,6 +123,7 @@ class CustomModelHandler(BaseModelHandler):
             context=self.context,
             provider="custom",
             api_key="",  # Not used in final payload
+            custom_goes_to_http=True,
         )
 
         # Remove provider-specific fields that build_llm_payload might have added
@@ -188,6 +189,7 @@ class CustomModelHandler(BaseModelHandler):
             model_name=self.context.model,
             token_usage=token_usage,
             fallback_pricing=fallback_pricing,
+            custom_endpoint=True,
         )
 
         return estimated_prompt_tokens, estimated_completion_tokens, cost_dict

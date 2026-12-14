@@ -8,6 +8,7 @@ from typing import Any
 
 import structlog
 from django.conf import settings
+from django.db import DatabaseError, transaction
 from django.db import connection as pg_connection
 
 from tracer.services.clickhouse.application_read_policy import application_read_context
@@ -27,6 +28,7 @@ from tracer.services.clickhouse.schema import (
 )
 from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 from tracer.services.clickhouse.v2.shadow import RoutingMode, get_routing_mode
+from tracer.services.postgres_read_policy import application_postgres_reads
 
 logger = structlog.get_logger(__name__)
 
@@ -50,7 +52,11 @@ class HealthStatus:
 
     status: str  # "healthy", "degraded", "unhealthy", "disabled"
     clickhouse_connected: bool
-    cdc_lag: dict[str, float]  # Required CDC tables; -1 means unverified, even empty.
+    # An empty outbox verifies ready mirrors at lag 0, even empty mirrors,
+    # without sampling ClickHouse or evaluating metadata coverage, but only
+    # while the source table's capture triggers are present and enabled.
+    # Otherwise -1 means unverified, including empty mirrors.
+    cdc_lag: dict[str, float]
     last_consistency_check: dict | None = None
     details: dict[str, Any] = field(default_factory=dict)
     cdc_lag_verified: dict[str, bool] = field(default_factory=dict)
@@ -106,6 +112,17 @@ class _BudgetSpent(TimeoutError):
 
 class _PartInventoryDenied(PermissionError):
     """The lag read succeeded but its metadata coverage check was denied."""
+
+
+class _CursorConnection:
+    """The ``pg.execute(...).fetchall()`` shape oss_outbox_cdc readers expect."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, sql: str, params=None):
+        self._cursor.execute(sql, params)
+        return self._cursor
 
 
 class ConsistencyChecker:
@@ -609,6 +626,45 @@ class ConsistencyChecker:
             checks.update({table.key: state for table in ready})
             return {}
 
+    def _outbox_head(
+        self, deadline: float, sources: list[str]
+    ) -> tuple[datetime | None, dict[str, list[str]]]:
+        """Read one pending capture in drain order under the shared health budget.
+
+        An empty outbox also results from capture triggers that were dropped or
+        disabled (a restore, manual DDL), so it proves nothing about ``sources``
+        until one bounded catalog read finds their triggers armed. Returns the
+        head's capture time and the sources whose capture is broken.
+        """
+        from tracer.services.clickhouse import oss_outbox_cdc
+
+        def remaining_ms() -> int:
+            remaining = min(self.QUERY_TIMEOUT_MS, int((deadline - monotonic()) * 1000))
+            if remaining <= 0:
+                raise _BudgetSpent("Outbox health check deadline exhausted")
+            return remaining
+
+        with (
+            application_postgres_reads(
+                connection=pg_connection,
+                atomic=transaction.atomic,
+                check_request=remaining_ms,
+                statement_timeout_ms=remaining_ms,
+            ),
+            pg_connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "SELECT captured_at FROM public.fi_cdc_outbox ORDER BY seq LIMIT 1"
+            )
+            row = cursor.fetchone()
+            broken: dict[str, list[str]] = {}
+            if row is None:
+                broken = oss_outbox_cdc.broken_capture(
+                    oss_outbox_cdc.capture_state(_CursorConnection(cursor), sources)
+                )
+        remaining_ms()
+        return (row[0] if row else None), broken
+
     def _lag(
         self,
         tables: list[_Table],
@@ -618,12 +674,46 @@ class ConsistencyChecker:
         *,
         deadline: float,
     ) -> dict[str, float]:
+        from tracer.services.clickhouse import oss_outbox_cdc
+
         cdc = [table for table in tables if table.cdc]
+        values: dict[str, float] = {}
+        to_sample = [table for table in cdc if checks[table.key] == "ready"]
+        pending_since = None
+        if to_sample and oss_outbox_cdc.cdc_mode() == "outbox":
+            sources = list(dict.fromkeys(table.pg_table for table in to_sample))
+            try:
+                pending_since, broken = self._outbox_head(deadline, sources)
+            except (DatabaseError, TimeoutError) as exc:
+                # Fail closed: neither an outbox nor a trigger read error is
+                # evidence that the mirrors are caught up.
+                cancelled = getattr(exc.__cause__, "sqlstate", None) == "57014"
+                state = "timeout" if is_timeout(exc) or cancelled else "unavailable"
+                logger.warning(
+                    "CDC outbox lag check failed", error_type=type(exc).__name__
+                )
+                checks.update({table.key: state for table in to_sample})
+                to_sample = []
+            else:
+                if pending_since is None:
+                    if broken:
+                        logger.warning(
+                            "CDC outbox capture triggers missing or disabled",
+                            broken_triggers=broken,
+                        )
+                    # An idle mirror's last write can be old even when caught
+                    # up, but only armed capture makes an empty outbox idle.
+                    for table in to_sample:
+                        if table.pg_table in broken:
+                            checks[table.key] = "unavailable"
+                        else:
+                            values[table.key] = 0.0
+                    to_sample = []
         plans, listed = self._sample_plans(
-            cdc, probes, checks, part_metadata, deadline=deadline
+            to_sample, probes, checks, part_metadata, deadline=deadline
         )
         by_role: dict[str, list[_Table]] = {}
-        for table in cdc:
+        for table in to_sample:
             if checks[table.key] == "ready":
                 by_role.setdefault(table.connection, []).append(table)
         samples: dict[str, tuple] = {}
@@ -640,8 +730,7 @@ class ConsistencyChecker:
                 )
             )
         lag: dict[str, float] = {}
-        values: dict[str, float] = {}
-        for table in cdc:
+        for table in to_sample:
             if checks[table.key] != "ready":
                 continue
             row = samples.get(table.key)
@@ -653,6 +742,8 @@ class ConsistencyChecker:
                 last_sync = row[1]
                 if last_sync.tzinfo is None:
                     last_sync = last_sync.replace(tzinfo=UTC)
+                if pending_since is not None:
+                    last_sync = max(last_sync, pending_since)
                 value = max(0.0, (datetime.now(UTC) - last_sync).total_seconds())
                 values[table.key] = value
                 if value > self.LAG_THRESHOLD_SECONDS:

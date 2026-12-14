@@ -1267,17 +1267,45 @@ def publish_grouping(
                 membership[command["issue_id"]] = combined
                 if sampled and state.cluster.status == FeedIssueStatus.RESOLVED:
                     # Recurrence changes workflow, not the reviewed issue identity.
-                    state.cluster.status = FeedIssueStatus.FOR_REVIEW
-                    state.cluster.save(update_fields=["status", "updated_at"])
+                    reopened_at = timezone.now()
+                    state.cluster.status = FeedIssueStatus.REOPENED
+                    state.cluster.status_origin = "system"
+                    state.cluster.status_revision += 1
+                    state.cluster.status_changed_at = reopened_at
+                    state.cluster.status_changed_by = None
+                    if state.cluster.escalation_state:
+                        state.cluster.escalation_state = {
+                            key: value
+                            for key, value in state.cluster.escalation_state.items()
+                            if key
+                            not in {
+                                "reason",
+                                "progress",
+                                "shadow_status",
+                                "live_frozen_baseline",
+                                "evaluation_error",
+                            }
+                        }
+                    state.cluster.save(
+                        update_fields=[
+                            "status",
+                            "status_origin",
+                            "status_revision",
+                            "status_changed_at",
+                            "status_changed_by",
+                            "escalation_state",
+                            "updated_at",
+                        ]
+                    )
                     state.protected = True
                     reopened_issues.append(
                         {
                             "issue_id": str(state.cluster_id),
                             "from_status": FeedIssueStatus.RESOLVED,
-                            "to_status": FeedIssueStatus.FOR_REVIEW,
+                            "to_status": FeedIssueStatus.REOPENED,
                             "reason": "new_occurrence",
                             "occurrence_ids": ids,
-                            "reopened_at": timezone.now().isoformat(),
+                            "reopened_at": reopened_at.isoformat(),
                         }
                     )
                 state.membership_revision += 1

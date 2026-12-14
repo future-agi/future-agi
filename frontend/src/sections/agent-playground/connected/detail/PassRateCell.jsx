@@ -1,12 +1,15 @@
 import PropTypes from "prop-types";
 import React from "react";
 import { Box, Stack, Typography } from "@mui/material";
-import { rateTone } from "./format";
-import { isRunning, unratedOf } from "./runFacts";
+import { formatRate, rateTone } from "./format";
+import { isRunning } from "./runFacts";
 
 export default function PassRateCell({ run }) {
   const rate = isRunning(run) ? null : run.passRate;
-  const unrated = isRunning(run) ? "" : unratedOf(run);
+  // The calls behind the rate, as the run page counts them; an older server
+  // may send none.
+  const hasCounts =
+    rate != null && run.passPassed != null && run.passMeasured != null;
   return (
     <Stack
       direction="row"
@@ -48,21 +51,13 @@ export default function PassRateCell({ run }) {
           color: rate == null ? "text.disabled" : rateTone(rate),
         }}
       >
-        {rate == null ? "—" : `${rate}%`}
-        {rate != null && (
+        {rate == null ? "—" : formatRate(rate)}
+        {hasCounts && (
           <Box
             component="span"
             sx={{ color: "text.subtitle", fontWeight: 400 }}
           >
-            {` ${run.trialsPassed}/${run.trialsEvaluated}`}
-          </Box>
-        )}
-        {unrated && (
-          <Box
-            component="span"
-            sx={{ color: "text.subtitle", fontWeight: 400 }}
-          >
-            {` · ${unrated}`}
+            {` ${run.passPassed}/${run.passMeasured}`}
           </Box>
         )}
       </Typography>

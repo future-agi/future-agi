@@ -30,7 +30,10 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
@@ -2035,7 +2038,12 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             LIMIT %(limit)s
             {self._FILTER_READ_SETTINGS}
             """
-            return query, self.params
+            return filtered_window_statement(
+                query,
+                self.params,
+                self.filters,
+                ("start_date", "end_date", "slice_start"),
+            )
 
         # Light columns only — input/output fetched via build_content_query().
         #
@@ -2079,7 +2087,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         {self._FILTER_READ_SETTINGS}
         """
-        return query, self.params
+        return filtered_window_statement(
+            query, self.params, self.filters, ("start_date", "end_date", "slice_start")
+        )
 
     def build_id_query(
         self,
@@ -2087,6 +2097,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         limit: int | None = None,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        resolved_candidate_spans_table: str | None = None,
+        observation_types: tuple[str, ...] = (),
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
 
@@ -2100,7 +2113,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         arrival time (``created_at``) instead of event time (``start_time``), so a
         span whose ingestion lagged its ``start_time`` is still picked up. ``None``
         keeps the ``start_time`` window used by the UI list and historical tasks.
+
+        For a compiler-owned resolved relation, return (trace_id, id) so that
+        projecting the matching rows cannot transfer eligibility between traces.
         """
+        id_columns = "id" if resolved_candidate_spans_table is None else "trace_id, id"
         start_date, end_date = self.parse_time_range(self.filters)
         if created_at_floor is not None:
             self.params["created_at_floor"] = created_at_floor
@@ -2120,6 +2137,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
             project_ids=self.project_ids,
+            resolved_candidate_spans_table=resolved_candidate_spans_table,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -2148,18 +2168,27 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             limit_fragment = "LIMIT %(id_limit)s"
             self.params["id_limit"] = int(limit)
 
+        if observation_types:
+            self.params["otypes"] = observation_types
+            filter_fragment += " AND observation_type IN %(otypes)s"
+
         query = f"""
-        SELECT id
+        SELECT {id_columns}
         FROM {self.TABLE}
         {self.project_where()}
           {time_where}{datetime_fragment}
           {pv_fragment}
           {filter_fragment}
         {order_fragment}
-        LIMIT 1 BY id
+        LIMIT 1 BY {id_columns}
         {limit_fragment}
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -2313,7 +2342,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             )
             WHERE resolved_end_user_id = %(end_user_id)s
             """
-            return query, params
+            return filtered_window_statement(query, params, self.filters)
 
         query = f"""
         SELECT count() AS total
@@ -2324,7 +2353,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
           {pv_fragment}
           {filter_fragment}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     # ------------------------------------------------------------------
     # Phase 2: Eval scores for a set of span IDs

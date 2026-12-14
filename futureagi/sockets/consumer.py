@@ -7,7 +7,9 @@ import structlog
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
+from sockets.exceptions import WebsocketSendAfterClose, live_update_send
 from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
@@ -64,6 +66,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 await self.close(code=4002)
                 return
+            if await refuse_marked_socket(self):
+                return
 
             # The per-user group lets membership changes close this socket.
             self.user_group_name = user_socket_group(self.user.id)
@@ -111,14 +115,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
     def _keep_subscription_frame(self, text_data) -> None:
         """Keep a subscription frame that arrived while a check was pending.
 
-        A socket has one subscription, and a subscribe replaces it, so a
-        subscribe makes every frame kept before it irrelevant and replaces
-        them. Repeated frames for one target keep only the latest. What is
-        kept is therefore the latest subscribe plus unsubscribes of distinct
-        targets. If those exceed the bound, the oldest unsubscribe of a target
-        the socket would not be subscribed to is dropped (its only answer
-        would be "Not subscribed"), and the client is told how many went
-        unanswered.
+        Keep the latest subscribe, but do not assume it will succeed: an
+        earlier unsubscribe may still need to leave the current group.
+        Under pressure, drop unsubscribes for unrelated targets first.
         """
 
         if not text_data:
@@ -137,7 +136,14 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             return
         kept = self._pending_subscription_frames
         if frame_type == "subscribe" and content.get("uuid"):
-            kept.clear()
+            wanted = self._active_subscription_groups()
+            kept[:] = [
+                frame
+                for frame in kept
+                if frame.get("type") == "unsubscribe"
+                and frame.get("uuid")
+                and self._subscription_frame_key(frame)[1] in wanted
+            ]
             self._unanswered_subscription_frames = 0
         else:
             # Spellings of one target (for example in another letter case)
@@ -154,6 +160,14 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         target = frame.get("uuid")
         return (frame.get("type"), self._uuid_group_name(target) if target else None)
 
+    def _active_subscription_groups(self):
+        wanted = {self.current_subscription}
+        # Replay may be partway through joining a replacement.
+        answering = self._answering_frame
+        if answering and answering.get("type") == "subscribe" and answering.get("uuid"):
+            wanted.add(self._uuid_group_name(answering["uuid"]))
+        return wanted
+
     def _drop_kept_frame(self) -> None:
         """Drop one kept frame, preferring one whose answer changes nothing."""
 
@@ -161,16 +175,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         subscribe = next(
             (frame for frame in kept if frame.get("type") == "subscribe"), None
         )
+        wanted = self._active_subscription_groups()
         if subscribe is not None and subscribe.get("uuid"):
-            wanted = {self._uuid_group_name(subscribe["uuid"])}
-        else:
-            wanted = {self.current_subscription}
-            # A subscribe being answered now may not have replaced the
-            # current subscription yet; its target is wanted too.
-            answering = self._answering_frame
-            if answering and answering.get("type") == "subscribe":
-                if answering.get("uuid"):
-                    wanted.add(self._uuid_group_name(answering["uuid"]))
+            wanted.add(self._uuid_group_name(subscribe["uuid"]))
         unsubscribes = [
             index
             for index, frame in enumerate(kept)
@@ -343,13 +350,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             if access is None:
                 template_id = None
 
-        # Automatically unsubscribe from previous subscription
-        if self.current_subscription:
-            await self.channel_layer.group_discard(
-                self.current_subscription, self.channel_name
-            )
-
-        # Subscribe to new channel
+        previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)
 
         # Kept frames may be answered outside the consumer's own message
@@ -359,13 +360,18 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             return
         try:
             await self.channel_layer.group_add(channel_name, self.channel_name)
-        finally:
             if self._socket_closed():
+                return
+            if previous and previous != channel_name:
+                await self.channel_layer.group_discard(previous, self.channel_name)
+                if self._socket_closed():
+                    return
+            self.current_subscription = channel_name
+            self._membership.set_template(template_id)
+        finally:
+            # Even a failed add may have installed the new membership.
+            if self._socket_closed() or self.current_subscription != channel_name:
                 await self._leave_group(channel_name)
-        if self._socket_closed():
-            return
-        self.current_subscription = channel_name
-        self._membership.set_template(template_id)
 
         await self.send_json(
             {
@@ -474,20 +480,38 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 return
         else:
             return
+        token = live_update_send.set(True)
         try:
             await self.send_json(data)
-        except Exception:
+        except WebsocketSendAfterClose:
+            logger.warning("websocket_send_after_close")
+        except Exception:  # noqa: BLE001 - keep send failures local to this event
             logger.exception("websocket_send_failed")
+        finally:
+            live_update_send.reset(token)
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
+        this_organization = organization_id in (None, self.organization_id)
         # A SAML socket must not reuse its cached credential check either.
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if this_organization and not await self._membership.ensure_member(force=True):
+            return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change).
+        if not await self._guard.ensure_token_live():
+            return
+        if not this_organization:
             return
         if self._pending_subscription_frames and await self._guard.ensure_live(
             inbound=False
@@ -504,4 +528,5 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if org_id is None:
             return None
         self.organization_id = str(org_id)
+        await mark_socket(self.scope, self.user, org_id)
         return relay_group(org_id)

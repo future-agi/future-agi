@@ -17,13 +17,17 @@ pattern=$(python3 -I "$coverage" pattern "$tmp/list.json" "$cohort")
 # Keep raw diagnostics and private attachments on this ephemeral machine.
 rc=0
 export PLAYWRIGHT_JSON_OUTPUT_FILE="$tmp/results.json"
+# Only the masked screenshot fixture writes here; never collect from test-results.
+SKILLS_FAILURE_SCREENSHOT_DIR=$(mktemp -d "${RUNNER_TEMP}/skills-masked.XXXXXX")
+export SKILLS_FAILURE_SCREENSHOT_DIR
 if [[ $cohort == native ]]; then
   python3 -I e2e/stack/verify-skill-packages.py "$RUNNER_TEMP/skill-pair" "$SKILL_TRACE_PAIR_SHA256" \
     "$CTXHUB_APP_COMMIT" "$SDK_COMMIT" "$TRACEAI_COMMIT" --require-sums >/dev/null
   e2e/stack/run-skills-native-ci.sh "$RUNNER_TEMP/skill-pair" "$RUNNER_TEMP/native-python" >"$tmp/native.log" 2>&1 || rc=$?
 else
   if [[ $cohort == host || $cohort == campaign-* ]]; then export SKILLS_CAMPAIGN_PREFLIGHT=1; fi
-  bin/e2e test --grep "$pattern" --reporter=json --trace off >"$tmp/browser.log" 2>&1 || rc=$?
+  # The receipt counts one pass on the first attempt (skills-coverage.py), never a retry.
+  bin/e2e test --grep "$pattern" --retries=0 --reporter=json --trace off >"$tmp/browser.log" 2>&1 || rc=$?
 fi
 # Allowlisted observation lines (status, error code, elapsed ms; no bodies or ids), pass or fail.
 if [[ -s $tmp/results.json ]]; then
@@ -40,6 +44,9 @@ if (( rc != 0 )); then
   # The native runner's own stage messages (fixed strings it prints) are safe to show.
   if [[ $cohort == native && -s $tmp/native.log ]]; then
     grep -E '^(Native |Usage)' "$tmp/native.log" | tail -3 >&2 || true
+  fi
+  if [[ -n ${GITHUB_OUTPUT:-} ]] && compgen -G "$SKILLS_FAILURE_SCREENSHOT_DIR/*.png" >/dev/null; then
+    printf 'screenshots=%s\n' "$SKILLS_FAILURE_SCREENSHOT_DIR" >> "$GITHUB_OUTPUT"
   fi
   # The checker names only manifest identities (never Playwright errors, argv or output).
   if [[ -s $tmp/results.json ]]; then

@@ -20,12 +20,24 @@ class TestExecutionState:
     Used when workflow history exceeds CONTINUE_AS_NEW_THRESHOLD events.
     """
 
+    __test__ = False
+
     status: str
     total_calls: int
     completed_calls: int
     failed_calls: int
     launched_calls: int
     analyzing_calls: int = 0  # Calls that have entered ANALYZING state
+
+    # Workspace of the run (from setup). Setup is skipped on resume, so the
+    # checkpoint must carry it for children started after continue-as-new.
+    workspace_id: str | None = None
+
+    # Call ids whose call-exec child has not been started yet. A started child
+    # stays PENDING in the DB until it gets a slot, so the DB cannot tell
+    # which calls still need a start. None means a checkpoint written before
+    # this field existed; the workflow then falls back to the DB lookup.
+    pending_call_ids: list[str] | None = None
 
 
 @dataclass
@@ -36,6 +48,8 @@ class TestExecutionInput:
     This is passed when starting a new test execution. If `state` is provided,
     the workflow is being resumed from a continue-as-new checkpoint.
     """
+
+    __test__ = False
 
     # Required identifiers
     test_execution_id: str
@@ -60,6 +74,8 @@ class TestExecutionOutput:
     Returned when the workflow completes (successfully or with failure).
     """
 
+    __test__ = False
+
     status: str  # COMPLETED, FAILED, CANCELLED
 
     # Counters
@@ -78,6 +94,8 @@ class TestExecutionStatus:
 
     Returned by the get_status query to provide real-time execution progress.
     """
+
+    __test__ = False
 
     status: str  # PENDING, INITIALIZING, LAUNCHING, RUNNING, EVALUATING, FINALIZING, COMPLETED, FAILED, CANCELLING, CANCELLED
 

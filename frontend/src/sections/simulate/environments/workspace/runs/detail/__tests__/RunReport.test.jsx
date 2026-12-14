@@ -73,6 +73,22 @@ describe("RunReport", () => {
     expect(screen.getByText(/The runs differ in: suite/)).toBeInTheDocument();
   });
 
+  it("loads a pasted baseline even when it is outside the suggestion page", () => {
+    compared = read({
+      ...REPORT,
+      comparability: { comparable: true },
+    });
+    render_();
+    compareWith("old-run");
+
+    expect(
+      useHarnessRunReport.mock.calls.some(
+        ([envId, runId, baseline]) =>
+          envId === "env-1" && runId === "old-run" && baseline == null,
+      ),
+    ).toBe(true);
+  });
+
   it("keeps a loaded report up when a later read of it fails", () => {
     own = failed("gateway timeout", REPORT);
     render_();

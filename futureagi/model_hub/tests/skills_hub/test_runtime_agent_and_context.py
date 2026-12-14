@@ -198,6 +198,18 @@ def test_diagnosis_does_not_equate_no_loads_with_unused(
     assert result["state"] == state
 
 
+def test_diagnosis_does_not_call_an_empty_window_never_fetched():
+    result = runtime_diagnosis(
+        has_projects=True,
+        readable_projects=1,
+        consumers=[],
+        loads=0,
+        fetched_ever=True,
+    )
+    assert result["state"] == "not_fetched_in_window"
+    assert result["consumers"] == [] and result["can_record"] is False
+
+
 def test_diagnosis_preserves_st7_label_but_never_consumer_identity_or_private_fields():
     result = runtime_diagnosis(
         has_projects=True,

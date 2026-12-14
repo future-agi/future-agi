@@ -9,6 +9,7 @@ try:
 except ImportError:
     ExplanationAgent = _ee_stub("ExplanationAgent")
 from simulate.models import CallExecution, SimulateEvalConfig
+from simulate.utils.verdicts import is_sealed_verdict
 
 
 def _get_cluster_dict_by_eval(run_test, execution_id):
@@ -196,6 +197,10 @@ def _collect_eval_data_by_call_execution(eval_configs, call_executions):
 
             eval_data = call_execution.eval_outputs.get(eval_config_id)
             if eval_data:
+                # Timed-out, skipped, failed and pending rows are not verdicts.
+                if not is_sealed_verdict(eval_data):
+                    continue
+
                 call_exec_id = str(call_execution.id)
 
                 # Initialize the call_execution entry if it doesn't exist

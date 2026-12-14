@@ -56,15 +56,21 @@ def call(db, organization, workspace):
 
 @pytest.fixture
 def bind(call, organization):
-    template = EvalTemplate.objects.create(
-        name="KPI template", organization=organization, config={}
-    )
+    # Each binding's type is declared on its template: one template per stored
+    # type, with the normalized type unset so the config output decides.
+    templates = {}
 
     def create(number, name, output_type, output, *, choices=()):
+        if output_type not in templates:
+            templates[output_type] = EvalTemplate.objects.create(
+                name=f"KPI {output_type} template",
+                organization=organization,
+                config={"output": output_type},
+            )
         binding = SimulateEvalConfig.objects.create(
             id=UUID(int=number),
             name=name,
-            eval_template=template,
+            eval_template=templates[output_type],
             run_test=call.test_execution.run_test,
             config={"run_config": {"choices": list(choices)}},
         )
@@ -238,13 +244,17 @@ def test_noncolliding_keys_values_and_null_behavior(bind, kpis):
         bind(3, "Mood", "choices", "warm", choices=("Warm", "Cold")),
         bind(4, "Unscored", "score", None),
         bind(5, "Empty", "choices", None, choices=("Yes", "No")),
+        bind(6, "Gate", "Pass/Fail", None),
+        bind(7, "Strict", "Pass/Fail", "Failed"),
     ) == {
         **system,
         "avg_accuracy": 80,
         "avg_rank": 3,
         "mood": {"Warm": 1, "Cold": 0, "choices": ["Warm", "Cold"]},
-        "avg_unscored": 0,
+        "avg_unscored": None,
         "empty": {"Yes": 0, "No": 0, "choices": ["Yes", "No"]},
+        "avg_gate": None,
+        "avg_strict": 0,
     }
 
 

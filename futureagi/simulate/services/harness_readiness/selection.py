@@ -23,11 +23,13 @@ from simulate.models import (
 )
 from simulate.selectors.runs import validation_jobs
 from simulate.services.canonical_json import canonical_digest
+from simulate.services.harness_readiness import fix_groups
 from simulate.services.harness_readiness.catalogue import (
     CATALOGUE,
     GATE_OPEN,
     AnswerView,
     AreaView,
+    FixGroupsView,
     Pairing,
     PairingView,
     RowView,
@@ -37,6 +39,7 @@ from simulate.services.harness_readiness.catalogue import (
 )
 from simulate.services.harness_readiness.evidence import (
     Evidence,
+    contract_of,
     pair_bundle,
     read_evidence,
 )
@@ -67,9 +70,13 @@ from simulate.services.harness_scenario_needs import (
     case_needs,
 )
 from simulate.services.harness_starting_records import scenario_token
+from simulate.services.harness_tool_reach import door_reach
 from simulate.services.harness_versioning import validation
 from simulate.services.harness_versioning.read import version_refs
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    WORKER_ONLY_UNGRADABLE_MESSAGE,
+    HostedHarnessError,
+)
 
 Bucket = Literal["eligible", "blocked", "stale", "untested"]
 BUCKETS: tuple[Bucket, ...] = ("eligible", "blocked", "stale", "untested")
@@ -208,6 +215,10 @@ class Affected(TypedDict):
 class SelectionRowView(RowView):
     needed_by: int
     affected: Affected
+    # Laid on by ``fix_runs.with_progress`` on live reads only.
+    fix_progress: NotRequired[dict[str, Any]]
+    fix_result: NotRequired[dict[str, Any]]
+    fix_action: NotRequired[dict[str, Any]]
 
 
 class SelectionReport(TypedDict):
@@ -222,6 +233,7 @@ class SelectionReport(TypedDict):
     catalog_version: str
     rules_version: str
     computed_at: str
+    fix_groups: NotRequired[FixGroupsView]
     selection: SelectionView
 
 
@@ -290,7 +302,7 @@ def selection_report(
     placed = placement.placed
     requested = len(placed)
     held_back, held_counts, held_reasons = _held_back(
-        placement, report["rows"], report["workers"]
+        placement, report["rows"], report["workers"], report["validation"]
     )
     by_bucket: dict[Bucket, list[str]] = {bucket: [] for bucket in BUCKETS}
     for one in placed:
@@ -307,7 +319,7 @@ def selection_report(
             }
         )
     held_by = _held_by(rows, report["workers"], placed)
-    return {
+    selected: SelectionReport = {
         **report,
         "answer": _selected_answer(
             report["answer"],
@@ -355,6 +367,12 @@ def selection_report(
             "reasons": held_reasons,
         },
     }
+    # Live reads only: a run's snapshot never keeps it.
+    if fix_groups.enabled():
+        selected["fix_groups"] = fix_groups.fix_groups(report["rows"])
+    from simulate.services.harness_readiness.fix_runs import with_progress
+
+    return cast(SelectionReport, with_progress(pairing, selected))
 
 
 def _worker_reasons(
@@ -568,7 +586,10 @@ _CASE_ROWS = (
 
 
 def _held_back(
-    placement: Any, rows: list[Any], workers: list[WorkerBoundaryView]
+    placement: Any,
+    rows: list[Any],
+    workers: list[WorkerBoundaryView],
+    checked: validation.ValidationView | None = None,
 ) -> tuple[list[str], Counter[str], dict[str, str]]:
     """The cases a run of the placed selection holds back, per holding row or worker, with each one's reason."""
     dropped = [
@@ -585,6 +606,10 @@ def _held_back(
     reasons = {
         row["id"]: row["reason"] or row["label"] for row in rows if row["id"] in by
     }
+    error = checked["error"] if checked is not None else None
+    if "pair_failed" in by and error is not None:
+        # The reason a run of these versions is refused with.
+        reasons["pair_failed"] = error["reason"]
     if NO_DOOR_ROW in by:
         reasons[NO_DOOR_ROW] = NO_DOOR_REASON
     # A worker is not a row: a case it holds back reads ALK's sealed cause, or its bypass.
@@ -650,7 +675,9 @@ def select_for_run(
         workers=report["workers"],
         lifecycle_gate=lifecycle_gate,
     )
-    held, by, reasons = _held_back(placement, report["rows"], report["workers"])
+    held, by, reasons = _held_back(
+        placement, report["rows"], report["workers"], report["validation"]
+    )
     return RunPlan(
         view={
             **_scope(pairing, placement, keys),
@@ -836,7 +863,11 @@ def _place_all(
                 {
                     "key": one.key,
                     "code": "scenario_ungradable",
-                    "reason": UNGRADABLE_REASON,
+                    "reason": (
+                        WORKER_ONLY_UNGRADABLE_MESSAGE
+                        if one.worker_only
+                        else UNGRADABLE_REASON
+                    ),
                 }
             )
         else:
@@ -862,8 +893,9 @@ def _place_all(
     # A certificate made before the check recorded it, or one that did not run it, reports nothing.
     judge_failed = evidence.checks.get("judge_reachable") == "failed"
     by_id = {row["id"]: row for row in rows}
-    voice = _voice(pairing)
-    reach = _door_reach(pairing)
+    contract = contract_of(pairing)
+    voice = _voice(pairing, contract=contract)
+    reach = _door_reach(pairing, contract=contract)
     many = len(kept) > 1 or trials > 1
     holds = case_holds(pairing, evidence)
     bypassed = frozenset(bypassed_workers(workers))
@@ -928,41 +960,13 @@ def _dropped_tokens(bundle: HarnessAssembledBundle | None) -> frozenset[str]:
     )
 
 
-def _door_reach(pairing: Pairing) -> dict[str, bool]:
+def _door_reach(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> dict[str, bool]:
     """Whether the world's door stands in front of each contract tool, by tool name and by the world action a fault
-    names: a tools-service tool is behind the tool proxy, a Python agent's module-level callable or method behind
-    the door in its own process; anything else runs where no door stands. Empty when the contract names no
-    entrypoints (nothing to tell, nothing held back). A tool the build found out of the door's reach says so
-    (`door_unreached`). The same rule as the actors' `harness_actors.door_reach`."""
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    contract = contract if isinstance(contract, Mapping) else {}
-    raw_runtime = contract.get("runtime")
-    runtime: Mapping = raw_runtime if isinstance(raw_runtime, Mapping) else {}
-    python = str(runtime.get("language") or "python").strip().lower() in (
-        "",
-        "python",
-        "py",
-    )
-    reach: dict[str, bool] = {}
-    for entry in contract.get("tool_entrypoints") or []:
-        if not isinstance(entry, Mapping) or not entry.get("tool"):
-            continue
-        mode = str(entry.get("mode") or "")
-        route = str(entry.get("endpoint") or "").strip("/")
-        reachable = bool(
-            (mode == "service" and route)
-            or (
-                python
-                and mode in ("import", "construct")
-                and entry.get("module")
-                and entry.get("callable")
-                and not entry.get("door_unreached")
-            )
-        )
-        reach[str(entry["tool"])] = reachable
-        if route:
-            reach[route.replace("/", ".")] = reachable
-    return reach
+    names."""
+    resolved = contract_of(pairing) if contract is None else contract
+    return door_reach(resolved, include_routes=True)
 
 
 def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
@@ -975,9 +979,9 @@ def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
     return any(reach.get(action) is False for action in case.door if action != ACTING)
 
 
-def _voice(pairing: Pairing) -> bool:
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    modality = contract.get("modality") if isinstance(contract, Mapping) else None
+def _voice(pairing: Pairing, *, contract: Mapping[str, Any] | None = None) -> bool:
+    resolved = contract_of(pairing) if contract is None else contract
+    modality = resolved.get("modality") if isinstance(resolved, Mapping) else None
     return str(modality or "").lower() == "voice"
 
 

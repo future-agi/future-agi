@@ -1,10 +1,10 @@
 import PropTypes from "prop-types";
 import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Stack, Typography } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { relativeTime } from "src/utils/format-time";
 import SvgColor from "src/components/svg-color";
@@ -22,6 +22,7 @@ import {
 import {
   CONNECTED_AGENT_FILTER_FIELDS,
   deleteBlockedReason,
+  isTestedByEnvironment,
   deleteConfirmText,
   deleteResultMessage,
   filtersToRows,
@@ -29,9 +30,11 @@ import {
   modalityLabel,
   sourceLabel,
   rowsToFilters,
+  tracingProjectLabel,
   usedInLabel,
   versionsParts,
 } from "./connectedAgentLabels";
+import { observeProjectPath } from "./detail/observeProject";
 import ListToolbar from "src/components/list-toolbar/ListToolbar";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -57,7 +60,7 @@ const columns = [
     accessorKey: "name",
     header: "Agent name",
     meta: { flex: 2 },
-    minSize: 280,
+    minSize: 200,
     enableSorting: false,
     cell: ({ row }) => {
       const a = row.original;
@@ -80,7 +83,7 @@ const columns = [
     id: "modality",
     accessorKey: "modality",
     header: "Modality",
-    size: 160,
+    size: 140,
     enableSorting: false,
     cell: ({ row }) => {
       const icon = modalityIcon(row.original);
@@ -107,7 +110,7 @@ const columns = [
     id: "source",
     accessorKey: "source",
     header: "Source",
-    size: 150,
+    size: 105,
     enableSorting: false,
     cell: ({ row }) => <CellText>{sourceLabel(row.original.source)}</CellText>,
   },
@@ -115,7 +118,7 @@ const columns = [
     id: "versions",
     accessorKey: "latestLabel",
     header: "Versions",
-    size: 140,
+    size: 115,
     enableSorting: false,
     cell: ({ row }) => {
       const { version, rest } = versionsParts(row.original);
@@ -132,11 +135,47 @@ const columns = [
     },
   },
   {
+    id: "tracingProject",
+    accessorKey: "observeProject",
+    header: "Tracing project",
+    size: 170,
+    enableSorting: false,
+    cell: ({ row }) => {
+      const { text, id, empty } = tracingProjectLabel(row.original);
+      if (empty) {
+        return <CellText color="text.disabled">{text}</CellText>;
+      }
+      return (
+        <Link
+          component={RouterLink}
+          to={observeProjectPath(id)}
+          onClick={(e) => e.stopPropagation()}
+          underline="always"
+          color="primary.main"
+          title={text}
+          sx={{
+            display: "block",
+            typography: "s1",
+            fontWeight: 500,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            maxWidth: "100%",
+            textUnderlineOffset: "3px",
+            "&:hover": { opacity: 0.85 },
+          }}
+        >
+          {text}
+        </Link>
+      );
+    },
+  },
+  {
     id: "usedIn",
     accessorKey: "environmentCount",
     header: "Used in",
     meta: { flex: 1 },
-    minSize: 200,
+    minSize: 160,
     enableSorting: false,
     cell: ({ row }) => {
       const { text, empty } = usedInLabel(row.original);
@@ -151,7 +190,7 @@ const columns = [
     id: "updatedAt",
     accessorKey: "updatedAt",
     header: "Last updated",
-    size: 150,
+    size: 125,
     enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.updatedAt)}</CellText>
@@ -217,8 +256,8 @@ export default function ConnectedAgentsView({ onConnect }) {
       ),
     );
   }, [items, selected]);
-  const inUse = selected.filter((agent) => agent.environmentCount > 0);
-  const deletable = selected.filter((agent) => !(agent.environmentCount > 0));
+  const inUse = selected.filter(isTestedByEnvironment);
+  const deletable = selected.filter((agent) => !isTestedByEnvironment(agent));
   const refreshing = isPlaceholderData;
   const deleteBlocked = !canDelete
     ? DELETE_DENIED

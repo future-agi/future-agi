@@ -7,6 +7,7 @@ vector database internally.
 """
 
 from typing import Optional
+from uuid import UUID
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -16,6 +17,27 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 
 logger = structlog.get_logger(__name__)
+
+
+def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
+    """Return whether the caller's organization and workspace can see the KB.
+
+    Uses the same workspace visibility rule as the knowledge base views. A
+    context without a workspace is limited to the caller's organization.
+    """
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    try:
+        kb_uuid = UUID(str(kb_id))
+    except (TypeError, ValueError):
+        return False
+
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        workspace_filter(context.workspace),
+        id=kb_uuid,
+        organization_id=context.organization_id,
+    ).exists()
 
 
 class KBSearchInput(PydanticBaseModel):
@@ -45,6 +67,9 @@ class KBSearchTool(BaseTool):
 
     def execute(self, params: KBSearchInput, context: ToolContext) -> ToolResult:
         try:
+            if not kb_visible_to_context(params.kb_id, context):
+                return ToolResult.not_found("Knowledge base", params.kb_id)
+
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
             manager = EmbeddingManager()

@@ -17,6 +17,8 @@ BUILT = {
     "simulator_prompt.md": b"built prompt",
     "scenarios/one/scenario.json": b'{"name": "one"}',
 }
+# Under the environment's own prefix, where the build writes its archive.
+BUILT_KEY = "harness-authoring/organization/environment/built.tar.gz"
 
 
 def _manifest(sealed_from=None, digest="chat", **metadata):
@@ -37,7 +39,12 @@ def head(monkeypatch):
         {**BUILT, SEALED_MANIFEST: _manifest(digest="built")}
     )
     monkeypatch.setattr(archives, "get_archive", lambda key: default)
-    return SimpleNamespace(payload={"metadata": {"authoring_object_key": "built"}})
+    return SimpleNamespace(
+        id="environment",
+        organization_id="organization",
+        environment_id=None,
+        payload={"metadata": {"authoring_object_key": BUILT_KEY}},
+    )
 
 
 def test_sealed_from_digests_only_the_reseal_inputs():
@@ -54,6 +61,11 @@ def test_sealed_from_digests_only_the_reseal_inputs():
     }
 
     assert drafts.sealed_from(files) == GOLDEN_SEALED_FROM
+
+    files["reviewed-source.json"] = b'{"digest":"approved"}'
+    assert drafts.sealed_from(files) == (
+        "sha256:ef37ce48f2038c124628f5120568eb817d3747523a7031677568ebec7cbbc8fc"
+    )
 
 
 def test_a_bundle_stamped_for_this_tree_is_resealed(head):

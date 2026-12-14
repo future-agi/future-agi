@@ -1,0 +1,61 @@
+# Puts the pinned BuildKit image in the runner's docker image store under a
+# local tag, for docker/setup-buildx-action's docker-container driver
+# (driver-opts image=localhost/fagi-buildkit:v0.35.1).
+#
+# The builder used to pull the image from mirror.gcr.io itself, and failed the
+# job when that answered with a quota error: dockerd's registry-mirrors apply
+# only to docker.io names, so nothing fell back. This step tries mirror.gcr.io
+# and then Docker Hub, by the same digest, and fails only when both fail.
+#
+# buildx still tries to pull the local tag when it creates the builder. No
+# registry serves `localhost` on the runners, so that pull fails, and buildx
+# then uses the image it finds in the local store ("using local image").
+#
+# .github/scripts/check_buildx_driver_image.py checks that every setup-buildx
+# step that sets image= uses the local tag and runs this action, with its
+# defaults, in the step just before it.
+name: Pull the pinned BuildKit image
+description: Pulls moby/buildkit by digest from mirror.gcr.io, then Docker Hub, and tags it for setup-buildx's driver-opts.
+inputs:
+  digest:
+    description: Digest of the moby/buildkit v0.35.1 image index. Callers use the default.
+    default: sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+  local-tag:
+    description: The tag setup-buildx's driver-opts image= names. Callers use the default.
+    default: localhost/fagi-buildkit:v0.35.1
+runs:
+  using: composite
+  steps:
+    - name: Pull from mirror.gcr.io, then Docker Hub
+      shell: bash
+      env:
+        DIGEST: ${{ inputs.digest }}
+        LOCAL_TAG: ${{ inputs.local-tag }}
+      run: |
+        set -euo pipefail
+        # Three attempts per registry, two minutes each. A failed attempt waits
+        # 15, 30 or 45 s (the 1st, 2nd or 3rd there) before the next one, and
+        # the last attempt does not wait: at most 6 x 120 s + 135 s = 14.25 min.
+        attempts=0
+        for src in mirror.gcr.io/moby/buildkit docker.io/moby/buildkit; do
+          for attempt in 1 2 3; do
+            attempts=$((attempts + 1))
+            if timeout 120 docker pull "$src@$DIGEST"; then
+              docker tag "$src@$DIGEST" "$LOCAL_TAG"
+              repo_digests=$(docker image inspect "$LOCAL_TAG" --format '{{json .RepoDigests}}')
+              if [[ "$repo_digests" != *"@$DIGEST\""* ]]; then
+                echo "::error::$LOCAL_TAG does not carry $DIGEST after the pull from $src (RepoDigests: $repo_digests)."
+                exit 1
+              fi
+              echo "BuildKit $DIGEST from $src (attempt $attempt), tagged $LOCAL_TAG."
+              echo "BuildKit image: \`$src@$DIGEST\` (attempt $attempt of 3 there), tagged \`$LOCAL_TAG\`." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$attempts" -lt 6 ]; then
+              echo "Pull of $src@$DIGEST failed (attempt $attempt of 3); waiting $((attempt * 15)) s."
+              sleep $((attempt * 15))
+            fi
+          done
+        done
+        echo "::error::Could not pull moby/buildkit@$DIGEST from mirror.gcr.io or Docker Hub (3 attempts each); see the pull errors above."
+        exit 1

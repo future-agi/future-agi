@@ -771,6 +771,42 @@ class TestGroundTruthDeleteAPI:
 # Search API coverage lives in test_ground_truth_service.py (unit) and
 # manage.py gt_roundtrip_test (live).
 
+
+# Not marked e2e (pytest.ini deselects e2e): the refusal of a ground truth
+# upload to a composite eval must run in the default backend CI lane.
+@pytest.mark.django_db
+class TestGroundTruthUploadToCompositeEval:
+    def _url(self, template_id):
+        return f"/model-hub/eval-templates/{template_id}/ground-truth/upload/"
+
+    def test_upload_to_composite_eval_is_rejected(
+        self, auth_client, organization, workspace
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name="gt-composite-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail", "required_keys": ["input"]},
+            criteria="Compare {{input}}",
+            visible_ui=True,
+            template_type="composite",
+        )
+        response = auth_client.post(
+            self._url(composite.id),
+            {
+                "name": "composite-gt",
+                "file_name": "data.csv",
+                "columns": ["input"],
+                "data": [{"input": "hello"}],
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "composite" in str(response.data).lower()
+        assert EvalGroundTruth.objects.filter(eval_template=composite).count() == 0
+
+
 # =========================================================================
 # Embed API
 # =========================================================================

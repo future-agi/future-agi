@@ -242,6 +242,7 @@ def test_foreground_span_uses_dev_trace_lookup(
     project, other_project, monkeypatch, missing_scope
 ):
     from ai_tools.registry import registry
+    from ai_tools.tools.tracing._scope import project_scope_q
     from tracer.models.trace import Trace
 
     tid = uuid.uuid4()
@@ -260,7 +261,8 @@ def test_foreground_span_uses_dev_trace_lookup(
         {"trace_id": str(tid), "span_id": "absent"}, ctx
     )
     assert result.is_error and result.error_code == "NOT_FOUND"
-    lookup.assert_called_once_with(id=tid, project__organization=ctx.organization)
+    # The lookup goes through the trace's project: organization and workspace.
+    lookup.assert_called_once_with(project_scope_q(ctx), id=tid)
     reader.assert_not_called()
 
 

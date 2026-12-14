@@ -40,7 +40,10 @@ from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
 )
-from model_hub.tasks.prompt_template_optimizer import get_topk_prompts
+from model_hub.tasks.prompt_template_optimizer import (
+    _environment_code,
+    get_topk_prompts,
+)
 from model_hub.utils.constant import optimize_table_columns
 from model_hub.utils.optimize import (
     get_prompt_template_columns,
@@ -60,15 +63,51 @@ from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
-from tfc.utils.types import Environments
 
 logger = structlog.get_logger(__name__)
 
 RAG_PROMPT_OPTIMIZATION_UNAVAILABLE = "RAG prompt optimization is not available."
 
 
-def _clickhouse_environment_value(environment):
-    return Environments.convert_to_type(environment) or environment
+def _non_negative_int(value, default):
+    """Coerce a LIMIT/OFFSET value to a non-negative int.
+
+    Falls back to ``default`` when the value is not an integer.
+    """
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(number, 0)
+
+
+def _events_scope_params(model_id, org_id, environment, version):
+    """Bound values shared by every legacy optimize ``events`` read.
+
+    ``environment`` must already be a resolved numeric code (1-4).
+    """
+    return {
+        "model_id": str(model_id),
+        "org_id": str(org_id),
+        "environment": environment,
+        "version": "" if version is None else str(version),
+    }
+
+
+def _empty_page_response(page):
+    return Response(
+        {
+            "results": [],
+            "count": 0,
+            "total_pages": 0,
+            "current_page": page,
+            "next": False,
+            "previous": page > 1,
+            "message": "success",
+        }
+    )
 
 
 OPTIMIZE_DATASET_DYNAMIC_ROW_SCHEMA = openapi.Schema(
@@ -117,9 +156,11 @@ def _validate_request(serializer_class, data):
     return serializer.validated_data, None
 
 
-def _execute_clickhouse_read_or_empty(clickhouse_client, query, *, operation):
+def _execute_clickhouse_read_or_empty(
+    clickhouse_client, query, params=None, *, operation
+):
     try:
-        return clickhouse_client.execute_read(query)
+        return clickhouse_client.execute_read(query, params)
     except Exception as exc:
         logger.warning(
             "legacy_optimize_dataset_clickhouse_read_failed",
@@ -325,14 +366,26 @@ class RightAnswerResultsView(APIView):
         filters=None,
         sort_key="createdAt",
         sort_order="desc",
+        *,
+        org_id,
     ):
+        """Return ``(query, params)``; every value is a bound parameter."""
         # filter_query = self.get_filter_query(filters)
 
         # sort_query = self.get_order_query(sort_key, sort_order)
 
         if filters is None:
             filters = []
-        query = f"""
+        params = _events_scope_params(model_id, org_id, environment, version)
+        params.update(
+            {
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "limit": _non_negative_int(limit, 10),
+                "offset": _non_negative_int(offset, 0),
+            }
+        )
+        query = """
             SELECT
                 UUID,
                 EventDateTime,
@@ -341,17 +394,18 @@ class RightAnswerResultsView(APIView):
                 arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS input_node_id,
                 arrayElement(PredictionLabel.Value, indexOf(PredictionLabel.Key, 'node_id')) AS output_node_id
             FROM events
-                WHERE AIModel = '{model_id}'
-                AND ModelVersion = '{version}'
-                AND Environment = {environment}
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
+                AND ModelVersion = %(version)s
+                AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
                 AND deleted = 0
-                AND EventDateTime > toDateTime('{start_date}')
-                AND  EventDateTime < toDateTime('{end_date}')
-            LIMIT {limit} OFFSET {offset}
+                AND EventDateTime > toDateTime(%(start_date)s)
+                AND  EventDateTime < toDateTime(%(end_date)s)
+            LIMIT %(limit)s OFFSET %(offset)s
         """
 
-        return query
+        return query, params
 
     def get_order_query(
         self,
@@ -442,26 +496,38 @@ class RightAnswerResultsView(APIView):
         return filter_query
 
     def construct_count_query(
-        self, model_id, environment, version, start_date, end_date, filters=None
+        self,
+        model_id,
+        environment,
+        version,
+        start_date,
+        end_date,
+        filters=None,
+        *,
+        org_id,
     ):
+        """Return ``(query, params)``; every value is a bound parameter."""
         # filter_query = self.get_filter_query(filters)
 
         if filters is None:
             filters = []
-        query = f"""
+        params = _events_scope_params(model_id, org_id, environment, version)
+        params.update({"start_date": str(start_date), "end_date": str(end_date)})
+        query = """
             SELECT
                 COUNT(*)
             FROM events
-                WHERE AIModel = '{model_id}'
-                AND ModelVersion = '{version}'
-                AND Environment = {environment}
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
+                AND ModelVersion = %(version)s
+                AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
-                AND EventDateTime > toDateTime('{start_date}')
-                AND  EventDateTime < toDateTime('{end_date}')
+                AND EventDateTime > toDateTime(%(start_date)s)
+                AND  EventDateTime < toDateTime(%(end_date)s)
                 AND deleted = 0
         """
 
-        return query
+        return query, params
 
     def extract_content_from_msg(self, content):
         result = []
@@ -501,7 +567,17 @@ class RightAnswerResultsView(APIView):
         page = payload["page"]
         limit = payload["limit"]
         offset = (int(page) - 1) * limit
-        environment = _clickhouse_environment_value(optimization.environment)
+        environment = _environment_code(optimization.environment)
+        if environment is None:
+            # A stored environment that does not map to a ClickHouse code
+            # cannot match any event; answer like an empty ClickHouse read.
+            logger.warning(
+                "legacy_optimize_dataset_unknown_environment",
+                operation="right_answers",
+                optimization_id=str(optimization.id),
+            )
+            return _empty_page_response(page)
+        org_id = str(model.organization_id)
         version = optimization.version
         start_date = optimization.start_date.strftime("%Y-%m-%d %H:%M:%S")
         end_date = optimization.end_date.strftime("%Y-%m-%d %H:%M:%S")
@@ -511,25 +587,30 @@ class RightAnswerResultsView(APIView):
         # sort_key = request.data["sort_key"]
 
         clickhouse_client = ClickHouseClientSingleton()
+        rows_query, rows_params = self.construct_query(
+            model_id,
+            environment,
+            version,
+            start_date,
+            end_date,
+            limit,
+            offset,
+            org_id=org_id,
+        )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            self.construct_query(
-                model_id,
-                environment,
-                version,
-                start_date,
-                end_date,
-                limit,
-                offset,
-            ),
+            rows_query,
+            rows_params,
             operation="right_answers_rows",
         )
 
+        count_query, count_params = self.construct_count_query(
+            model_id, environment, version, start_date, end_date, org_id=org_id
+        )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            self.construct_count_query(
-                model_id, environment, version, start_date, end_date
-            ),
+            count_query,
+            count_params,
             operation="right_answers_count",
         )
 
@@ -654,15 +735,23 @@ class TemplateResultsView(APIView):
         environment,
         version,
         metric_id,
+        *,
+        org_id,
     ):
-        query = f"""
+        """Return ``(query, params)``; every value is a bound parameter."""
+        key_prefix = f"optimized_{optimization_id}_{metric_id}"
+        params = _events_scope_params(model_id, org_id, environment, version)
+        for i in range(5):
+            params[f"score_key_{i}"] = f"{key_prefix}_{i}_score"
+        params["original_key"] = f"{key_prefix}_original"
+        query = """
             WITH
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_0_score')) AS temp1_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_1_score')) AS temp2_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_2_score')) AS temp3_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_3_score')) AS temp4_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_4_score')) AS temp5_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_original')) AS original_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_0)s)) AS temp1_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_1)s)) AS temp2_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_2)s)) AS temp3_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_3)s)) AS temp4_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(score_key_4)s)) AS temp5_score,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(original_key)s)) AS original_score,
                 if(isNotNull(temp1_score) AND temp1_score != '', toFloat32(temp1_score), -1) AS t1_score,
                 if(isNotNull(temp2_score) AND temp2_score != '', toFloat32(temp2_score), -1) AS t2_score,
                 if(isNotNull(temp3_score) AND temp3_score != '', toFloat32(temp3_score), -1) AS t3_score,
@@ -672,9 +761,10 @@ class TemplateResultsView(APIView):
             SELECT
                 AVG(t1_score),AVG(t2_score),AVG(t3_score),AVG(t4_score),AVG(t5_score),AVG(og_score)
             FROM events
-                WHERE AIModel = '{model_id}'
-                AND ModelVersion = '{version}'
-                AND Environment = {environment}
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
+                AND ModelVersion = %(version)s
+                AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
                 AND deleted = 0
                 AND t1_score != -1
@@ -685,7 +775,7 @@ class TemplateResultsView(APIView):
                 AND og_score != -1
             GROUP BY AIModel
             """
-        return query
+        return query, params
 
     def construct_dynamic_query(
         self,
@@ -695,19 +785,27 @@ class TemplateResultsView(APIView):
         version: str,
         metric_id: str,
         num_templates: int,
-    ) -> str:
+        *,
+        org_id: str,
+    ) -> tuple[str, dict]:
         """
         Constructs a dynamic SQL query to handle a variable number of template_scores.
 
         Parameters:
         - model_id (str): The ID of the AI model.
         - version (str): The version of the model.
-        - environment (int): The environment ID.
-        - num_scores (int): The number of k_scores to include in the query.
+        - environment (int): The resolved numeric environment code.
+        - num_templates (int): The number of k_scores to include in the query.
+        - org_id (str): The organization the model belongs to.
 
         Returns:
-        - str: The dynamically constructed SQL query.
+        - tuple[str, dict]: The SQL text (placeholders only) and its bound
+          parameters. Placeholder names derive from loop indexes only.
         """
+
+        num_templates = _non_negative_int(num_templates, 0)
+        key_prefix = f"optimized_{optimization_id}_{metric_id}"
+        params = _events_scope_params(model_id, org_id, environment, version)
 
         # Create dynamic score columns, conditions, and AVG functions
         score_columns: list[str] = []
@@ -715,8 +813,10 @@ class TemplateResultsView(APIView):
         avg_scores: list[str] = []
 
         for i in range(num_templates):
+            params[f"score_key_{i}"] = f"{key_prefix}_{i}_score"
             score_columns.append(
-                f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_{i}_score')) AS temp{i + 1}_score"
+                "arrayElement(EvalResults.Value,"
+                f" indexOf(EvalResults.Key, %(score_key_{i})s)) AS temp{i + 1}_score"
             )
             score_conditions.append(
                 f"if(isNotNull(temp{i + 1}_score) AND temp{i + 1}_score != '', toFloat32(temp{i + 1}_score), -1) AS t{i + 1}_score"
@@ -724,8 +824,10 @@ class TemplateResultsView(APIView):
             avg_scores.append(f"AVG(t{i + 1}_score) AS avg_t{i + 1}_score")
 
         # Include the original score column and condition
+        params["original_key"] = f"{key_prefix}_original"
         score_columns.append(
-            f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_id}_{metric_id}_original')) AS original_score"
+            "arrayElement(EvalResults.Value,"
+            " indexOf(EvalResults.Key, %(original_key)s)) AS original_score"
         )
         score_conditions.append(
             "if(isNotNull(original_score) AND original_score != '', toFloat32(original_score), -1) AS og_score"
@@ -740,9 +842,10 @@ class TemplateResultsView(APIView):
         SELECT
             {", ".join(avg_scores)}
         FROM events
-        WHERE AIModel = '{model_id}'
-        AND ModelVersion = '{version}'
-        AND Environment = {environment}
+        WHERE AIModel = %(model_id)s
+        AND OrgID = %(org_id)s
+        AND ModelVersion = %(version)s
+        AND Environment = %(environment)s
         AND has(Features.Key, 'node_id')
         AND deleted = 0
         AND {" AND ".join([f"t{i + 1}_score != -1" for i in range(num_templates)])}
@@ -750,7 +853,7 @@ class TemplateResultsView(APIView):
         GROUP BY AIModel
         """
 
-        return query
+        return query, params
 
     @validated_request(
         request_serializer=ModelHubEmptyRequestSerializer,
@@ -770,22 +873,41 @@ class TemplateResultsView(APIView):
 
             num_templates = len(optimization.optimized_k_prompts)
 
-            results = []
+            results: list[dict[str, object]] = []
+            environment = _environment_code(optimization.environment)
+            if environment is None:
+                # A stored environment that does not map to a ClickHouse code
+                # cannot match any event; answer like an empty ClickHouse read.
+                logger.warning(
+                    "legacy_optimize_dataset_unknown_environment",
+                    operation="prompt_template_result",
+                    optimization_id=str(optimization.id),
+                )
+                return Response(
+                    {
+                        "k_prompts": optimization.optimized_k_prompts or [],
+                        "results": results,
+                    },
+                    status=200,
+                )
+            org_id = str(model.organization_id)
             clickhouse_client = ClickHouseClientSingleton()
 
             for metric in optimization.metrics.all():
-                dynamic_query = self.construct_dynamic_query(
+                dynamic_query, query_params = self.construct_dynamic_query(
                     model_id,
                     optimization_id,
-                    _clickhouse_environment_value(optimization.environment),
+                    environment,
                     optimization.version,
                     metric.id,
                     num_templates,
+                    org_id=org_id,
                 )
 
                 query_results = _execute_clickhouse_read_or_empty(
                     clickhouse_client,
                     dynamic_query,
+                    query_params,
                     operation="prompt_template_result",
                 )
                 if not query_results:
@@ -831,14 +953,26 @@ class TemplateExploreView(APIView):
         filters=None,
         sort_key="createdAt",
         sort_order="desc",
+        *,
+        org_id,
     ):
+        """Return ``(query, params)``; every value is a bound parameter."""
         # filter_query = self.get_filter_query(filters)
 
         # sort_query = self.get_order_query(sort_key, sort_order)
 
         if filters is None:
             filters = []
-        query = f"""
+        params = _events_scope_params(model_id, org_id, environment, version)
+        params.update(
+            {
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "limit": _non_negative_int(limit, 10),
+                "offset": _non_negative_int(offset, 0),
+            }
+        )
+        query = """
             SELECT
                 UUID,
                 EventDateTime,
@@ -847,17 +981,18 @@ class TemplateExploreView(APIView):
                 arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS input_node_id,
                 arrayElement(PredictionLabel.Value, indexOf(PredictionLabel.Key, 'node_id')) AS output_node_id
             FROM events
-                WHERE AIModel = '{model_id}'
-                AND ModelVersion = '{version}'
-                AND Environment = {environment}
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
+                AND ModelVersion = %(version)s
+                AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
                 AND deleted = 0
-                AND EventDateTime > toDateTime('{start_date}')
-                AND  EventDateTime < toDateTime('{end_date}')
-            LIMIT {limit} OFFSET {offset}
+                AND EventDateTime > toDateTime(%(start_date)s)
+                AND  EventDateTime < toDateTime(%(end_date)s)
+            LIMIT %(limit)s OFFSET %(offset)s
         """
 
-        return query
+        return query, params
 
     def get_order_query(
         self,
@@ -948,26 +1083,38 @@ class TemplateExploreView(APIView):
         return filter_query
 
     def construct_count_query(
-        self, model_id, environment, version, start_date, end_date, filters=None
+        self,
+        model_id,
+        environment,
+        version,
+        start_date,
+        end_date,
+        filters=None,
+        *,
+        org_id,
     ):
+        """Return ``(query, params)``; every value is a bound parameter."""
         # filter_query = self.get_filter_query(filters)
 
         if filters is None:
             filters = []
-        query = f"""
+        params = _events_scope_params(model_id, org_id, environment, version)
+        params.update({"start_date": str(start_date), "end_date": str(end_date)})
+        query = """
             SELECT
                 COUNT(*)
             FROM events
-                WHERE AIModel = '{model_id}'
-                AND ModelVersion = '{version}'
-                AND Environment = {environment}
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
+                AND ModelVersion = %(version)s
+                AND Environment = %(environment)s
                 AND has(Features.Key,'node_id')
-                AND EventDateTime > toDateTime('{start_date}')
-                AND  EventDateTime < toDateTime('{end_date}')
+                AND EventDateTime > toDateTime(%(start_date)s)
+                AND  EventDateTime < toDateTime(%(end_date)s)
                 AND deleted = 0
         """
 
-        return query
+        return query, params
 
     def extract_content_from_msg(self, content):
         result = []
@@ -1007,7 +1154,17 @@ class TemplateExploreView(APIView):
         page = payload["page"]
         limit = payload["limit"]
         offset = (int(page) - 1) * limit
-        environment = _clickhouse_environment_value(optimization.environment)
+        environment = _environment_code(optimization.environment)
+        if environment is None:
+            # A stored environment that does not map to a ClickHouse code
+            # cannot match any event; answer like an empty ClickHouse read.
+            logger.warning(
+                "legacy_optimize_dataset_unknown_environment",
+                operation="prompt_template_explore",
+                optimization_id=str(optimization.id),
+            )
+            return _empty_page_response(page)
+        org_id = str(model.organization_id)
         version = optimization.version
         start_date = optimization.start_date.strftime("%Y-%m-%d %H:%M:%S")
         end_date = optimization.end_date.strftime("%Y-%m-%d %H:%M:%S")
@@ -1018,25 +1175,30 @@ class TemplateExploreView(APIView):
         # sort_key = request.data["sort_key"]
 
         clickhouse_client = ClickHouseClientSingleton()
+        rows_query, rows_params = self.construct_query(
+            model_id,
+            environment,
+            version,
+            start_date,
+            end_date,
+            limit,
+            offset,
+            org_id=org_id,
+        )
         raw_data_points = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            self.construct_query(
-                model_id,
-                environment,
-                version,
-                start_date,
-                end_date,
-                limit,
-                offset,
-            ),
+            rows_query,
+            rows_params,
             operation="prompt_template_explore_rows",
         )
 
+        count_query, count_params = self.construct_count_query(
+            model_id, environment, version, start_date, end_date, org_id=org_id
+        )
         data_points_count = _execute_clickhouse_read_or_empty(
             clickhouse_client,
-            self.construct_count_query(
-                model_id, environment, version, start_date, end_date
-            ),
+            count_query,
+            count_params,
             operation="prompt_template_explore_count",
         )
 

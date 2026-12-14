@@ -12,17 +12,17 @@ interface SetupStep {
 
 const STEPS: SetupStep[] = [
   {
-    title: "1. Add the MCP server to your coding agent",
-    body: "Follow Connect Your IDE above. Claude Code, Cursor and Codex each have their own steps.",
+    title: "1. Connect the Future AGI MCP server (recommended)",
+    body: "Follow Connect Your IDE above (Claude Code plugin, Cursor, or Codex). Your coding agent submits each fix version directly with the submit_epoch_attempt MCP tool.",
   },
   {
-    title: "2. Install the Future AGI CLI",
+    title: "2. Or install the Future AGI CLI",
     body: "Or run it without installing: put npx @future-agi/cli in place of fagi.",
     code: "npm install -g @future-agi/cli",
   },
   {
-    title: "3. Sign in",
-    code: "fagi login",
+    title: "3. Sign in (CLI only)",
+    code: "fagi auth login",
   },
 ];
 
@@ -37,7 +37,7 @@ export default function CodingAgentSetup() {
       variant="panel"
       data-testid="coding-agent-setup"
       title="IDE & coding agents"
-      description="Let Claude Code, Cursor or Codex fix a failed run. On an Epoch or an Error Feed issue, choose Copy for coding agent and paste the prompt into your agent."
+      description="Let Claude Code, Cursor or Codex fix a failed run. On a finished run, choose Fix with your coding agent and paste the brief into your agent."
       sx={{ p: 3, mb: 3 }}
     >
       <Stack spacing={2}>
@@ -55,7 +55,9 @@ export default function CodingAgentSetup() {
           </Stack>
         ))}
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Each fix your agent submits with fagi epoch submit is an attempt.
+          Each fix version your agent submits with the{" "}
+          <code>submit_epoch_attempt</code> MCP tool or{" "}
+          <code>fagi epoch submit</code> becomes a candidate (up to 4 per run).
           Future AGI runs it as a short Epoch, sends back a verdict, and checks
           each fix on cases your agent wasn&apos;t given, when the run holds
           some back.

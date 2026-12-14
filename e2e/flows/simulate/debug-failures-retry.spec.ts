@@ -3,8 +3,8 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 // The isolated E2E stack cannot hold a finished run with a diagnosis, nor make
-// the diagnosis job fail on request. Stub only the run's calls and its
-// debug-analysis route here, as SIM-E2E-007 does; the run page, the Debug
+// the diagnosis job fail on request. Stub only the run's calls, its KPIs and
+// its debug-analysis route here, as SIM-E2E-007 does; the run page, the Debug
 // failures drawer, its request and its messages are the product's own. The
 // drawer's states are also covered by
 // frontend/src/sections/simulate/environments/workspace/runs/detail/fixmyagent/__tests__/FixMyAgentDrawer.test.tsx.
@@ -73,6 +73,20 @@ async function stubDiagnosis(page: Page, executionId: string) {
   // The run header's reliability read: no numbers yet, so ReliabilityHeadline
   // (runs/detail/ReliabilityHeadline.jsx) renders nothing. Unstubbed, it 404s for
   // a run the stack does not hold, and its error toast can cover the drawer.
+  // GET /simulate/test-executions/<id>/kpis/ (RunTestKPIsView kpi_data): the run
+  // page's Debug failures reads the server's `failing_calls` from here, not the
+  // calls summary, and waits while it is unknown. Unstubbed, it fails for a run
+  // the stack does not hold. Same fifteen connected calls, six of them failing,
+  // stubbed as existing-customer-pages.spec.ts stubs it.
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/kpis/`), (route: Route) =>
+    route.fulfill({
+      json: {
+        agent_type: 'voice', total_calls: 15, completed_calls: 15, calls_attempted: 15,
+        connected_calls: 15, debug_failures_connected_calls: 15, failing_calls: 6,
+        calls_connected_percentage: 100, scenario_graphs: {},
+      },
+    }),
+  );
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/reliability/`), (route: Route) =>
     route.fulfill({ json: { pass_hat_1: null, rows: [] } }),
   );

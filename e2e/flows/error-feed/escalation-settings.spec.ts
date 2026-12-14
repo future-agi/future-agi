@@ -9,10 +9,11 @@ test('ESC-E2E-004: Configure and restore workspace escalation thresholds', {
     id: 'ESC-E2E-004', area: 'error-feed',
     userGoal: 'An administrator saves thresholds and can cancel, retry, or restore defaults safely',
     steps: ['inspect defaults', 'reject invalid thresholds', 'save eight valid values',
-      'cancel edits and a reset', 'retain and retry a failed save', 'save a reset'],
+      'cancel edits and a reset', 'retain and retry a failed save', 'save a reset',
+      'close a clean dialog from its close button'],
     backendChecks: ['scoped settings API equals each saved policy',
       'PG policy has all eight values, one revision per changed save, and the updating user',
-      'canceled and failed saves do not mutate the policy'],
+      'canceled and failed saves, and a clean close, do not mutate the policy'],
   }),
 }, async ({ browser, scopeActors, scopeProbe }) => {
   // Twelve bounded browser actions plus actor provisioning (120s).
@@ -82,5 +83,12 @@ test('ESC-E2E-004: Configure and restore workspace escalation thresholds', {
     expect(numbers((await readSettings(scopeActors, actor)).values)).toEqual(defaults);
     dialog = await reopenSettings(page);
     await expectValues(dialog, defaults);
+  });
+  await test.step('UI/API: the close button closes a clean dialog without a prompt', async () => {
+    // The previous step leaves the dialog reopened with no edits.
+    await dialog.getByRole('button', { name: 'Close escalation settings', exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: UI_READY });
+    await expect(page.getByRole('dialog', { name: 'Discard changes?' })).toHaveCount(0);
+    await expectStored(scopeProbe, actor, defaults, initial.revision + 3);
   });
 });

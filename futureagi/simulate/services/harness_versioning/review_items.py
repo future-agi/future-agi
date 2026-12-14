@@ -14,11 +14,12 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
 import jsonpatch
 
-from simulate.services.harness_versioning import archives, hashing
+from simulate.services.harness_versioning import archives, hashing, world_sqlite
 from simulate.services.harness_versioning.diffs import _CONTRACT_IGNORED_FIELDS
 
 # Kinds in the order a review lists them.
@@ -85,6 +86,17 @@ class UsedFile(TypedDict):
     name: NotRequired[str]
 
 
+class SourceChange(TypedDict):
+    """One uploaded source the sources manifest change adds or removes, as a person reads it."""
+
+    source_id: str
+    action: Literal["added", "removed"]
+    filename: str
+    role: str | None
+    rows: int | None
+    rules: list[str]
+
+
 class ChangeSource(TypedDict):
     """Where a change came from: who, through what, when, at which draft revision, and what it used."""
 
@@ -119,6 +131,8 @@ class ReviewChange(TypedDict):
     revalidate: NotRequired[list[str]]
     # A scenario renamed: the key it had in the saved version.
     renamed_from: NotRequired[str]
+    # For the uploaded-sources manifest: each source added or removed, as a person reads it.
+    source_changes: NotRequired[list[SourceChange]]
 
 
 class SavedChange(TypedDict):
@@ -331,11 +345,29 @@ def _shared_keys(files: Mapping[str, bytes]) -> set[str]:
 INDEX_ENTRY = "_index"
 
 
+def _folder_key(folder: Any) -> str:
+    if not isinstance(folder, str):
+        return ""
+    parts = [
+        part
+        for part in PurePosixPath(folder.strip()).parts
+        if part not in ("", ".", "/")
+    ]
+    if not parts or ".." in parts:
+        return ""
+    if parts[0] in hashing.SCENARIO_ROOTS:
+        return parts[1] if len(parts) >= 2 else ""
+    return parts[-1]
+
+
 def index_key(entry: Any) -> str:
-    """The scenario folder a suite index entry stands for: its name, else its scenario key; empty when neither."""
+    """The scenario folder a suite index entry stands for: its folder name when
+    present, else its name, else its scenario key; empty when none."""
     if not isinstance(entry, dict):
         return ""
-    return str(entry.get("name") or entry.get("scenario_key") or "")
+    return _folder_key(entry.get("folder")) or str(
+        entry.get("name") or entry.get("scenario_key") or ""
+    )
 
 
 def _scenario_items(files: Mapping[str, bytes], whole: set[str]) -> list[Item]:
@@ -493,27 +525,15 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
             handle.write(data)
             handle.flush()
             try:
-                connection = sqlite3.connect(f"file:{handle.name}?mode=ro", uri=True)
-                try:
-                    names = [
-                        row[0]
-                        for row in connection.execute(
-                            "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'"
-                        )
-                    ]
+                with world_sqlite.open_world(handle.name) as connection:
                     tables = {}
-                    for name in names:
-                        quoted = '"' + name.replace('"', '""') + '"'
-                        keys = [
-                            row[1]
-                            for row in connection.execute(
-                                "select * from pragma_table_info(?)", (name,)
-                            )
-                            if row[5]
-                        ]
+                    for name in world_sqlite.table_names(connection):
+                        info = world_sqlite.table_columns(connection, name)
+                        keys = [row[1] for row in info if row[5]]
                         tables[name] = {}
                         # A table name cannot be a parameter: it is quoted, and read from the
-                        # file's own sqlite_master, never from a request.
+                        # file's own sqlite_schema, never from a request.
+                        quoted = world_sqlite.quoted(name)
                         rows = connection.execute(f"select * from {quoted}")  # noqa: S608
                         columns = [one[0] for one in rows.description]
                         for index, row in enumerate(rows):
@@ -527,8 +547,6 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
                                 repr(sorted(record.items())).encode()
                             ).hexdigest()
                     return tables
-                finally:
-                    connection.close()
             except sqlite3.DatabaseError:
                 return None
     return None

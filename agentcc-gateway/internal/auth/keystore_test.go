@@ -31,8 +31,8 @@ func TestNewKeyStore_LoadsFromConfig(t *testing.T) {
 	}
 
 	// Both keys should be retrievable by their assigned IDs.
-	a := ks.Get("key_1")
-	b := ks.Get("key_2")
+	a := ks.Get("cfg_1")
+	b := ks.Get("cfg_2")
 	if a == nil || b == nil {
 		t.Fatal("expected both keys to be retrievable by ID")
 	}
@@ -87,7 +87,7 @@ func TestAuthenticate_SetsLastUsedAt(t *testing.T) {
 	cfg := authCfg(config.AuthKeyConfig{Name: "test", Key: "my-secret", Owner: "alice"})
 	ks := NewKeyStore(cfg)
 
-	k := ks.Get("key_1")
+	k := ks.Get("cfg_1")
 	if k.GetLastUsedAt() != nil {
 		t.Fatal("expected LastUsedAt to be nil before authentication")
 	}
@@ -499,7 +499,7 @@ func TestExpiresAt_FromConfig(t *testing.T) {
 	})
 	ks := NewKeyStore(cfg)
 
-	k := ks.Get("key_1")
+	k := ks.Get("cfg_1")
 	if k == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -709,9 +709,9 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 		"LoadFromHashes": (*KeyStore).LoadFromHashes,
 	} {
 		t.Run(name, func(t *testing.T) {
-			ks := NewKeyStore(cfg) // the config key is key_1
+			ks := NewKeyStore(cfg) // the config key is cfg_1
 			loaded := load(ks, []SyncedKey{
-				{ID: "key_1", Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
+				{ID: "cfg_1", Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
 				{ID: "key_9", Name: "fine", KeyHash: HashKey("sk-agentcc-fine")},
 				{ID: "key_9", Name: "dup-in-set", KeyHash: HashKey("sk-agentcc-dup")},
 			})
@@ -719,8 +719,8 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 			if loaded != 1 {
 				t.Errorf("loaded = %d, want 1", loaded)
 			}
-			if k := ks.Get("key_1"); k == nil || k.Name != "config-key" {
-				t.Errorf("key_1 = %+v, want the config key untouched", k)
+			if k := ks.Get("cfg_1"); k == nil || k.Name != "config-key" {
+				t.Errorf("cfg_1 = %+v, want the config key untouched", k)
 			}
 			if ks.Authenticate("sk-agentcc-clashing") != nil || ks.Authenticate("sk-agentcc-dup") != nil {
 				t.Error("a key with a clashing ID was loaded")
@@ -789,7 +789,7 @@ func TestAPIKey_BalanceUSD(t *testing.T) {
 		CreditBalance: 5.25,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -809,7 +809,7 @@ func TestAPIKey_DeductMicros(t *testing.T) {
 		CreditBalance: 10.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -834,7 +834,7 @@ func TestAPIKey_AddMicros(t *testing.T) {
 		CreditBalance: 2.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -859,7 +859,7 @@ func TestAPIKey_SetBalanceMicros(t *testing.T) {
 		CreditBalance: 10.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -887,7 +887,7 @@ func TestAPIKey_ConcurrentDeductions(t *testing.T) {
 		CreditBalance: 1.0, // 1_000_000 micros
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -922,7 +922,7 @@ func TestKeyStore_AddCredits(t *testing.T) {
 		CreditBalance: 5.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -946,7 +946,7 @@ func TestKeyStore_AddCredits_ByokKey(t *testing.T) {
 		KeyType: "byok",
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -984,8 +984,8 @@ func TestAPIKey_IsManaged(t *testing.T) {
 	)
 	ks := NewKeyStore(cfg)
 
-	managed := ks.Get("key_1")
-	byok := ks.Get("key_2")
+	managed := ks.Get("cfg_1")
+	byok := ks.Get("cfg_2")
 	if managed == nil || byok == nil {
 		t.Fatal("expected both keys to exist")
 	}

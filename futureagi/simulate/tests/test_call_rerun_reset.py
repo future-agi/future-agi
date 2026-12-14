@@ -9,9 +9,10 @@ import pytest
 from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 from simulate.services.call_rerun import clear_call_for_rerun
 from simulate.services.harness_worker_states import ATTEMPTS_KEY, MAX_KEPT_ATTEMPTS
-from simulate.tests.test_rerun_api import (  # fixtures this file builds on
+from simulate.tests.test_rerun_api import (
     agent_definition,
     call_execution,
+    customer_cost_breakdown,
     dataset_for_scenario,
     run_test,
     scenario,
@@ -92,6 +93,24 @@ def test_a_hosted_rerun_resets_the_row_and_keeps_only_its_row_id_and_named_keys(
         12,
         "vapi-test-123",
     )
+
+
+def test_single_rerun_snapshots_customer_costs_before_reset(call_execution):
+    breakdown = customer_cost_breakdown()
+    call_execution.customer_cost_cents = 9
+    call_execution.customer_cost_breakdown = breakdown
+    call_execution.save(
+        update_fields=["customer_cost_cents", "customer_cost_breakdown"]
+    )
+
+    clear_call_for_rerun(call_execution)
+
+    call_execution.refresh_from_db()
+    assert call_execution.customer_cost_cents is None
+    assert call_execution.customer_cost_breakdown is None
+    snapshot = CallExecutionSnapshot.objects.get(call_execution=call_execution)
+    assert snapshot.customer_cost_cents == 9
+    assert snapshot.customer_cost_breakdown == breakdown
 
 
 def test_a_native_rerun_keeps_the_metadata_less_the_eval_flags(call_execution):

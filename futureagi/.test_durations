@@ -306,7 +306,6 @@
     "ai_tools/tests/test_error_cluster_tools.py::TestAnalyzeErrorCluster::test_impact_distribution_in_content": 0.051,
     "ai_tools/tests/test_error_cluster_tools.py::TestEdgeCases::test_large_cluster_many_traces": 0.0733,
     "ai_tools/tests/test_resume_eval_task_scope.py::TestResumeEvalTaskScope::test_no_workspace_falls_back_to_the_default_workspace_scope": 0.0684,
-    "analytics/tests/test_mixpanel_failure_levels.py::test_mixpanel_server_error_is_warning_without_retry": 0.5036,
     "ee/agenthub/cluster_rca/tests/test_read_trace_payload.py::TestTheFailureSurvivesTheBudget::test_the_failing_span_keeps_its_io_when_it_is_last_of_a_thousand": 0.2368,
     "ee/agenthub/cluster_rca/tests/test_read_trace_payload.py::TestThePayloadIsBounded::test_a_thousand_chatty_spans_stay_under_the_trace_budget": 0.1115,
     "ee/agenthub/cluster_rca/tests/test_read_trace_payload.py::TestThePayloadIsBounded::test_what_was_withheld_is_declared": 0.2366,

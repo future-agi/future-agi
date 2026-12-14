@@ -3,7 +3,10 @@ import { expect, it, vi } from 'vitest';
 import { isDefiniteRejection, operationStatus } from './operation-errors';
 import { useReviewedOperation } from 'src/sections/skills/review/ReleaseRequestPanel';
 
-vi.mock('src/utils/Mixpanel', () => ({ resetUser: vi.fn() }));
+vi.mock('src/utils/PostHog/posthog', async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: vi.fn(),
+}));
 import axios from 'src/utils/axios';
 
 async function normalized(status, code) {

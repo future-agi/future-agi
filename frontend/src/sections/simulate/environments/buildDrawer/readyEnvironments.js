@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useHarnessReleases } from "src/api/harness/releases";
+import { normalizeContainerImage } from "src/api/simulate-environments/containerImageWorlds";
 
 /*
   Ready environments: the sealed environment releases this workspace may use, read from
@@ -26,11 +27,17 @@ const titleOf = (name) =>
   name.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 // The suite a ready environment is used with: its base suite, the one sealed with it.
-const baseSuiteOf = (suites = []) =>
-  suites.find((s) => s.name.endsWith("_base")) ||
-  suites.find((s) => s.origins && s.origins.base === s.scenario_count) ||
-  suites[0] ||
-  null;
+const baseSuiteOf = (suites = []) => {
+  // The API orders revisions oldest first. Always use the latest base suite,
+  // including a newer unlocked revision; an older lock must not mask new content.
+  const latest = [...suites].reverse();
+  return (
+    latest.find((s) => s.name.endsWith("_base")) ||
+    latest.find((s) => s.origins && s.origins.base === s.scenario_count) ||
+    latest[0] ||
+    null
+  );
+};
 
 /** One release as the drawer's cards, browser and panel read it; null without a suite. */
 export function readyEnvironmentFrom(release) {
@@ -40,13 +47,20 @@ export function readyEnvironmentFrom(release) {
   const type = catalogue?.channel === "voice" ? "voice" : "chat";
   const records = catalogue?.records || {};
   const apps = catalogue?.apps || [];
+  // A private copy reads as the world it was made from (env-world-customize).
+  const source = release.derived_from || null;
+  const sourceTitle = source ? source.title || titleOf(source.name) : null;
   return {
     id: release.id,
-    name: catalogue?.title || titleOf(release.name),
+    name: sourceTitle
+      ? `${sourceTitle} · copy`
+      : catalogue?.title || titleOf(release.name),
+    copyOf: sourceTitle,
     releaseName: release.name,
     digest: release.digest,
     system: release.system,
     tagline: catalogue?.summary || "",
+    cardTagline: catalogue?.summary || "",
     type,
     typeLabel: TYPE_LABEL[type],
     // The browser filters and groups by domain; a release is its own domain.
@@ -58,11 +72,17 @@ export function readyEnvironmentFrom(release) {
     rules: release.policy?.agent_rules || [],
     parameters: release.policy?.parameters || [],
     records,
-    recordCount: Object.values(records).reduce((n, c) => n + c, 0),
+    // Null when the release was sealed without catalogue metadata (a private copy is): its
+    // rows aren't counted, so none are claimed.
+    recordCount: catalogue?.records
+      ? Object.values(records).reduce((n, c) => n + c, 0)
+      : null,
     apps: apps.map((app) => ({ ...app, label: appLabelOf(app) })),
     exampleRequests: catalogue?.example_requests || [],
     suite,
     scenarioCount: suite.scenario_count,
+    lock: suite.lock || null,
+    containerImage: normalizeContainerImage(release.container_image),
     popularity: 0,
     release,
   };

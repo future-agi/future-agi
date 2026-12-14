@@ -195,6 +195,7 @@ def test_a_missing_file_in_its_own_workspace_still_asks_for_it_again(
         submitted_credentials(organization, _adc_refs(ref), {}, workspace)
 
     assert missing.value.code == "credential_missing"
+    assert missing.value.details == {"name": TARGET_GOOGLE_ADC_ALIAS, "kind": "file"}
 
 
 @pytest.mark.django_db

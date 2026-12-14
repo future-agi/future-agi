@@ -11,6 +11,7 @@ import {
   metricPhrase,
   plural,
   versionName,
+  ownName,
 } from "src/sections/skills/runtime/runtimeCopy";
 
 // Observe side of skill traces (SKILL-TRACES §6.3, §7.1, §7.2, lane ST9).
@@ -577,7 +578,7 @@ const valueText = (item, labels = {}) => {
       const key = String(entry ?? "");
       const labelled = labels?.[item.column_id]?.[key];
       if (labelled) return labelled;
-      if (item.column_id === "skill.evidence") return EVIDENCE[key] || key;
+      if (item.column_id === "skill.evidence") return ownName(EVIDENCE, key, key);
       if (item.column_id === "skill.version") return versionName(entry);
       if (item.column_id === "skill.requested_label") return key;
       return isUuid(key) ? OBSERVE_SKILL_COPY.shortId(key) : key;

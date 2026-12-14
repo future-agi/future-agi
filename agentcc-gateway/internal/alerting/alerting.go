@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // Manager holds alert rules and channels.
@@ -293,14 +294,18 @@ type WebhookChannel struct {
 	client  *http.Client
 }
 
-// NewWebhookChannel creates a webhook alert channel.
+// NewWebhookChannel creates a webhook alert channel. It never follows a
+// redirect, so its headers reach only url's host.
 func NewWebhookChannel(url string, headers map[string]string) *WebhookChannel {
 	return &WebhookChannel{
 		url:     url,
 		headers: headers,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  &http.Client{Timeout: 10 * time.Second, CheckRedirect: netguard.RefuseRedirect},
 	}
 }
+
+// UseTransport sends the channel's requests through rt.
+func (c *WebhookChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
 
 func (c *WebhookChannel) Send(alert Alert) error {
 	body, err := json.Marshal(alert)
@@ -332,13 +337,16 @@ type SlackChannel struct {
 	client *http.Client
 }
 
-// NewSlackChannel creates a Slack alert channel.
+// NewSlackChannel creates a Slack alert channel. It never follows a redirect.
 func NewSlackChannel(url string) *SlackChannel {
 	return &SlackChannel{
 		url:    url,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: netguard.RefuseRedirect},
 	}
 }
+
+// UseTransport sends the channel's requests through rt.
+func (c *SlackChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
 
 func (c *SlackChannel) Send(alert Alert) error {
 	text := fmt.Sprintf(":rotating_light: *Alert: %s*\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s",

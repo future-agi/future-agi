@@ -7,6 +7,7 @@ from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
+from tfc.middleware.workspace_context import get_current_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -39,7 +40,9 @@ class MissingProviderKeyError(ValueError):
 
     def __init__(self, provider):
         self.provider = provider
-        super().__init__(missing_provider_key_message(provider))
+        # Fixed, backend-authored text; safe to show to the user.
+        self.user_message = missing_provider_key_message(provider)
+        super().__init__(self.user_message)
 
 
 def missing_provider_key_message(provider):
@@ -52,6 +55,47 @@ def missing_provider_key_message(provider):
     return f"API key not configured for {name}. Please add your API key in settings."
 
 
+class InvalidCustomModelKeyError(MissingProviderKeyError):
+    """A custom model's saved credentials are blank, missing or not a string.
+
+    Raised before any provider call, so the run never falls back to keys from
+    the environment.
+    """
+
+    def __init__(self, provider, detail):
+        self.provider = provider
+        # ``detail`` is one of the fixed credential messages, never provider
+        # output, so the combined text is safe to show to the user.
+        self.user_message = f"{detail} Please update this custom model's credentials."
+        ValueError.__init__(self, self.user_message)
+
+
+class InvalidProviderKeyError(MissingProviderKeyError):
+    """A provider key saved in settings has no usable credentials of its kind.
+
+    Raised before any provider call, so the run never falls back to keys from
+    the environment.
+    """
+
+    def __init__(self, provider, detail):
+        self.provider = provider
+        # ``detail`` is one of the fixed credential messages, so the combined
+        # text is safe to show to the user.
+        self.user_message = f"{detail} Please update this provider's key in settings."
+        ValueError.__init__(self, self.user_message)
+
+
+def provider_key_error_message(error):
+    """User-facing text for a MissingProviderKeyError, from fixed templates.
+
+    A custom model with unusable saved credentials asks for those to be
+    updated; any other names the provider key to add in settings.
+    """
+    if isinstance(error, (InvalidCustomModelKeyError, InvalidProviderKeyError)):
+        return error.user_message
+    return missing_provider_key_message(error.provider)
+
+
 class LiteLLMModelManager:
     def __init__(self, model_name, organization_id=None, exclude_providers=None):
         if exclude_providers is None:
@@ -60,6 +104,11 @@ class LiteLLMModelManager:
         self.organization_id = organization_id
         self.models = AVAILABLE_MODELS
         self.exclude_providers = exclude_providers
+        # The provider of the credentials get_api_key last returned.
+        self.credential_provider: str | None = None
+        # The saved provider key entry the last get_api_key call resolved to;
+        # None when it used a custom model's credentials.
+        self.api_key_entry = None
         if organization_id:
             self._add_custom_models(organization_id)
         self._remove_failed_models()
@@ -187,20 +236,34 @@ class LiteLLMModelManager:
         os.environ[api_key_name] = api_key
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
-
+        self.api_key_entry = None
         try:
             custom_models = CustomAIModel.objects.get(
                 organization=organization_id,
                 user_model_id=self.model_name,
                 deleted=False,
             )
-            return custom_models.actual_json
         except CustomAIModel.DoesNotExist:
             pass
+        else:
+            from model_hub.utils.custom_model_credentials import (
+                custom_model_credential_error,
+            )
+
+            credentials = custom_models.actual_json
+            error = custom_model_credential_error(custom_models.provider, credentials)
+            if error:
+                raise InvalidCustomModelKeyError(custom_models.provider, error)
+            # Callers that build the provider call themselves (the evaluator)
+            # use the provider these credentials were saved for.
+            self.credential_provider = custom_models.provider
+            return credentials
         if not provider:
             provider = self.get_provider(self.model_name)
 
-        return self.get_provider_api_key(organization_id, provider, workspace_id)
+        credentials = self.get_provider_api_key(organization_id, provider, workspace_id)
+        self.credential_provider = provider
+        return credentials
 
     def get_provider_api_key(self, organization_id, provider, workspace_id=None):
         """The key saved under Settings -> AI Providers for ``provider``.
@@ -217,12 +280,36 @@ class LiteLLMModelManager:
         )
         if api_key_entry is None:
             raise MissingProviderKeyError(provider)
+        self.api_key_entry = api_key_entry
 
         if api_key_entry.key:
+            from model_hub.utils.custom_model_credentials import (
+                plain_key_credential_error,
+            )
+
+            # Vertex AI, AWS and Azure keys are JSON; a plain string saved for
+            # them is never a usable credential of their own.
+            error = plain_key_credential_error(
+                api_key_entry.provider or provider, api_key_entry.actual_key
+            )
+            if error:
+                raise InvalidProviderKeyError(provider, error)
             return api_key_entry.actual_key
 
         if api_key_entry.actual_json:
-            return api_key_entry.actual_json
+            from model_hub.utils.custom_model_credentials import (
+                custom_model_credential_error,
+            )
+
+            # A JSON key must hold its provider's own credentials; otherwise
+            # the call would run on whatever the environment provides.
+            credentials = api_key_entry.actual_json
+            error = custom_model_credential_error(
+                api_key_entry.provider or provider, credentials
+            )
+            if error:
+                raise InvalidProviderKeyError(provider, error)
+            return credentials
 
         raise MissingProviderKeyError(provider)
 
@@ -244,16 +331,36 @@ class LiteLLMModelManager:
         workspace (e.g. added before a workspace was selected), so a
         strict workspace-only match would miss a key that's clearly
         configured for the org."""
+        if not organization_id:
+            return None
+
+        fallback_keys = ApiKey.objects.all()
         if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return None
             entry = ApiKey.objects.filter(
                 organization_id=organization_id,
                 workspace_id=workspace_id,
+                workspace__organization_id=organization_id,
+                workspace__is_active=True,
+                workspace__deleted=False,
                 provider=provider,
             ).first()
             if entry is not None:
                 return entry
 
-        return ApiKey.objects.filter(
+            # Only an active workspace of this organization inherits its key.
+            fallback_keys = ApiKey.no_workspace_objects.filter(
+                organization__workspaces__pk=workspace_id,
+                organization__workspaces__is_active=True,
+                organization__workspaces__deleted=False,
+            )
+
+        return fallback_keys.filter(
             organization_id=organization_id,
             workspace_id__isnull=True,
             provider=provider,

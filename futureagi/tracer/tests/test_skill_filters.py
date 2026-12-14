@@ -26,7 +26,11 @@ from tracer.services.clickhouse.query_builders.filters import (
     SKILL_VERSION_IDS_SQL,
     EvalFilterMetadata,
     SkillEvidenceWindow,
+    SkillLoadViaExclusions,
     resolve_failed_skill_names,
+    resolve_skill_load_via_exclusions,
+    skill_load_via_denylist_fingerprint,
+    skill_load_via_exclusion_sql,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
@@ -311,6 +315,250 @@ def test_failed_skill_names_are_resolved_only_in_project_workspace(
     assert resolve_failed_skill_names(["invalid", str(own.id)], [str(project.id)]) == [
         (str(project.id), "same-name"),
     ]
+
+
+# B7 kill switch (SKILLS_LOAD_VIA_DENYLIST): a denied via leaves every reader.
+DENIED_VIA_SQL = (
+    "load_via NOT IN ('host.codex', 'lock')",
+    "attrs_string['fi.skill.load.via'] NOT IN ('host.codex', 'lock')",
+)
+
+
+def test_empty_load_via_denylist_emits_no_predicate(settings):
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    sql, _ = compile_filters([skill("version_id", VERSION)])
+    assert_skill_span_source(sql)
+    assert "load_via NOT IN" not in sql and "load_via IN" not in sql
+    assert "attrs_string['fi.skill.load.via'] NOT IN" not in sql
+    assert resolve_skill_load_via_exclusions([PROJECT]) == SkillLoadViaExclusions(
+        (), ()
+    )
+    assert skill_load_via_denylist_fingerprint() == ""
+    # Byte-identical to a deployment that never set the denylist.
+    live = ClickHouseFilterBuilderV2(project_id=PROJECT).skill_live_rows_sql()
+    sampled, _ = compile_filters([skill("name", "refund")], table="sampling_source")
+    del settings.SKILLS_LOAD_VIA_DENYLIST
+    assert compile_filters([skill("version_id", VERSION)])[0] == sql
+    assert ClickHouseFilterBuilderV2(project_id=PROJECT).skill_live_rows_sql() == live
+    assert (
+        compile_filters([skill("name", "refund")], table="sampling_source")[0]
+        == sampled
+    )
+    assert skill_load_via_denylist_fingerprint() == ""
+
+
+def test_global_load_via_denial_applies_to_success_failure_and_cohort_sources(
+    settings,
+):
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock", "host.codex"]}
+    fragment = skill_load_via_exclusion_sql(
+        "load_via", resolve_skill_load_via_exclusions([PROJECT])
+    )
+    assert fragment == " AND load_via NOT IN ('host.codex', 'lock')"
+    assert "%" not in fragment
+    # Result caches key on the fingerprint: any change to the list moves it.
+    fingerprint = skill_load_via_denylist_fingerprint()
+    assert len(fingerprint) == 64
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex", "lock", "lock"]}
+    assert skill_load_via_denylist_fingerprint() == fingerprint
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock"]}
+    assert skill_load_via_denylist_fingerprint() != fingerprint
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock", "host.codex"]}
+    loaded = ClickHouseFilterBuilderV2(project_id=PROJECT).skill_live_rows_sql()
+    failed = ClickHouseFilterBuilderV2(project_id=PROJECT).skill_live_rows_sql(
+        failed=True
+    )
+    loaded_filter, _ = compile_filters([skill("version_id", VERSION)])
+    failed_filter, _ = compile_filters(
+        [skill("load_result", "failed"), skill("name", "refund")]
+    )
+    cohort, _ = ClickHouseFilterBuilderV2(project_id=PROJECT).skill_cohort_rows_sql(
+        [skill("version_id", VERSION)],
+        dimension="skill_version",
+        verified_identities=((PROJECT, SKILL, VERSION, DIGEST),),
+    )
+    for sql, is_failed in (
+        (loaded, False),
+        (failed, True),
+        (loaded_filter, False),
+        (failed_filter, True),
+        (cohort, False),
+    ):
+        assert_skill_span_source(sql, failed=is_failed)
+        sql = " ".join(sql.split())
+        assert all(predicate in sql for predicate in DENIED_VIA_SQL)
+
+
+def test_sampled_load_via_denial_judges_the_admitted_winner(settings):
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock", "host.codex"]}
+    sampled, _ = compile_filters([skill("name", "refund")], table="sampling_source")
+    sampled = " ".join(sampled.split())
+    assert "FROM dependency_source" in sampled
+    # Sampled keys are nominated without the via; the final WHERE judges the
+    # winning revision's via right after its sampling admission check.
+    assert (
+        "SELECT project_id, trace_id, id, _version FROM sampling_source) "
+        "AND load_via NOT IN ('host.codex', 'lock')"
+    ) in sampled
+
+
+def test_context_members_judge_the_winning_via(settings):
+    from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+        SkillRuntimeQueryBuilder,
+    )
+
+    def members_sql():
+        sql, _ = SkillRuntimeQueryBuilder(
+            project_ids=[PROJECT], start=START, end=END
+        ).build_context_members(
+            resource_id=SKILL, identities=[(SKILL, VERSION, DIGEST)]
+        )
+        return sql
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    unset = members_sql()
+    assert "fi.skill.load.via" not in unset
+    # Byte-identical to a deployment that never set the denylist.
+    del settings.SKILLS_LOAD_VIA_DENYLIST
+    assert members_sql() == unset
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock", "host.codex"]}
+    sql = " ".join(members_sql().split())
+    # The winning revision's via, after the replay; '' (context.load) stays.
+    assert (
+        "state.2 < fromUnixTimestamp64Micro(%(skill_window_end_us)s) "
+        "AND if(state.1 = 'skill.load', state.4['fi.skill.load.via'], '') "
+        "NOT IN ('host.codex', 'lock') LIMIT 20001"
+    ) in sql
+
+
+def test_invalid_runtime_load_via_denylist_fails_closed(settings):
+    from django.core.exceptions import ImproperlyConfigured
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.cursor"]}
+    with pytest.raises(ImproperlyConfigured, match="SKILLS_LOAD_VIA_DENYLIST must be"):
+        compile_filters([skill("version_id", VERSION)])
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": "lock"}
+    with pytest.raises(ImproperlyConfigured, match="SKILLS_LOAD_VIA_DENYLIST must be"):
+        ClickHouseFilterBuilderV2(project_id=PROJECT).skill_live_rows_sql()
+    # Rendering re-checks every literal, whatever built the exclusions.
+    with pytest.raises(ValueError, match="known via values"):
+        skill_load_via_exclusion_sql(
+            "load_via", SkillLoadViaExclusions(("lock') OR ('1",), ())
+        )
+    with pytest.raises(ValueError):
+        skill_load_via_exclusion_sql(
+            "load_via", SkillLoadViaExclusions((), ((("x' OR 1 = 1",), ("lock",)),))
+        )
+
+
+@pytest.mark.django_db
+def test_workspace_load_via_denial_follows_project_workspace(
+    project, workspace, organization, settings, django_assert_num_queries
+):
+    from accounts.models.workspace import Workspace
+    from tracer.models.project import Project
+    from tracer.tests._simulation_world import _agent, _project
+
+    other_workspace = Workspace.objects.create(
+        organization=organization,
+        created_by=workspace.created_by,
+        name="other-load-via-workspace",
+    )
+
+    def create_project(name, project_workspace):
+        return Project.objects.create(
+            organization=organization,
+            workspace=project_workspace,
+            name=name,
+            model_type=project.model_type,
+            trace_type="observe",
+        )
+
+    foreign = create_project("Other workspace loads", other_workspace)
+    # A project with no workspace belongs to the org's default workspace.
+    orphan = create_project("No workspace loads", workspace)
+    Project.no_workspace_objects.filter(pk=orphan.pk).update(workspace=None)
+    project_ids = [str(project.pk), str(foreign.pk), str(orphan.pk)]
+    own = tuple(sorted([str(project.pk), str(orphan.pk)]))
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {
+        "*": ["lock"],
+        str(workspace.pk).upper(): ["host.claude-code", "lock"],
+    }
+    exclusions = resolve_skill_load_via_exclusions(project_ids)
+    assert exclusions == SkillLoadViaExclusions(
+        ("lock",), ((own, ("host.claude-code",)),)
+    )
+    sql = " ".join(
+        ClickHouseFilterBuilderV2(project_ids=project_ids).skill_live_rows_sql().split()
+    )
+    assert "load_via NOT IN ('lock')" in sql
+    assert (
+        f"AND NOT (toString(project_id) IN ('{own[0]}', '{own[1]}') "
+        "AND load_via IN ('host.claude-code'))"
+    ) in sql
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {str(other_workspace.pk): ["host.codex"]}
+    assert resolve_skill_load_via_exclusions(project_ids) == SkillLoadViaExclusions(
+        (), (((str(foreign.pk),), ("host.codex",)),)
+    )
+    # Only the org default workspace takes in a project with no workspace.
+    orphan_only = resolve_skill_load_via_exclusions([str(orphan.pk)])
+    assert orphan_only == SkillLoadViaExclusions((), ())
+    # With no default workspace to fall back on, a project with no workspace
+    # cannot be placed, so it takes every workspace's denials (fail closed).
+    Workspace.all_objects.filter(pk=workspace.pk).update(is_default=False)
+    try:
+        assert resolve_skill_load_via_exclusions(
+            [str(orphan.pk)]
+        ) == SkillLoadViaExclusions((), (((str(orphan.pk),), ("host.codex",)),))
+    finally:
+        Workspace.all_objects.filter(pk=workspace.pk).update(is_default=True)
+
+    # The lookup is unfiltered: soft-deleted and simulation projects in the
+    # denied workspace are denied too. An id with no project row at all takes
+    # every workspace-keyed via, so the switch never denies too little.
+    deleted = _project(
+        Project.objects, organization, workspace, "Deleted loads", deleted=True
+    )
+    simulated = _project(
+        Project.with_simulation,
+        organization,
+        workspace,
+        "Simulation loads",
+        simulation_agent=_agent(organization, workspace, "load-via agent"),
+    )
+    missing = str(uuid4())
+    settings.SKILLS_LOAD_VIA_DENYLIST = {
+        str(workspace.pk): ["host.claude-code"],
+        str(other_workspace.pk): ["host.codex"],
+    }
+    denied_here = tuple(sorted([str(deleted.pk), str(simulated.pk)]))
+    groups = sorted(
+        [
+            (denied_here, ("host.claude-code",)),
+            ((missing,), ("host.claude-code", "host.codex")),
+        ]
+    )
+    exclusions = resolve_skill_load_via_exclusions(
+        [str(deleted.pk), str(simulated.pk), missing]
+    )
+    assert exclusions == SkillLoadViaExclusions((), tuple(groups))
+    # A "*" via is already global, so the fallback adds only the rest.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {
+        "*": ["host.codex"],
+        str(workspace.pk): ["host.claude-code"],
+    }
+    assert resolve_skill_load_via_exclusions([missing]) == SkillLoadViaExclusions(
+        ("host.codex",), (((missing,), ("host.claude-code",)),)
+    )
+
+    # No workspace key, no Postgres read: most compilers run without a DB.
+    for denylist, global_vias in (({}, ()), ({"*": ["lock"]}, ("lock",))):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        with django_assert_num_queries(0):
+            exclusions = resolve_skill_load_via_exclusions(project_ids)
+        assert exclusions == SkillLoadViaExclusions(global_vias, ())
 
 
 @pytest.mark.parametrize("include_attribute", [False, True])
@@ -1463,6 +1711,143 @@ def test_excluded_load_keys_do_not_consume_replay_budget(
     assert not skill_query_client.query(sql, parameters=params).result_rows
 
 
+def via_row(project, label, via, **overrides):
+    row = span_row(project, label, **overrides)
+    row["span_attributes"] = {**row["span_attributes"], "fi.skill.load.via": via}
+    return row
+
+
+def failed_via_row(project, label, via):
+    return span_row(
+        project,
+        label,
+        status="ERROR",
+        span_attributes={
+            "fi.skill.name": "refund",
+            "fi.skill.load.via": via,
+            "error.type": "integrity",
+            "gen_ai.agent.name": "A",
+        },
+    )
+
+
+def live_trace_ids(client, project, *, failed=False):
+    window = SkillEvidenceWindow.from_bounds(START, END)
+    sql = ClickHouseFilterBuilderV2(project_id=project).skill_live_rows_sql(
+        failed=failed, skill_window=window
+    )
+    result = client.query(sql, parameters={"project_id": project, **window.params})
+    return {row["trace_id"] for row in result.named_results()}
+
+
+@pytest.mark.integration
+def test_denied_via_drops_success_and_failure_rows_keeps_others(
+    skill_query_client, settings
+):
+    client = skill_query_client
+    project = str(uuid4())
+    rows = [
+        via_row(project, "host", "host.codex"),
+        via_row(project, "sdk", "sdk.read_file"),
+        span_row(project, "no-via"),
+        failed_via_row(project, "failed-host", "host.codex"),
+        failed_via_row(project, "failed-sdk", "sdk.read_file"),
+    ]
+    insert_rows(client, rows)
+    loaded = [skill("version_id", VERSION)]
+    failed = [skill("load_result", "failed"), skill("name", "refund")]
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert live_trace_ids(client, project) == trace_ids("host", "sdk", "no-via")
+    assert live_trace_ids(client, project, failed=True) == trace_ids(
+        "failed-host", "failed-sdk"
+    )
+    assert matching_traces(client, project, loaded) == trace_ids(
+        "host", "sdk", "no-via"
+    )
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert live_trace_ids(client, project) == trace_ids("sdk", "no-via")
+    assert live_trace_ids(client, project, failed=True) == trace_ids("failed-sdk")
+    assert matching_traces(client, project, loaded) == trace_ids("sdk", "no-via")
+    assert matching_traces(client, project, failed) == trace_ids("failed-sdk")
+
+
+@pytest.mark.integration
+def test_via_correction_between_revisions_is_judged_on_winner(
+    skill_query_client, settings
+):
+    client = skill_query_client
+    project = str(uuid4())
+    kept = via_row(project, "corrected-to-allowed", "host.codex")
+    dropped = via_row(project, "corrected-to-denied", "sdk.read_file")
+    insert_rows(client, [kept, dropped])
+    later = START + timedelta(seconds=1)
+    insert_rows(
+        client,
+        [
+            {
+                **row,
+                "created_at": later,
+                "span_attributes": {**row["span_attributes"], "fi.skill.load.via": via},
+            }
+            for row, via in ((kept, "sdk.read_file"), (dropped, "host.codex"))
+        ],
+    )
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    selected = [skill("version_id", VERSION)]
+    assert live_trace_ids(client, project) == trace_ids("corrected-to-allowed")
+    assert matching_traces(client, project, selected) == trace_ids(
+        "corrected-to-allowed"
+    )
+
+    def read_keys(sql, params):
+        return client.query(sql, parameters=params).named_results()
+
+    compiler = ClickHouseFilterBuilderV2(project_id=project)
+    winners = [
+        row["span_id"]
+        for sql, params in compiler.iter_skill_load_replays(
+            read_keys, skill_window=SkillEvidenceWindow.from_bounds(START, END)
+        )
+        for row in read_keys(sql, params)
+    ]
+    assert winners == [kept["id"]]
+
+
+@pytest.mark.integration
+def test_denied_load_keys_do_not_consume_replay_budget(
+    skill_query_client, monkeypatch, settings
+):
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    import tracer.services.clickhouse.query_builders.filters as compiler_module
+
+    project = str(uuid4())
+    denied = via_row(project, "denied-budget", "host.codex")
+    allowed = via_row(project, "allowed-budget", "sdk.read_file")
+    insert_rows(skill_query_client, [denied, allowed])
+    window = SkillEvidenceWindow.from_bounds(START, END)
+    monkeypatch.setattr(compiler_module, "SKILL_REPLAY_BATCH_SIZE", 1)
+
+    def live_span_ids():
+        sql = ClickHouseFilterBuilderV2(project_id=project).skill_live_rows_sql(
+            skill_window=window
+        )
+        result = skill_query_client.query(
+            sql, parameters={"project_id": project, **window.params}
+        )
+        return [row["span_id"] for row in result.named_results()]
+
+    # Two admitted keys exceed the one-key cap; the unpaged read refuses.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    with pytest.raises(DatabaseError, match="Skill load replay key budget exceeded"):
+        live_span_ids()
+    # A denied key is never nominated, so it cannot use up the cap.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert live_span_ids() == [allowed["id"]]
+
+
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_sampling_preview_matches_stamps_or_returns_its_read_ceiling(
@@ -2185,6 +2570,111 @@ def test_scope_export_and_neighbors(auth_client, bounded_scope_corpus):
     assert neighbors["next_trace_id"] == spans[0]["trace_id"]
 
 
+def _export_span_csv(auth_client, query):
+    import csv
+    import io
+
+    response = auth_client.get("/tracer/observation-span/get_spans_export_data/", query)
+    assert response.status_code == 200, getattr(response, "data", None)
+    body = (
+        b"".join(response.streaming_content) if response.streaming else response.content
+    )
+    return list(csv.reader(io.StringIO(body.decode())))
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_walks_cursor_pages_past_the_first(
+    auth_client, bounded_scope_corpus, monkeypatch
+):
+    """Every filtered span is exported when the population spans several pages."""
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    # Two rows per page: the three in-scope spans need two cursor pages.
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    # The skill filter still applies: the two unstamped spans stay out.
+    assert [row[span_column] for row in body] == [row["id"] for row in spans[::-2]]
+    assert not any(row and row[0].startswith("# export") for row in body)
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_marks_truncation_at_the_row_cap(
+    auth_client, bounded_scope_corpus, skill_query_client, monkeypatch, settings
+):
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    # The fourth match sorts last: the cap falls in the middle of page two.
+    older_match = _scope_span(
+        project, "older-match", when=START + timedelta(seconds=30)
+    )
+    insert_rows(skill_query_client, [older_match])
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 3
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    assert [row[span_column] for row in body[:-1]] == [row["id"] for row in spans[::-2]]
+    assert body[-1] == [
+        "# export truncated after 3 rows; "
+        "refine filters to export a complete bounded page"
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize("loss", ["project-left-scope", "cursor-no-longer-verifies"])
+def test_scope_export_fails_closed_when_a_later_page_loses_scope(
+    auth_client, bounded_scope_corpus, monkeypatch, loss
+):
+    """A scope loss after page one releases no rows, through the real list view."""
+    from tracer.models.project import Project
+    from tracer.views import observation_span as span_views
+
+    project, items, _spans = bounded_scope_corpus
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    original = span_views.ObservationSpanView.list_spans_observe
+    later_statuses = []
+
+    def list_page(self, request, *args, **kwargs):
+        if kwargs.get("export_cursor"):
+            if loss == "project-left-scope":
+                # Soft-deleted between pages: the project is out of scope.
+                Project.no_workspace_objects.filter(pk=project).update(deleted=True)
+            else:
+                # A continuation that no longer verifies for this scope.
+                kwargs["export_cursor"] = kwargs["export_cursor"][:-4] + "AAAA"
+        response = original(self, request, *args, **kwargs)
+        if kwargs.get("export_cursor"):
+            later_statuses.append(response.status_code)
+        return response
+
+    monkeypatch.setattr(span_views.ObservationSpanView, "list_spans_observe", list_page)
+    response = auth_client.get(
+        "/tracer/observation-span/get_spans_export_data/",
+        {"project_id": project, "filters": json.dumps(items)},
+    )
+
+    # The real later-page answer is a 400, and the export returns it as is:
+    # no CSV, so page one's rows are not released.
+    assert later_statuses == [400]
+    assert response.status_code == 400
+    assert not response.get("Content-Type", "").startswith("text/csv")
+
+
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_scope_bulk_selection(bounded_scope_corpus):
@@ -2223,3 +2713,83 @@ def test_scope_eval_row_selection(bounded_scope_corpus, run_type):
     assert sorted(selected.matched_ids) == sorted(row["id"] for row in spans[::2])
     if run_type == "continuous":
         assert sorted(selected.candidate_ids) == sorted(row["id"] for row in spans)
+
+
+def _cohort_load_seeds(normalized):
+    start = "SELECT DISTINCT project_id, trace_id, id FROM spans "
+    seeds = [start + sql.split(" LIMIT ", 1)[0] for sql in normalized.split(start)[1:]]
+    assert seeds
+    return seeds
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("filter_count", [1, 3])
+def test_cohort_summary_bounds_the_physical_load_seed(filter_count):
+    from tracer.benchmarks import skills_cohort_summary_benchmark as bench
+
+    sql, params = bench.statement(PROJECT, 1, filter_count)
+    normalized = " ".join(sql.split())
+    # A date check only on the elected load returns the same answer, but scans
+    # all historical partitions to build the key set. Pin it before the cap.
+    start, end = params["skill_window_start_us"], params["skill_window_end_us"]
+    assert end - start == 3_600_000_000
+    for seed in _cohort_load_seeds(normalized):
+        # Residual skill predicates namespace their binds; check the values.
+        bound = seed % params
+        assert f"start_time >= fromUnixTimestamp64Micro({start})" in bound
+        assert f"start_time < fromUnixTimestamp64Micro({end})" in bound
+        assert "name = 'skill.load'" in seed
+    # The SELECT computes nested windowed witnesses. Only clipping the outer
+    # FROM would lose whole-trace metrics (including roots before the load).
+    winners = normalized.split("winners AS (", 1)[1].split("), per_trace", 1)[0]
+    source = winners.split(" AS state ", 1)[1]
+    assert "skill_window_" not in source
+    membership = "(project_id, trace_id) IN (SELECT project_id, trace_id FROM members)"
+    assert membership in source
+
+
+def _scan_indexes(node):
+    yield from node.get("Indexes", [])
+    for child in node.get("Plans", []):
+        yield from _scan_indexes(child)
+
+
+@pytest.mark.integration
+def test_cohort_summary_read_cost_gate(unmerged_skill_client, monkeypatch):
+    from conftest import _ch_test_native_client
+    from tracer.benchmarks import skills_cohort_summary_benchmark as bench
+
+    # Keep the CI corpus small without benchmarking an empty cohort. Distinct
+    # parts make pruning deterministic, independent of background merge timing.
+    monkeypatch.setattr(bench, "SKILLS", 2)
+    target = str(uuid4())
+    with _ch_test_native_client(database=unmerged_skill_client.database) as client:
+        noise_rows = bench.seed(client, str(uuid4()), 32_768)
+        target_rows = bench.seed(client, target, 1024)
+        case = bench.measure(client, target, 1024, hours=24, filter_count=3, repeats=1)
+        # Explain the actual nomination reads: the outer plan doesn't report
+        # the indexes used to construct its IN sets. Both projects span both
+        # days, in separate parts, so date and project each have work to prune.
+        sql, params = bench.statement(target, 24, 3)
+        normalized = " ".join(sql.split())
+        catalog = normalized.split(", members AS (", 1)[0]
+        for seed in _cohort_load_seeds(normalized):
+            rows = client.execute(f"EXPLAIN indexes=1, json=1 {catalog} {seed}", params)
+            plan = json.loads("\n".join(line for (line,) in rows))[0]["Plan"]
+            indexes = list(_scan_indexes(plan))
+            assert any(
+                i["Type"] in {"MinMax", "Partition"}
+                and i["Selected Parts"] < i["Initial Parts"]
+                for i in indexes
+            ), plan
+            assert any(
+                i["Type"] == "PrimaryKey"
+                and i["Selected Granules"] < i["Initial Granules"]
+                for i in indexes
+            ), plan
+    assert noise_rows >= 32_768 and target_rows > 1024  # includes revisions
+    assert case["matched_traces"] == bench.expected_traces(1024, 24, 3) == 8
+    assert case["selectivity"] == 0.5
+    assert case["replay_keys"] == 32 <= case["replay_key_limit"]
+    assert case["active_parts_at_start"] > 0
+    assert 0 < case["read_rows"]["p95"] < noise_rows, case

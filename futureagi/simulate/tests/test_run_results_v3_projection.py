@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery, Value
 
 from simulate.models import CallExecution
 from simulate.services.run_results_v3_expressions import project_annotation
@@ -68,6 +68,8 @@ def _queryset(config_count=1, *, scalar_only=False):
     }
     return project_annotation(
         CallExecution.objects.filter(test_execution_id=execution_id)
+        # The in-memory recordset has no hosted registrations or allocations.
+        .alias(result_environment_error=Value(False))
         .annotate(result_outcome=projection.expression, **fields)
         .order_by(),
         "result_outcome",

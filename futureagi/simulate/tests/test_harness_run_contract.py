@@ -482,7 +482,10 @@ class TestVersionRecordedBeforeItsSealedContract:
             user, workspace, "rc-faults", monkeypatch
         )
         HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
-            documents={**version.documents, **_recorded(SEALED)}
+            documents={
+                **version.documents,
+                **_recorded({**SEALED, "one_liner": "sealed"}),
+            }
         )
         self._bundle(environment, version, storage)
 
@@ -495,8 +498,8 @@ class TestVersionRecordedBeforeItsSealedContract:
                 type(environment).no_workspace_objects.filter(id=environment.id)
             )
         ).get()
-        assert listed.version_contract == SEALED
-        assert environment_row(listed)["tools_count"] == len(TOOLS)
+        row = environment_row(listed)
+        assert (row["description"], row["tools_count"]) == ("sealed", len(TOOLS))
 
     def test_the_scenarios_page_and_a_draft_write_judge_faults_on_the_sealed_contract(
         self, user, workspace, monkeypatch, auth_client
@@ -724,10 +727,13 @@ class TestVersionRecordedBeforeItsSealedContract:
         sealed = {one["tool"]: one for one in SEALED["tool_entrypoints"]}
         assert entries == {**sealed, "get_order": changed}
         blocked, statuses = self._through_the_views(auth_client, environment)
-        # get_order now reaches the returns ledger itself, so the ledger is an API this test cannot stand in for: every
-        # tool that uses it reads Unsupported, as the production-only rule says of a shared dependency.
-        assert blocked == sorted(TOOLS)
-        assert set(statuses.values()) == {"unsupported"}
+        # get_order now reaches the returns ledger itself, so it reads Unsupported; the tools the agent's own tools
+        # service still serves stay as built, though they share the ledger with it.
+        assert blocked == ["get_order"]
+        assert statuses == {
+            **{one["tool"]: one["status"] for one in tool_status(SEALED)},
+            "get_order": "unsupported",
+        }
 
     def test_a_build_that_amends_a_tool_keeps_its_own_entry_for_that_tool(
         self, user, workspace, monkeypatch
@@ -881,8 +887,8 @@ class TestVersionRecordedBeforeItsSealedContract:
 
         blocked, _ = self._through_the_views(auth_client, environment)
 
-        # get_order now reaches the shared ledger itself, so every tool on it is held, as on dev.
-        assert blocked == sorted(TOOLS)
+        # get_order now reaches the shared ledger itself, so it alone is held; the served tools stay as built.
+        assert blocked == ["get_order"]
 
     def test_a_seal_that_writes_out_a_default_the_author_left_out_still_reaches_the_tools_as_built(
         self, user, workspace, monkeypatch, auth_client
@@ -1155,11 +1161,16 @@ class TestVersionRecordedBeforeItsSealedContract:
         self, user, workspace, monkeypatch
     ):
         from simulate.models import HostedHarnessJob
-        from simulate.services.harness_environment import with_version_contract
+        from simulate.services.harness_environment import (
+            environment_row,
+            with_version_contract,
+        )
 
         environment, version, _ = self._version(
             user, workspace, "rc-list-stamp", monkeypatch
         )
+        authored = {**AUTHORED, "one_liner": "authored"}
+        sealed = {**SEALED, "one_liner": "sealed"}
 
         def listed(documents):
             HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
@@ -1168,10 +1179,10 @@ class TestVersionRecordedBeforeItsSealedContract:
             row = with_version_contract(
                 HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
             ).get()
-            return row.version_contract
+            return environment_row(row)["description"]
 
-        assert listed({"contract": AUTHORED, "run_contract": SEALED}) == AUTHORED
-        assert listed({"contract": AUTHORED, **_recorded(SEALED)}) == SEALED
+        assert listed({"contract": authored, "run_contract": sealed}) == "authored"
+        assert listed({"contract": authored, **_recorded(sealed)}) == "sealed"
 
 
 def test_a_builder_save_that_seals_the_authored_entries_again_runs_as_the_first_build(

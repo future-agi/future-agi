@@ -807,21 +807,20 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
         )
 
-    def _latest_state_source_sql(self, alias, *, scope_sql, consumer_sql):
+    def _latest_state_source_sql(
+        self, alias, *, scope_sql, consumer_sql, logical_span_key=False
+    ):
         """Latest state for every identity the scope admits, as a FROM source.
 
-        ``scope_sql`` may restrict only immutable primary-key coordinates: all
-        versions of an admitted identity share them, so the collapse input is
-        complete and a stale value or tombstone can only add work, never a
-        public match. Mutable predicates (deletion, exact timestamps, attribute
-        values) stay in the caller's outer scope, where they see latest state.
+        ``scope_sql`` must admit all revisions of each candidate key (as of
+        the cutoff for snapshot reads). Deletion, exact event timestamps and
+        attribute filters stay outside the election, where they see its winner.
 
-        ``GROUP BY`` is the deployed sorting key in its declared order, so the
-        ``optimize_aggregation_in_order`` the v2 settings boundary appends can
-        stream the collapse in primary-key order rather than buffering the
-        scope. This replaces ``SELECT * FROM spans FINAL``: predicates,
-        ordering and keysets are unchanged, and the projection covers exactly
-        the columns that source's consumers read.
+        Normally ``GROUP BY`` is the deployed sorting key in its declared order,
+        so ``optimize_aggregation_in_order`` can stream the collapse in
+        primary-key order rather than buffering the scope. This replaces
+        ``SELECT * FROM spans FINAL``: predicates, ordering and keysets are
+        unchanged, and the projection covers exactly the columns consumers read.
 
         The winner tuple is unpacked ONE LEVEL ABOVE the aggregate that builds
         it. Unpacking it in the same SELECT would alias ``_physical_winner.N``
@@ -831,7 +830,15 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
         packed = self._latest_state_packed_columns(consumer_sql)
-        keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+        if logical_span_key:
+            # Closed span samples follow a logical span even when a correction
+            # changes its physical hour, service or type. Return those fields
+            # from the same winning revision rather than grouping by them.
+            keys_sql = group_by_sql = "project_id, trace_id, id"
+            packed = ("observation_type", "service_name", *packed)
+        else:
+            keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+            group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -844,7 +851,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                        argMax(tuple({", ".join(packed)}), _version) AS _physical_winner
                 FROM {self.TABLE}
                 PREWHERE {scope_sql}
-                GROUP BY {_PHYSICAL_SPAN_GROUP_BY_SQL}
+                GROUP BY {group_by_sql}
             ) AS replayed_{alias}
         ) AS {alias}"""
 
@@ -999,11 +1006,33 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             project_version = "AND project_version_id = %(project_version_id)s"
         # Exact identities are immutable full-hour coordinates. Do not reuse
         # an exact timestamp or a request +/- day filter before replacement.
+        # The span metadata is read as JSON text only for the simulation call
+        # link it may hold (``tracer.services.simulation_recordings``); it is
+        # not served on the list. One flag per span tells whether a resource
+        # path of the span is a simulation mark or link key; it reads the
+        # resource paths only, never their values, and is not served either.
+        # The flag covers every stored version of the span, not only the latest
+        # one: a mark held by an older version still starts the page's evidence
+        # read. It is read in one grouped statement over the same candidate
+        # scope as the content rows, so it stays bounded to the page's spans.
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
-            "attrs_string, attrs_number, attrs_bool"
+            "attrs_string, attrs_number, attrs_bool, "
+            "toJSONString(metadata) AS metadata"
         )
+        identity_sql = "project_id, observation_type, service_name, trace_id, id"
+        resource_mark_sql = f"""(({identity_sql}) IN (
+                SELECT {identity_sql}
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}
+                  AND id IN %(candidate_span_ids)s
+                  {scope}
+                GROUP BY {identity_sql}
+                HAVING max({recording_resource_path_sql()})
+            )) AS has_resource_mark"""
         if include_trajectory:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TRAJECTORY_SPAN_COLUMNS,
@@ -1019,7 +1048,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
         return (
             f"""
-        SELECT {content_columns_sql}
+        SELECT {content_columns_sql}, {resource_mark_sql}
         FROM {source}
         WHERE is_deleted = 0 {project_version}
         {self._FILTER_READ_SETTINGS}

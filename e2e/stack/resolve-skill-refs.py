@@ -9,6 +9,10 @@ import time
 
 
 REPOSITORIES = {"sdk": "futureagi-sdk", "traceai": "traceAI"}
+# release-please opens version pull requests from this head in every repository,
+# so the satellites have their own, unrelated branches of the same name.
+RELEASE_HEAD = re.compile(r"release-please--\S+")
+POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
 RETRY_DELAYS = (5, 15, 45)  # seconds between attempts at listing one repository
 
 
@@ -39,8 +43,26 @@ def advertised_heads(repository):
             time.sleep(delay)
 
 
-def resolve(head, base):
-    candidates = list(dict.fromkeys(branch for branch in (head, base, "dev", "main") if branch))
+def candidates_for(head, base, pointer=""):
+    """Branch names to try, in order: head, base, dev, main. A release-please
+    branch name is never a candidate, as head or base, because each satellite has
+    its own branch of that name. A release-please pull request into main pairs
+    only with the release pointer of main's tip, and fails if there is none."""
+    if pointer and not POINTER.fullmatch(pointer):
+        raise ValueError(f"Invalid release pointer: {pointer!r}")
+    if RELEASE_HEAD.fullmatch(head or "") and base == "main":
+        if not pointer:
+            raise ValueError(f"{head} into main needs the release pointer of main's tip; none was derived")
+        return [pointer]
+    if pointer:
+        raise ValueError("A release pointer applies only to a release-please pull request into main")
+    return list(dict.fromkeys(
+        branch for branch in (head, base, "dev", "main") if branch and not RELEASE_HEAD.fullmatch(branch)
+    ))
+
+
+def resolve(head, base, pointer=""):
+    candidates = candidates_for(head, base, pointer)
     result = {}
     for component, repository in REPOSITORIES.items():
         # One advertisement per repository. A transport error is not an absent branch.
@@ -52,5 +74,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("head", help="PR head branch, pushed branch or merge-group target branch")
     parser.add_argument("base", nargs="?", default="", help="PR base branch")
+    parser.add_argument("--release-pointer", default="", help="release/dev-<sha9> for a release-please PR into main")
     args = parser.parse_args()
-    print(json.dumps(resolve(args.head, args.base)))
+    print(json.dumps(resolve(args.head, args.base, args.release_pointer)))

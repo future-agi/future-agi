@@ -13,7 +13,13 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
       ],
       total: 1,
     },
@@ -74,12 +80,14 @@ const pagesOf = (active, broken = null) => {
 };
 
 const render = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(["agents", "connect", "availability"], {
+    reading_enabled: true,
+  });
   baseRender(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel item={{ world, initialTab: "start" }} />
     </QueryClientProvider>,
   );

@@ -424,12 +424,12 @@ def test_a_database_error_outside_the_provider_insert_leaves_nothing_behind(
         return real_save(self, *args, **kwargs)
 
     def update(self, **kwargs):
+        # Other snapshot writes merge a SQL expression; only the switch's is a dict.
+        snapshot = kwargs.get("configuration_snapshot")
         if (
             self.model is AgentVersion
-            and (kwargs.get("configuration_snapshot") or {}).get(
-                "observability_enabled"
-            )
-            is True
+            and isinstance(snapshot, dict)
+            and snapshot.get("observability_enabled") is True
         ):
             _divide_by_zero()
         return real_update(self, **kwargs)

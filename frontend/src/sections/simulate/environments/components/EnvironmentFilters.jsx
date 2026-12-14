@@ -19,6 +19,7 @@ import { NOT_PROVIDED } from "../myEnvironments.constants";
 
 // The list endpoint's own status values; "completed" reads as Ready.
 const STATUS_OPTIONS = [
+  { value: "reading", label: "Reading the agent" },
   { value: "awaiting_approval", label: "Awaiting approval" },
   { value: "building", label: "Building" },
   { value: "running", label: "Running" },
@@ -29,6 +30,8 @@ const STATUS_OPTIONS = [
 const AGENT_TYPE_OPTIONS = [
   { value: "voice", label: "Voice" },
   { value: "chat", label: "Chat" },
+  { value: "browser", label: "Browser" },
+  { value: "computer", label: "Computer use" },
 ];
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -166,7 +169,7 @@ export default function EnvironmentFilters({
         size="small"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by name, agent or status"
+        placeholder="Search by environment name, repository or exact ID"
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
@@ -178,7 +181,7 @@ export default function EnvironmentFilters({
             </InputAdornment>
           ),
         }}
-        sx={{ width: 280, ...compactInputSx }}
+        sx={{ width: 360, ...compactInputSx }}
       />
       <FilterSelect
         label="Status"

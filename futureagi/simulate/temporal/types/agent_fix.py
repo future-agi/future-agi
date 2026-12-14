@@ -38,6 +38,8 @@ class VariationsStep(StrEnum):
 @dataclass(frozen=True)
 class AgentFixInput:
     fix_run_id: str
+    # Segment counter for in-place continued Epochs; defaults to 0 for Temporal replay compatibility.
+    segment: int = 0
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,20 @@ class AgentFixIssueInput:
 @dataclass(frozen=True)
 class AgentFixIssueLook:
     # True once the job launched its epoch or ended, and needs no more looks.
+    done: bool
+
+
+@dataclass(frozen=True)
+class AgentFixVerifyInput:
+    fix_run_id: str
+    # True for stale re-check runs so the workflow runs the git-apply preparation activity
+    # before starting check runs; defaults to False for replay compatibility.
+    needs_recheck_prepare: bool = False
+
+
+@dataclass(frozen=True)
+class AgentFixVerifyLook:
+    # True once the verify-change run scored its candidate or ended.
     done: bool
 
 
@@ -63,6 +79,7 @@ class AgentFixLaunch:
 class AgentFixWatchInput:
     fix_run_id: str
     command_id: str
+    segment: int = 0
 
 
 @dataclass(frozen=True)
@@ -84,6 +101,7 @@ class AgentFixCloseInput:
     state: str
     code: str = ""
     message: str = ""
+    segment: int = 0
 
 
 @dataclass(frozen=True)

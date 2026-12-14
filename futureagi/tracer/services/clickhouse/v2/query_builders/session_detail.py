@@ -30,9 +30,11 @@ _TRACES_SPAN_COLUMNS_WITH_TRAJ = (
 )
 
 
-_LIVE_SESSION_SPANS_TEMPLATE = f"""
-    SELECT {{columns}},
-        {usage_coverage_sql(attrs="spans.attrs_string", prefix="spans.", include_summary=True)} AS usage_coverage{{extra_usage}}
+_USAGE_COVERAGE = usage_coverage_sql(
+    attrs="spans.attrs_string", prefix="spans.", include_summary=True
+)
+_LIVE_SESSION_SPANS_TEMPLATE = """
+    SELECT {columns}
     FROM spans FINAL
     PREWHERE project_id = %(project_id)s
       AND (observation_type, service_name, toStartOfHour(start_time), trace_id, id) IN (
@@ -46,27 +48,31 @@ _LIVE_SESSION_SPANS_TEMPLATE = f"""
 """
 
 
-def _live_session_spans_sql(columns: str, *, include_source_summary: bool) -> str:
-    extra_usage = (
-        f", {source_summary_sql(attrs='spans.attrs_string')} AS source_summary_present"
-        if include_source_summary
-        else ""
+_LIVE_SESSION_AGGREGATE_SPANS = _LIVE_SESSION_SPANS_TEMPLATE.format(
+    columns=(
+        f"{_AGGREGATE_SPAN_COLUMNS}, {_USAGE_COVERAGE} AS usage_coverage, "
+        f"{source_summary_sql(attrs='spans.attrs_string')} AS source_summary_present"
     )
-    return _LIVE_SESSION_SPANS_TEMPLATE.format(columns=columns, extra_usage=extra_usage)
+)
+# Rank actual members, not raw candidates: a replacement may move a span
+# between sessions, change its start time within the hour, or delete it.
+_LIVE_SESSION_ORDER_SPANS = _LIVE_SESSION_SPANS_TEMPLATE.format(
+    columns="trace_id, start_time, observation_type, service_name"
+)
 
-
-_LIVE_SESSION_SPANS = _live_session_spans_sql(
-    _TRACES_SPAN_COLUMNS, include_source_summary=True
-)
-_LIVE_SESSION_AGGREGATE_SPANS = _live_session_spans_sql(
-    _AGGREGATE_SPAN_COLUMNS, include_source_summary=True
-)
-_LIVE_SESSION_TRACE_SPANS = _live_session_spans_sql(
-    _TRACES_SPAN_COLUMNS, include_source_summary=False
-)
-_LIVE_SESSION_TRACE_SPANS_WITH_TRAJ = _live_session_spans_sql(
-    _TRACES_SPAN_COLUMNS_WITH_TRAJ, include_source_summary=False
-)
+# A trace ID alone is not the table's leading sort key. Carry the prefixes
+# from the selected traces so hydration can prune unrelated project granules.
+# Recheck session membership after FINAL: another session can share a prefix.
+_PAGE_TRACE_SPANS_TEMPLATE = f"""
+    SELECT {{columns}},
+        {_USAGE_COVERAGE} AS usage_coverage
+    FROM spans FINAL
+    PREWHERE project_id = %(project_id)s
+      AND (observation_type, service_name, toStartOfHour(start_time), trace_id) IN (
+          SELECT arrayJoin(trace_prefixes) FROM page_traces
+      )
+    WHERE trace_session_id IN %(session_group_ids)s AND is_deleted = 0
+"""
 
 # Do not let a profile or optimizer move mutable session membership ahead of
 # replacement, or prune the newest version with a mutable-column skip index.
@@ -132,7 +138,14 @@ def build_session_detail_aggregate_query(project_id, session_group_ids):
     )
 
 
-def build_session_detail_traces_query(project_id, session_group_ids, *, limit, offset):
+# For sessions up to this size, the page selector can reread many of the
+# same granules as hydration without skipping enough payload to pay for it.
+_SINGLE_PASS_TRACE_LIMIT = 64
+
+
+def build_session_detail_traces_query(
+    project_id, session_group_ids, *, limit, offset, total_traces=None
+):
     """One page of a session's traces, with each trace's message pair.
 
     A trace's messages come from its root (or, with no member root, its
@@ -167,13 +180,35 @@ def build_session_detail_traces_query(project_id, session_group_ids, *, limit, o
         if include_traj
         else "tuple(input, output)"
     )
-    live_trace_spans = (
-        _LIVE_SESSION_TRACE_SPANS_WITH_TRAJ
-        if include_traj
-        else _LIVE_SESSION_TRACE_SPANS
-    )
+    columns = _TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
+    pagination = "LIMIT %(limit)s OFFSET %(offset)s"
+    # The earlier aggregate is only a planning hint. Both plans apply LIMIT
+    # and OFFSET in SQL even if membership changes after the aggregate.
+    if total_traces is not None and total_traces <= max(
+        limit, _SINGLE_PASS_TRACE_LIMIT
+    ):
+        live_trace_spans = _LIVE_SESSION_SPANS_TEMPLATE.format(
+            columns=f"{columns}, {_USAGE_COVERAGE} AS usage_coverage"
+        )
+        selector = ""
+        final_pagination = pagination
+    else:
+        live_trace_spans = _PAGE_TRACE_SPANS_TEMPLATE.format(columns=columns)
+        selector = f"""
+        WITH page_traces AS (
+            SELECT trace_id, groupUniqArray(tuple(
+                observation_type, service_name, toStartOfHour(start_time), trace_id
+            )) AS trace_prefixes
+            FROM ({_LIVE_SESSION_ORDER_SPANS}) AS session_members
+            GROUP BY trace_id
+            ORDER BY min(start_time) ASC, trace_id ASC
+            {pagination}
+        )
+        """
+        final_pagination = ""
     return (
         f"""
+        {selector}
         SELECT
             trace_id,
             trace_messages.1 AS input,
@@ -214,7 +249,7 @@ def build_session_detail_traces_query(project_id, session_group_ids, *, limit, o
         ) AS session_traces
         ARRAY JOIN trace_usage_metrics AS usage_metrics
         ORDER BY trace_min_start_time ASC, trace_id ASC
-        LIMIT %(limit)s OFFSET %(offset)s
+        {final_pagination}
         {_FINAL_SETTINGS}
     """,
         {

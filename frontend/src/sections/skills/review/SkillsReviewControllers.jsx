@@ -133,7 +133,8 @@ function DraftReviewController({ scopeKey, contextId, viewState, View }) {
   const navigate = useNavigate();
   const detail = useContextDetail(contextId);
   const draft = useContextDraft(contextId);
-  const query = useSkillV11Query({ parts: ['agent_context', contextId, 'publication-review', draft.data?.revision, draft.data?.reviewFingerprint], enabled: contextReviewReady() && Boolean(draft.data) && !draft.isError, load: (config) => loadContextReview(contextId, draft.data.revision, config) });
+  const reviewEnabled = contextReviewReady() && Boolean(draft.data?.digest) && !draft.isError;
+  const query = useSkillV11Query({ parts: ['agent_context', contextId, 'publication-review', draft.data?.revision, draft.data?.digest, draft.data?.reviewFingerprint], enabled: reviewEnabled, load: (config) => loadContextReview(contextId, draft.data.revision, config) });
   const acknowledge = useAcknowledgeContextHead(contextId);
   const publish = usePublishContext(contextId);
   // Held here, not in the form: the head acknowledgment advances the draft
@@ -144,7 +145,7 @@ function DraftReviewController({ scopeKey, contextId, viewState, View }) {
   const data = query.data;
   const head = data?.review;
   const state = viewState || (!contextReviewReady() ? 'unavailable' : detail.isError || draft.isError || query.isError ? 'error' : detail.isLoading || draft.isLoading || query.isLoading ? 'loading' : data ? 'ready' : 'unavailable');
-  const refresh = () => { detail.refetch(); draft.refetch(); query.refetch(); };
+  const refresh = () => { detail.refetch(); draft.refetch(); if (reviewEnabled) query.refetch(); };
   const draftReview = head && { ...head, revision: head.draftRevision, current: head.draftRevision === draft.data?.revision && head.candidateDigest === draft.data?.digest,
     complete: data.complete, changes: data.originChanges, headChanges: data.headChanges, acceptedLock: draft.data?.resolvedLock, checks: data.checks,
     headAcknowledged: draft.data?.headAcknowledged && draft.data?.reviewFingerprint === head.reviewFingerprint,
@@ -175,6 +176,16 @@ function DraftReviewController({ scopeKey, contextId, viewState, View }) {
     }
     return publish.mutateAsync(publication.current);
   };
+  // A saved draft without a digest did not compile, so there is nothing to review: send the author back to its checks.
+  if (!viewState && contextReviewReady() && !detail.isError && !draft.isError && draft.data?.digest === null && !publication.current) {
+    const name = detail.data?.context.name;
+    return <Stack spacing={1.5} sx={skillsRouteSx}>
+      <ObjectHeader crumbs={[{ label: 'Agent contexts', to: paths.dashboard.skills.contexts }, { label: name || 'Agent context', to: paths.dashboard.skills.contextDetail(contextId) }, { label: 'Publish' }]}
+        title={`Publish ${name || 'agent context'}`} />
+      <CapabilityNotice title="This draft isn't ready to publish" description="Open the saved draft and fix the errors in Checks."
+        actions={<Button variant="outlined" onClick={() => navigate(paths.dashboard.skills.contextEdit(contextId))}>Open draft</Button>} />
+    </Stack>;
+  }
   return <View scopeKey={scopeKey} state={state} name={detail.data?.context.name} draftReview={draftReview} canPublish={data?.releaseState.permissions.canPublish === true}
     onRetry={refresh} onRefresh={refresh}
     onPublish={async (input, options) => { const receipt = await acknowledgeThenPublish(input, options); // A repair published from older content is verified next: open its Run a test view directly.

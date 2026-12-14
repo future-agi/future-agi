@@ -32,6 +32,7 @@ read-only.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import Iterable, Iterator
@@ -59,6 +60,8 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_attributes,
     restore_promoted_in_attributes_extra,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Field list that the eval runner actually reads off of an ObservationSpan.
@@ -249,10 +252,41 @@ def _active_read_columns() -> tuple[str, ...]:
     )
 
 
-def _active_select_sql(include_heavy: bool) -> str:
-    if is_trajectory_store_read_enabled():
-        return _TRAJECTORY_SELECT_SQL if include_heavy else _TRAJECTORY_LEAN_SELECT_SQL
-    return _SELECT_SQL if include_heavy else _LEAN_SELECT_SQL
+def _active_select_sql(
+    include_heavy: bool,
+    *,
+    include_simulation_mark: bool = False,
+) -> str:
+    if include_heavy:
+        return (
+            _TRAJECTORY_SELECT_SQL
+            if is_trajectory_store_read_enabled()
+            else _SELECT_SQL
+        )
+    if not include_simulation_mark:
+        return (
+            _TRAJECTORY_LEAN_SELECT_SQL
+            if is_trajectory_store_read_enabled()
+            else _LEAN_SELECT_SQL
+        )
+    from tracer.services.simulation_visibility import (
+        RESOURCE_MARK_KEY,
+        SIMULATION_ORIGIN_VALUE,
+        resource_mark_sql,
+    )
+
+    sim_resource_expr = (
+        f"if({resource_mark_sql(schema='v2')}, "
+        f"'{{\"{RESOURCE_MARK_KEY}\":\"{SIMULATION_ORIGIN_VALUE}\"}}', '') "
+        "AS resource_attrs"
+    )
+    cols = _active_read_columns()
+    return ", ".join(
+        sim_resource_expr
+        if col == "toJSONString(resource_attrs) AS resource_attrs"
+        else ("''" if col in _HEAVY_COLUMNS else col)
+        for col in cols
+    )
 
 
 # ClickHouse 25.3 turns skip indexes OFF under FINAL by default. A trace-id-keyed
@@ -287,6 +321,7 @@ _CUTOFF_SETTINGS = {
     "ignore_data_skipping_indices": "auto_minmax_index_created_at",
 }
 _FEED_TRACE_BATCH_SIZE = 1000
+_SESSION_TRACE_IDS_BATCH_SIZE = 1000
 # trace_units runs on the shared tables when someone opens Run Epoch on an issue: it
 # may not run long or take much memory, whatever the project's size.
 _TRACE_UNIT_SETTINGS = {
@@ -649,6 +684,92 @@ class TraceUnit:
     start_time: datetime
 
 
+class UnscopedSpanReadError(ValueError):
+    """A span read that can return span content was called without a tenant
+    scope (``project_id``, ``project_ids`` or ``org_id``).
+
+    A trace, session, parent or span id is not unique across tenants: a
+    replay, re-import or shared provider account writes the same id into
+    several projects and organizations. A read keyed only by such an id
+    returns whichever tenant's copy ClickHouse finds, so these reads refuse to
+    run without the scope the caller has already verified."""
+
+
+class ConflictingSpanOwnerError(ValueError):
+    """A read for a verified organization found a span whose latest version is
+    tagged with a different organization.
+
+    A NULL tag is a collector row that never carried one. Any other value names
+    another owner, so the read refuses instead of returning that span."""
+
+
+def _scope_project_ids(project_ids: Iterable[str] | None) -> tuple[str, ...] | None:
+    """``project_ids`` as the de-duplicated tuple the SQL binds, or None."""
+    if project_ids is None:
+        return None
+    return tuple(dict.fromkeys(str(pid) for pid in project_ids))
+
+
+def _require_scope(
+    method: str,
+    *,
+    project_id: str | None = None,
+    project_ids: tuple[str, ...] | None = None,
+    org_id: str | None = None,
+) -> None:
+    """Raise ``UnscopedSpanReadError`` unless the read carries a tenant scope.
+
+    The test is the one each method uses to add its predicate (a truthy
+    ``project_id`` / ``org_id``), so an empty string or None is no scope. A
+    ``project_ids`` tuple, even an empty one, is a scope: an empty tuple
+    reads nothing."""
+    if project_id or org_id or project_ids is not None:
+        return
+    raise UnscopedSpanReadError(
+        f"CHSpanReader.{method} needs project_id, project_ids or org_id: "
+        "the same trace, session or span id can exist in more than one project"
+    )
+
+
+@dataclass(frozen=True)
+class _ReadScope:
+    """The tenant scope a read's SQL applied, used to check each row before
+    it is hydrated from ``trajectory_items``. ``project_ids`` None means the
+    read did not pin projects (an org-only read); ``org_id`` None likewise."""
+
+    project_ids: frozenset[str] | None = None
+    org_id: str | None = None
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+        org_id: str | None = None,
+    ) -> _ReadScope:
+        allowed: frozenset[str] | None = None
+        if project_id:
+            allowed = frozenset({_uuid_text(project_id)})
+        if project_ids is not None:
+            listed = frozenset(_uuid_text(pid) for pid in project_ids)
+            # The SQL ANDs both predicates when both are given.
+            allowed = listed if allowed is None else allowed & listed
+        return cls(
+            project_ids=allowed,
+            org_id=_uuid_text(org_id) if org_id else None,
+        )
+
+    def allows(self, project_id: object, org_id: object = None) -> bool:
+        if self.project_ids is not None and (
+            not project_id or _uuid_text(project_id) not in self.project_ids
+        ):
+            return False
+        if self.org_id is not None and org_id is not None:
+            return _uuid_text(org_id) == self.org_id
+        return True
+
+
 class CHSpanReader:
     """Read-only span fetcher backed by ClickHouse `spans FINAL`.
 
@@ -864,7 +985,7 @@ class CHSpanReader:
                         for caller in askers[aliases[raw]]
                     )
         out.sort(key=lambda s: (getattr(s, column), s.start_time, s.id))
-        return self._hydrate_chspans(out)
+        return self._hydrate_chspans(out, scope=_ReadScope.of(project_id=project_id))
 
     @staticmethod
     def _with_remapped_id(span: CHSpan, column: str, value: str) -> CHSpan:
@@ -932,26 +1053,79 @@ class CHSpanReader:
         return join, predicate
 
     # ─── Single-row by id ────────────────────────────────────────────────────
-    def _hydrate_chspans(self, spans: list[CHSpan]) -> list[CHSpan]:
+    @staticmethod
+    def _log_scope_violation(
+        scope: _ReadScope, project_id: object, span_id: object
+    ) -> None:
+        logger.error(
+            "trajectory_hydration_scope_violation span_id=%s project_id=%s "
+            "allowed_project_ids=%s org_id=%s",
+            span_id,
+            project_id,
+            sorted(scope.project_ids) if scope.project_ids is not None else None,
+            scope.org_id,
+        )
+
+    def _hydrate_chspans(
+        self, spans: list[CHSpan], *, scope: _ReadScope
+    ) -> list[CHSpan]:
         """Batch-hydrate Phase 1 ``items_v1`` spans from ``trajectory_items``.
 
         Issues ZERO queries when all spans use ``payload_encoding == 'inline'``.
+
+        Only rows inside ``scope`` (the tenant scope the read's SQL applied)
+        are hydrated. A row outside it cannot come back from a scoped read;
+        if one does, it is returned as read and logged as
+        ``trajectory_hydration_scope_violation``, never filled from another
+        tenant's items. Order and length are preserved.
         """
         if not spans or not is_trajectory_store_read_enabled():
             return spans
-        return hydrate_chspans(
-            spans,
-            lambda sql, params: self._client.query(sql, parameters=params).result_rows,
-        )
+        allowed = [
+            i
+            for i, span in enumerate(spans)
+            if scope.allows(span.project_id, span.org_id)
+        ]
+        if len(allowed) != len(spans):
+            kept = set(allowed)
+            for i, span in enumerate(spans):
+                if i not in kept:
+                    self._log_scope_violation(scope, span.project_id, span.id)
+            if not allowed:
+                return spans
+
+        def _query(sql: str, params: dict[str, Any]):
+            return self._client.query(sql, parameters=params).result_rows
+
+        if len(allowed) == len(spans):
+            return hydrate_chspans(spans, _query)
+        hydrated = hydrate_chspans([spans[i] for i in allowed], _query)
+        out = list(spans)
+        for i, span in zip(allowed, hydrated, strict=True):
+            out[i] = span
+        return out
 
     def _hydrate_dict_rows(
         self,
         rows: list[dict[str, Any]],
         *,
+        scope: _ReadScope,
         project_id_fallback: str | None = None,
         attr_key: str = "attributes_extra",
     ) -> list[dict[str, Any]]:
+        """Hydrate dict span rows in place; same scope rule as
+        ``_hydrate_chspans``. A row's project is its ``project_id`` key, or
+        ``project_id_fallback`` when the row does not carry one."""
         if not rows or not is_trajectory_store_read_enabled():
+            return rows
+        in_scope = []
+        for row in rows:
+            row_pid = row.get("project_id") or project_id_fallback
+            if scope.allows(row_pid, row.get("org_id")):
+                in_scope.append(row)
+            else:
+                self._log_scope_violation(scope, row_pid, row.get("id", ""))
+        if not in_scope:
             return rows
 
         def _query(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -962,12 +1136,13 @@ class CHSpanReader:
                 if len(r) >= 3
             ]
 
-        return hydrate_span_dicts(
-            rows,
+        hydrate_span_dicts(
+            in_scope,
             _query,
             project_id_fallback=project_id_fallback,
             attr_key=attr_key,
         )
+        return rows
 
     def get(
         self,
@@ -979,12 +1154,12 @@ class CHSpanReader:
         """Equivalent to ObservationSpan.objects.get(id=span_id), returns None
         if absent (matches the pattern most callers wrap with try/except).
 
-        ``project_id`` (optional) scopes to one tenant; omit for prior behavior.
-
-        ``project_ids`` (optional) restricts the read to a caller's projects.
-        A replay, re-import or shared provider account writes the same span id
-        into several projects; the most recently written live copy wins, the
-        rule the trace-detail read (``read_span_detail``) applies.
+        ``project_id`` scopes to one tenant. ``project_ids`` restricts the
+        read to a caller's projects. One of them is required
+        (``UnscopedSpanReadError`` otherwise): a replay, re-import or shared
+        provider account writes the same span id into several projects. With
+        ``project_ids`` the most recently written live copy wins, the rule
+        the trace-detail read (``read_span_detail``) applies.
 
         ``id`` is below the primary-key prefix, so a bare ``id =`` read prunes
         only via the ``idx_id`` bloom — which CH 25.3 disables under FINAL by
@@ -992,6 +1167,8 @@ class CHSpanReader:
         part and the fat ``attributes_extra`` granule buffers blow the memory
         limit on a wide (voice) span. Re-enable skip indexes; ``id`` is stable
         across a row's ReplacingMergeTree versions, so the bloom is safe."""
+        pids = _scope_project_ids(project_ids)
+        _require_scope("get", project_id=project_id, project_ids=pids)
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["id = %(span_id)s"]
         params: dict[str, Any] = {"span_id": span_id}
@@ -999,8 +1176,8 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
-        if project_ids is not None:
-            params["pids"] = tuple(dict.fromkeys(str(pid) for pid in project_ids))
+        if pids is not None:
+            params["pids"] = pids
             if not params["pids"]:
                 return None
             where.append("project_id IN %(pids)s")
@@ -1016,7 +1193,8 @@ class CHSpanReader:
         ).result_rows
         if not rows:
             return None
-        return self._hydrate_chspans([_row_to_chspan(rows[0])])[0]
+        scope = _ReadScope.of(project_id=project_id, project_ids=pids)
+        return self._hydrate_chspans([_row_to_chspan(rows[0])], scope=scope)[0]
 
     def newest_trace_project(
         self, trace_id: str, project_ids: Iterable[str]
@@ -1084,15 +1262,18 @@ class CHSpanReader:
         return {str(sid): str(pid) for sid, pid in rows}
 
     # ─── One trace's curated fields (the `traces` store the list endpoints read)
-    def get_trace_row(
-        self, trace_id: str, *, project_id: str | None = None
-    ) -> dict | None:
-        """Read one trace's curated fields from the CH ``traces`` table by id."""
-        where = ["id = %(tid)s", "is_deleted = 0"]
-        params: dict[str, Any] = {"tid": str(trace_id)}
-        if project_id:
-            where.append("project_id = %(pid)s")
-            params["pid"] = str(project_id)
+    def get_trace_row(self, trace_id: str, *, project_id: str) -> dict | None:
+        """Read one trace's curated fields from the CH ``traces`` table by
+        (project, id).
+
+        ``project_id`` is required: a trace id can be held by several projects
+        and organizations, so an id-only read could return another tenant's
+        row. A missing (``None`` / empty) project reads nothing and returns
+        ``None``."""
+        if not project_id:
+            return None
+        where = ["id = %(tid)s", "is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"tid": str(trace_id), "pid": str(project_id)}
         keys = (
             "id",
             "project_id",
@@ -1139,12 +1320,15 @@ class CHSpanReader:
         *,
         include_heavy: bool = True,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace=trace, deleted=False).
 
         Returned in start_time, id order so the eval runner's trace-walking
         logic sees spans in a deterministic chronological order. ``project_id``
-        (optional) scopes the read to one tenant; omit for prior behavior.
+        (one tenant) or ``project_ids`` (the caller's projects) is required:
+        a trace id can be held by several projects and organizations
+        (``UnscopedSpanReadError`` otherwise).
 
         With ``include_heavy=False`` the fat JSON columns (attributes_extra /
         span_events / resource_attrs) come back as '' — opt out when only
@@ -1155,6 +1339,10 @@ class CHSpanReader:
         leaving a full merge that OOMs on a fat (voice) trace's spans. Re-enable
         skip indexes (``trace_id`` is a stable sorting-key column, so safe).
         """
+        pids = _scope_project_ids(project_ids)
+        _require_scope("list_by_trace", project_id=project_id, project_ids=pids)
+        if pids is not None and not pids:
+            return []
         select = _active_select_sql(include_heavy)
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["trace_id = %(trace_id)s"]
@@ -1162,6 +1350,9 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
@@ -1169,21 +1360,34 @@ class CHSpanReader:
             parameters=params,
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
 
     def first_span_by_type(
-        self, trace_id: str, observation_type: str, *, project_id: str | None = None
+        self,
+        trace_id: str,
+        observation_type: str,
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
     ) -> CHSpan | None:
         """First span of a given type in a trace, ordered by start_time.
 
         Single-row CH read — replaces listing every span in a trace just to
         find the first LLM/TOOL/etc. span.
 
-        A trace id can be held by several projects (replays, re-imports).
-        Callers that know the trace's tenant must pass ``project_id``: it keeps
-        another project's copy out of the answer and prunes by the
-        primary-key prefix.
+        A trace id can be held by several projects (replays, re-imports), so
+        ``project_id`` or ``project_ids`` is required
+        (``UnscopedSpanReadError`` otherwise): it keeps another tenant's copy
+        out of the answer, and ``project_id`` prunes by the primary-key
+        prefix.
         """
+        pids = _scope_project_ids(project_ids)
+        _require_scope("first_span_by_type", project_id=project_id, project_ids=pids)
+        if pids is not None and not pids:
+            return None
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS. Prunes via
         # the ``idx_trace_id`` bloom (off under FINAL without the setting).
         where = ["trace_id = %(trace_id)s", "lower(observation_type) = %(otype)s"]
@@ -1194,6 +1398,9 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         rows = self._client.query(
             f"SELECT {_active_select_sql(False)} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
@@ -1203,11 +1410,18 @@ class CHSpanReader:
         ).result_rows
         if not rows:
             return None
-        return self._hydrate_chspans([_row_to_chspan(rows[0])])[0]
+        return self._hydrate_chspans(
+            [_row_to_chspan(rows[0])],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )[0]
 
     # ─── All spans in a session ──────────────────────────────────────────────
     def list_by_session(
-        self, session_id: str, *, project_id: str | None = None
+        self,
+        session_id: str,
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
     ) -> list[CHSpan]:
         """For session-level evals (`EvalLogger.target_type='session'`).
 
@@ -1221,19 +1435,26 @@ class CHSpanReader:
         matches a ``new_id``, so the resolved id == the span's own id and this is
         a byte-identical no-op (gate B).
 
-        ``project_id`` is optional for backward compatibility. Callers that know
-        the session's tenant must pass it so the primary-key prefix prunes the
-        read and duplicate ids cannot mix spans across projects.
+        ``project_id`` or ``project_ids`` is required
+        (``UnscopedSpanReadError`` otherwise): the primary-key prefix prunes
+        the read and duplicate ids cannot mix spans across projects.
         """
+        pids = _scope_project_ids(project_ids)
+        _require_scope("list_by_session", project_id=project_id, project_ids=pids)
+        if pids is not None and not pids:
+            return []
         remap_join = remap_left_join(
             "spans.trace_session_id", "trace_session_id_remap", "ts_remap"
         )
         resolved_ts = resolved_id_expr("spans.trace_session_id", "ts_remap")
         where = [f"{resolved_ts} = %(session_id)s", "is_deleted = 0"]
-        params = {"session_id": session_id}
+        params: dict[str, Any] = {"session_id": session_id}
         if project_id:
             where.append("spans.project_id = %(project_id)s")
             params["project_id"] = str(project_id)
+        if pids is not None:
+            where.append("spans.project_id IN %(pids)s")
+            params["pids"] = pids
         rows = self._client.query(
             f"SELECT {_active_select_sql(True)} FROM spans FINAL "
             f"{remap_join} "
@@ -1241,7 +1462,10 @@ class CHSpanReader:
             "ORDER BY start_time, id",
             parameters=params,
         ).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
 
     # ─── Bulk fetch by trace ids ──────────────────────────────────────────────
     def list_by_trace_ids(
@@ -1249,7 +1473,9 @@ class CHSpanReader:
         trace_ids: list[str],
         *,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
         include_heavy: bool = True,
+        include_simulation_mark: bool = False,
         limit: int | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace_id__in=trace_ids).
@@ -1257,12 +1483,12 @@ class CHSpanReader:
         Returns spans across multiple traces in (trace_id, start_time, id) order.
         Empty input returns empty list.
 
-        ``project_id`` (optional) scopes the read to one tenant. ``trace_id`` sits
-        below ``project_id`` in the sorting key and is absent from the primary key,
-        so an unscoped ``trace_id IN`` read cannot prune parts and a FINAL merge
-        spans the whole table — pass ``project_id`` whenever the caller knows the
-        traces belong to a single project so the primary-key prefix prunes the
-        scan. Omit for prior (cross-project) behavior.
+        ``project_id`` (one tenant) or ``project_ids`` (the caller's projects)
+        is required (``UnscopedSpanReadError`` otherwise): a trace id can be
+        held by several projects and organizations. ``trace_id`` sits below
+        ``project_id`` in the sorting key and is absent from the primary key,
+        so pass ``project_id`` whenever the traces belong to a single project
+        so the primary-key prefix prunes the scan.
 
         ``include_heavy`` defaults to True here (unlike ``roots_by_trace_ids``,
         which defaults to lean) because most callers consume span_events /
@@ -1273,7 +1499,9 @@ class CHSpanReader:
 
         ``limit`` (optional) returns at most that many spans, the earliest in that order.
         """
-        if not trace_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope("list_by_trace_ids", project_id=project_id, project_ids=pids)
+        if not trace_ids or (pids is not None and not pids):
             return []
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["trace_id IN %(trace_ids)s"]
@@ -1281,9 +1509,15 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         if limit is not None:
             params["limit"] = int(limit)
-        select = _active_select_sql(include_heavy)
+        select = _active_select_sql(
+            include_heavy,
+            include_simulation_mark=include_simulation_mark,
+        )
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
@@ -1292,7 +1526,10 @@ class CHSpanReader:
             parameters=params,
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
 
     # ─── Root spans only (parentless) across many traces ─────────────────────
     def roots_by_trace_ids(
@@ -1301,6 +1538,7 @@ class CHSpanReader:
         *,
         include_heavy: bool = False,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
         org_id: str | None = None,
         dedup_via_limit_by: bool = False,
         cutoff: datetime | None = None,
@@ -1311,15 +1549,21 @@ class CHSpanReader:
         Unless ``include_heavy``, attributes_extra / span_events /
         resource_attrs come back as '' — decoding them dominates the read
         (a voice conversation root carries its whole raw_log in
-        attributes_extra). input/output/attrs_string stay real. ``project_id``
-        (optional) scopes the read to one tenant; omit for prior behavior.
+        attributes_extra). input/output/attrs_string stay real. ``project_id``,
+        ``project_ids`` or ``org_id`` is required (``UnscopedSpanReadError``
+        otherwise): a trace id can be held by several projects and
+        organizations.
         ``cutoff`` (optional) drops a root whose latest version was written
         after that time; see ``_CUTOFF_WHERE``.
 
         NOTE: structural root (parentless span), NOT the cluster-RCA agent's
         argMin "representative trace" — deliberately different reads.
         """
-        if not trace_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "roots_by_trace_ids", project_id=project_id, project_ids=pids, org_id=org_id
+        )
+        if not trace_ids or (pids is not None and not pids):
             return []
         select = _active_select_sql(include_heavy)
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
@@ -1331,6 +1575,9 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         if org_id:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
@@ -1352,7 +1599,10 @@ class CHSpanReader:
                 _FINAL_SKIP_INDEX_SETTINGS if cutoff is None else _CUTOFF_SETTINGS
             )
         rows = self._client.query(sql, parameters=params, settings=settings).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
+        )
 
     def roots_by_session_ids(
         self, session_ids: list[str], *, project_id: str
@@ -1585,6 +1835,7 @@ class CHSpanReader:
             pre_vals = [(r.get("input"), r.get("output")) for r in v1_rows]
             self._hydrate_dict_rows(
                 v1_rows,
+                scope=_ReadScope.of(project_id=project_id),
                 project_id_fallback=str(project_id),
                 attr_key="_unused_activity_attr",
             )
@@ -1683,23 +1934,47 @@ class CHSpanReader:
 
     # ─── Children of a parent span ────────────────────────────────────────────
     def list_by_parent(
-        self, parent_span_id: str, *, limit: int | None = None
+        self,
+        parent_span_id: str,
+        *,
+        limit: int | None = None,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(parent_span_id=, deleted=False)
         ordered by start_time, id. `limit` caps the result for display-list paths
-        (e.g. `[:20]` slices that the AI-tools `get_span` does)."""
+        (e.g. `[:20]` slices that the AI-tools `get_span` does).
+
+        ``project_id`` or ``project_ids`` is required
+        (``UnscopedSpanReadError`` otherwise): a span id can be held by
+        several projects and organizations."""
+        pids = _scope_project_ids(project_ids)
+        _require_scope("list_by_parent", project_id=project_id, project_ids=pids)
+        if pids is not None and not pids:
+            return []
         lim_clause = f" LIMIT {int(limit)}" if limit else ""
+        where = ["parent_span_id = %(parent)s"]
+        params: dict[str, Any] = {"parent": parent_span_id}
+        if project_id:
+            where.append("project_id = %(pid)s")
+            params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS. Prunes via
         # the ``idx_parent_span_id`` bloom (off under FINAL without the setting);
         # parent_span_id is stable across versions, so the bloom is safe.
         rows = self._client.query(
             f"SELECT {_active_select_sql(True)} FROM spans FINAL "
-            "WHERE parent_span_id = %(parent)s "
+            f"WHERE {' AND '.join(where)} "
             f"ORDER BY start_time, id{lim_clause}",
-            parameters={"parent": parent_span_id},
+            parameters=params,
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
 
     # ─── Spans by id batch ────────────────────────────────────────────────────
     def list_by_ids(
@@ -1708,6 +1983,7 @@ class CHSpanReader:
         *,
         include_heavy: bool = True,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
         org_id: str | None = None,
         dedup_via_limit_by: bool = False,
         columns: list[str] | None = None,
@@ -1728,8 +2004,16 @@ class CHSpanReader:
         WHERE/ORDER BY columns are read by CH regardless, so a caller never has
         to request a column just to filter or sort on it. ``include_heavy``
         still stubs the three fat columns.
+
+        ``project_id``, ``project_ids`` or ``org_id`` is required
+        (``UnscopedSpanReadError`` otherwise): a span id can be held by
+        several projects and organizations.
         """
-        if not span_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "list_by_ids", project_id=project_id, project_ids=pids, org_id=org_id
+        )
+        if not span_ids or (pids is not None and not pids):
             return []
         include_traj = is_trajectory_store_read_enabled()
         effective_columns = list(columns) if columns is not None else None
@@ -1763,6 +2047,9 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         if org_id:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
@@ -1786,12 +2073,18 @@ class CHSpanReader:
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
                     dicts,
+                    scope=_ReadScope.of(
+                        project_id=project_id, project_ids=pids, org_id=org_id
+                    ),
                     project_id_fallback=str(project_id) if project_id else None,
                     attr_key="attributes_extra",
                 )
             allowed = set(columns)
             return [{k: d[k] for k in columns if k in allowed} for d in dicts]
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
+        )
 
     def export_fields_by_ids(
         self,
@@ -1799,6 +2092,7 @@ class CHSpanReader:
         field_names: set[str],
         *,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
         org_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Fetch only the span columns needed for dataset export cells.
@@ -1809,8 +2103,19 @@ class CHSpanReader:
         method keeps the read on canonical CH25 ``spans`` while avoiding
         ``FINAL`` and selecting only the columns implied by the requested
         mapping.
+
+        ``project_id``, ``project_ids`` or ``org_id`` is required
+        (``UnscopedSpanReadError`` otherwise): a span id can be held by
+        several projects and organizations.
         """
-        if not span_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "export_fields_by_ids",
+            project_id=project_id,
+            project_ids=pids,
+            org_id=org_id,
+        )
+        if not span_ids or (pids is not None and not pids):
             return {}
 
         columns = _export_columns_for_fields(field_names)
@@ -1840,6 +2145,9 @@ class CHSpanReader:
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
         if org_id:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
@@ -1859,9 +2167,13 @@ class CHSpanReader:
         ).result_rows
 
         dicts = [dict(zip(aliases, row, strict=False)) for row in rows]
+        export_scope = _ReadScope.of(
+            project_id=project_id, project_ids=pids, org_id=org_id
+        )
         if needs_hydration and dicts:
             self._hydrate_dict_rows(
                 dicts,
+                scope=export_scope,
                 project_id_fallback=str(project_id) if project_id else None,
                 attr_key="attributes_extra",
             )
@@ -1892,6 +2204,9 @@ class CHSpanReader:
                 if project_id:
                     io_where.append("project_id = %(pid)s")
                     io_params["pid"] = str(project_id)
+                if pids is not None:
+                    io_where.append("project_id IN %(pids)s")
+                    io_params["pids"] = pids
                 if org_id:
                     io_where.append("org_id = %(oid)s")
                     io_params["oid"] = str(org_id)
@@ -1922,6 +2237,7 @@ class CHSpanReader:
                 if to_hydrate:
                     self._hydrate_dict_rows(
                         to_hydrate,
+                        scope=export_scope,
                         project_id_fallback=str(project_id) if project_id else None,
                         attr_key="attributes_extra",
                     )
@@ -1937,20 +2253,29 @@ class CHSpanReader:
         span_ids: list[str],
         *,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
     ) -> dict[str, str]:
         """Return {span_id: trace_id} for the given span IDs.
 
         Lightweight query: selects only (id, trace_id), avoids FINAL by using
         argMax dedup. Used to batch-resolve trace membership before fetching
         full trace trees.
+
+        ``project_ids`` (optional) restricts the lookup to those projects (an
+        empty set reads nothing): a span id can exist in another tenant, whose
+        copy would otherwise name that tenant's trace.
         """
-        if not span_ids:
+        pids = _scope_project_ids(project_ids)
+        if not span_ids or (pids is not None and not pids):
             return {}
         where = ["id IN %(ids)s"]
         params: dict[str, Any] = {"ids": tuple(span_ids)}
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
 
         rows = self._client.query(
             "SELECT id, argMax(trace_id, _version) AS trace_id "
@@ -1962,6 +2287,37 @@ class CHSpanReader:
             settings={"max_threads": 2},
         ).result_rows
         return {str(r[0]): str(r[1]) for r in rows}
+
+    def sole_live_trace_ids_for_span_ids(
+        self, span_ids: list[str], *, project_id: str
+    ) -> dict[str, str]:
+        """``{span_id: trace_id}`` for each given span id that exactly one live
+        trace of ``project_id`` holds; an id held by several traces, or by
+        none, is left out.
+
+        A span id can be written under more than one trace of a project, so
+        the id alone does not name its trace. A trace holds the id when the
+        latest version of its copy is not deleted. Every copy in the project
+        counts, whatever its organization tag. Pinned to the project and the
+        ids before anything is read, within the trace-unit caps."""
+        _require_scope("sole_live_trace_ids_for_span_ids", project_id=project_id)
+        ids = tuple(dict.fromkeys(str(span_id) for span_id in span_ids))
+        if not ids:
+            return {}
+        rows = self._client.query(
+            "SELECT id, any(trace_id) AS sole_trace_id FROM ("
+            " SELECT id, trace_id,"
+            " argMax(is_deleted, _version) AS latest_is_deleted"
+            " FROM spans"
+            " PREWHERE project_id = %(pid)s AND id IN %(ids)s"
+            " GROUP BY id, trace_id"
+            ") WHERE latest_is_deleted = 0"
+            " GROUP BY id"
+            " HAVING count() = 1",
+            parameters={"pid": str(project_id), "ids": ids},
+            settings=_TRACE_UNIT_SETTINGS,
+        ).result_rows
+        return {str(span_id): str(trace_id) for span_id, trace_id in rows}
 
     def trace_units(
         self, trace_ids: list[str], *, project_id: str
@@ -2090,6 +2446,8 @@ class CHSpanReader:
         trace_ids: list[str],
         *,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+        owner_org_id: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Fetch all spans for the given traces, returning only columns needed
         for child-tree serialization (excludes resource_attrs).
@@ -2097,8 +2455,20 @@ class CHSpanReader:
         Uses argMax dedup (no FINAL) with external GROUP BY spill to avoid OOM.
         Returns {trace_id: [row_dict, ...]} ordered by start_time DESC within
         each trace (matching legacy ObservationSpan.Meta.ordering).
+
+        ``project_id`` or ``project_ids`` is required
+        (``UnscopedSpanReadError`` otherwise): a trace id can be held by
+        several projects and organizations.
+
+        ``owner_org_id`` is the verified organization of those projects. When
+        it is given, a span whose latest organization tag is neither NULL nor
+        that organization raises ``ConflictingSpanOwnerError``.
         """
-        if not trace_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "child_tree_spans_by_trace_ids", project_id=project_id, project_ids=pids
+        )
+        if not trace_ids or (pids is not None and not pids):
             return {}
 
         include_traj = is_trajectory_store_read_enabled()
@@ -2113,12 +2483,19 @@ class CHSpanReader:
         select_exprs = ["id", "trace_id"]
         for expr, alias in cols:
             select_exprs.append(f"argMax({expr}, _version) AS {alias}")
+        if owner_org_id:
+            # A tuple keeps a latest NULL: argMax skips NULL values themselves.
+            select_exprs.append("argMax(tuple(org_id), _version).1 AS latest_org_id")
+            aliases = (*aliases, "latest_org_id")
 
         where = ["trace_id IN %(tids)s"]
         params: dict[str, Any] = {"tids": tuple(trace_ids)}
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
 
         rows = self._client.query(
             f"SELECT {', '.join(select_exprs)} "
@@ -2134,10 +2511,20 @@ class CHSpanReader:
         ).result_rows
 
         all_dicts = [dict(zip(aliases, row, strict=False)) for row in rows]
+        if owner_org_id:
+            owner = _uuid_text(owner_org_id)
+            for d in all_dicts:
+                tag = d.pop("latest_org_id", None)
+                if tag not in (None, "") and _uuid_text(tag) != owner:
+                    raise ConflictingSpanOwnerError(
+                        "CHSpanReader.child_tree_spans_by_trace_ids: a span of "
+                        "the read is tagged with another organization"
+                    )
         if all_dicts:
             if include_traj:
                 self._hydrate_dict_rows(
                     all_dicts,
+                    scope=_ReadScope.of(project_id=project_id, project_ids=pids),
                     project_id_fallback=str(project_id) if project_id else None,
                     attr_key="attributes_extra",
                 )
@@ -2310,9 +2697,9 @@ class CHSpanReader:
         Ordered so the first parentless span per trace wins."""
         if not trace_ids:
             return {}
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
-            "is_deleted = 0",
             "(parent_span_id IS NULL OR parent_span_id = '')",
         ]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
@@ -2320,11 +2707,12 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT id, toString(trace_id) AS trace_id, "
-            "toString(project_id) AS project_id FROM spans FINAL "
+            "SELECT id, toString(trace_id) AS trace_id_str, "
+            "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
 
         def _norm(v: Any) -> str | None:
@@ -2377,7 +2765,7 @@ class CHSpanReader:
         # below ClickHouse's default max_query_size for large Feed clusters.
         for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
             rows = self._client.query(
-                f"SELECT toString(trace_id) AS trace_id, toString({resolved_ts}) AS tsid "
+                f"SELECT toString(trace_id) AS trace_id_str, toString({resolved_ts}) AS tsid "
                 f"FROM spans FINAL {join} "
                 f"WHERE {' AND '.join(where)} "
                 "ORDER BY trace_id, start_time, id",
@@ -2510,7 +2898,10 @@ class CHSpanReader:
             f"ORDER BY start_time, id{lim_clause}",
             parameters=params,
         ).result_rows
-        return self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        return self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id),
+        )
 
     def count_by_project(
         self,
@@ -2615,21 +3006,25 @@ class CHSpanReader:
             return {}
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["trace_id IN %(tids)s", "parent_span_id = ''"]
-        params: dict[str, Any] = {"tids": tuple(trace_ids)}
+        params: dict[str, Any] = {}
         if project_ids:
             where.append("project_id IN %(pids)s")
             params["pids"] = tuple(project_ids)
-        rows = self._client.query(
+        sql = (
             "SELECT toString(trace_id) AS tid, min(start_time) AS st "
             "FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "GROUP BY toString(trace_id)",
-            parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
-        ).result_rows
+            "GROUP BY toString(trace_id)"
+        )
         result: dict[str, datetime | None] = dict.fromkeys(trace_ids)
-        for tid, st in rows:
-            result[tid] = st
+        for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = trace_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**params, "tids": tuple(batch)},
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            result.update(rows)
         return result
 
     # ─── Scan-sweep: completed-trace candidates since a watermark ────────────
@@ -2663,13 +3058,28 @@ class CHSpanReader:
         """
         if lower > upper:
             return []
+        from tracer.services.simulation_visibility import (
+            marked_row_sql,
+            unmarked_row_sql,
+        )
+
         start_floor = lower - self._CANDIDATE_START_FLOOR
+        unmarked_sql = unmarked_row_sql(map_column="attrs_string")
+        marked_sql = marked_row_sql(map_column="attrs_string")
         rows = self._client.query(
             "SELECT toString(trace_id) AS tid, min(created_at) AS ca FROM spans "
             "WHERE project_id = %(p)s AND parent_span_id = '' "
             "  AND is_deleted = 0 "
+            f"  AND {unmarked_sql} "
             "  AND start_time >= %(start_floor)s "
             "  AND created_at >= %(lower)s AND created_at <= %(upper)s "
+            "  AND trace_id NOT IN ("
+            "      SELECT DISTINCT trace_id FROM spans "
+            "      WHERE project_id = %(p)s "
+            "        AND is_deleted = 0 "
+            "        AND start_time >= %(start_floor)s "
+            f"        AND {marked_sql}"
+            "  ) "
             "GROUP BY tid",
             parameters={
                 "p": str(project_id),
@@ -3121,6 +3531,59 @@ class CHSpanReader:
         return [str(r[0]) for r in rows]
 
     # ─── Distinct trace ids of ONE session (the session→trace_ids fix) ────────
+    def session_trace_ids_map(
+        self, project_id: str, session_ids: Iterable[str]
+    ) -> dict[str, list[str]]:
+        """Return trace ids for many sessions in bounded, project-scoped FINAL reads.
+
+        The remap lookup is bounded to the requested ids.  The span candidate
+        subquery uses all raw aliases before FINAL, while the resolved predicate
+        keeps latest-version and tombstone semantics.  Results are copied back
+        to every requested alias in a consolidation group.
+        """
+        from tracer.services.clickhouse.v2.id_remap_sql import (
+            literal_survivor_map_subquery,
+        )
+
+        if not project_id:
+            return {}
+        askers, aliases = self.resolve_ids("trace_session_id_remap", session_ids)
+        resolved = resolved_id_expr("spans.trace_session_id", "ts_remap")
+        remap = literal_survivor_map_subquery(
+            any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
+        )
+        # Four UUID lists share the server's 256 KiB statement budget. Split
+        # after expansion: a single requested ID may have thousands of aliases.
+        raw_ids = list(aliases)
+        by_survivor: dict[str, set[str]] = {}
+        for start in range(0, len(raw_ids), _SESSION_TRACE_IDS_BATCH_SIZE):
+            raw = raw_ids[start : start + _SESSION_TRACE_IDS_BATCH_SIZE]
+            survivors = [aliases[r] for r in raw]
+            rows = self._client.query(
+                f"SELECT DISTINCT toString({resolved}) AS sid, toString(spans.trace_id) AS tid "
+                f"FROM spans FINAL LEFT JOIN ({remap}) AS ts_remap "
+                "ON spans.trace_session_id = ts_remap.any_id "
+                "WHERE spans.project_id = %(p)s "
+                "AND spans.trace_id IN (SELECT trace_id FROM spans "
+                "WHERE project_id = %(p)s AND trace_session_id IN %(aliases)s) "
+                f"AND {resolved} IN %(survivors)s",
+                parameters={
+                    "p": str(project_id),
+                    "survivors": tuple(set(survivors)),
+                    "aliases": tuple(raw),
+                    "remap_ids": raw,
+                    "remap_survivors": survivors,
+                },
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            for survivor, trace_id in rows:
+                by_survivor.setdefault(str(survivor), set()).add(str(trace_id))
+        return {
+            caller: list(by_survivor.get(survivor, ()))
+            for survivor, callers in askers.items()
+            for caller in callers
+        }
+
     def session_trace_ids(self, project_id: str, session_id: str) -> list[str]:
         """Distinct ``trace_id`` of every (live) span belonging to ``session_id``
         — the CH re-derivation of the dead ``Trace.session`` reverse-FK walk
@@ -3151,54 +3614,9 @@ class CHSpanReader:
         re-keyed by the id-remap — only the session surrogate is), suitable for a
         downstream ``Trace.objects.filter(id__in=…)``.
         """
-        if not project_id or not session_id:
-            return []
-        from tracer.services.clickhouse.v2.id_remap_sql import (
-            literal_survivor_map_subquery,
+        return self.session_trace_ids_map(project_id, [session_id]).get(
+            str(session_id), []
         )
-
-        askers, aliases = self.resolve_ids("trace_session_id_remap", [session_id])
-        resolved_input = next(iter(askers))
-        remap = literal_survivor_map_subquery(
-            any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
-        )
-        session_join = (
-            f"LEFT JOIN ({remap}) AS ts_remap "
-            "ON spans.trace_session_id = ts_remap.any_id"
-        )
-        session_pred = (
-            f"{resolved_id_expr('spans.trace_session_id', 'ts_remap')} = %(sid)s"
-        )
-        # Keep membership behind the join: a raw session-id predicate could
-        # use its bloom index before FINAL and resurrect a span that moved.
-        # The resolved predicate is computed through the remap join, so no index
-        # can serve it and the read scanned every span of the project (219k
-        # spans and ~30 MB of memory for a 6-span session). Narrow the FINAL
-        # read to the traces holding a span with a raw id that can resolve to
-        # this session -- the survivor or any id remapped onto it. They are
-        # found without FINAL, so a span whose session changed in a later
-        # version is still a candidate; ``trace_id`` is stable across versions,
-        # so its bloom index prunes safely under FINAL; and the resolved
-        # predicate still decides membership.
-        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
-        rows = self._client.query(
-            f"SELECT DISTINCT toString(spans.trace_id) AS tid "
-            f"FROM spans FINAL {session_join} "
-            f"WHERE spans.project_id = %(p)s "
-            f"AND spans.trace_id IN ("
-            f"SELECT trace_id FROM spans "
-            f"WHERE project_id = %(p)s AND trace_session_id IN %(aliases)s"
-            f") AND {session_pred}",
-            parameters={
-                "p": str(project_id),
-                "sid": resolved_input,
-                "aliases": tuple(aliases),
-                "remap_ids": list(aliases),
-                "remap_survivors": list(aliases.values()),
-            },
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
-        ).result_rows
-        return [str(r[0]) for r in rows]
 
     # ─── Group-by name with aggregates (error_analysis tool patterns) ────────
     def per_project_group_by_name(
@@ -3502,6 +3920,7 @@ class CHSpanReader:
         include_heavy: bool = True,
         observation_type: str | None = None,
         project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
         columns: list[str] | None = None,
     ) -> dict[str, CHSpan] | dict[str, dict]:
         """For each trace_id, return the root span (parent_span_id = '').
@@ -3526,8 +3945,16 @@ class CHSpanReader:
         are read by CH regardless, so a caller never has to request a column
         just to filter or sort on it. ``include_heavy`` still stubs the three
         fat columns.
+
+        ``project_id`` or ``project_ids`` is required
+        (``UnscopedSpanReadError`` otherwise): a trace id can be held by
+        several projects and organizations.
         """
-        if not trace_ids:
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "list_root_spans_by_trace_ids", project_id=project_id, project_ids=pids
+        )
+        if not trace_ids or (pids is not None and not pids):
             return {}
         if columns is not None and "trace_id" not in columns:
             raise ValueError("columns must include 'trace_id' — it keys the result")
@@ -3567,6 +3994,9 @@ class CHSpanReader:
             # sort-key column here and defeats primary-key partition pruning.
             where.append("spans.project_id = %(pid)s")
             params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("spans.project_id IN %(pids)s")
+            params["pids"] = pids
         if observation_type:
             where.append("observation_type = %(otype)s")
             params["otype"] = observation_type
@@ -3583,12 +4013,86 @@ class CHSpanReader:
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
                     dicts,
+                    scope=_ReadScope.of(project_id=project_id, project_ids=pids),
                     project_id_fallback=str(project_id) if project_id else None,
                     attr_key="attributes_extra",
                 )
             return {d["trace_id"]: {k: d[k] for k in columns} for d in dicts}
-        hydrated = self._hydrate_chspans([_row_to_chspan(r) for r in rows])
+        hydrated = self._hydrate_chspans(
+            [_row_to_chspan(r) for r in rows],
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
         return {span.trace_id: span for span in hydrated}
+
+    @staticmethod
+    def trace_spans_query(
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        """The statement that reads every span of the given traces, ``columns``
+        only, for a caller that runs it on its own executor under its own read
+        deadline and settings (the span list's recording gate), or on this
+        reader (``trace_spans``).
+
+        ``columns`` (CHSpan field names, ``trace_id`` among them) are resolved
+        through the projection allowlist as ``list_root_spans_by_trace_ids``
+        resolves them, and each row comes back under the output names of
+        ``_READ_COLUMNS`` (the field names, but ``project_id_str`` and the
+        other ``_str`` ids). At most ``per_trace_limit`` spans of each trace
+        are read, the earliest by (start_time, id), so a caller can tell a
+        trace over its bound. The rows are not hydrated from
+        ``trajectory_items``.
+
+        Returns ``(sql, params, settings)``: ``settings`` are the ones this
+        FINAL read needs, to merge over the caller's, its own result row
+        limit among them (``max_result_rows``: ``per_trace_limit`` rows for
+        each trace id given), so a caller's smaller limit on the rows of one
+        result never cuts this read short. ``project_id`` is required
+        (``UnscopedSpanReadError`` otherwise): a trace id can be held by
+        several projects and organizations.
+        """
+        _require_scope("trace_spans_query", project_id=project_id)
+        if not trace_ids:
+            raise ValueError("trace_ids must name at least one trace")
+        if "trace_id" not in columns:
+            raise ValueError("columns must include 'trace_id' — it keys the result")
+        select = _named_select(True, _projection_columns(list(columns)))
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
+        sql = (
+            f"SELECT {select} FROM spans FINAL "
+            "WHERE trace_id IN %(tids)s AND spans.project_id = %(pid)s "
+            "ORDER BY trace_id, start_time, id "
+            f"LIMIT {int(per_trace_limit)} BY trace_id"
+        )
+        params = {"tids": tuple(trace_ids), "pid": str(project_id)}
+        settings = {
+            **_FINAL_SKIP_INDEX_SETTINGS,
+            "max_result_rows": len(trace_ids) * int(per_trace_limit),
+        }
+        return sql, params, settings
+
+    def trace_spans(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> list[dict[str, Any]]:
+        """``trace_spans_query`` run on this reader: each span read as a dict
+        of ``columns``, in the order read, not hydrated from
+        ``trajectory_items``."""
+        sql, params, settings = self.trace_spans_query(
+            trace_ids,
+            project_id=project_id,
+            columns=columns,
+            per_trace_limit=per_trace_limit,
+        )
+        rows = self._client.query(sql, parameters=params, settings=settings)
+        return [_row_to_dict(list(columns), row) for row in rows.result_rows]
 
     def aggregate_by_session_ids(
         self,
