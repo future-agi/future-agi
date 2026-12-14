@@ -2,8 +2,8 @@
 A gateway log entry is stored only under an org that provably owns it: its
 key's org, confirmed by the org the gateway stamped on the entry. An entry
 whose key id is live in more than one org, whose live key carries no org stamp,
-or whose key belongs to another org than its stamp is quarantined: nothing of
-it is stored. Only the keys of the org an entry is stored under have
+whose key belongs to another org than its stamp, or which has no live key and
+two stamps naming different orgs is quarantined: nothing of it is stored. Only the keys of the org an entry is stored under have
 last_used_at bumped.
 """
 
@@ -163,6 +163,44 @@ class TestLogIngestionOwnerConflict:
             "gateway_key_id",
             "reason",
         }
+        assert "synthetic-body-123" not in repr(records)
+
+    @pytest.mark.parametrize(
+        "key_id", ["key-gone", None], ids=["unknown-key-id", "no-key-id"]
+    )
+    @pytest.mark.parametrize(
+        "first_stamp, second_stamp",
+        [("org_id", "key_org_id"), ("key_org_id", "org_id")],
+    )
+    def test_stamps_naming_two_orgs_without_a_live_key_are_quarantined(
+        self, organization, other_org, key_id, first_stamp, second_stamp
+    ):
+        # No live key to settle it and two real orgs claimed: either could be
+        # the owner, so nothing is stored under the org_id stamp alone.
+        entry = _entry("claims-1", key_id)
+        entry["metadata"] = {
+            first_stamp: str(organization.id),
+            second_stamp: str(other_org.id),
+        }
+
+        with capture_logs() as records:
+            count = ingest_request_logs([entry])
+
+        assert count == 0
+        assert AgentccRequestLog.all_objects.count() == 0
+        (conflict,) = _conflicts(records)
+        assert conflict["reason"] == "conflicting_org_claims"
+        assert conflict["request_id"] == "claims-1"
+        assert conflict["gateway_key_id"] == (key_id or "")
+        assert set(conflict) <= {
+            "event",
+            "log_level",
+            "request_id",
+            "gateway_key_id",
+            "reason",
+        }
+        (batch,) = [r for r in records if r["event"] == "log_ingestion_quarantined"]
+        assert batch["log_count"] == 1
         assert "synthetic-body-123" not in repr(records)
 
     def test_matching_entries_are_stored_while_unstamped_and_mismatched_are_quarantined(
