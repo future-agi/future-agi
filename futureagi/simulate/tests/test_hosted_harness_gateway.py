@@ -14779,3 +14779,199 @@ def test_launch_strict_ephemeral_key_failure_refuses_before_sandbox_or_attempt(
     finally:
         _ACTIVE_KEY_IDS.clear()
         cache.clear()
+
+
+@pytest.mark.django_db
+def test_start_chat_sandbox_activates_slot_before_capability_and_keeps_active_when_unclaimed_delete_fails(
+    organization, settings, monkeypatch
+):
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import SandboxNotFoundError
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-slot-activate-and-unclaimed-delete",
+    )
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+    scheduled_stops: list[tuple[Any, str]] = []
+
+    def _fake_stop_detached(conversation_id, provider_ref, *, delete_now=None):
+        if delete_now is not None and delete_now():
+            return
+        scheduled_stops.append((conversation_id, provider_ref))
+
+    monkeypatch.setattr(f"{_GATEWAY}.stop_detached_sandbox", _fake_stop_detached)
+
+    def _run_unclaimed_start(*, sandbox_id: str, delete_succeeds: bool) -> SandboxSlot:
+        conversation = SimpleNamespace(id=uuid.uuid4(), job_id=job.id)
+        observed_slot_during_cap: list[tuple[str, str]] = []
+
+        def _cap_lost(*_args, **_kwargs):
+            slot_now = SandboxSlot.no_workspace_objects.get(
+                kind=SandboxSlot.Kind.CHAT,
+                owner_id=str(conversation.id),
+            )
+            observed_slot_during_cap.append((slot_now.state, slot_now.provider_ref))
+            return None
+
+        monkeypatch.setattr(f"{_GATEWAY}.issue_conversation_capability", _cap_lost)
+
+        client = _Daytona()
+        client.sandbox.id = sandbox_id
+
+        def _get(ref, request_timeout=None):
+            del request_timeout
+            if ref != sandbox_id:
+                raise SandboxNotFoundError("missing", status_code=404)
+            return client.sandbox
+
+        def _delete(_sandbox, **_kwargs):
+            if not delete_succeeds:
+                raise RuntimeError("transient provider delete error")
+            return True
+
+        client.get = _get
+        client.delete = _delete
+
+        result = _make_gateway_with_client(client)._start_chat_sandbox(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://platform.example.com",
+        )
+        assert result is None
+        assert observed_slot_during_cap == [(SandboxSlot.State.ACTIVE, sandbox_id)]
+        return SandboxSlot.no_workspace_objects.get(
+            kind=SandboxSlot.Kind.CHAT,
+            owner_id=str(conversation.id),
+        )
+
+    # 1. When delete fails on an unclaimed chat sandbox, slot stays ACTIVE for async cleanup/reaper.
+    failed_delete_slot = _run_unclaimed_start(
+        sandbox_id="sbx-chat-unclaimed-fail", delete_succeeds=False
+    )
+    assert failed_delete_slot.state == SandboxSlot.State.ACTIVE
+    assert failed_delete_slot.provider_ref == "sbx-chat-unclaimed-fail"
+    assert len(scheduled_stops) == 1
+    assert scheduled_stops[0][1] == "sbx-chat-unclaimed-fail"
+
+    # 2. When delete succeeds on an unclaimed chat sandbox, slot is released cleanly.
+    succeeded_delete_slot = _run_unclaimed_start(
+        sandbox_id="sbx-chat-unclaimed-ok", delete_succeeds=True
+    )
+    assert succeeded_delete_slot.state == SandboxSlot.State.RELEASED
+
+
+@pytest.mark.django_db
+def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_delete_fails(
+    organization, settings, monkeypatch
+):
+    from django.db import DatabaseError
+
+    from simulate.models import SandboxSlot
+    from simulate.services import sandbox_admission
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+
+    # 1. activate_slot raises DatabaseError AND live sandbox delete fails -> slot MUST NOT be released.
+    job_unconfirmed, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="launch-activate-db-err-delete-fails",
+    )
+    dec_unconfirmed = sandbox_admission.try_acquire_hosted_job_slot(
+        str(job_unconfirmed.id)
+    )
+    assert dec_unconfirmed.admitted and dec_unconfirmed.slot_id is not None
+
+    client_fail = _Daytona()
+    client_fail.sandbox.id = "sbx-live-db-err-keep"
+    delete_attempts: list[str] = []
+
+    def _delete_fails(_client, provider_ref):
+        delete_attempts.append(provider_ref)
+        return False
+
+    monkeypatch.setattr(
+        f"{_GATEWAY}.activate_slot",
+        Mock(side_effect=DatabaseError("db connection lost")),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.delete_provider_sandbox_confirm_gone",
+        _delete_fails,
+    )
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(DatabaseError, match="db connection lost"),
+    ):
+        _make_gateway_with_client(client_fail).launch(
+            job_unconfirmed,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec_unconfirmed.slot_id,
+            supports_capacity_deferral=True,
+        )
+
+    assert delete_attempts == ["sbx-live-db-err-keep"]
+    kept_slot = SandboxSlot.no_workspace_objects.get(id=dec_unconfirmed.slot_id)
+    assert kept_slot.state == SandboxSlot.State.ACQUIRING
+
+    # 2. activate_slot raises DatabaseError AND live sandbox delete confirms gone -> slot IS released.
+    job_confirmed, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="launch-activate-db-err-delete-ok",
+    )
+    dec_confirmed = sandbox_admission.try_acquire_hosted_job_slot(str(job_confirmed.id))
+    assert dec_confirmed.admitted and dec_confirmed.slot_id is not None
+
+    client_ok = _Daytona()
+    client_ok.sandbox.id = "sbx-live-db-err-gone"
+    monkeypatch.setattr(
+        f"{_GATEWAY}.delete_provider_sandbox_confirm_gone",
+        lambda _client, _ref: True,
+    )
+    with (
+        patch(
+            "simulate.services.harness_capacity.configured_capacity",
+            return_value=selected_capacity,
+        ),
+        pytest.raises(DatabaseError, match="db connection lost"),
+    ):
+        _make_gateway_with_client(client_ok).launch(
+            job_confirmed,
+            endpoint_base_url="https://platform.example.com",
+            slot_id=dec_confirmed.slot_id,
+            supports_capacity_deferral=True,
+        )
+
+    released_slot = SandboxSlot.no_workspace_objects.get(id=dec_confirmed.slot_id)
+    assert released_slot.state == SandboxSlot.State.RELEASED
+    assert released_slot.release_reason == "activate_slot_failed"

@@ -2672,3 +2672,234 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
     slot = SandboxSlot.no_workspace_objects.get(id=decision.slot_id)
     assert slot.state == SandboxSlot.State.ACTIVE
     assert slot.provider_ref == "sbx-replaced-1"
+
+
+@pytest.mark.django_db
+def test_record_launch_failure_recovery_preserves_active_slot_and_releases_pending_slots(
+    settings,
+):
+    import asyncio
+
+    from simulate.temporal.activities.hosted_harness_gateway import (
+        record_hosted_harness_launch_failure,
+        recover_or_release_hosted_harness_launch,
+    )
+    from simulate.temporal.types.hosted_harness_gateway import (
+        HostedHarnessLaunchFailureInput,
+        HostedHarnessLaunchRecoveryInput,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 10
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+
+    org = _make_org("recover-active-guard-org")
+    now = timezone.now()
+
+    # Active slots on deleted, terminal, and non-terminal jobs must stay ACTIVE
+    # during launch-failure recovery so the reconciler confirms sandbox deletion first.
+    deleted_job = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+    deleted_job.deleted = True
+    deleted_job.save(update_fields=["deleted", "updated_at"])
+
+    terminal_job = _make_job(org, state=HostedHarnessJob.State.CANCELED)
+    admitted_job = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+
+    active_cases = [
+        (deleted_job, "sbx-live-deleted"),
+        (terminal_job, "sbx-live-terminal"),
+        (admitted_job, "sbx-live-admitted"),
+    ]
+    for job, provider_ref in active_cases:
+        slot = SandboxSlot.no_workspace_objects.create(
+            organization=org,
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(job.id),
+            provider_ref=provider_ref,
+            state=SandboxSlot.State.ACTIVE,
+            enqueued_at=now - timedelta(seconds=30),
+            acquired_at=now - timedelta(seconds=30),
+            lease_expires_at=now + timedelta(minutes=30),
+        )
+        asyncio.run(
+            record_hosted_harness_launch_failure(
+                HostedHarnessLaunchFailureInput(
+                    job_id=str(job.id),
+                    code="launch_failed",
+                    message="launch failed",
+                    slot_id=str(slot.id),
+                )
+            )
+        )
+        slot.refresh_from_db()
+        assert slot.state == SandboxSlot.State.ACTIVE
+        assert slot.provider_ref == provider_ref
+
+    # recover_or_release must also leave an ACTIVE slot untouched when an attempt
+    # row already exists on a terminal job (reaper/cleanup owns release).
+    terminal_with_attempt = _make_job(org, state=HostedHarnessJob.State.FAILED)
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=terminal_with_attempt,
+        attempt_number=1,
+        state=HostedHarnessAttempt.State.FAILED,
+        provider_ref="sbx-live-attempt-1",
+    )
+    active_attempt_slot = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(terminal_with_attempt.id),
+        provider_ref="sbx-live-attempt-1",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=now - timedelta(seconds=30),
+        acquired_at=now - timedelta(seconds=30),
+        lease_expires_at=now + timedelta(minutes=30),
+    )
+    asyncio.run(
+        recover_or_release_hosted_harness_launch(
+            HostedHarnessLaunchRecoveryInput(
+                job_id=str(terminal_with_attempt.id),
+                slot_id=str(active_attempt_slot.id),
+            )
+        )
+    )
+    active_attempt_slot.refresh_from_db()
+    assert active_attempt_slot.state == SandboxSlot.State.ACTIVE
+
+    # Pending (ACQUIRING / WAITING) slots and expired-lease fences are still released.
+    pending_job = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
+    acquiring_slot = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(pending_job.id),
+        state=SandboxSlot.State.ACQUIRING,
+        enqueued_at=now - timedelta(seconds=10),
+        acquired_at=now - timedelta(seconds=10),
+        lease_expires_at=now + timedelta(seconds=60),
+    )
+    asyncio.run(
+        record_hosted_harness_launch_failure(
+            HostedHarnessLaunchFailureInput(
+                job_id=str(pending_job.id),
+                code="launch_failed",
+                message="launch failed",
+                slot_id=str(acquiring_slot.id),
+            )
+        )
+    )
+    acquiring_slot.refresh_from_db()
+    assert acquiring_slot.state == SandboxSlot.State.RELEASED
+    assert acquiring_slot.release_reason == "launch_failed"
+
+    expired_job = _make_job(org, state=HostedHarnessJob.State.CANCELED)
+    expired_slot = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(expired_job.id),
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+        enqueued_at=now - timedelta(minutes=5),
+        acquired_at=now - timedelta(minutes=5),
+        released_at=now - timedelta(minutes=1),
+        lease_expires_at=now - timedelta(minutes=1),
+    )
+    asyncio.run(
+        record_hosted_harness_launch_failure(
+            HostedHarnessLaunchFailureInput(
+                job_id=str(expired_job.id),
+                code="launch_failed",
+                message="launch failed",
+                slot_id=str(expired_slot.id),
+            )
+        )
+    )
+    expired_slot.refresh_from_db()
+    assert expired_slot.state == SandboxSlot.State.RELEASED
+    assert expired_slot.release_reason == "terminal"
+
+
+@pytest.mark.django_db
+def test_reconciler_and_delete_confirm_gone_pass_fail_fast_429_to_provider_get(
+    settings,
+):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.sandbox_admission import (
+        delete_provider_sandbox_confirm_gone,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+
+    class _RateLimitedProbeProvider:
+        def __init__(self, *, delete_returns_false: bool = False) -> None:
+            self.get_calls: list[tuple[str, bool]] = []
+            self._delete_returns_false = delete_returns_false
+
+        def get(
+            self,
+            provider_ref: str,
+            *,
+            request_timeout: int | None = None,
+            fail_fast_429: bool = False,
+        ):
+            del request_timeout
+            self.get_calls.append((provider_ref, fail_fast_429))
+            if self._delete_returns_false and len(self.get_calls) == 1:
+                return SimpleNamespace(id=provider_ref)
+            raise SandboxCapacityError(
+                "429: probe rate limited", status_code=429, retry_after_seconds=2.0
+            )
+
+        def delete(self, _sandbox, *, timeout: int, wait: bool) -> bool:
+            del timeout, wait
+            return not self._delete_returns_false
+
+    # 1. delete_provider_sandbox_confirm_gone passes fail_fast_429=True on initial get.
+    spy_initial = _RateLimitedProbeProvider()
+    with pytest.raises(SandboxCapacityError):
+        delete_provider_sandbox_confirm_gone(spy_initial, "sbx-del-429-a")
+    assert spy_initial.get_calls == [("sbx-del-429-a", True)]
+
+    # 2. delete_provider_sandbox_confirm_gone passes fail_fast_429=True on post-delete confirm get.
+    spy_confirm = _RateLimitedProbeProvider(delete_returns_false=True)
+    with pytest.raises(SandboxCapacityError):
+        delete_provider_sandbox_confirm_gone(spy_confirm, "sbx-del-429-b")
+    assert spy_confirm.get_calls == [
+        ("sbx-del-429-b", True),
+        ("sbx-del-429-b", True),
+    ]
+
+    # 3. reconcile_sandbox_slots passes fail_fast_429=True and aborts cleanly on 429.
+    org = _make_org("reconcile-fail-fast-org")
+    now = timezone.now()
+    slot_a = SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.CHAT,
+        owner_id="chat-probe-1",
+        provider_ref="sbx-probe-429-1",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=now - timedelta(minutes=10),
+        acquired_at=now - timedelta(minutes=10),
+        lease_expires_at=now + timedelta(minutes=30),
+        last_heartbeat_at=now - timedelta(minutes=10),
+    )
+    SandboxSlot.no_workspace_objects.create(
+        organization=org,
+        kind=SandboxSlot.Kind.CHAT,
+        owner_id="chat-probe-2",
+        provider_ref="sbx-probe-429-2",
+        state=SandboxSlot.State.ACTIVE,
+        enqueued_at=now - timedelta(minutes=9),
+        acquired_at=now - timedelta(minutes=9),
+        lease_expires_at=now + timedelta(minutes=30),
+        last_heartbeat_at=now - timedelta(minutes=9),
+    )
+    spy_reconcile = _RateLimitedProbeProvider()
+    with patch(
+        "simulate.services.sandbox_admission._reconcile_provider",
+        return_value=spy_reconcile,
+    ):
+        counts = reconcile_sandbox_slots()
+    assert counts["reconciled_dead_sandboxes"] == 0
+    assert len(spy_reconcile.get_calls) == 1
+    assert spy_reconcile.get_calls[0][1] is True
+    slot_a.refresh_from_db()
+    assert slot_a.state == SandboxSlot.State.ACTIVE

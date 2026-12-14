@@ -955,6 +955,8 @@ def test_e2b_create_and_get_fail_fast_on_rate_limit_without_retrying(
 
     fake_e2b = None
     calls = {"create": 0, "connect": 0}
+    sleeps: list[float] = []
+    connect_mode = {"succeed_on": None}
 
     class _RateLimitedSandbox:
         @classmethod
@@ -963,19 +965,23 @@ def test_e2b_create_and_get_fail_fast_on_rate_limit_without_retrying(
             raise fake_e2b.RateLimitException("429: too many sandboxes")
 
         @classmethod
-        def connect(cls, _sandbox_id, **_kwargs):
+        def connect(cls, sandbox_id, **_kwargs):
             calls["connect"] += 1
+            if (
+                connect_mode["succeed_on"] is not None
+                and calls["connect"] >= connect_mode["succeed_on"]
+            ):
+                return SimpleNamespace(
+                    sandbox_id=sandbox_id,
+                    traffic_access_token="tok",
+                    commands=SimpleNamespace(),
+                    files=SimpleNamespace(),
+                )
             raise fake_e2b.RateLimitException("429: probe rate limited")
 
     fake_e2b = _rich_e2b_module(_RateLimitedSandbox)
     monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
-    monkeypatch.setattr(
-        e2b_mod.time,
-        "sleep",
-        lambda _delay: (_ for _ in ()).throw(
-            AssertionError("create/get must not sleep or retry on provider 429")
-        ),
-    )
+    monkeypatch.setattr(e2b_mod.time, "sleep", lambda delay: sleeps.append(delay))
     settings.E2B_API_KEY = "e2b-key"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
     settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
@@ -989,15 +995,27 @@ def test_e2b_create_and_get_fail_fast_on_rate_limit_without_retrying(
 
     provider = E2BSandboxRuntimeProvider()
 
+    # 1. create() always fails fast on 429 with zero retries/sleeps.
     with pytest.raises(SandboxCapacityError) as create_exc:
         provider.create(_spec(), timeout=60)
     assert create_exc.value.status_code == 429
     assert calls["create"] == 1
+    assert sleeps == []
 
+    # 2. get(..., fail_fast_429=True) fails fast on 429 for bounded reconciler/delete probes.
     with pytest.raises(SandboxCapacityError) as get_exc:
-        provider.get("sbx-probe-1", request_timeout=5)
+        provider.get("sbx-probe-1", request_timeout=5, fail_fast_429=True)
     assert get_exc.value.status_code == 429
     assert calls["connect"] == 1
+    assert sleeps == []
+
+    # 3. Default get() keeps 429 retry resilience for live in-flight run/chat/cancel callers.
+    calls["connect"] = 0
+    connect_mode["succeed_on"] = 3
+    reconnected = provider.get("sbx-inflight-1", request_timeout=5)
+    assert reconnected.id == "sbx-inflight-1"
+    assert calls["connect"] == 3
+    assert len(sleeps) == 2
 
 
 def test_daytona_rate_limit_maps_to_sandbox_capacity_error_with_retry_after(
