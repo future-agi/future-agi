@@ -696,16 +696,6 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
             "observation_span_copy_pk_violation_falling_back",
             batch_size=len(spans_to_create),
         )
-        for span in spans_to_create:
-            for field in ObservationSpan._meta.concrete_fields:
-                if field.get_internal_type() == "JSONField" or isinstance(
-                    getattr(span, field.attname, None), str
-                ):
-                    setattr(
-                        span,
-                        field.attname,
-                        _strip_null_chars(getattr(span, field.attname)),
-                    )
         ObservationSpan.objects.bulk_create(
             spans_to_create,
             ignore_conflicts=True,
