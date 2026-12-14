@@ -62,6 +62,11 @@ class ToolContext:
     # The session is one support started for the user, not the user's own sign-in.
     # None means not known: the member and key tools refuse unless it is False.
     support_session: bool | None = field(default=None, kw_only=True)
+    # Explicit organization-wide scope granted by a transport (such as Falcon
+    # when an org Admin/Owner connects with no active workspace). Only applies
+    # when ``workspace`` is None; False keeps no-workspace contexts narrowed to
+    # the organization's default workspace.
+    organization_wide: bool = field(default=False, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an

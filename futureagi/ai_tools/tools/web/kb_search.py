@@ -6,8 +6,7 @@ relevant content chunks. Uses the EmbeddingManager + ClickHouse
 vector database internally.
 """
 
-from typing import Optional
-from uuid import UUID
+from typing import Any
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -19,25 +18,60 @@ from ai_tools.registry import register_tool
 logger = structlog.get_logger(__name__)
 
 
+def _caller_has_organization_wide_access(
+    context: ToolContext, organization: Any
+) -> bool:
+    """Return whether ``context.user`` holds organization-wide workspace access."""
+    user = getattr(context, "user", None)
+    check = getattr(user, "has_global_workspace_access", None)
+    if not callable(check):
+        return False
+    return bool(check(organization))
+
+
 def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     """Return whether the caller's organization and workspace can see the KB.
 
-    Uses the same workspace visibility rule as the knowledge base views. A
-    context without a workspace is limited to the caller's organization.
+    Uses ``model_hub.services.knowledge_base_scope``. With a workspace, only
+    live knowledge bases usable from that active workspace of the organization
+    are visible. Without a workspace, a context sees what the organization's
+    active default workspace sees, unless ``context.organization_wide``
+    explicitly grants organization-wide scope to an authorized caller.
     """
-    from model_hub.models.develop_dataset import KnowledgeBaseFile
-    from model_hub.utils.workspace_scope import workspace_filter
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        resolve_scoped_knowledge_base,
+    )
 
-    try:
-        kb_uuid = UUID(str(kb_id))
-    except (TypeError, ValueError):
+    organization = getattr(context, "organization", None)
+    if organization is None:
+        return False
+    organization_id = getattr(organization, "pk", getattr(organization, "id", None))
+    if organization_id is None:
         return False
 
-    return KnowledgeBaseFile.no_workspace_objects.filter(
-        workspace_filter(context.workspace),
-        id=kb_uuid,
-        organization_id=context.organization_id,
-    ).exists()
+    workspace = getattr(context, "workspace", None)
+    if workspace is not None:
+        workspace_id = getattr(workspace, "pk", getattr(workspace, "id", None))
+        if workspace_id is None:
+            return False
+    else:
+        workspace_id = None
+    organization_wide = (
+        workspace is None
+        and bool(getattr(context, "organization_wide", False))
+        and _caller_has_organization_wide_access(context, organization)
+    )
+    try:
+        resolve_scoped_knowledge_base(
+            kb_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            organization_wide=organization_wide,
+        )
+    except KnowledgeBaseUnavailable:
+        return False
+    return True
 
 
 class KBSearchInput(PydanticBaseModel):
