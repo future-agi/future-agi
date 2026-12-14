@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import time
 from collections import Counter
 from functools import lru_cache
-import time
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -60,110 +60,21 @@ def test_execution_reference_plan(rows):
     return plan
 
 
-# Calls hang off this fixture's own executions and write only their own table,
-# so a call fixture can never change an already measured registry table.
-CALL_EXECUTION_REFERENCE_MODELS = {
-    ("simulate", "CallExecution"): "simulate_call_execution"
-}
-CALLS_PER_EXECUTION = 4
-# Reviewed source inventory: BaseModel fields plus every CallExecution field,
-# including the deprecated vapi_cost_cents that Django still maps.
-CALL_EXECUTION_FIELDS = [
-    "id",
-    "created_at",
-    "updated_at",
-    "deleted",
-    "deleted_at",
-    "test_execution",
-    "simulation_call_type",
-    "scenario",
-    "phone_number",
-    "service_provider_call_id",
-    "status",
-    "started_at",
-    "completed_at",
-    "duration_seconds",
-    "recording_url",
-    "cost_cents",
-    "call_metadata",
-    "error_message",
-    "provider_call_data",
-    "monitor_call_data",
-    "logs_ingested_at",
-    "logs_summary",
-    "customer_logs_summary",
-    "stereo_recording_url",
-    "customer_log_url",
-    "call_summary",
-    "ended_reason",
-    "stt_cost_cents",
-    "llm_cost_cents",
-    "tts_cost_cents",
-    "storage_cost_cents",
-    "vapi_cost_cents",
-    "overall_score",
-    "response_time_ms",
-    "assistant_id",
-    "customer_number",
-    "call_type",
-    "ended_at",
-    "analysis_data",
-    "evaluation_data",
-    "message_count",
-    "transcript_available",
-    "recording_available",
-    "row_id",
-    "eval_outputs",
-    "tool_outputs",
-    "agent_version",
-    "customer_call_id",
-    "customer_cost_cents",
-    "customer_cost_breakdown",
-    "customer_latency_metrics",
-    "avg_agent_latency_ms",
-    "user_interruption_count",
-    "user_interruption_rate",
-    "user_wpm",
-    "bot_wpm",
-    "talk_ratio",
-    "ai_interruption_count",
-    "ai_interruption_rate",
-    "avg_stop_time_after_interruption_ms",
-    "conversation_metrics_data",
-]
-CALL_COHORTS = tuple(
-    f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
-)
-
-
-def call_cohort(ordinal):
-    # Mirrors call_shape() in CALL_ROWS; the unit tests compare the two.
-    execution, slot = divmod(ordinal, CALLS_PER_EXECUTION)
+def _run_in_block(execution):
+    # Mirrors run_index() in ROWS; the unit tests compare the two.
     spread = (execution % BLOCK_ROWS) * 61803 % BLOCK_ROWS
-    run = spread * spread * RUNS_PER_BLOCK // (BLOCK_ROWS * BLOCK_ROWS)
-    status = execution_status(execution)
-    if status == "cancelled":
-        status = "completed" if slot < 2 else "cancelled"
-    elif status == "completed" and slot == 3 and (execution // 20) % 2 == 1:
-        status = "failed"
-    return ("text" if run % 3 == 0 else "voice") + ":" + status
+    return spread * spread * RUNS_PER_BLOCK // (BLOCK_ROWS * BLOCK_ROWS)
 
 
-@lru_cache(maxsize=None)
-def _call_cohort_counts(stop):
-    return Counter(call_cohort(ordinal) for ordinal in range(stop))
-
-
-def call_execution_reference_plan(rows):
-    # Cohorts repeat every BLOCK_ROWS executions (a multiple of the 40-execution
-    # status cycle), so one counted block scales to any accepted size.
-    period = BLOCK_ROWS * CALLS_PER_EXECUTION
-    blocks, tail = divmod(rows, period)
-    counts = Counter(_call_cohort_counts(tail))
-    if blocks:
-        for name, count in _call_cohort_counts(period).items():
-            counts[name] += blocks * count
-    return {name: counts[name] for name in CALL_COHORTS}
+@lru_cache(maxsize=2)
+def _block_summary(rows):
+    counts = Counter(_run_in_block(index) for index in range(rows))
+    return {
+        "executions": rows,
+        "runs": len(counts),
+        "busiest": max(counts.values()),
+        "quietest": min(counts.values()),
+    }
 
 
 ROWS = (
@@ -393,6 +304,113 @@ print(json.dumps(result))
 """
 )
 
+# Calls hang off this fixture's own executions and write only their own table,
+# so a call fixture can never change an already measured registry table.
+CALL_EXECUTION_REFERENCE_MODELS = {
+    ("simulate", "CallExecution"): "simulate_call_execution"
+}
+CALLS_PER_EXECUTION = 4
+# Reviewed source inventory: BaseModel fields plus every CallExecution field,
+# including the deprecated vapi_cost_cents that Django still maps.
+CALL_EXECUTION_FIELDS = [
+    "id",
+    "created_at",
+    "updated_at",
+    "deleted",
+    "deleted_at",
+    "test_execution",
+    "simulation_call_type",
+    "scenario",
+    "phone_number",
+    "service_provider_call_id",
+    "status",
+    "surface_measurement_status",
+    "started_at",
+    "completed_at",
+    "duration_seconds",
+    "recording_url",
+    "cost_cents",
+    "call_metadata",
+    "error_message",
+    "provider_call_data",
+    "monitor_call_data",
+    "logs_ingested_at",
+    "logs_summary",
+    "customer_logs_summary",
+    "stereo_recording_url",
+    "customer_log_url",
+    "call_summary",
+    "ended_reason",
+    "stt_cost_cents",
+    "llm_cost_cents",
+    "tts_cost_cents",
+    "storage_cost_cents",
+    "vapi_cost_cents",
+    "overall_score",
+    "response_time_ms",
+    "assistant_id",
+    "customer_number",
+    "call_type",
+    "ended_at",
+    "analysis_data",
+    "evaluation_data",
+    "message_count",
+    "transcript_available",
+    "recording_available",
+    "row_id",
+    "eval_outputs",
+    "tool_outputs",
+    "agent_version",
+    "customer_call_id",
+    "customer_cost_cents",
+    "customer_cost_breakdown",
+    "customer_latency_metrics",
+    "avg_agent_latency_ms",
+    "user_interruption_count",
+    "user_interruption_rate",
+    "user_wpm",
+    "bot_wpm",
+    "talk_ratio",
+    "ai_interruption_count",
+    "ai_interruption_rate",
+    "avg_stop_time_after_interruption_ms",
+    "conversation_metrics_data",
+]
+CALL_COHORTS = tuple(
+    f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
+)
+
+
+def call_cohort(ordinal):
+    # Mirrors call_shape() in CALL_ROWS; the unit tests compare the two.
+    execution, slot = divmod(ordinal, CALLS_PER_EXECUTION)
+    spread = (execution % BLOCK_ROWS) * 61803 % BLOCK_ROWS
+    run = spread * spread * RUNS_PER_BLOCK // (BLOCK_ROWS * BLOCK_ROWS)
+    status = execution_status(execution)
+    if status == "cancelled":
+        status = "completed" if slot < 2 else "cancelled"
+    elif status == "completed" and slot == 3 and (execution // 20) % 2 == 1:
+        status = "failed"
+    return ("text" if run % 3 == 0 else "voice") + ":" + status
+
+
+@lru_cache(maxsize=None)
+def _call_cohort_counts(stop):
+    return Counter(call_cohort(ordinal) for ordinal in range(stop))
+
+
+def call_execution_reference_plan(rows):
+    # Cohorts repeat every BLOCK_ROWS executions (a multiple of the 40-execution
+    # status cycle), so one counted block scales to any accepted size.
+    period = BLOCK_ROWS * CALLS_PER_EXECUTION
+    blocks, tail = divmod(rows, period)
+    counts = Counter(_call_cohort_counts(tail))
+    if blocks:
+        for name, count in _call_cohort_counts(period).items():
+            counts[name] += blocks * count
+    return {name: counts[name] for name in CALL_COHORTS}
+
+
 # The call programs extend ROWS rather than editing it, so the test execution
 # programs above stay byte-identical for runs that already replayed them.
 CALL_ROWS = (
@@ -611,11 +629,8 @@ def _verify(driver, arguments, *, prefix, require):
         if block is not None:
             require(
                 isinstance(block, dict)
-                and set(block) == {"executions", "runs", "busiest", "quietest"}
                 and all(type(value) is int for value in block.values())
-                and block["executions"] == min(BLOCK_ROWS, arguments["rows"] - start)
-                and 0 < block["runs"] <= RUNS_PER_BLOCK
-                and block["quietest"] < block["busiest"]
+                and block == _block_summary(min(BLOCK_ROWS, arguments["rows"] - start))
             )
             blocks.append(block)
     require(totals == test_execution_reference_plan(arguments["rows"]))
