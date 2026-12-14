@@ -71,13 +71,6 @@
       "restart": "unless-stopped",
       "mounts": []
     },
-    "omega-gateway": {
-      "profiles": [
-        "omega"
-      ],
-      "restart": "unless-stopped",
-      "mounts": []
-    },
     "postgres": {
       "profiles": [],
       "restart": "unless-stopped",
@@ -133,23 +126,17 @@
   },
   "service_storage": {
     "app": {
-      "volumes": [
-        "app-data"
-      ],
+      "volumes": ["app-data"],
       "ephemeral": false,
       "reason": "All durable embedded service state is under /data; Redis and container scratch are ephemeral"
     },
     "postgres": {
-      "volumes": [
-        "postgres-data"
-      ],
+      "volumes": ["postgres-data"],
       "ephemeral": false,
       "reason": "The PostgreSQL data directory is cold-archived before target startup"
     },
     "clickhouse": {
-      "volumes": [
-        "clickhouse-data"
-      ],
+      "volumes": ["clickhouse-data"],
       "ephemeral": false,
       "reason": "The ClickHouse data directory is cold-archived before target startup"
     },
@@ -162,11 +149,6 @@
       "volumes": [],
       "ephemeral": true,
       "reason": "Optional sandbox profile is unqualified for automatic updates; execution scratch is disposable"
-    },
-    "omega-gateway": {
-      "volumes": [],
-      "ephemeral": true,
-      "reason": "Optional omega profile is unqualified for automatic updates; stateless gateway proxy"
     }
   },
   "bind_coverage": {

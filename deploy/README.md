@@ -763,47 +763,51 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 ## Omega gateway (`--profile omega`, optional)
 
-By default, Standalone and Distributed Compose do not start the Omega gateway:
-the UI nginx answers `GET /omega/api/healthz` with `200 {"live":false}` (and
-`/omega/api/*` with `404` JSON), keeping the Omega **Agent infrastructure**
-routes hidden.
+By default, neither `docker-compose.yml` nor `docker-compose.distributed.yml`
+starts an Omega gateway. With no upstream configured, nginx answers
+`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}` and `/omega/api/*`
+with HTTP 404 JSON, keeping the **Agent infrastructure** (Console, Deployments,
+Sandboxes) sidebar group hidden.
 
-To enable **Console**, **Deployments**, and **Sandboxes** on a self-hosted
-Compose install without rebuilding the frontend image:
+To run the Omega gateway alongside a self-hosted install, layer the matching
+Compose overlay and enable the `omega` profile:
 
-1. Start an Omega EE daemon reachable at `OMEGA_REMOTE_BASE_URL` (default
-   `http://host.docker.internal:8787`) and prepare your issuer JWKS and
-   host-events keyring (see `services/omega-gateway/scripts/init-selfhost.sh`
-   when present on the Omega platform line).
-2. Add the profile and runtime settings to `.env`:
+- **Standalone:**
+  ```bash
+  docker compose -f docker-compose.yml -f deploy/docker-compose.omega.standalone.yml --profile omega up -d
+  ```
+- **Distributed:**
+  ```bash
+  docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.omega.distributed.yml --profile omega up -d
+  ```
 
+Both overlays start `omega-gateway` (bound to `127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}`
+and `127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}`) and default `OMEGA_GATEWAY_UPSTREAM`
+and `OMEGA_CONSOLE_UPSTREAM` on `app` / `frontend` so nginx proxies
+`/omega/api/` and `/omega/console/` automatically.
+
+### Required configuration for end-to-end Omega pages
+
+1. **Reachable Omega EE & signing keys (`.env`):**
+   - Set `OMEGA_REMOTE_BASE_URL` to your reachable Omega EE endpoint (defaults to
+     `http://host.docker.internal:8787`).
+   - Provide the gateway signing key variables required by `omega-gateway`
+     (`OMEGA_GATEWAY_HOST_EVENTS_PRIVATE_KEY` / key ID `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID`).
+   - Override `OMEGA_GATEWAY_IMAGE` if pulling from a private registry.
+2. **Runtime frontend toggle (no image rebuild required):**
+   - `VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are injected at container
+     start by `frontend/docker-entrypoint.sh` into `/config.js`.
+   - Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`,
+     or set `VITE_OMEGA_CONSOLE=true` / `false` in `.env` and restart `app` or
+     `frontend` to override without rebuilding the image.
+3. **Admit your organization:**
    ```bash
-   COMPOSE_PROFILES=omega
-   VITE_OMEGA_CONSOLE=1
-   OMEGA_REMOTE_BASE_URL=http://host.docker.internal:8787
+   # Standalone:
+   docker compose exec app python manage.py omega_rollout allow <org_id>
+   # Distributed:
+   docker compose -f docker-compose.distributed.yml exec backend python manage.py omega_rollout allow <org_id>
    ```
 
-   On Distributed (`docker-compose.distributed.yml`), also set
-   `OMEGA_GATEWAY_UPSTREAM=http://omega-gateway:8088` and
-   `OMEGA_CONSOLE_UPSTREAM=http://omega-gateway:8089` so the `frontend` nginx
-   proxies `/omega/api/` and `/omega/console/` on the same origin. On
-   Standalone (`docker-compose.yml`), `COMPOSE_PROFILES=omega` configures both
-   upstreams automatically at container boot.
-3. Bring up the stack with the `omega` profile:
-
-   ```bash
-   docker compose --profile omega up -d
-   ```
-
-4. Admit your organization to the Omega surfaces:
-
-   ```bash
-   docker compose exec app python manage.py omega_rollout allow --org <org-slug>
-   ```
-
-`VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are injected into `/config.js`
-at container start by `frontend/docker-entrypoint.sh`, so changing them only
-requires `docker compose up -d` (no image rebuild).
 
 ## Resource sizing
 

@@ -33,7 +33,7 @@ SOURCE_DIGESTS = {
     "standalone.py": "729b3b5c142b40c4d6f7a667bc8128c42f007f75aadde4997a362bc4f002037e",
     "volume_storage.py": "b4be2088a0fdf80fa82b3d92b0dd7766f9d73706cebe0a84e2a5cef5ab69a31a",
     "migration-apps.json": "9793a973ab06b44c9756746914aa5aeb21271050ae9d1a4ce02b912cccfd1563",
-    "automatic-layout.json": "5113f6062f17534b0cf0505ec8959fcae28c03240a59905c4997d3c1229093ae",
+    "automatic-layout.json": "99910d7fbef73f3a3d976c10b9d5ff06f9c1ce566f0b31aa15bbf83cbe2b07a4",
 }
 
 

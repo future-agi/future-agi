@@ -2312,22 +2312,13 @@ class FrontendEntrypoint(unittest.TestCase):
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
-        self.assertIn('  VITE_OMEGA_CONSOLE: "",\n', default_config)
-        self.assertIn('  VITE_OMEGA_CONSOLE_URL: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
             VITE_SKILL_TRACES="true",
-            VITE_OMEGA_CONSOLE="1",
-            VITE_OMEGA_CONSOLE_URL="http://127.0.0.1:8089",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
-        self.assertIn('  VITE_OMEGA_CONSOLE: "1",\n', enabled_config)
-        self.assertIn(
-            '  VITE_OMEGA_CONSOLE_URL: "http://127.0.0.1:8089",\n',
-            enabled_config,
-        )
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'

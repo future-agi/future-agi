@@ -1,0 +1,56 @@
+# Optional Omega gateway overlay for the Distributed self-host install.
+# Never included in the default stack.
+#
+# Usage:
+#   docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.omega.distributed.yml --profile omega up -d
+#
+# See deploy/README.md ("Omega gateway (--profile omega, optional)") for signing
+# keys, OMEGA_REMOTE_BASE_URL, and org admission (`manage.py omega_rollout allow`).
+
+services:
+  frontend:
+    environment:
+      # Auto-wire frontend nginx to the omega-gateway sidecar when this overlay is active.
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-http://omega-gateway:8088}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
+
+  omega-gateway:
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:latest}
+    profiles: ["omega"]
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}:8088"
+      - "127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}:8089"
+    environment:
+      OMEGA_GATEWAY_MODE: ${OMEGA_GATEWAY_MODE:-local-container}
+      HOST: "0.0.0.0"
+      PORT: "8088"
+      OMEGA_GATEWAY_BASE_PATH: /omega/api
+      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis}
+      OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
+      OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://backend/accounts/omega/session-exchange/}
+      OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
+      OMEGA_ASSERTION_ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
+      OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: ${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}
+      OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: ${OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}}
+      OMEGA_CONSOLE_PORT: "8089"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1"
+    restart: unless-stopped
