@@ -15,7 +15,10 @@ else is left as it was. Running it again changes nothing.
 
 from django.db import migrations
 
-# Reviewed update scope: the RunPython reads and rewrites only these tables.
+# Update scope: the RunPython reads and rewrites only these two tables.
+# Still needs a maintainer's "reviewer" (GitHub login) and "review" (PR
+# review-comment URL) before the update-safety gate passes; see
+# deploy/update/UPDATE_SAFETY.md. Never fill them in without that review.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -23,6 +26,16 @@ UPDATE_SAFETY = {
         "postgres:agentcc_guardrail_policy",
         "postgres:agentcc_org_config",
     ],
+    "mitigation": (
+        "Non-atomic RunPython over agentcc_guardrail_policy then agentcc_org_config in "
+        "primary-key pages of 500. Each changed row is written by its own single-row "
+        "UPDATE, so no table lock and no long transaction. It only moves plain-text "
+        "token/client_id/client_secret values into the policy's encrypted blob and puts "
+        "the placeholder where a push restores the same value. Rows whose blob cannot "
+        "be decrypted, or with no encryption key, are left as they were. A rerun changes "
+        "nothing. Reverse is a no-op; recovery restores the source snapshot."
+    ),
+    "large_volume_rehearsal": True,
 }
 
 
