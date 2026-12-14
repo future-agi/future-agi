@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import sys
+import time
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -40,12 +43,12 @@ class _FakeSharedRedis:
             bucket = self.zsets.setdefault(key, {})
             if slot_id in bucket:
                 bucket[slot_id] = expires_at
-                self.ttls_ms[key] = key_ttl_ms
+                self._grow_key_ttl(key, key_ttl_ms)
                 return [1, len(bucket)]
             if len(bucket) >= cap:
                 return [0, len(bucket)]
             bucket[slot_id] = expires_at
-            self.ttls_ms[key] = key_ttl_ms
+            self._grow_key_ttl(key, key_ttl_ms)
             return [1, len(bucket)]
         if script is e2b_mod._REKEY_SLOT_LUA:
             old_id = str(args[3])
@@ -54,7 +57,7 @@ class _FakeSharedRedis:
             bucket = self.zsets.setdefault(key, {})
             bucket.pop(old_id, None)
             bucket[new_id] = expires_at
-            self.ttls_ms[key] = key_ttl_ms
+            self._grow_key_ttl(key, key_ttl_ms)
             return len(bucket)
         if script is e2b_mod._EXTEND_SLOT_LUA:
             slot_id = str(args[3])
@@ -62,10 +65,20 @@ class _FakeSharedRedis:
             bucket = self.zsets.setdefault(key, {})
             if slot_id in bucket:
                 bucket[slot_id] = expires_at
-                self.ttls_ms[key] = key_ttl_ms
+                self._grow_key_ttl(key, key_ttl_ms)
                 return 1
             return 0
         raise AssertionError("unexpected Lua script")
+
+    def _grow_key_ttl(self, key: str, ttl_ms: int) -> None:
+        # Mirrors the Lua grow_key_ttl helper: the key TTL is only raised.
+        if self.pttl(key) < ttl_ms:
+            self.pexpire(key, ttl_ms)
+
+    def pttl(self, key: str) -> int:
+        if key not in self.zsets:
+            return -2
+        return self.ttls_ms.get(key, -1)
 
     def zremrangebyscore(self, key: str, _min: str, max_score: float) -> int:
         bucket = self.zsets.get(key)
@@ -419,6 +432,56 @@ def test_ttl_expiry_and_renew_ttl_reclaim_or_extend_shared_slots(monkeypatch, se
     sbx2 = provider.create(_spec(ttl_seconds=120), timeout=60)
     assert sbx2.id == "sbx-ttl-2"
     assert shared_redis.zcard(e2b_mod._PLATFORM_SLOT_KEY) == 1
+
+
+def _long_then_short_lease(store) -> None:
+    """A 2 h sandbox, then a create that reserves a pending slot and fails."""
+    assert store.acquire("pending-long", cap=80, lease_ttl_seconds=180)
+    store.rekey("pending-long", "sbx-long", lease_ttl_seconds=7_260)
+    assert store.acquire("pending-short", cap=80, lease_ttl_seconds=180)
+    store.release("pending-short")
+    store.acquire("pending-short-2", cap=80, lease_ttl_seconds=120)
+    store.rekey("pending-short-2", "sbx-short", lease_ttl_seconds=300)
+    store.extend("sbx-short", lease_ttl_seconds=120)
+
+
+@pytest.mark.parametrize("use_lua", [True, False])
+def test_short_lease_never_shortens_key_ttl_below_a_live_long_lease(use_lua):
+    shared_redis = _FakeSharedRedis()
+    if not use_lua:
+        shared_redis.eval = None  # non-Lua fallback branches
+    store = e2b_mod._PlatformSandboxSlotStore(
+        redis_client=shared_redis, clock=lambda: 10_000.0
+    )
+    _long_then_short_lease(store)
+    key = e2b_mod._PLATFORM_SLOT_KEY
+    long_lease_ms = (shared_redis.zscore(key, "sbx-long") - 10_000.0) * 1000
+    assert long_lease_ms == 7_260_000
+    assert shared_redis.pttl(key) >= long_lease_ms
+    assert shared_redis.zcard(key) == 2
+
+
+def test_real_redis_short_lease_keeps_long_lease_counted():
+    """Runs the shipped Lua scripts on a real Redis (skips when none is set)."""
+    redis = pytest.importorskip("redis")
+    url = os.getenv("E2B_SLOT_TEST_REDIS_URL") or os.getenv("REDIS_URL")
+    if not url:
+        pytest.skip("requires a Redis for the slot scripts")
+    try:
+        client = redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+        client.ping()
+    except (redis.RedisError, OSError) as exc:  # pragma: no cover - environment
+        pytest.skip(f"Redis unavailable: {type(exc).__name__}")
+    key = f"test:e2b-slots:{uuid.uuid4().hex}"
+    store = e2b_mod._PlatformSandboxSlotStore(redis_client=client, key=key)
+    try:
+        _long_then_short_lease(store)
+        remaining_ms = (float(client.zscore(key, "sbx-long")) - time.time()) * 1000
+        assert remaining_ms > 7_000_000
+        assert client.pttl(key) > remaining_ms
+        assert store.active_count() == 2
+    finally:
+        client.delete(key)
 
 
 def test_retry_after_header_honoured_and_capped(settings):

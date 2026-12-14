@@ -40,7 +40,20 @@ _PENDING_SLOT_MIN_LEASE_SECONDS = 180
 _SLOT_TTL_BUFFER_SECONDS = 60
 _MIN_SLOT_LEASE_SECONDS = 120
 
-_ACQUIRE_SLOT_LUA = """
+# The key holds every live lease, so its expiry must outlive the longest one.
+# Scripts only ever raise the key TTL (PTTL is -1 right after ZADD creates the
+# key), so a short lease written after a long one never drops the long lease.
+_GROW_KEY_TTL_LUA = """
+local function grow_key_ttl(key, ttl_ms)
+    if redis.call("PTTL", key) < ttl_ms then
+        redis.call("PEXPIRE", key, ttl_ms)
+    end
+end
+"""
+
+_ACQUIRE_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
 local expires_at = tonumber(ARGV[2])
@@ -50,7 +63,7 @@ local key_ttl_ms = tonumber(ARGV[5])
 redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
 if redis.call("ZSCORE", key, slot_id) then
     redis.call("ZADD", key, expires_at, slot_id)
-    redis.call("PEXPIRE", key, key_ttl_ms)
+    grow_key_ttl(key, key_ttl_ms)
     return {1, redis.call("ZCARD", key)}
 end
 local active = redis.call("ZCARD", key)
@@ -58,11 +71,14 @@ if active >= cap then
     return {0, active}
 end
 redis.call("ZADD", key, expires_at, slot_id)
-redis.call("PEXPIRE", key, key_ttl_ms)
+grow_key_ttl(key, key_ttl_ms)
 return {1, active + 1}
 """
+)
 
-_REKEY_SLOT_LUA = """
+_REKEY_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
 local expires_at = tonumber(ARGV[2])
@@ -72,11 +88,14 @@ local key_ttl_ms = tonumber(ARGV[5])
 redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
 redis.call("ZREM", key, old_id)
 redis.call("ZADD", key, expires_at, new_id)
-redis.call("PEXPIRE", key, key_ttl_ms)
+grow_key_ttl(key, key_ttl_ms)
 return redis.call("ZCARD", key)
 """
+)
 
-_EXTEND_SLOT_LUA = """
+_EXTEND_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
 local expires_at = tonumber(ARGV[2])
@@ -85,11 +104,12 @@ local key_ttl_ms = tonumber(ARGV[4])
 redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
 if redis.call("ZSCORE", key, slot_id) then
     redis.call("ZADD", key, expires_at, slot_id)
-    redis.call("PEXPIRE", key, key_ttl_ms)
+    grow_key_ttl(key, key_ttl_ms)
     return 1
 end
 return 0
 """
+)
 
 
 def _resolve_default_redis_client() -> Any | None:
@@ -145,6 +165,16 @@ class _PlatformSandboxSlotStore:
     def _key_ttl_ms(ttl_s: float) -> int:
         return max(60_000, int((ttl_s + 300.0) * 1000))
 
+    def _grow_key_ttl(self, client: Any, key_ttl_ms: int) -> None:
+        """Raise the key TTL to ``key_ttl_ms``; never shorten it."""
+        if not callable(getattr(client, "pexpire", None)):
+            return
+        if callable(getattr(client, "pttl", None)):
+            current = client.pttl(self._key)
+            if current is not None and int(current) >= key_ttl_ms:
+                return
+        client.pexpire(self._key, key_ttl_ms)
+
     def _prune_local_locked(self, now: float) -> None:
         expired = [sid for sid, exp in self._local_slots.items() if exp <= now]
         for sid in expired:
@@ -192,8 +222,7 @@ class _PlatformSandboxSlotStore:
                                 status_code=429,
                             )
                     client.zadd(self._key, {slot_id: expires_at})
-                    if callable(getattr(client, "pexpire", None)):
-                        client.pexpire(self._key, key_ttl_ms)
+                    self._grow_key_ttl(client, key_ttl_ms)
                     return True
             except SandboxProviderRetryableError:
                 raise
@@ -249,8 +278,7 @@ class _PlatformSandboxSlotStore:
                     if old_id:
                         client.zrem(self._key, old_id)
                     client.zadd(self._key, {new_id: expires_at})
-                    if callable(getattr(client, "pexpire", None)):
-                        client.pexpire(self._key, key_ttl_ms)
+                    self._grow_key_ttl(client, key_ttl_ms)
                     return
             except Exception as exc:  # noqa: BLE001 - best-effort Redis rekey
                 logger.warning(
@@ -291,8 +319,7 @@ class _PlatformSandboxSlotStore:
                     client.zremrangebyscore(self._key, "-inf", now)
                     if client.zscore(self._key, slot_id) is not None:
                         client.zadd(self._key, {slot_id: expires_at})
-                        if callable(getattr(client, "pexpire", None)):
-                            client.pexpire(self._key, key_ttl_ms)
+                        self._grow_key_ttl(client, key_ttl_ms)
                     return
             except Exception as exc:  # noqa: BLE001 - best-effort Redis extend
                 logger.warning(
