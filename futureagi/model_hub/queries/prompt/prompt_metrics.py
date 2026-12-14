@@ -750,7 +750,10 @@ def fetch_prompt_metrics_query_sql_cte(
 
         # Get filter conditions for eval metrics (WHERE clause for final SELECT)
         eval_metrics_where, eval_params_filter = (
-            FilterEngine.get_sql_filter_conditions_for_cte_eval_metrics(filters)
+            FilterEngine.get_sql_filter_conditions_for_cte_eval_metrics(
+                filters,
+                allowed_column_ids=_prompt_metric_eval_filter_ids(eval_configs),
+            )
         )
 
         # Materialize the filtered population once, then derive a count and a

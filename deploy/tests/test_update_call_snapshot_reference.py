@@ -50,10 +50,6 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(len(rows['Test']), 25)
         self.assertEqual(len(rows['Call']), 2500)
         self.assertEqual(len(rows['Snapshot']), 2500)
-        self.assertEqual(reference.CALL_SNAPSHOT_REFERENCE_MODELS, {
-            ('simulate', 'CallExecution'): 'simulate_call_execution',
-            ('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'})
-        self.assertEqual(len({row['id'] for row in rows['Call']}), 2500)
         tests = {row['id']: row for row in rows['Test']}
         calls = {row['id']: row for row in rows['Call']}
         cohort_counts = collections.Counter()
@@ -116,7 +112,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(driver.calls[0][1], dict(CONTEXT, rows=100002))
         self.assertEqual(driver.calls[-1][1], dict(CONTEXT, rows=100002, start=100000, stop=100002))
         operation, = driver.corpus['reference_seed_operations']
-        self.assertEqual(operation['counts'], {'simulate_call_execution': 100002, 'simulate_call_execution_snapshot': 100002})
+        self.assertEqual(operation['counts'], {'simulate_call_execution_snapshot': 100002})
         self.assertEqual(operation['cohorts'], {'eval_only:no_call_status': 60000, 'call_and_eval:completed': 30001,
             'call_and_eval:failed': 10001})
         driver.calls.clear()

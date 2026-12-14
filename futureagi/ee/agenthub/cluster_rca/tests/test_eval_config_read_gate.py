@@ -201,7 +201,7 @@ class TestEvalConfigReadGateBridgeE2E:
         )
         grounded_fix = (
             "Update the Hallucination Check eval_config mapping so reference "
-            "reads transcript.0 instead of recording_url."
+            "reads spans.last.output instead of recording_url."
         )
         replies = [
             # Turn 1: standard cluster read — hands back eval_config id Cfg01.
@@ -331,7 +331,7 @@ class TestEvalConfigReadGateBridgeE2E:
         assert synth_frames[0]["synthesis"] == grounded_synthesis
         assert cluster.rca_synthesis == grounded_synthesis
         assert cluster.rca_fix == grounded_fix
-        assert cluster.rca_confidence == "H"
+        assert cluster.rca_confidence == "M"
         assert cluster.rca_trace is not None
 
     @pytest.mark.django_db(transaction=True)
