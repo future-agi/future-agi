@@ -204,11 +204,14 @@ export function compileConsoleRouteManifest(
       }
     }
     const path = route.path;
-    // Browser routes are /workspace or /os; eeOnly never is.
+    // Browser routes are /workspace only, EE's own rule (the embed client refuses anything
+    // else); eeOnly never is. EE keeps its direct-client families (/os, /billing, /auth,
+    // /files) in eeOnly, so a manifest that lists one of them as a browser route is refused,
+    // and an eeOnly entry under /workspace is refused too.
     if (
       typeof path !== "string" ||
       !path.startsWith("/") ||
-      (surface === "browser") !== /^\/(?:workspace|os)(?:\/|$)/.test(path)
+      (surface === "browser") !== /^\/workspace(?:\/|$)/.test(path)
     ) {
       throw new Error(`Route ${String(path)} is in the wrong manifest list.`);
     }

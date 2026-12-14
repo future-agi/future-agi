@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "console-route-manifest/v1",
+  "about": "Synthetic test fixture in the shape of the manifest Omega EE serves: browser routes under /workspace only, and EE's direct-client families (/os, /billing, /auth, /files) in eeOnly. The routes are a small made-up sample, not EE's route list.",
+  "params": {
+    "id": "[^/]+",
+    "terminal": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    "org": "[^/]+",
+    "connector": "(?!(?:x-fixture-reserved)(?:/|$))[^/]+",
+    "rest": "[^/]+(?:/[^/]+)*"
+  },
+  "scopeParams": {
+    "org": "orgId"
+  },
+  "classes": {
+    "role": ["member", "admin", "owner"],
+    "body": ["none", "json", "bundle"],
+    "timeout": ["read", "write", "model", "stream"],
+    "rate": ["read", "write", "model-start", "channel", "trigger-ingress"]
+  },
+  "hidden": {},
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/workspace/x-fixture/items",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/workspace/x-fixture/items/{id}/children/{id}",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "POST",
+      "path": "/workspace/x-fixture/stop",
+      "role": "admin",
+      "emergency": "organization",
+      "body": "json",
+      "timeout": "write",
+      "rate": "write"
+    },
+    {
+      "method": "POST",
+      "path": "/workspace/triggers/{id}/events",
+      "role": "admin",
+      "body": "json",
+      "timeout": "write",
+      "rate": "trigger-ingress",
+      "credential": "trigger-signature",
+      "budgets": {
+        "sourceIpPerMinute": 60,
+        "triggerPerMinute": 20,
+        "workspacePerMinute": 120,
+        "verifiedConcurrencyPerTrigger": 4,
+        "verificationConcurrencyPerProcess": 32,
+        "runBudgetScope": "process"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/workspace/x-fixture/sessions/{id}/channel",
+      "role": "member",
+      "body": "json",
+      "timeout": "write",
+      "rate": "write",
+      "credential": "channel-mint"
+    },
+    {
+      "method": "GET",
+      "path": "/workspace/x-fixture/sessions/{id}/terminals/{terminal}/events",
+      "role": "member",
+      "body": "none",
+      "timeout": "stream",
+      "rate": "channel",
+      "credential": "channel"
+    }
+  ],
+  "eeOnly": [
+    {
+      "method": "GET",
+      "path": "/os/connectors",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/os/connectors/{connector}",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "POST",
+      "path": "/os/connectors/{connector}/oauth/start",
+      "role": "member",
+      "body": "json",
+      "timeout": "write",
+      "rate": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/os/custom-connectors",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/os/custom-connectors/{rest}",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/os/custom-connectors/{rest}",
+      "role": "admin",
+      "body": "none",
+      "timeout": "write",
+      "rate": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/os/x-fixture/events/{id}/deliveries/{id}",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/x-fixture-me",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/billing/accounts/{org}/x-fixture-usage",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    },
+    {
+      "method": "GET",
+      "path": "/files/{id}/content",
+      "role": "member",
+      "body": "none",
+      "timeout": "read",
+      "rate": "read"
+    }
+  ]
+}
