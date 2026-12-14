@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
+import logging
 import os
 import posixpath
 import re
+import shutil
 import stat
 import struct
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -16,18 +20,59 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as CompressionError
 
+tomllib: Any
 try:
-    import tomllib
+    import tomllib as _tomllib
+
+    tomllib = _tomllib
 except ModuleNotFoundError:
     try:
-        import tomli as tomllib
+        import tomli as _tomli
+
+        tomllib = _tomli
     except ModuleNotFoundError:
         tomllib = None
 
+yaml: Any
 try:
-    import yaml
+    import yaml as _yaml
+
+    yaml = _yaml
 except ModuleNotFoundError:
     yaml = None
+
+logger = logging.getLogger("simulate.prebuild_gate")
+
+_ANALYZER_FAULT_ERRORS = (
+    OSError,
+    ValueError,
+    TypeError,
+    KeyError,
+    RuntimeError,
+    AttributeError,
+    LookupError,
+    ArithmeticError,
+    RecursionError,
+    SyntaxError,
+    UnicodeError,
+)
+_ALK_SUBPROCESS_TIMEOUT_SECONDS = 15.0
+_ALK_SUBPROCESS_MAX_STDOUT_BYTES = 4 * 1024 * 1024
+_ALK_SUBPROCESS_GUARD_ENV = "_FA_PREBUILD_SUBPROCESS"
+_ALK_SUBPROCESS_SCRIPT = (
+    "import json, sys\n"
+    "from pathlib import Path\n"
+    "from fi.alk.harness.static_analyzer import analyze_target\n"
+    "req = json.loads(sys.stdin.read())\n"
+    "res = analyze_target(\n"
+    "    Path(req['target_dir']),\n"
+    "    repo_root=Path(req['repo_root']),\n"
+    "    subfolder=str(req.get('subfolder') or ''),\n"
+    "    use_llm_fallback=bool(req.get('use_llm_fallback')),\n"
+    "    llm_model=req.get('llm_model'),\n"
+    ")\n"
+    "sys.stdout.write(json.dumps(res if isinstance(res, dict) else {}))\n"
+)
 
 PREBUILD_MAX_FILES = 20_000
 PREBUILD_MAX_BYTES = 256 * 1024 * 1024
@@ -1201,7 +1246,7 @@ def _extract_runtime_deps(rel_name: str, text: str) -> tuple[set[str], bool]:
         if tomllib is not None:
             try:
                 data = tomllib.loads(text)
-            except Exception:
+            except (ValueError, TypeError):
                 data = None
             if isinstance(data, Mapping):
                 proj = data.get("project")
@@ -1681,7 +1726,7 @@ def _pyproject_has_workspace(path: Path) -> bool:
         return "[tool.uv.workspace]" in text and "members" in text
     try:
         data = tomllib.loads(text)
-    except Exception:
+    except (ValueError, TypeError):
         return False
     tool = data.get("tool")
     if not isinstance(tool, Mapping):
@@ -1711,6 +1756,617 @@ def _package_json_has_workspaces(path: Path) -> bool:
     return False
 
 
+_JS_FALLBACK_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+_JS_FALLBACK_SKIP_DIRS = (
+    PREBUILD_SKIP_DIRS
+    | _TEST_SKIP_NAMES
+    | frozenset({"public", "static", "styles", "components", "hooks", "ui", "coverage"})
+)
+_JS_FALLBACK_MAX_FILES = 300
+_JS_FALLBACK_MAX_FILE_BYTES = 256 * 1024
+_JS_IGNORED_ENV_NAMES = frozenset(
+    {
+        "NODE_ENV",
+        "PORT",
+        "HOST",
+        "HOSTNAME",
+        "PWD",
+        "HOME",
+        "PATH",
+        "CI",
+        "TZ",
+        "DEBUG",
+        "VERCEL",
+        "VERCEL_URL",
+        "VERCEL_ENV",
+        "VERCEL_REGION",
+        "NEXT_RUNTIME",
+        "NEXT_PHASE",
+        "NODE_OPTIONS",
+        "LOG_LEVEL",
+        "BASE_URL",
+        "APP_URL",
+        "SITE_URL",
+    }
+)
+_JS_ENV_PLACEHOLDER_RE = re.compile(
+    r"^(?:$|your[_ -]|add\s+your|replace[_ -]|changeme|placeholder|xxx+|"
+    r"sk-[.x*]+|pk-[.x*]+|<[^>]+>|enter[_ -]|paste[_ -]|put[_ -]|insert[_ -]|todo\b|"
+    r"[a-z0-9_]*api[_ -]?key[_ -]?here)",
+    re.IGNORECASE,
+)
+_JS_ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Z][A-Z0-9_]{1,127})\s*=\s*(.*)$")
+_JS_ENV_READ_RE = re.compile(
+    r"""(?<![\w$.])(?:(?:globalThis|global)\.)?(?:process\.env|import\.meta\.env|Bun\.env)"""
+    r"""(?:\.([A-Z][A-Z0-9_]{1,127})\b|\[\s*["'`]([A-Z][A-Z0-9_]{1,127})["'`]\s*\])"""
+    r"""|(?<![\w$.])Deno\.env\.get\(\s*["'`]([A-Z][A-Z0-9_]{1,127})["'`]\s*\)"""
+)
+_JS_ENV_DESTRUCT_RE = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s*\{([^{}]{1,2000})\}\s*=\s*(?:(?:globalThis|global)\.)?process\.env\b"""
+)
+_JS_ENV_DESTRUCT_ENTRY_RE = re.compile(
+    r"""\s*([A-Z][A-Z0-9_]{1,127})\s*(?::\s*[A-Za-z_$][\w$]*\s*)?(=)?"""
+)
+_JS_EMPTY_STRING_FALLBACK_RE = re.compile(r"""^\s*(?:\?\?|\|\|)\s*(?:""|''|``)""")
+_JS_FALLBACK_OP_RE = re.compile(r"""^\s*(?:\?\?|\|\||\?(?!\?|\.))""")
+_JS_ASSERT_OP_RE = re.compile(r"""^!(?!=)""")
+_JS_IF_COND_BEFORE_RE = re.compile(r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!?\s*\Z""")
+_JS_NEGATED_IF_BEFORE_RE = re.compile(
+    r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!\s*\Z"""
+)
+_JS_GUARD_THROW_RE = re.compile(
+    r"""^[^;{}&|]{0,200}\)\s*(?:\{[^{}]{0,250}?)?(?:throw\b|process\.exit\s*\()"""
+)
+_JS_BIND_BEFORE_RE = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\Z"""
+)
+_JS_CRED_KEY_BEFORE_RE = re.compile(
+    r"""\b(?:apiKey|api_key|token|secret|password)\s*[:=]\s*\Z""", re.IGNORECASE
+)
+_JS_NEXT_ROUTE_RE = re.compile(
+    r"""(?:^|/)app/api/(?:.+/)?route\.(?:ts|tsx|js|jsx|mjs|cjs)$"""
+)
+_JS_ROUTE_HANDLER_RE = re.compile(
+    r"""\bexport\s+(?:async\s+)?function\s+(?:POST|GET|PUT|PATCH)\b|\bexport\s+const\s+(?:POST|GET)\s*="""
+)
+_JS_FW_RULES: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        "vercel_ai",
+        re.compile(r"""from\s*["'](?:ai|@ai-sdk/|@openrouter/ai-sdk-provider)"""),
+        re.compile(
+            r"""\b(?:streamText|generateText|generateObject|streamObject|createUIMessageStream|createDataStreamResponse)\s*\("""
+        ),
+    ),
+    (
+        "langgraph",
+        re.compile(r"""from\s*["']@langchain/langgraph"""),
+        re.compile(r"""\b(?:new\s+StateGraph|createReactAgent|new\s+MessageGraph)\b"""),
+    ),
+    (
+        "mastra",
+        re.compile(r"""from\s*["'](?:@mastra/core|mastra)(?:["'/])"""),
+        re.compile(r"""\bnew\s+(?:Agent|Mastra)\s*\("""),
+    ),
+    (
+        "openai_agents",
+        re.compile(r"""from\s*["']@openai/agents"""),
+        re.compile(r"""\b(?:new\s+Agent|Agent\.create|run)\s*\("""),
+    ),
+    (
+        "claude_agent_sdk",
+        re.compile(r"""from\s*["']@anthropic-ai/claude-(?:agent|code)-sdk["']"""),
+        re.compile(r"""\bquery\s*\("""),
+    ),
+    (
+        "anthropic_sdk",
+        re.compile(r"""from\s*["']@anthropic-ai/sdk["']"""),
+        re.compile(r"""\b(?:messages\.(?:create|stream)|beta\.agents)\b"""),
+    ),
+    (
+        "livekit",
+        re.compile(r"""from\s*["']@livekit/agents"""),
+        re.compile(r"""\b(?:defineAgent|cli\.runApp)\s*\("""),
+    ),
+    (
+        "langchain",
+        re.compile(r"""from\s*["'](?:@langchain/core|langchain)(?:["'/])"""),
+        re.compile(
+            r"""\b(?:createAgent|AgentExecutor|createToolCallingAgent|createOpenAIToolsAgent)\b"""
+        ),
+    ),
+)
+_JS_HTTP_SERVER_RE = re.compile(
+    r"""from\s*["'](?:next/server|express|fastify|hono|koa|@hono/)"""
+)
+_JS_PRIMARY_ENTRY_NAMES = frozenset(
+    {
+        "route.ts",
+        "route.js",
+        "route.mjs",
+        "index.ts",
+        "index.js",
+        "index.mjs",
+        "server.ts",
+        "server.js",
+        "app.ts",
+        "app.js",
+        "main.ts",
+        "main.js",
+        "agent.ts",
+        "agent.js",
+    }
+)
+
+
+def _alk_runner_python() -> str:
+    raw = os.getenv("ALK_RUNNER_PYTHON", "").strip()
+    if raw:
+        return raw
+    try:
+        from django.conf import settings as django_settings
+
+        if django_settings.configured:
+            return str(getattr(django_settings, "ALK_RUNNER_PYTHON", "") or "").strip()
+    except (ImportError, RuntimeError):
+        return ""
+    return ""
+
+
+def _has_tree_sitter() -> bool:
+    try:
+        return (
+            importlib.util.find_spec("tree_sitter") is not None
+            and importlib.util.find_spec("tree_sitter_typescript") is not None
+        )
+    except (ImportError, ValueError):
+        return False
+
+
+def _run_alk_static_analysis_subprocess(
+    target_dir: Path,
+    *,
+    repo_root: Path,
+    subfolder: str,
+    use_llm_fallback: bool,
+    llm_model: str | None = None,
+) -> dict[str, Any] | None:
+    if os.environ.get(_ALK_SUBPROCESS_GUARD_ENV) == "1":
+        return None
+    runner_python = _alk_runner_python()
+    if not runner_python:
+        return None
+    if Path(runner_python).is_absolute():
+        if not Path(runner_python).is_file():
+            return None
+        executable = runner_python
+    else:
+        resolved = shutil.which(runner_python)
+        if not resolved:
+            return None
+        executable = resolved
+
+    child_env: dict[str, str] = {_ALK_SUBPROCESS_GUARD_ENV: "1"}
+    for key in (
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "VIRTUAL_ENV",
+        "PYTHONPATH",
+    ):
+        val = os.environ.get(key)
+        if val:
+            child_env[key] = val
+    if use_llm_fallback:
+        for key in ("ANTHROPIC_API_KEY", "AGENTCC_BASE_URL", "AGENTCC_API_KEY"):
+            val = os.environ.get(key)
+            if val:
+                child_env[key] = val
+
+    req_payload = {
+        "target_dir": str(target_dir),
+        "repo_root": str(repo_root),
+        "subfolder": subfolder,
+        "use_llm_fallback": bool(use_llm_fallback),
+        "llm_model": llm_model,
+    }
+    try:
+        proc = subprocess.run(
+            [executable, "-c", _ALK_SUBPROCESS_SCRIPT],
+            input=json.dumps(req_payload),
+            text=True,
+            capture_output=True,
+            timeout=_ALK_SUBPROCESS_TIMEOUT_SECONDS,
+            env=child_env,
+            cwd=tempfile.gettempdir(),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning(
+            "prebuild_gate_alk_subprocess_failed error=%s", type(exc).__name__
+        )
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    if len(proc.stdout) > _ALK_SUBPROCESS_MAX_STDOUT_BYTES:
+        return None
+    try:
+        parsed = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return dict(parsed) if isinstance(parsed, Mapping) else None
+
+
+def _strip_js_comments(text: str) -> str:
+    kept: list[str] = []
+    quote = ""
+    index = 0
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if quote:
+            kept.append(ch)
+            if ch == "\\" and index + 1 < length:
+                kept.append(text[index + 1])
+                index += 2
+                continue
+            if ch == quote or (ch == "\n" and quote != "`"):
+                quote = ""
+            index += 1
+            continue
+        if ch == "/" and index + 1 < length and text[index + 1] == "/":
+            nl = text.find("\n", index + 2)
+            index = length if nl == -1 else nl
+            continue
+        if ch == "/" and index + 1 < length and text[index + 1] == "*":
+            close = text.find("*/", index + 2)
+            block = text[index:] if close == -1 else text[index : close + 2]
+            newlines = block.count("\n")
+            kept.append(" " + ("\n" * newlines) if newlines else " ")
+            index = length if close == -1 else close + 2
+            continue
+        if ch in "'\"`":
+            quote = ch
+        kept.append(ch)
+        index += 1
+    return "".join(kept)
+
+
+def _read_env_template_vars(target_dir: Path) -> tuple[set[str], set[str]]:
+    placeholders: set[str] = set()
+    defaults: set[str] = set()
+    for name in sorted(_ENV_TEMPLATE_NAMES):
+        candidate = target_dir / name
+        if not candidate.is_file():
+            continue
+        text = _read_small_text(candidate)
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = _JS_ENV_LINE_RE.match(line)
+            if match is None:
+                continue
+            key = match.group(1)
+            if key in _JS_IGNORED_ENV_NAMES:
+                continue
+            raw_val = match.group(2).strip()
+            if (
+                raw_val
+                and raw_val[0] in ("'", '"')
+                and raw_val[-1] == raw_val[0]
+                and len(raw_val) >= 2
+            ):
+                val = raw_val[1:-1].strip()
+            else:
+                val = raw_val.split("#", 1)[0].strip()
+            if _JS_ENV_PLACEHOLDER_RE.match(val):
+                placeholders.add(key)
+            else:
+                defaults.add(key)
+    return placeholders, defaults - placeholders
+
+
+def _is_ignored_js_env(name: str) -> bool:
+    if name in _JS_IGNORED_ENV_NAMES:
+        return True
+    if name.startswith("NEXT_PUBLIC_") and not name.endswith(
+        ("_API_KEY", "_TOKEN", "_SECRET")
+    ):
+        return True
+    return name.startswith(("NPM_", "BUN_", "PNPM_", "YARN_"))
+
+
+def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
+    required: set[str] = set()
+    optional: set[str] = set()
+    var_guards: set[str] = set()
+    for gmatch in re.finditer(
+        r"""\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)\s*\)\s*(?:\{[^{}]{0,250}?)?(?:throw\b|process\.exit\s*\()""",
+        code,
+    ):
+        var_guards.add(gmatch.group(1))
+
+    for match in _JS_ENV_READ_RE.finditer(code):
+        name = next((grp for grp in match.groups() if grp is not None), "")
+        if not name or _is_ignored_js_env(name):
+            continue
+        start, end = match.start(), match.end()
+        before = code[max(0, start - 64) : start]
+        after = code[end : min(len(code), end + 240)]
+        if _JS_ASSERT_OP_RE.match(after):
+            required.add(name)
+        elif _JS_NEGATED_IF_BEFORE_RE.search(before):
+            if _JS_GUARD_THROW_RE.match(after):
+                required.add(name)
+            else:
+                optional.add(name)
+        elif _JS_EMPTY_STRING_FALLBACK_RE.match(after):
+            if _JS_CRED_KEY_BEFORE_RE.search(before):
+                required.add(name)
+            else:
+                optional.add(name)
+        elif _JS_FALLBACK_OP_RE.match(after):
+            optional.add(name)
+        elif _JS_IF_COND_BEFORE_RE.search(before):
+            optional.add(name)
+        else:
+            bind_m = _JS_BIND_BEFORE_RE.search(before)
+            if bind_m is not None and bind_m.group(1) in var_guards:
+                required.add(name)
+            else:
+                required.add(name)
+
+    for dmatch in _JS_ENV_DESTRUCT_RE.finditer(code):
+        for item in dmatch.group(1).split(","):
+            entry_m = _JS_ENV_DESTRUCT_ENTRY_RE.match(item)
+            if entry_m is None:
+                continue
+            key = entry_m.group(1)
+            if _is_ignored_js_env(key):
+                continue
+            if entry_m.group(2):
+                optional.add(key)
+            else:
+                required.add(key)
+    return required, optional - required
+
+
+def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
+    pkg_json_path = target_dir / "package.json"
+    pkg_data: dict[str, Any] = {}
+    if pkg_json_path.is_file():
+        try:
+            loaded = json.loads(_read_small_text(pkg_json_path))
+            if isinstance(loaded, Mapping):
+                pkg_data = dict(loaded)
+        except ValueError:
+            pkg_data = {}
+
+    pkg_deps: dict[str, str] = {}
+    for section in ("dependencies", "devDependencies", "peerDependencies"):
+        raw_sec = pkg_data.get(section)
+        if isinstance(raw_sec, Mapping):
+            for dep_k, dep_v in raw_sec.items():
+                pkg_deps[str(dep_k).lower()] = str(dep_v or "")
+    raw_scripts = pkg_data.get("scripts")
+    pkg_scripts = dict(raw_scripts) if isinstance(raw_scripts, Mapping) else {}
+
+    js_files: list[tuple[str, str]] = []
+    has_ts = False
+    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in _JS_FALLBACK_SKIP_DIRS and not d.startswith(".")
+        )
+        rel_dir = os.path.relpath(dirpath, target_dir)
+        for fname in sorted(filenames):
+            low = fname.lower()
+            if not low.endswith(_JS_FALLBACK_SUFFIXES):
+                continue
+            if ".test." in low or ".spec." in low or low.endswith(".d.ts"):
+                continue
+            full = Path(dirpath) / fname
+            if full.is_symlink() or not full.is_file():
+                continue
+            try:
+                if full.stat().st_size > _JS_FALLBACK_MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            rel = fname if rel_dir == "." else f"{rel_dir.replace(os.sep, '/')}/{fname}"
+            if low.endswith((".ts", ".tsx", ".mts", ".cts")):
+                has_ts = True
+            text = _read_small_text(full)
+            if text:
+                js_files.append((rel, _strip_js_comments(text)))
+            if len(js_files) >= _JS_FALLBACK_MAX_FILES:
+                break
+        if len(js_files) >= _JS_FALLBACK_MAX_FILES:
+            break
+
+    if not js_files:
+        return None
+
+    fw_hits: dict[str, list[str]] = {}
+    next_api_routes: list[str] = []
+    has_http_server = "next" in pkg_deps
+    all_req_env: set[str] = set()
+    all_opt_env: set[str] = set()
+
+    for rel, code in js_files:
+        if _JS_HTTP_SERVER_RE.search(code):
+            has_http_server = True
+        if _JS_NEXT_ROUTE_RE.search(rel) and _JS_ROUTE_HANDLER_RE.search(code):
+            next_api_routes.append(rel)
+        for fw_name, imp_re, call_re in _JS_FW_RULES:
+            if imp_re.search(code) and call_re.search(code):
+                fw_hits.setdefault(fw_name, []).append(rel)
+        f_req, f_opt = _js_ts_env_reads(code)
+        all_req_env |= f_req
+        all_opt_env |= f_opt
+
+    if not fw_hits:
+        return None
+
+    is_published_sdk = (
+        pkg_data
+        and pkg_data.get("private") is not True
+        and bool(pkg_data.get("exports") or pkg_data.get("types"))
+        and not next_api_routes
+        and "start" not in pkg_scripts
+        and "dev" not in pkg_scripts
+    )
+    if is_published_sdk:
+        return None
+
+    primary_fw = next(
+        (fw_name for fw_name, _, _ in _JS_FW_RULES if fw_name in fw_hits),
+        next(iter(fw_hits)),
+    )
+    secondary_fws = [fw for fw in fw_hits if fw != primary_fw]
+    matched_files = sorted(
+        set(next_api_routes) | {rel for files in fw_hits.values() for rel in files},
+        key=lambda p: (
+            0 if p in next_api_routes else 1,
+            0 if posixpath.basename(p).lower() in _JS_PRIMARY_ENTRY_NAMES else 1,
+            p.count("/"),
+            p,
+        ),
+    )
+    entrypoints = matched_files[:4]
+
+    placeholder_env, _default_env = _read_env_template_vars(target_dir)
+    code_env = all_req_env | all_opt_env
+    promoted_placeholders = placeholder_env & code_env
+    req_env = sorted(all_req_env | promoted_placeholders)
+    opt_env = sorted((all_opt_env | (placeholder_env - code_env)) - set(req_env))
+    all_env = sorted(set(req_env) | set(opt_env))
+
+    if (target_dir / "bun.lock").is_file() or (target_dir / "bun.lockb").is_file():
+        install_family, install_cmd, run_prefix = "bun", "bun install", "bun run"
+    elif (target_dir / "pnpm-lock.yaml").is_file():
+        install_family, install_cmd, run_prefix = "pnpm", "pnpm install", "pnpm run"
+    elif (target_dir / "yarn.lock").is_file():
+        install_family, install_cmd, run_prefix = "yarn", "yarn install", "yarn"
+    elif pkg_json_path.is_file():
+        install_family, install_cmd, run_prefix = "npm", "npm install", "npm run"
+    else:
+        install_family, install_cmd, run_prefix = "none", "", ""
+
+    start_cmd = ""
+    if "start" in pkg_scripts and run_prefix:
+        start_cmd = "npm start" if install_family == "npm" else f"{run_prefix} start"
+    elif "dev" in pkg_scripts and run_prefix:
+        start_cmd = f"{run_prefix} dev"
+
+    run_mode_kind = "http" if (next_api_routes or has_http_server) else "cli"
+    language = "typescript" if has_ts else "javascript"
+
+    return {
+        "agent_found": True,
+        "agent_confidence": "high" if next_api_routes else "medium",
+        "has_llm_or_agent_signals": True,
+        "structural_negative_reason": "",
+        "entrypoints": entrypoints,
+        "candidate_entrypoints": matched_files[:10],
+        "framework": primary_fw,
+        "framework_version": None,
+        "secondary_frameworks": secondary_fws,
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "prompt_text": "",
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "low",
+        },
+        "env_vars": {
+            "required": req_env,
+            "optional": opt_env,
+            "either_or_groups": [],
+            "all_names": all_env,
+            "evidence": {},
+            "confidence": "medium",
+        },
+        "run_mode": {
+            "mode": run_mode_kind,
+            "install_command": install_cmd,
+            "install_family": install_family,
+            "start_command": start_cmd,
+            "language": language,
+            "runtime_version": None,
+            "port": 3000 if "next" in pkg_deps else None,
+            "has_dockerfile": (target_dir / "Dockerfile").is_file(),
+            "has_compose": False,
+            "runtime_supported": True,
+            "runtime_warnings": [],
+            "runtime_blocks": [],
+            "confidence": "medium",
+        },
+        "agents": [],
+        "truncated": False,
+        "confidence": {"overall": "medium", "framework": "high"},
+        "evidence": entrypoints[:3],
+        "_analyzer_unavailable": False,
+    }
+
+
+def _unavailable_analysis_result(*, fault_code: str = "") -> dict[str, Any]:
+    res: dict[str, Any] = {
+        "agent_found": False,
+        "entrypoints": [],
+        "framework": "none",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "prompt_text": "",
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "low",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "low",
+        },
+        "run_mode": {
+            "mode": "none",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "unknown",
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": False,
+            "has_compose": False,
+            "runtime_supported": True,
+            "runtime_warnings": [],
+            "runtime_blocks": [],
+            "confidence": "low",
+        },
+        "agents": [],
+        "truncated": False,
+        "confidence": {"overall": "low"},
+        "evidence": [],
+        "_analyzer_unavailable": True,
+    }
+    if fault_code:
+        res["_analyzer_fault"] = fault_code
+    return res
+
+
 def _run_alk_static_analysis(
     target_dir: Path,
     *,
@@ -1719,181 +2375,176 @@ def _run_alk_static_analysis(
     use_llm_fallback: bool,
     llm_model: str | None = None,
 ) -> dict[str, Any]:
+    raw_result: dict[str, Any] | None = None
+    ran_via_subprocess = False
+    fault_code = ""
     try:
         from fi.alk.harness.static_analyzer import analyze_target
-
-        raw = analyze_target(
+    except ImportError:
+        sub_result = _run_alk_static_analysis_subprocess(
             target_dir,
             repo_root=repo_root,
             subfolder=subfolder,
             use_llm_fallback=use_llm_fallback,
             llm_model=llm_model,
         )
-        if isinstance(raw, Mapping):
-            return dict(raw)
-    except ImportError:
-        pass
+        if sub_result is not None:
+            raw_result = sub_result
+            ran_via_subprocess = True
+    else:
+        try:
+            raw = analyze_target(
+                target_dir,
+                repo_root=repo_root,
+                subfolder=subfolder,
+                use_llm_fallback=use_llm_fallback,
+                llm_model=llm_model,
+            )
+            if isinstance(raw, Mapping):
+                raw_result = dict(raw)
+        except _ANALYZER_FAULT_ERRORS as exc:
+            fault_code = type(exc).__name__
+            logger.warning("prebuild_gate_alk_analyzer_fault error=%s", fault_code)
 
-    try:
-        from fi.alk.harness.framework_detection import detect_framework
-        from fi.alk.harness.scan_document import Row, finish
-        from fi.alk.harness.scan_folders import _framework, _unknown
-        from fi.alk.harness.scan_walk import walk_repo
+    if raw_result is None and not fault_code:
+        try:
+            from fi.alk.harness.framework_detection import detect_framework
+            from fi.alk.harness.scan_document import Row, finish
+            from fi.alk.harness.scan_folders import _framework, _unknown
+            from fi.alk.harness.scan_walk import walk_repo
 
-        deadline = time.monotonic() + 15.0
-        walk = walk_repo(
-            target_dir,
-            deadline=deadline,
-            upload=False,
-            clock=time.monotonic,
-            hazards={},
+            deadline = time.monotonic() + 15.0
+            walk = walk_repo(
+                target_dir,
+                deadline=deadline,
+                upload=False,
+                clock=time.monotonic,
+                hazards={},
+            )
+            rows: list[Row] = []
+            for cand in walk.agents:
+                try:
+                    fw_raw = detect_framework(
+                        target_dir / cand.subfolder if cand.subfolder else target_dir,
+                        repo_root=repo_root,
+                        package_dir=None,
+                        raise_faults=True,
+                    )
+                    fw = _framework(fw_raw)
+                    finished = True
+                except _ANALYZER_FAULT_ERRORS:
+                    fw = _unknown()
+                    finished = False
+                rows.append(Row(cand, fw, finished, False))
+            body, _ = finish(
+                rows=rows,
+                root_name=target_dir.name,
+                commit_sha=None,
+                truncated=bool(
+                    walk.more_than_fifty or walk.stopped or walk.paths_left_out > 0
+                ),
+                error=None,
+                models_first=False,
+            )
+            doc = json.loads(body.decode("utf-8"))
+            agents = doc.get("agents") or []
+            first = agents[0] if agents else {}
+            fw_obj = first.get("framework") if isinstance(first, Mapping) else {}
+            fw_name = (
+                str(fw_obj.get("label") or fw_obj.get("name") or "none")
+                if isinstance(fw_obj, Mapping)
+                else "none"
+            )
+            if not agents:
+                fw_name = "none"
+            raw_result = {
+                "agent_found": bool(agents),
+                "entrypoints": [
+                    str(a.get("entry") or "")
+                    for a in agents
+                    if isinstance(a, Mapping) and a.get("entry")
+                ],
+                "framework": fw_name,
+                "framework_version": fw_obj.get("version")
+                if isinstance(fw_obj, Mapping)
+                else None,
+                "secondary_frameworks": [],
+                "tools": [],
+                "tool_names": [],
+                "prompt": {
+                    "has_prompt": False,
+                    "prompt_text": "",
+                    "prompt_files": [],
+                    "prompt_source": "",
+                    "evidence": [],
+                    "confidence": "low" if agents else "high",
+                },
+                "env_vars": {
+                    "required": list(first.get("required_env_names") or [])
+                    if agents
+                    else [],
+                    "optional": [
+                        name
+                        for name in (first.get("env_names") or [])
+                        if name not in set(first.get("required_env_names") or [])
+                    ]
+                    if agents
+                    else [],
+                    "either_or_groups": list(first.get("required_env_choices") or [])
+                    if agents
+                    else [],
+                    "all_names": list(first.get("env_names") or []) if agents else [],
+                    "evidence": {},
+                    "confidence": "medium" if agents else "high",
+                },
+                "run_mode": {
+                    "mode": "" if agents else "none",
+                    "install_command": "",
+                    "install_family": "none",
+                    "start_command": "",
+                    "language": "unknown",
+                    "runtime_version": None,
+                    "port": None,
+                    "has_dockerfile": False,
+                    "has_compose": False,
+                    "runtime_supported": True,
+                    "runtime_warnings": [],
+                    "runtime_blocks": [],
+                    "confidence": "low" if agents else "high",
+                },
+                "agents": agents,
+                "truncated": bool(doc.get("truncated")),
+                "confidence": {
+                    "overall": str(
+                        first.get("confidence") or ("medium" if agents else "high")
+                    )
+                },
+                "evidence": list(first.get("evidence") or []) if agents else [],
+            }
+        except ImportError:
+            raw_result = _unavailable_analysis_result()
+        except _ANALYZER_FAULT_ERRORS as exc:
+            fault_code = type(exc).__name__
+            logger.warning("prebuild_gate_alk_walk_fault error=%s", fault_code)
+            raw_result = _unavailable_analysis_result(fault_code=fault_code)
+
+    if raw_result is None:
+        raw_result = _unavailable_analysis_result(fault_code=fault_code)
+
+    needs_js_fallback = (
+        not raw_result.get("agent_found")
+        and not raw_result.get("structural_negative_reason")
+        and (
+            bool(raw_result.get("_analyzer_unavailable"))
+            or (not ran_via_subprocess and not _has_tree_sitter())
         )
-        rows: list[Row] = []
-        for cand in walk.agents:
-            try:
-                fw_raw = detect_framework(
-                    target_dir / cand.subfolder if cand.subfolder else target_dir,
-                    repo_root=repo_root,
-                    package_dir=None,
-                    raise_faults=True,
-                )
-                fw = _framework(fw_raw)
-                finished = True
-            except Exception:
-                fw = _unknown()
-                finished = False
-            rows.append(Row(cand, fw, finished, False))
-        body, _ = finish(
-            rows=rows,
-            root_name=target_dir.name,
-            commit_sha=None,
-            truncated=bool(
-                walk.more_than_fifty or walk.stopped or walk.paths_left_out > 0
-            ),
-            error=None,
-            models_first=False,
-        )
-        doc = json.loads(body.decode("utf-8"))
-        agents = doc.get("agents") or []
-        first = agents[0] if agents else {}
-        fw_obj = first.get("framework") if isinstance(first, Mapping) else {}
-        fw_name = (
-            str(fw_obj.get("label") or fw_obj.get("name") or "none")
-            if isinstance(fw_obj, Mapping)
-            else "none"
-        )
-        if not agents:
-            fw_name = "none"
-        return {
-            "agent_found": bool(agents),
-            "entrypoints": [
-                str(a.get("entry") or "")
-                for a in agents
-                if isinstance(a, Mapping) and a.get("entry")
-            ],
-            "framework": fw_name,
-            "framework_version": fw_obj.get("version")
-            if isinstance(fw_obj, Mapping)
-            else None,
-            "secondary_frameworks": [],
-            "tools": [],
-            "tool_names": [],
-            "prompt": {
-                "has_prompt": False,
-                "prompt_text": "",
-                "prompt_files": [],
-                "prompt_source": "",
-                "evidence": [],
-                "confidence": "low" if agents else "high",
-            },
-            "env_vars": {
-                "required": list(first.get("required_env_names") or [])
-                if agents
-                else [],
-                "optional": [
-                    name
-                    for name in (first.get("env_names") or [])
-                    if name not in set(first.get("required_env_names") or [])
-                ]
-                if agents
-                else [],
-                "either_or_groups": list(first.get("required_env_choices") or [])
-                if agents
-                else [],
-                "all_names": list(first.get("env_names") or []) if agents else [],
-                "evidence": {},
-                "confidence": "medium" if agents else "high",
-            },
-            "run_mode": {
-                "mode": "" if agents else "none",
-                "install_command": "",
-                "install_family": "none",
-                "start_command": "",
-                "language": "unknown",
-                "runtime_version": None,
-                "port": None,
-                "has_dockerfile": False,
-                "has_compose": False,
-                "runtime_supported": True,
-                "runtime_warnings": [],
-                "runtime_blocks": [],
-                "confidence": "low" if agents else "high",
-            },
-            "agents": agents,
-            "truncated": bool(doc.get("truncated")),
-            "confidence": {
-                "overall": str(
-                    first.get("confidence") or ("medium" if agents else "high")
-                )
-            },
-            "evidence": list(first.get("evidence") or []) if agents else [],
-        }
-    except ImportError:
-        return {
-            "agent_found": False,
-            "entrypoints": [],
-            "framework": "none",
-            "framework_version": None,
-            "secondary_frameworks": [],
-            "tools": [],
-            "tool_names": [],
-            "prompt": {
-                "has_prompt": False,
-                "prompt_text": "",
-                "prompt_files": [],
-                "prompt_source": "",
-                "evidence": [],
-                "confidence": "low",
-            },
-            "env_vars": {
-                "required": [],
-                "optional": [],
-                "either_or_groups": [],
-                "all_names": [],
-                "evidence": {},
-                "confidence": "low",
-            },
-            "run_mode": {
-                "mode": "none",
-                "install_command": "",
-                "install_family": "none",
-                "start_command": "",
-                "language": "unknown",
-                "runtime_version": None,
-                "port": None,
-                "has_dockerfile": False,
-                "has_compose": False,
-                "runtime_supported": True,
-                "runtime_warnings": [],
-                "runtime_blocks": [],
-                "confidence": "low",
-            },
-            "agents": [],
-            "truncated": False,
-            "confidence": {"overall": "low"},
-            "evidence": [],
-            "_analyzer_unavailable": True,
-        }
+    )
+    if needs_js_fallback:
+        js_fallback = _detect_js_ts_agent_fallback(target_dir)
+        if js_fallback is not None:
+            return js_fallback
+
+    return raw_result
 
 
 def _normalize_analysis(
@@ -2016,7 +2667,8 @@ def _normalize_analysis(
             "confidence": "high" if p_text.strip() else "medium",
         }
 
-    raw_env = raw.get("env_vars") if isinstance(raw.get("env_vars"), Mapping) else {}
+    raw_env_val = raw.get("env_vars")
+    raw_env: Mapping[str, Any] = raw_env_val if isinstance(raw_env_val, Mapping) else {}
     req_env = sorted(
         {
             str(x).strip().upper()
@@ -2262,11 +2914,35 @@ def _dedupe_issues(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _resolve_picked_entry(
+    entry: str | None,
+    *,
+    target_dir: Path,
+    repo_root: Path,
+) -> tuple[str | None, bool]:
+    raw_entry = str(entry or "").strip()
+    if not raw_entry:
+        return None, False
+    clean_entry, valid = _normalize_subfolder(raw_entry)
+    if not valid or not clean_entry:
+        return None, False
+    resolved_root = repo_root.resolve()
+    resolved_target = target_dir.resolve()
+    for base in (resolved_target, resolved_root):
+        candidate = (base / clean_entry).resolve()
+        if candidate.is_relative_to(resolved_root) and candidate.is_file():
+            if candidate.is_relative_to(resolved_target):
+                return candidate.relative_to(resolved_target).as_posix(), True
+            return candidate.relative_to(resolved_root).as_posix(), True
+    return None, False
+
+
 def _evaluate_directory(
     target_dir: Path,
     *,
     repo_root: Path,
     subfolder: str,
+    entry: str | None = None,
     source_stats: Mapping[str, Any],
     use_llm_fallback: bool,
     llm_model: str | None,
@@ -2288,6 +2964,16 @@ def _evaluate_directory(
             source_stats=source_stats,
         )
 
+    picked_entry, picked_entry_exists = _resolve_picked_entry(
+        entry, target_dir=target_dir, repo_root=repo_root
+    )
+    effective_overrides: dict[str, Any] = dict(overrides or {})
+    if picked_entry_exists and picked_entry:
+        if not any(
+            effective_overrides.get(k) for k in ("entrypoint", "entry", "agent_entry")
+        ):
+            effective_overrides["entrypoint"] = picked_entry
+
     raw_analysis = _run_alk_static_analysis(
         target_dir,
         repo_root=repo_root,
@@ -2295,7 +2981,7 @@ def _evaluate_directory(
         use_llm_fallback=use_llm_fallback,
         llm_model=llm_model,
     )
-    norm = _normalize_analysis(raw_analysis, overrides)
+    norm = _normalize_analysis(raw_analysis, effective_overrides or None)
     pkg = _inspect_packaging_signals(target_dir, repo_root, subfolder)
 
     blocks: list[dict[str, Any]] = []
@@ -2794,7 +3480,16 @@ def _evaluate_directory(
                         )
                     )
 
-    if norm["analyzer_unavailable"] and not blocks:
+    analyzer_fault = str(raw_analysis.get("_analyzer_fault") or "")
+    if analyzer_fault and not blocks:
+        warnings.append(
+            _make_issue(
+                "static_analyzer_fault",
+                "In-process static analysis encountered a fault; full analysis will run in the sandbox.",
+                "Continue to run full agent discovery in the hosted sandbox.",
+            )
+        )
+    elif norm["analyzer_unavailable"] and not blocks:
         warnings.append(
             _make_issue(
                 "static_analyzer_unavailable",
@@ -2847,6 +3542,7 @@ def _evaluate_directory(
         "should_start_sandbox": verdict != "block",
         "archive_inspected": archive_inspected,
         "agent_found": norm["agent_found"],
+        "picked_entry_exists": picked_entry_exists,
         "agent_confidence": norm["agent_confidence"],
         "has_llm_or_agent_signals": llm_signals,
         "structural_negative_reason": structural_neg,
@@ -2886,6 +3582,7 @@ def evaluate_prebuild_gate(
     *,
     repo_root: Path | None = None,
     subfolder: str = "",
+    entry: str | None = None,
     use_llm_fallback: bool = False,
     llm_model: str | None = None,
     probe_results: Sequence[Mapping[str, Any]] = (),
@@ -2957,6 +3654,7 @@ def evaluate_prebuild_gate(
                 target_dir,
                 repo_root=tmp_root,
                 subfolder=clean_subfolder,
+                entry=entry,
                 source_stats=stats,
                 use_llm_fallback=use_llm_fallback,
                 llm_model=llm_model,
@@ -3038,6 +3736,7 @@ def evaluate_prebuild_gate(
         target_dir,
         repo_root=resolved_root,
         subfolder=clean_subfolder,
+        entry=entry,
         source_stats=stats,
         use_llm_fallback=use_llm_fallback,
         llm_model=llm_model,
@@ -3054,6 +3753,7 @@ def evaluate_prebuild_gate_from_archive(
     archive: bytes,
     *,
     subfolder: str = "",
+    entry: str | None = None,
     use_llm_fallback: bool = False,
     llm_model: str | None = None,
     probe_results: Sequence[Mapping[str, Any]] = (),
@@ -3064,6 +3764,7 @@ def evaluate_prebuild_gate_from_archive(
     return evaluate_prebuild_gate(
         archive,
         subfolder=subfolder,
+        entry=entry,
         use_llm_fallback=use_llm_fallback,
         llm_model=llm_model,
         probe_results=probe_results,

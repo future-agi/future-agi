@@ -143,7 +143,9 @@ export const preflightVerdictOf = (result) => {
   }
   const hasWarn =
     (result?.warnings || []).length > 0 ||
-    (result?.checks || []).some((check) => check?.status === "warning");
+    (result?.checks || []).some(
+      (check) => check?.status === "warning" || check?.status === "warn",
+    );
   return hasWarn ? PREFLIGHT_VERDICT.WARN : PREFLIGHT_VERDICT.PASS;
 };
 
@@ -256,9 +258,12 @@ export const verdictSummaryCopy = (result) => {
   }
   if (verdict === PREFLIGHT_VERDICT.WARN) {
     const first = preflightWarnings(result)[0];
-    return first
-      ? first.line
-      : "Preflight completed with warnings. Review detected settings or proceed to build.";
+    if (first) return first.line;
+    const envPrompt = missingEnvPromptCopy(result);
+    return (
+      envPrompt ||
+      "Preflight completed with warnings. Review detected settings or proceed to build."
+    );
   }
   const envPrompt = missingEnvPromptCopy(result);
   return envPrompt || "Preflight passed. Ready to build and run.";

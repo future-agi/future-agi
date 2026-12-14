@@ -15,6 +15,7 @@ import re
 import time
 import uuid
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
@@ -1960,6 +1961,97 @@ def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | No
     }
 
 
+_KNOWN_AGENT_SERVICE_API_KEYS = frozenset(
+    {
+        "ARCADE_API_KEY",
+        "ARK_API_KEY",
+        "ASSEMBLYAI_API_KEY",
+        "BRAVE_API_KEY",
+        "BROWSERBASE_API_KEY",
+        "CEREBRAS_API_KEY",
+        "CHUNKR_API_KEY",
+        "COMPOSIO_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "DAYTONA_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "E2B_API_KEY",
+        "EXA_API_KEY",
+        "EXA_SEARCH_API_KEY",
+        "FAL_API_KEY",
+        "FIRECRAWL_API_KEY",
+        "FIREWORKS_API_KEY",
+        "GLADIA_API_KEY",
+        "GOOGLE_GEMINI_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "HUGGINGFACE_API_KEY",
+        "HUME_API_KEY",
+        "JINA_API_KEY",
+        "LANGCHAIN_API_KEY",
+        "LANGSMITH_API_KEY",
+        "LMNT_API_KEY",
+        "MEM0_API_KEY",
+        "MOONSHOT_API_KEY",
+        "NEBIUS_API_KEY",
+        "NIM_API_KEY",
+        "NVIDIA_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "PINECONE_API_KEY",
+        "PLAYHT_API_KEY",
+        "QDRANT_API_KEY",
+        "REPLICATE_API_KEY",
+        "RIME_API_KEY",
+        "SAMBANOVA_API_KEY",
+        "SERPAPI_API_KEY",
+        "SERPER_API_KEY",
+        "SONIOX_API_KEY",
+        "SPEECHMATICS_API_KEY",
+        "TAVILY_API_KEY",
+        "TOGETHER_API_KEY",
+        "VOYAGE_API_KEY",
+        "WEAVIATE_API_KEY",
+        "XAI_API_KEY",
+        "ZEP_API_KEY",
+        "ZHIPUAI_API_KEY",
+    }
+)
+
+
+def _merge_required_env_detectors(
+    *,
+    source_required: AbstractSet[str],
+    source_optional: AbstractSet[str],
+    source_nullable: AbstractSet[str],
+    scan_required: AbstractSet[str],
+    gate_required: AbstractSet[str],
+    gate_optional: AbstractSet[str],
+    verifiable: AbstractSet[str],
+    recognized_source_keys: AbstractSet[str],
+    model_provider_keys: AbstractSet[str],
+    family_aliases: AbstractSet[str],
+) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
+    hard_source = source_required - source_nullable
+    conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
+    effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
+    merged_scan_and_gate_required = effective_scan_required | gate_required
+    merged_required = (source_required & recognized_source_keys) | (
+        merged_scan_and_gate_required - family_aliases
+    )
+    strict_model_keys = (
+        (hard_source & verifiable)
+        | (gate_required - family_aliases)
+        | ((effective_scan_required - family_aliases) - conditional_keys)
+    ) & model_provider_keys
+    merged_optional = (gate_optional - family_aliases) - merged_required
+    return (
+        set(merged_required),
+        set(merged_optional),
+        set(conditional_keys),
+        set(strict_model_keys),
+        set(merged_scan_and_gate_required),
+    )
+
+
 def _connector_credential_readiness(
     payload,
     detected_connectors=(),
@@ -2003,18 +2095,33 @@ def _connector_credential_readiness(
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
+    recognized_source_keys = verifiable | (
+        _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
+    )
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
+    safe_scan_raw = set(filter_user_environment_names(scan_required_envs))
     safe_gate_required = set(filter_user_environment_names(gate_required_envs))
     safe_gate_optional = set(filter_user_environment_names(gate_optional_envs))
-    hard_keys = safe_source_keys - safe_nullable_keys
-    conditional_keys = (
-        (safe_optional_keys | safe_nullable_keys) - hard_keys
-    ) & verifiable
-    safe_scan_required = (
-        set(filter_user_environment_names(scan_required_envs)) | safe_gate_required
-    ) - (conditional_keys - MODEL_PROVIDER_API_KEYS)
+    (
+        merged_required,
+        merged_gate_optional,
+        conditional_keys,
+        strict_model_keys,
+        safe_scan_required,
+    ) = _merge_required_env_detectors(
+        source_required=safe_source_keys,
+        source_optional=safe_optional_keys,
+        source_nullable=safe_nullable_keys,
+        scan_required=safe_scan_raw,
+        gate_required=safe_gate_required,
+        gate_optional=safe_gate_optional,
+        verifiable=verifiable,
+        recognized_source_keys=recognized_source_keys,
+        model_provider_keys=MODEL_PROVIDER_API_KEYS,
+        family_aliases=family_aliases,
+    )
     safe_scan_choices = user_env_choices(
         [*scan_required_choices, *gate_either_or_groups], safe_scan_required
     )
@@ -2043,16 +2150,7 @@ def _connector_credential_readiness(
         provided,
     )
     missing.extend(sorted(required_files - present))
-    required_api_keys = (
-        set()
-        if remote
-        else ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
-        - required_files
-    )
-    strict_model_keys = (
-        ((hard_keys & verifiable) | (safe_scan_required - family_aliases))
-        - conditional_keys
-    ) & MODEL_PROVIDER_API_KEYS
+    required_api_keys = set() if remote else (merged_required - required_files)
     llm_options: list[str] = []
     other_choice_groups: list[list[str]] = []
     if not remote:
@@ -2085,9 +2183,7 @@ def _connector_credential_readiness(
             required_api_keys -= set(llm_options)
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
-        set()
-        if remote
-        else (safe_gate_optional - family_aliases - required_files - required_api_keys)
+        set() if remote else (merged_gate_optional - required_files - required_api_keys)
     )
     api_keys = (
         []
@@ -2308,6 +2404,7 @@ def _analyze_source_archive(
     gate = detect_source_prebuild_gate(
         archive,
         subfolder=subfolder,
+        entry=_picked_entry_text(payload) or None,
         overrides=overrides or None,
     )
     detected, required_files, scanned = detect_source_credentials(
@@ -2810,6 +2907,8 @@ def _preflight_checks(
     credential_choices=(),
     unverifiable_keys=(),
     prebuild_gate: Mapping[str, Any] | None = None,
+    *,
+    block_missing_credentials: bool = False,
 ):
     from simulate.services.agent_version_steps import format_missing_credentials
 
@@ -2867,7 +2966,7 @@ def _preflight_checks(
             _check(
                 "credentials_present",
                 "Target credentials",
-                "failed",
+                "failed" if block_missing_credentials else "warn",
                 detail,
                 missing=creds_missing,
                 fix="Add " + ", ".join(formatted) + " under target credentials",
@@ -3082,6 +3181,8 @@ def _resolve_preflight_verdict(
                 )
         for item in prebuild_gate.get("info_notes") or []:
             if isinstance(item, Mapping):
+                if item.get("code") == "missing_env_values":
+                    continue
                 add_issue(
                     info_notes,
                     seen_info,
@@ -3122,12 +3223,26 @@ def _resolve_preflight_verdict(
                 aliases,
             )
 
+    prompt_data = missing_env_prompt if isinstance(missing_env_prompt, Mapping) else {}
+    missing_req = list(prompt_data.get("required") or [])
+    unsat_groups = list(prompt_data.get("either_or_groups") or [])
+    if missing_req or unsat_groups:
+        parts = list(missing_req[:4])
+        for grp in unsat_groups[:2]:
+            parts.append(" or ".join(str(k) for k in grp))
+        add_issue(
+            warnings,
+            seen_warnings,
+            "missing_env_values",
+            f"Provide environment variable values before starting a build: {', '.join(parts)} (non-blocking at preflight).",
+            "Add the missing environment values (or paste a .env block) below before building.",
+            parts,
+        )
+
     for check in checks or ():
-        if not isinstance(check, Mapping):
-            continue
         cid = str(check.get("id") or "")
         check_status = check.get("status")
-        if check_status == "warn":
+        if check_status in ("warn", "warning"):
             add_issue(
                 warnings,
                 seen_warnings,
@@ -3155,22 +3270,6 @@ def _resolve_preflight_verdict(
             check.get("detail") or check.get("label") or "Preflight check failed.",
             check.get("fix") or "Resolve the blocking check before building.",
             check.get("missing") or [],
-        )
-
-    prompt_data = missing_env_prompt if isinstance(missing_env_prompt, Mapping) else {}
-    missing_req = list(prompt_data.get("required") or [])
-    unsat_groups = list(prompt_data.get("either_or_groups") or [])
-    if missing_req or unsat_groups:
-        parts = list(missing_req[:4])
-        for grp in unsat_groups[:2]:
-            parts.append(" or ".join(str(k) for k in grp))
-        add_issue(
-            info_notes,
-            seen_info,
-            "missing_env_values",
-            f"Provide environment variable values before starting a build: {', '.join(parts)}.",
-            "Add the missing environment values (or paste a .env block) below.",
-            parts,
         )
 
     if blocks:
@@ -3216,7 +3315,9 @@ def _check_connected_agent_keys(
     return rejected
 
 
-def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> list[str]:
+def _rejected_names(
+    probe: Sequence[Mapping[str, Any]], *more: Iterable[str]
+) -> list[str]:
     return sorted(
         {
             str(alias)
@@ -3414,6 +3515,7 @@ def run_preflight_checks(
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs: list[str] | None = None,
     scan_required_choices: list[list[str]] | None = None,
+    block_missing_credentials: bool = False,
 ):
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -3528,6 +3630,7 @@ def run_preflight_checks(
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
         unverifiable_keys=secret_readiness.get("unverifiable") or (),
         prebuild_gate=prebuild_gate,
+        block_missing_credentials=block_missing_credentials,
     )
     picked_entry = _picked_entry_text(secret_payload)
     if (

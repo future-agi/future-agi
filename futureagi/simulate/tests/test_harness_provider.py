@@ -856,7 +856,9 @@ def test_daytona_preflight_requires_only_the_provider_the_source_uses(settings):
         response = HostedHarnessProvider().preflight(request)
 
     assert response.status_code == 200
-    assert response.data["ready_to_submit"] is False
+    assert response.data["ready_to_submit"] is True
+    assert response.data["verdict"] == "warn"
+    assert any(w["code"] == "missing_env_values" for w in response.data["warnings"])
     assert response.data["credentials"]["detected_connectors"] == ["livekit"]
     assert response.data["credentials"]["scanned_files"] == 12
     statuses = _status_by_name(response)
@@ -906,7 +908,8 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
         return_value=(["livekit", "retell"], 3),
     ):
         ambiguous = HostedHarnessProvider().preflight(request)
-    assert ambiguous.data["ready_to_submit"] is False
+    assert ambiguous.data["ready_to_submit"] is True
+    assert ambiguous.data["verdict"] == "warn"
     choice = ambiguous.data["credentials"]["credential_choices"][0]
     assert choice["satisfied"] is False
     assert choice["options"] == [
@@ -916,6 +919,7 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
     ambiguous_creds = next(
         item for item in ambiguous.data["checks"] if item["id"] == "credentials_present"
     )
+    assert ambiguous_creds["status"] == "warn"
     assert (
         ambiguous_creds["detail"]
         == "Provide one of LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET or RETELL_API_KEY"
@@ -2734,7 +2738,9 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
         response = HostedHarnessProvider().preflight(request)
 
     assert response.status_code == 200
-    assert response.data["state"] == "failed"
+    assert response.data["ready_to_submit"] is True
+    assert response.data["state"] == "connected"
+    assert response.data["verdict"] == "warn"
     assert [item["id"] for item in response.data["checks"]] == [
         "source",
         "credentials_present",
@@ -2745,7 +2751,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     ]
     by_id = {item["id"]: item for item in response.data["checks"]}
     assert by_id["source"]["status"] == "passed"
-    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
         "LIVEKIT_URL",
         "LIVEKIT_API_KEY",
@@ -2791,8 +2797,10 @@ def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings
 
     response, by_id = _preflight_with_api_keys({}, ["ANTHROPIC_API_KEY", "FI_API_KEY"])
 
-    assert response.data["state"] == "failed"
-    assert by_id["credentials_present"]["status"] == "failed"
+    assert response.data["ready_to_submit"] is True
+    assert response.data["state"] == "connected"
+    assert response.data["verdict"] == "warn"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
     requirements = {
         item["environment_name"]: item
@@ -2980,11 +2988,14 @@ def test_run_preflight_checks_uses_scan_required_env_names_from_matching_scan(
         analysis=([], [], 3, [], []),
     )
     by_id = {check["id"]: check for check in checks}
-    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
         "OPENAI_API_KEY",
         "SUPPORT_DB_URL",
     ]
+    assert readiness["verdict"] == "warn"
+    assert any(w["code"] == "missing_env_values" for w in readiness["warnings"])
+    assert not any(n["code"] == "missing_env_values" for n in readiness["info_notes"])
     assert readiness["missing"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
 
 
@@ -3352,8 +3363,9 @@ def test_code_reading_several_model_keys_fails_until_one_is_given(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is False
-    assert by_id["credentials_present"]["status"] == "failed"
+    assert response.data["ready_to_submit"] is True
+    assert response.data["verdict"] == "warn"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
@@ -3394,8 +3406,9 @@ def test_hard_python_reads_of_several_model_keys_stay_strictly_required(settings
         nullable_api_keys=[],
     )
 
-    assert response.data["ready_to_submit"] is False
-    assert by_id["credentials_present"]["status"] == "failed"
+    assert response.data["ready_to_submit"] is True
+    assert response.data["verdict"] == "warn"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
     assert response.data["credentials"]["credential_choices"] == []
     requirements = {
@@ -3439,7 +3452,9 @@ def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is False
+    assert response.data["ready_to_submit"] is True
+    assert response.data["verdict"] == "warn"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == ["DEEPGRAM_API_KEY"]
 
     empty_response, empty_by_id = _preflight_with_api_keys(
@@ -3448,7 +3463,9 @@ def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert empty_response.data["ready_to_submit"] is False
+    assert empty_response.data["ready_to_submit"] is True
+    assert empty_response.data["verdict"] == "warn"
+    assert empty_by_id["credentials_present"]["status"] == "warn"
     assert (
         empty_by_id["credentials_present"]["detail"]
         == "Missing required credentials: DEEPGRAM_API_KEY, one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
@@ -3469,7 +3486,9 @@ def test_a_model_key_the_code_does_not_read_does_not_satisfy_the_choice(settings
         nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is False
+    assert response.data["ready_to_submit"] is True
+    assert response.data["verdict"] == "warn"
+    assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
@@ -3605,8 +3624,9 @@ def test_model_keys_read_with_a_fallback_form_one_choice(settings):
     assert given.data["credentials"]["credential_choices"] == [
         {**_MODEL_PROVIDER_CHOICE, "satisfied": True}
     ]
-    assert none.data["ready_to_submit"] is False
-    assert none_by_id["credentials_present"]["status"] == "failed"
+    assert none.data["ready_to_submit"] is True
+    assert none.data["verdict"] == "warn"
+    assert none_by_id["credentials_present"]["status"] == "warn"
     assert none_by_id["credentials_present"]["missing"] == _FALLBACK_MODEL_KEYS
     assert none_by_id["credentials_present"]["detail"] == (
         "Provide one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
@@ -5149,3 +5169,200 @@ def test_the_creation_check_keeps_no_choice_its_given_key_satisfies(
 
     assert result.required_variable_names == ["ANTHROPIC_API_KEY"]
     assert result.required_variable_choices is None
+
+
+def test_non_catalog_agent_service_api_keys_are_surfaced_as_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(),
+        source_api_keys=[
+            "CARTESIA_API_KEY",
+            "CEREBRAS_API_KEY",
+            "DEEPGRAM_API_KEY",
+            "EXA_SEARCH_API_KEY",
+            "NIM_API_KEY",
+            "QDRANT_API_KEY",
+        ],
+    )
+
+    assert readiness["missing"] == [
+        "CARTESIA_API_KEY",
+        "CEREBRAS_API_KEY",
+        "DEEPGRAM_API_KEY",
+        "EXA_SEARCH_API_KEY",
+        "NIM_API_KEY",
+        "QDRANT_API_KEY",
+    ]
+    rows = _readiness_rows(readiness, readiness["missing"])
+    assert all(val == (True, "missing") for val in rows.values())
+
+
+def test_required_wins_when_merging_scan_gate_and_gateway_detectors():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(),
+        source_api_keys=["CEREBRAS_API_KEY", "OPENAI_API_KEY"],
+        optional_source_api_keys=["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"],
+        scan_required_envs=["SUPPORT_DB_URL"],
+        gate_required_envs=["OPENROUTER_API_KEY", "EXA_SEARCH_API_KEY"],
+        gate_optional_envs=[
+            "CEREBRAS_API_KEY",
+            "SUPPORT_DB_URL",
+            "OPTIONAL_FLAG",
+        ],
+    )
+
+    assert readiness["missing"] == [
+        "CEREBRAS_API_KEY",
+        "EXA_SEARCH_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "SUPPORT_DB_URL",
+    ]
+    prompt = readiness["missing_env_prompt"]
+    assert prompt["required"] == readiness["missing"]
+    assert "CEREBRAS_API_KEY" not in prompt["optional"]
+    assert "SUPPORT_DB_URL" not in prompt["optional"]
+    assert "OPENROUTER_API_KEY" not in prompt["optional"]
+    assert "OPTIONAL_FLAG" in prompt["optional"]
+    assert readiness["report"]["credential_choices"] == []
+
+
+def test_resolve_preflight_verdict_places_missing_envs_in_warnings_and_blocks_rejected():
+    from simulate.services.harness_provider import _resolve_preflight_verdict
+
+    warn_verdict, warn_list, warn_blocks, warn_notes = _resolve_preflight_verdict(
+        checks=[
+            {
+                "id": "credentials_present",
+                "label": "Target credentials",
+                "status": "warn",
+                "detail": "1 required credential(s) not provided",
+                "missing": ["OPENAI_API_KEY"],
+                "fix": "Add OPENAI_API_KEY under target credentials",
+                "reason_code": "missing_env_values",
+            }
+        ],
+        probe=[],
+        source_error=None,
+        prebuild_gate={
+            "archive_inspected": True,
+            "blocks": [],
+            "warnings": [],
+            "info_notes": [
+                {
+                    "code": "missing_env_values",
+                    "message": "duplicate from gate",
+                    "fix_suggestion": "add",
+                }
+            ],
+        },
+        rejected=[],
+        missing_env_prompt={
+            "required": ["OPENAI_API_KEY"],
+            "either_or_groups": [],
+        },
+    )
+    assert warn_verdict == "warn"
+    assert warn_blocks == []
+    assert [w["code"] for w in warn_list] == ["missing_env_values"]
+    assert "non-blocking" in warn_list[0]["message"]
+    assert warn_notes == []
+
+    block_verdict, _bw, block_list, _bn = _resolve_preflight_verdict(
+        checks=[
+            {
+                "id": "credentials_valid",
+                "label": "Credentials accepted by provider",
+                "status": "failed",
+                "detail": "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+                "missing": ["OPENAI_API_KEY"],
+            }
+        ],
+        probe=[
+            {
+                "provider": "openai",
+                "aliases": ["OPENAI_API_KEY"],
+                "ok": False,
+                "rejected": True,
+                "message": "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+            }
+        ],
+        source_error=None,
+        prebuild_gate=None,
+        rejected=["OPENAI_API_KEY"],
+        missing_env_prompt={"required": [], "either_or_groups": []},
+    )
+    assert block_verdict == "block"
+    assert [b["code"] for b in block_list] == ["credentials_rejected"]
+
+    pass_verdict, pw, pb, pn = _resolve_preflight_verdict(
+        checks=[
+            {
+                "id": "credentials_present",
+                "status": "passed",
+                "detail": "ok",
+            }
+        ],
+        probe=[],
+        source_error=None,
+        prebuild_gate=None,
+        rejected=[],
+        missing_env_prompt={"required": [], "either_or_groups": []},
+    )
+    assert (pass_verdict, pw, pb, pn) == ("pass", [], [], [])
+
+
+def test_preflight_warns_on_missing_env_but_blocks_on_401_rejected_key(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    missing_resp, missing_by_id = _preflight_with_api_keys({}, ["OPENAI_API_KEY"])
+    assert missing_resp.data["ready_to_submit"] is True
+    assert missing_resp.data["verdict"] == "warn"
+    assert missing_by_id["credentials_present"]["status"] == "warn"
+    assert any(w["code"] == "missing_env_values" for w in missing_resp.data["warnings"])
+    assert missing_resp.data["blocks"] == []
+
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+    }
+    payload["credential_values"] = {"OPENAI_API_KEY": "sk-bad"}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    rejected_probe = [
+        {
+            "provider": "openai",
+            "label": "OpenAI",
+            "aliases": ["OPENAI_API_KEY"],
+            "ok": False,
+            "rejected": True,
+            "message": "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+        }
+    ]
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], [], 4, ["OPENAI_API_KEY"], [], []),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=rejected_probe,
+        ),
+    ):
+        rejected_resp = HostedHarnessProvider().preflight(request)
+
+    assert rejected_resp.data["ready_to_submit"] is False
+    assert rejected_resp.data["verdict"] == "block"
+    assert rejected_resp.data["state"] == "failed"
+    assert any(
+        b["code"] == "credentials_rejected" for b in rejected_resp.data["blocks"]
+    )

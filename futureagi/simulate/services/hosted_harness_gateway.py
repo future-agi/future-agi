@@ -180,6 +180,7 @@ from simulate.services.hosted_sandbox.guest_files import (
     read_archive_bytes,
 )
 from simulate.services.prebuild_gate import (
+    _ANALYZER_FAULT_ERRORS,
     PREBUILD_MAX_FILE_BYTES,
     PREBUILD_MAX_FILES,
     evaluate_prebuild_gate,
@@ -3274,10 +3275,101 @@ def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
     return connectors, scanned
 
 
+def _prebuild_gate_fault_result(
+    *, subfolder: str = "", fault_name: str = ""
+) -> dict[str, Any]:
+    warning = {
+        "code": "static_analyzer_fault",
+        "message": "In-process static pre-build check encountered a fault; full analysis will run in the sandbox.",
+        "fix_suggestion": "Continue to run full agent discovery in the hosted sandbox.",
+        "evidence": [fault_name] if fault_name else [],
+    }
+    return {
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "archive_inspected": False,
+        "agent_found": False,
+        "picked_entry_exists": False,
+        "entrypoints": [],
+        "framework": "unknown",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "text": "",
+            "prompt_text": "",
+            "files": [],
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "low",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "low",
+        },
+        "run_mode": "",
+        "install_command": "",
+        "install_family": "none",
+        "start_command": "",
+        "run_mode_details": {
+            "mode": "",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "unknown",
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": False,
+            "has_compose": False,
+            "runtime_supported": True,
+            "runtime_warnings": [warning],
+            "runtime_blocks": [],
+            "confidence": "low",
+        },
+        "warnings": [warning],
+        "blocks": [],
+        "info_notes": [],
+        "missing_env_prompt": {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        },
+        "confidence": {"overall": "low"},
+        "evidence": [],
+        "agents": [],
+        "suggested_subfolders": [],
+        "truncated": False,
+        "source_stats": {
+            "total_files": 0,
+            "total_bytes": 0,
+            "code_or_config_files": 0,
+            "skipped_oversized_files": 0,
+            "subfolder": subfolder,
+        },
+        "estimated_compute_saved": {
+            "sandbox_skipped": False,
+            "sandbox_seconds": 0.0,
+            "estimated_credits": 0.0,
+        },
+        "elapsed_ms": 0.0,
+        "llm_usage": None,
+    }
+
+
 def detect_source_prebuild_gate(
     archive: bytes,
     *,
     subfolder: str | None = None,
+    entry: str | None = None,
     use_llm_fallback: bool = False,
     llm_model: str | None = None,
     probe_results: Iterable[Mapping[str, Any]] = (),
@@ -3285,16 +3377,25 @@ def detect_source_prebuild_gate(
     provided_env_names: Iterable[str] = (),
     overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return evaluate_prebuild_gate(
-        archive,
-        subfolder=str(subfolder or ""),
-        use_llm_fallback=use_llm_fallback,
-        llm_model=llm_model,
-        probe_results=list(probe_results),
-        browser_disabled=browser_disabled,
-        provided_env_names=provided_env_names,
-        overrides=overrides,
-    )
+    clean_subfolder = str(subfolder or "")
+    try:
+        return evaluate_prebuild_gate(
+            archive,
+            subfolder=clean_subfolder,
+            entry=entry,
+            use_llm_fallback=use_llm_fallback,
+            llm_model=llm_model,
+            probe_results=list(probe_results),
+            browser_disabled=browser_disabled,
+            provided_env_names=provided_env_names,
+            overrides=overrides,
+        )
+    except (*_ANALYZER_FAULT_ERRORS, tarfile.TarError, zlib.error) as exc:
+        fault_name = type(exc).__name__
+        logger.warning("detect_source_prebuild_gate_fault error=%s", fault_name)
+        return _prebuild_gate_fault_result(
+            subfolder=clean_subfolder, fault_name=fault_name
+        )
 
 
 def detect_source_env_reads(

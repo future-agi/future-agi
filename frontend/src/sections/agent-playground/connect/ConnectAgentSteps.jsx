@@ -28,11 +28,29 @@ const searchText = (agent) =>
     .join(" ")
     .toLowerCase();
 
+const hasUncountedTools = (agent) => {
+  const tools = agent?.estimates?.tools;
+  if (tools == null) return true;
+  if (tools !== 0) return false;
+  const frameworkName = agent?.framework?.name;
+  return (
+    !frameworkName ||
+    frameworkName === "unknown" ||
+    frameworkName === "none" ||
+    agent.confidence === "low" ||
+    agent.estimates.tools_counted === false
+  );
+};
+
 const estimateLine = (agent) => {
   const parts = [];
-  if (agent.estimates) {
+  if (agent?.estimates) {
     const { tools, prompt_files: prompts } = agent.estimates;
-    parts.push(`about ${tools} tool${tools === 1 ? "" : "s"}`);
+    if (hasUncountedTools(agent)) {
+      parts.push("tools not counted yet");
+    } else {
+      parts.push(`about ${tools} tool${tools === 1 ? "" : "s"}`);
+    }
     if (prompts != null)
       parts.push(`${prompts} prompt file${prompts === 1 ? "" : "s"}`);
   }
