@@ -244,12 +244,16 @@ def test_inline_recalculation_restores_caller_context(
         with pytest.raises(_RecalculateLeftNoResult):
             _recompute_task_result(previous, entry, feedback_id="feedback")
         entry.refresh_from_db()
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         if exit_path == "engine_error":
-            # The evaluator handled the engine error and wrote an error result.
-            assert entry.output_metadata["error"] == "engine unavailable"
+            # The evaluator handled the engine error and wrote an error result
+            # with the fixed reason, not the error's own text.
+            assert entry.output_metadata["error"] == EVALUATION_FAILED_REASON
         else:
-            # The write raised out of the evaluator and run_entry recorded it.
-            assert entry.error_message == "result write failed"
+            # The write raised out of the evaluator and run_entry recorded the
+            # fixed reason, not the error's own text.
+            assert entry.error_message == EVALUATION_FAILED_REASON
 
     assert observed == [(project.workspace, project.organization, user)]
     assert _current_context() == caller

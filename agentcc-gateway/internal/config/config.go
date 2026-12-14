@@ -68,13 +68,14 @@ type Config struct {
 // heartbeats use Redis as the primary store with automatic in-memory fallback
 // via a circuit breaker when Redis is unavailable.
 type RedisStateConfig struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Address  string        `yaml:"address" json:"address"`
-	Password string        `yaml:"password" json:"-"`
-	DB       int           `yaml:"db" json:"db"`
-	PoolSize int           `yaml:"pool_size" json:"pool_size"`
-	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	Enabled        bool          `yaml:"enabled" json:"enabled"`
+	Address        string        `yaml:"address" json:"address"`
+	Password       string        `yaml:"password" json:"-"`
+	DB             int           `yaml:"db" json:"db"`
+	PoolSize       int           `yaml:"pool_size" json:"pool_size"`
+	Timeout        time.Duration `yaml:"timeout" json:"timeout"`
+	Prefix         string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -284,6 +285,39 @@ type CapOverrideConfig struct {
 type AuthConfig struct {
 	Enabled bool            `yaml:"enabled" json:"enabled"`
 	Keys    []AuthKeyConfig `yaml:"keys" json:"keys"`
+
+	// KeySyncNewKeyGraceSeconds keeps a key this gateway added shortly
+	// before a key sync started through a response that says the control
+	// plane holds no keys, so a key the control plane has not stored yet is
+	// not dropped at once. nil means DefaultKeySyncNewKeyGraceSeconds; the
+	// value must be from 0 to MaxKeySyncNewKeyGraceSeconds. Set only from the
+	// environment, by EnvKeySyncNewKeyGraceSeconds.
+	KeySyncNewKeyGraceSeconds *int `yaml:"-" json:"-"`
+
+	// envErrors are auth settings in the environment that do not parse;
+	// Validate refuses them.
+	envErrors []string
+}
+
+// Bounds of AuthConfig.KeySyncNewKeyGraceSeconds and the environment
+// variable that sets it.
+const (
+	EnvKeySyncNewKeyGraceSeconds     = "KEY_SYNC_NEW_KEY_GRACE_SECONDS"
+	DefaultKeySyncNewKeyGraceSeconds = 5
+	MaxKeySyncNewKeyGraceSeconds     = 300
+)
+
+// validateKeySyncGrace refuses a new-key grace that does not parse or is out
+// of bounds, rather than running with a grace nobody chose.
+func (a AuthConfig) validateKeySyncGrace() error {
+	if len(a.envErrors) > 0 {
+		return fmt.Errorf("%s", strings.Join(a.envErrors, "; "))
+	}
+	if g := a.KeySyncNewKeyGraceSeconds; g != nil && (*g < 0 || *g > MaxKeySyncNewKeyGraceSeconds) {
+		return fmt.Errorf("%s must be from 0 to %d, got %d",
+			EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, *g)
+	}
+	return nil
 }
 
 type LicenseAuthConfig struct {
@@ -513,7 +547,8 @@ type ProviderConfig struct {
 // ProviderCredentials lists the credential values of every configured
 // provider: API keys, AWS secret keys and session tokens, the private key of
 // a Google service account, and the values of headers whose name marks a
-// credential (with the token alone as well, for a "Bearer <token>" value).
+// credential (with the token alone as well, for a value that follows a known
+// scheme such as "Bearer <token>").
 // The gateway removes them from the error text it records, since an upstream
 // can quote its key back.
 func (c *Config) ProviderCredentials() []string {
@@ -533,8 +568,8 @@ func (c *Config) ProviderCredentials() []string {
 				continue
 			}
 			out = append(out, value)
-			if _, token, ok := strings.Cut(value, " "); ok {
-				out = append(out, strings.TrimSpace(token))
+			if token := schemeToken(value); token != "" {
+				out = append(out, token)
 			}
 		}
 	}
@@ -602,10 +637,49 @@ func (c *Config) AgentCredentials() []string {
 	return out
 }
 
+// credentialSchemes are the authorization schemes after which a header value
+// carries the token as its second word.
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
+
+// nonCredentialHeaderSuffixes end the names of headers that carry an
+// identifier, a type, a version or a limit rather than a credential.
+var nonCredentialHeaderSuffixes = []string{
+	"-id", "-type", "-scheme", "-version", "-scope", "-scopes", "-limit", "-budget",
+}
+
+// nonCredentialHeaderNames are exact header names known to carry no
+// credential. Only whole names are listed, never a prefix.
+var nonCredentialHeaderNames = []string{"idempotency-key", "x-portkey-provider"}
+
+// schemeToken returns the token of a "<scheme> <token>" header value when the
+// scheme is a known one, or "" otherwise.
+func schemeToken(value string) string {
+	scheme, token, ok := strings.Cut(value, " ")
+	if !ok {
+		return ""
+	}
+	for _, known := range credentialSchemes {
+		if strings.EqualFold(scheme, known) {
+			return strings.TrimSpace(token)
+		}
+	}
+	return ""
+}
+
 // credentialHeaderName reports whether a configured header carries a
 // credential, such as Authorization, x-api-key or api-key.
 func credentialHeaderName(name string) bool {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, known := range nonCredentialHeaderNames {
+		if lower == known {
+			return false
+		}
+	}
+	for _, suffix := range nonCredentialHeaderSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
 	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
 		if strings.Contains(lower, needle) {
 			return true
@@ -622,11 +696,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -1040,6 +1115,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1127,7 +1206,8 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1180,7 +1260,7 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
@@ -1582,8 +1662,11 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
@@ -1631,6 +1714,8 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -1687,6 +1772,17 @@ func loadFromEnv(cfg *Config) {
 			})
 		}
 	}
+	// A grace that does not parse fails startup rather than being ignored:
+	// ignoring it would run with a grace the operator did not choose.
+	if v := os.Getenv(EnvKeySyncNewKeyGraceSeconds); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Auth.KeySyncNewKeyGraceSeconds = &n
+		} else {
+			cfg.Auth.envErrors = append(cfg.Auth.envErrors, fmt.Sprintf(
+				"%s must be a whole number of seconds from 0 to %d, got %q",
+				EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, v))
+		}
+	}
 
 	// Redis state env overrides.
 	if v := os.Getenv("AGENTCC_REDIS_ADDRESS"); v != "" {
@@ -1697,6 +1793,14 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 }
 
 // Validate checks that the config is valid.
@@ -1743,6 +1847,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := c.validateLicenseAuth(); err != nil {
+		return err
+	}
+
+	if err := c.Auth.validateKeySyncGrace(); err != nil {
 		return err
 	}
 

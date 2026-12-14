@@ -280,12 +280,44 @@ def test_below_admin_existing_invite_rules(
     )
 
 
-@pytest.mark.parametrize("operation", ON_EXISTING)
-def test_workspace_admin_cannot_act_on_expired_invite(world, operation):
+@pytest.mark.parametrize("operation", (RS, CA))
+def test_workspace_admin_cannot_resend_or_cancel_expired_invite(world, operation):
     invite = _invite(world, V, [("a", WM)], expired=True)
 
     with pytest.raises(InviteGrantRefused):
         _check(world, "sub", operation, V, [("a", WM)], invite)
+
+
+def test_workspace_admin_may_offer_again_over_expired_invite_within_authority(world):
+    invite = _invite(world, V, [("a", WM)], expired=True)
+
+    _check(world, "sub", OV, V, [("a", WM)], invite)
+
+
+@pytest.mark.parametrize(
+    "actor, org_level, requested, existing",
+    [
+        ("sub", V, [("a", WM)], (V, [("a", WM), ("b", WM)])),
+        ("sub", V, [("a", WM), ("b", WV)], (V, [("a", WM)])),
+        ("sub", V, [("a", WA)], (V, [("a", WM)])),
+        ("sub", M, [("a", WM)], (V, [("a", WM)])),
+        ("member", V, [("a", WV)], (V, [("a", WV)])),
+    ],
+    ids=[
+        "offer-has-unmanaged-workspace",
+        "request-names-unmanaged-workspace",
+        "request-offers-workspace-admin",
+        "request-raises-level",
+        "actor-not-workspace-admin",
+    ],
+)
+def test_expired_invite_overwrite_outside_authority_is_refused(
+    world, actor, org_level, requested, existing
+):
+    invite = _invite(world, *existing, expired=True)
+
+    with pytest.raises(InviteGrantRefused):
+        _check(world, actor, OV, org_level, requested, invite)
 
 
 @pytest.mark.parametrize("operation", ON_EXISTING)

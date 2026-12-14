@@ -55,6 +55,10 @@ class StreamBuffer:
             self._redis.rpush(self.stream_key, json.dumps(event_data))
             # Refresh TTL on each append to keep the list alive during streaming
             self._redis.expire(self.stream_key, STREAM_TTL)
+            # Keep an active turn reading as running; terminal statuses keep
+            # their retention measured from when they were set.
+            if self._redis.get(self.status_key) == "running":
+                self._redis.expire(self.status_key, STREAM_TTL)
         except Exception as e:
             logger.warning("stream_buffer_append_failed", error=str(e))
 

@@ -20,6 +20,9 @@ const LIST = '/tracer/trace/list_voice_calls/';
 const DETAIL = '/tracer/trace/voice_call_detail/';
 // README first-paint budget and stack/mock-llm/server.mjs usage fingerprint.
 const UI_READY = 60_000;
+const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
+const EVAL_POLL = { timeout: POLL.EVAL_RESULT.timeout, intervals: [1000, 1500] };
+const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
 
 type Created = { result: { id: string } };
@@ -99,34 +102,61 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
 
   try {
     await mockModel.assertReady();
-    const created = await actor.api.post<{ result: { project_id: string; name: string } }>(PROJECTS, {
-      name: projectName, model_type: 'GenerativeLLM', trace_type: 'observe', source: 'simulator',
-    });
+    // Project and eval template are independent; create both concurrently.
+    const [created, templateResp] = await Promise.all([
+      actor.api.post<{ result: { project_id: string; name: string } }>(PROJECTS, {
+        name: projectName, model_type: 'GenerativeLLM', trace_type: 'observe', source: 'simulator',
+      }),
+      actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
+        name: evalName, eval_type: 'llm',
+        instructions: `Reply with exactly this JSON: {"result": {{answer}}, "explanation": "${prefix} saw {{marker}}"}`,
+        model: mockModel.model, output_type: 'pass_fail', pass_threshold: 0.5,
+        check_internet: false, error_localizer_enabled: false,
+      }),
+    ]);
     expect(created.result.name).toBe(projectName);
     const projectId = created.result.project_id;
+    const template = templateResp.result.id;
     await attach('voice-project', { projectId, projectName, callId,
       organizationId: actor.organizationId, workspaceId: actor.workspaceId });
-    expect(await probe.pg('SELECT id,name,organization_id,workspace_id,source FROM tracer_project WHERE id=$1 AND deleted=false', [projectId]))
-      .toEqual([{ id: projectId, name: projectName, organization_id: actor.organizationId,
-        workspace_id: actor.workspaceId, source: 'simulator' }]);
-    const seed = await sendTrace(req, {
-      collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
-      projectName, rootName, childName, startTimeUnixNano, endTimeUnixNano, rootAttributes,
-      resourceAttributes: { project_type: 'observe' }, childAttributes: { answer: '"Pass"', marker: markers[0] },
-    });
+    const mapping = { answer: 'answer', marker: 'marker' };
+    // Overlap OTLP ingestion + CH readiness with the project PG check and eval config creation.
+    const [projectRows, seed, configResp] = await Promise.all([
+      probe.pg('SELECT id,name,organization_id,workspace_id,source FROM tracer_project WHERE id=$1 AND deleted=false', [projectId]),
+      sendTrace(req, {
+        collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
+        projectName, rootName, childName, startTimeUnixNano, endTimeUnixNano, rootAttributes,
+        resourceAttributes: { project_type: 'observe' }, childAttributes: { answer: '"Pass"', marker: markers[0] },
+      }),
+      actor.api.post<Created>(CONFIGS, {
+        project: projectId, eval_template: template, name: evalName, model: mockModel.model,
+        mapping, config: { mapping }, error_localizer: false,
+      }),
+    ]);
+    expect(projectRows).toEqual([{ id: projectId, name: projectName, organization_id: actor.organizationId,
+      workspace_id: actor.workspaceId, source: 'simulator' }]);
+    const config = configResp.result.id;
     await attach('voice-source-identities', { seed, rootAttributes, rootName, childName, at, markers });
+    await attach('voice-eval-definition', { template, config, evalName, mapping });
     type Source = { id: string; org_id: string; project_id: string; trace_id: string; parent_span_id: string;
       observation_type: string; start_us: string; end_us: string; attrs_string: Record<string, string> };
     const readSources = () => probe.ch<Source>(`SELECT id,org_id,project_id,trace_id,parent_span_id,observation_type,
       toString(toUnixTimestamp64Micro(start_time)) AS start_us,
       toString(toUnixTimestamp64Micro(end_time)) AS end_us,attrs_string
       FROM spans FINAL WHERE trace_id={t:String} ORDER BY id`, { t: seed.traceId });
-    await expect.poll(async () => {
-      const spans = await readSources();
-      const traces = await probe.ch('SELECT id,project_id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId });
-      return { ids: spans.map(row => row.id), traces };
-    }, POLL.SPAN_VISIBLE).toEqual({ ids: [...seed.spanIds].sort(), traces: [{ id: seed.traceId, project_id: projectId }] });
-    const firstSources = await readSources();
+    let firstSources: Source[] = [];
+    const [, configRows] = await Promise.all([
+      expect.poll(async () => {
+        const [spans, traces] = await Promise.all([
+          readSources(),
+          probe.ch('SELECT id,project_id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }),
+        ]);
+        firstSources = spans;
+        return { ids: spans.map(row => row.id), traces };
+      }, SPAN_POLL).toEqual({ ids: [...seed.spanIds].sort(), traces: [{ id: seed.traceId, project_id: projectId }] }),
+      probe.pg(`SELECT c.id,c.project_id,c.eval_template_id,c.mapping,p.organization_id,p.workspace_id
+        FROM tracer_custom_eval_config c JOIN tracer_project p ON p.id=c.project_id WHERE c.id=$1`, [config]),
+    ]);
     for (const row of firstSources) expect(row).toMatchObject({ org_id: actor.organizationId,
       project_id: projectId, trace_id: seed.traceId, start_us: String(startTimeUnixNano / 1000n),
       end_us: String(endTimeUnixNano / 1000n), parent_span_id: row.id === seed.spanIds[0] ? '' : seed.spanIds[0],
@@ -134,24 +164,8 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
     expect(firstSources.find(row => row.id === seed.spanIds[1])!.attrs_string)
       .toMatchObject({ answer: '"Pass"', marker: markers[0] });
     expect(firstSources.find(row => row.id === seed.spanIds[0])!.attrs_string).not.toHaveProperty('answer');
-
-    await mockModel.assertReady();
-    const template = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
-      name: evalName, eval_type: 'llm',
-      instructions: `Reply with exactly this JSON: {"result": {{answer}}, "explanation": "${prefix} saw {{marker}}"}`,
-      model: mockModel.model, output_type: 'pass_fail', pass_threshold: 0.5,
-      check_internet: false, error_localizer_enabled: false,
-    })).result.id;
-    const mapping = { answer: 'answer', marker: 'marker' };
-    const config = (await actor.api.post<Created>(CONFIGS, {
-      project: projectId, eval_template: template, name: evalName, model: mockModel.model,
-      mapping, config: { mapping }, error_localizer: false,
-    })).result.id;
-    await attach('voice-eval-definition', { template, config, evalName, mapping });
-    expect(await probe.pg(`SELECT c.id,c.project_id,c.eval_template_id,c.mapping,p.organization_id,p.workspace_id
-      FROM tracer_custom_eval_config c JOIN tracer_project p ON p.id=c.project_id WHERE c.id=$1`, [config]))
-      .toEqual([{ id: config, project_id: projectId, eval_template_id: template, mapping,
-        organization_id: actor.organizationId, workspace_id: actor.workspaceId }]);
+    expect(configRows).toEqual([{ id: config, project_id: projectId, eval_template_id: template, mapping,
+      organization_id: actor.organizationId, workspace_id: actor.workspaceId }]);
 
     const runTask = async (label: string) => {
       await mockModel.assertReady();
@@ -163,7 +177,7 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
       taskIds.push(id);
       await attach(`voice-task-${label}`, { id, request: body });
       await expect.poll(async () => (await actor.api.get<{ status: string }>(`${TASKS}${id}/`)).status,
-        POLL.EVAL_RESULT).toBe('completed');
+        EVAL_POLL).toBe('completed');
       expect(await probe.pg('SELECT id,project_id,status,row_type FROM tracer_eval_task WHERE id=$1', [id]))
         .toEqual([{ id, project_id: projectId, status: 'completed', row_type: 'spans' }]);
       return id;
@@ -199,7 +213,7 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
     })).toEqual(seed);
     const replaySources = firstSources.map(row => row.id === seed.spanIds[1]
       ? { ...row, attrs_string: { ...row.attrs_string, answer: '"Fail"', marker: markers[1] } } : row);
-    await expect.poll(readSources, POLL.SPAN_VISIBLE).toEqual(replaySources);
+    await expect.poll(readSources, SPAN_POLL).toEqual(replaySources);
     expect(await probe.ch('SELECT id,project_id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }))
       .toEqual([{ id: seed.traceId, project_id: projectId }]);
     await attach('voice-replayed-sources', replaySources);
@@ -224,8 +238,12 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
         // Pending CDC versions need not have usage yet; the terminal equality below requires it.
         usage: row.usage === null ? null : JSON.parse(row.usage), created_at: new Date(row.created_at).toISOString(),
       }));
-    await expect.poll(readCH, POLL.CDC_VISIBLE).toEqual(rows);
-    await attach('voice-both-clickhouse-attempts', await readCH());
+    let latestCH: EvalRow[] = [];
+    await expect.poll(async () => {
+      latestCH = await readCH() as EvalRow[];
+      return latestCH;
+    }, CDC_POLL).toEqual(rows);
+    await attach('voice-both-clickhouse-attempts', latestCH);
 
     const counts = { pass: 0, fail: 1 };
     const checkCalls = (body: CallPage, expected: boolean) => {

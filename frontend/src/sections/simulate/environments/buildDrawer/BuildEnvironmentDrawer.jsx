@@ -88,10 +88,11 @@ const headerSx = {
   flexShrink: 0,
 };
 
-const titleOf = (layer) =>
-  layer.kind === "connect"
+const titleOf = (layer, titles = {}) =>
+  titles[layer.at] ||
+  (layer.kind === "connect"
     ? connectTitleFor(layer.modality)
-    : layer.item.setup.title || layer.item.name;
+    : layer.item.setup.title || layer.item.name);
 
 /**
  * the design's Build environment drawer: every way in, and the picked one's setup in
@@ -132,6 +133,18 @@ export default function BuildEnvironmentDrawer({
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
   const [backSteps, setBackSteps] = useState({});
+  const [layerTitles, setLayerTitles] = useState({});
+  const setLayerTitle = useCallback(
+    (at, title) =>
+      setLayerTitles((titles) => {
+        if ((titles[at] || null) === (title || null)) return titles;
+        const next = { ...titles };
+        if (title) next[at] = title;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
   const setBackStep = useCallback(
     (at, step) =>
       setBackSteps((steps) => {
@@ -384,7 +397,7 @@ export default function BuildEnvironmentDrawer({
     const backLabel = backSteps[layer.at]
       ? "Back to the agents we found"
       : under
-        ? `Back to ${titleOf(under)}`
+        ? `Back to ${titleOf(under, layerTitles)}`
         : view === "worlds"
           ? "Back to ready environments"
           : "Back to build environment";
@@ -410,7 +423,7 @@ export default function BuildEnvironmentDrawer({
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Typography noWrap sx={{ ...T14, fontWeight: 600, minWidth: 0 }}>
-              {titleOf(layer)}
+              {titleOf(layer, layerTitles)}
             </Typography>
             {item?.tag && <QuietTag>{item.tag}</QuietTag>}
             {(setup?.uiOnly || layer.connect) && <UiOnlyFlag />}
@@ -560,6 +573,7 @@ export default function BuildEnvironmentDrawer({
         onBusyChange={setBusy}
         layerAt={layer.at}
         onBackStep={setBackStep}
+        onTitle={setLayerTitle}
         onOtherWorld={() => {
           if (busy) return;
           back();

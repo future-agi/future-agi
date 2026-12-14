@@ -603,6 +603,33 @@ def test_trace_session_rule_creates_pending_item_with_session_preview(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("seconds", ["1e14", "inf", "nan"])
+def test_a_saved_duration_too_long_to_compare_refuses_the_preview(
+    annotation_render_seed, seconds
+):
+    seed = annotation_render_seed
+    rule = _create_rule(
+        seed,
+        source_type="call_execution",
+        name="unusable duration",
+        conditions={
+            "rules": [
+                {"field": "duration_seconds", "op": "gt", "value": seconds},
+                {"field": "status", "op": "eq", "value": "completed"},
+            ]
+        },
+    )
+
+    # The unusable condition is not applied, so the rule refuses to run rather
+    # than matching more broadly; before, the conversion raised instead.
+    result = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+
+    assert result["matched"] == 0
+    assert "1 of 2 rule conditions could not be applied" in result["error"]
+    assert not QueueItem.objects.filter(queue=seed["queue"]).exists()
+
+
+@pytest.mark.django_db
 def test_call_execution_rule_creates_voice_and_chat_items_with_detail_payloads(
     auth_client, annotation_render_seed
 ):

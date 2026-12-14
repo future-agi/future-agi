@@ -39,6 +39,7 @@ from simulate.services.hosted_harness import (
     ResolvedPins,
     VersionPicks,
     job_pins,
+    refuse_unpaired_pins,
     resolve_run_pins,
 )
 
@@ -331,14 +332,53 @@ def run_warnings(
     return warnings
 
 
+def _release_default_versions(
+    environment: HostedHarnessJob,
+    job: HostedHarnessJob | None = None,
+) -> dict[str, Any] | None:
+    """The release-default agent, environment and suite versions a prebuilt
+    environment runs when its runs are release-bound rather than version-pinned.
+
+    Reads the launch-time snapshot from ``job.payload['metadata']['release_versions']``
+    when present so prebuilt runs never populate pinned FK columns that
+    version-pinned selectors (agent_fix, harness_scenario_runs) branch on.
+    """
+    from simulate.services.harness_releases import composition_of
+    from simulate.services.harness_versioning.versions import default_pair
+    from simulate.services.hosted_harness import unpinned_agent_version
+
+    if not versioning_enabled() or composition_of(environment) is None:
+        return None
+    if job is not None:
+        snap = ((job.payload or {}).get("metadata") or {}).get("release_versions")
+        if isinstance(snap, dict) and (
+            snap.get("environment") is not None or snap.get("suite") is not None
+        ):
+            return {
+                "agent": snap.get("agent"),
+                "environment": snap.get("environment"),
+                "suite": snap.get("suite"),
+            }
+    pair = default_pair(environment)
+    if pair is None:
+        return None
+    return version_refs(
+        unpinned_agent_version(environment), pair.environment, pair.suite
+    )
+
+
 def _versions(
     pins: ResolvedPins | None,
     split: str | None = None,
     locked_version: HarnessLockedVersion | None = None,
+    *,
+    environment: HostedHarnessJob | None = None,
+    job: HostedHarnessJob | None = None,
 ) -> dict[str, Any]:
     """The run's versions, with the split it runs and the locked version it records.
-    A run without pins (one of an environment started from a prebuilt one) still
-    records its split and lock."""
+    A run without pins (one of an environment started from a prebuilt one) reports
+    its release-default versions when not split-locked, and still records its split
+    and lock."""
     recorded = {
         "split": split,
         "locked_version": (
@@ -350,6 +390,10 @@ def _versions(
         ),
     }
     if pins is None:
+        if locked_version is None and environment is not None:
+            release_versions = _release_default_versions(environment, job=job)
+            if release_versions is not None:
+                return {**release_versions, **recorded}
         return {**_NO_VERSIONS, **recorded}
     return {
         **version_refs(
@@ -437,6 +481,8 @@ def preview_run(
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     pins = resolve_run_pins(environment, picks=picks)
+    # The run would be refused, so the preview is too.
+    refuse_unpaired_pins(environment, pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)
@@ -482,7 +528,7 @@ def preview_run(
         )
         cost = _unavailable_estimate("no_history", max_allowed=None)
     return {
-        "versions": _versions(pins, split, locked_version),
+        "versions": _versions(pins, split, locked_version, environment=environment),
         "warnings": run_warnings(environment, pins),
         "bundle_cached": (
             pins.cached if pins is not None and _assembles(pins) else None
@@ -500,7 +546,9 @@ def created_run(environment: HostedHarnessJob, job: HostedHarnessJob) -> dict[st
     pins = job_pins(environment, job)
     assembly = ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
     return {
-        "versions": _versions(pins, job.split, job.locked_version),
+        "versions": _versions(
+            pins, job.split, job.locked_version, environment=environment, job=job
+        ),
         "warnings": run_warnings(
             environment, pins, failed_before=bool(assembly.get("failed_before"))
         ),

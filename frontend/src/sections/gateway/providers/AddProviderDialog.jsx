@@ -441,6 +441,32 @@ const normalizedPathPrefix = (value) => {
 const comparablePathPrefix = (value, apiFormat) =>
   appliesPathPrefix(apiFormat) ? normalizedPathPrefix(value) : null;
 
+// The Weight field's error for blank or non-numeric text, once the user has
+// edited the field and the refusal's own message is no longer the error.
+const WEIGHT_NOT_A_NUMBER = "Enter a finite number.";
+
+// The message of a 400 from update-provider that refuses the stored weight
+// (a field error on weight), or null for any other failure.
+const weightRefusalMessage = (error) => {
+  const message = error?.details?.weight?.[0];
+  return error?.statusCode === 400 && typeof message === "string"
+    ? message
+    : null;
+};
+
+// Whether the Weight field's text is a finite number. Blank is ruled out
+// first, since Number("") is 0.
+const isFiniteNumberText = (text) =>
+  text !== "" && Number.isFinite(Number(text));
+
+// A replacement weight as the request carries it: a JSON number when that
+// number reads back as exactly the typed text, otherwise the text itself, so
+// a value a number would round (9007199254740993, say) goes out as typed.
+const weightPayload = (text) => {
+  const parsed = Number(text);
+  return String(parsed) === text ? parsed : text;
+};
+
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
   name: "Provider Name",
@@ -496,10 +522,11 @@ const AddProviderDialog = ({
   const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
-  // null keeps the locked row's weight; only a server refusal opens the input.
-  const [replacementWeight, setReplacementWeight] = useState(null);
-  // The refusal's own words, kept as the Weight field's hint while it is edited.
-  const [weightRule, setWeightRule] = useState("");
+  // Null while an edit asks the server to keep the provider's stored weight,
+  // and the form shows no Weight field. Once a save is refused for that
+  // weight it holds the text typed in its place and the refusal's message,
+  // which stays as the field's hint while the user corrects it.
+  const [weightRepair, setWeightRepair] = useState(null);
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -655,8 +682,7 @@ const AddProviderDialog = ({
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
-      setReplacementWeight(null);
-      setWeightRule("");
+      setWeightRepair(null);
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -905,8 +931,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
-    setReplacementWeight(null);
-    setWeightRule("");
+    setWeightRepair(null);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -973,6 +998,14 @@ const AddProviderDialog = ({
   const handleAwsRegionChange = (region) => {
     setAwsRegion(region);
     setBaseUrl(`https://bedrock-runtime.${region}.amazonaws.com`);
+  };
+
+  // Editing the replacement weight clears its error; the refusal's message
+  // stays as the field's hint.
+  const handleWeightChange = (e) => {
+    const text = e.target.value;
+    setWeightRepair((repair) => ({ ...repair, text }));
+    setErrors((current) => ({ ...current, weight: undefined }));
   };
 
   // What the model rules below match on. The format rides along so the
@@ -1154,11 +1187,9 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     }
 
-    if (
-      replacementWeight !== null &&
-      (replacementWeight === "" || !Number.isFinite(Number(replacementWeight)))
-    ) {
-      newErrors.weight = errors.weight || "Enter a finite number.";
+    // Until the field is edited, the refusal's own message stays the error.
+    if (weightRepair && !isFiniteNumberText(weightRepair.text)) {
+      newErrors.weight = errors.weight || WEIGHT_NOT_A_NUMBER;
     }
 
     setErrors(newErrors);
@@ -1226,17 +1257,11 @@ const AddProviderDialog = ({
       // An edit asks it to keep the pool size the provider stores when the
       // save lands, not the one read when the dialog opened.
       config.keep_conn_pool_size = true;
-      if (replacementWeight === null) {
-        config.keep_weight = true;
-      } else {
-        // If a JSON number would change the digits, the API accepts numeric
-        // text and converts it to float64 only for the gateway push.
-        const numericWeight = Number(replacementWeight);
-        config.weight =
-          String(numericWeight) === replacementWeight
-            ? numericWeight
-            : replacementWeight;
-      }
+      // The weight is never read into this dialog, so an edit likewise asks
+      // to keep the stored one. Only after the server refused that weight
+      // does the replacement typed in the Weight field go instead.
+      if (weightRepair) config.weight = weightPayload(weightRepair.text);
+      else config.keep_weight = true;
     }
     // An add never replaces a saved provider: the backend refuses one whose
     // ID exists, a turned-off one this dialog is not told about included.
@@ -1264,15 +1289,16 @@ const AddProviderDialog = ({
           handleClose();
         },
         onError: (err) => {
-          const weightMessage = err?.details?.weight?.[0];
-          if (
-            isEditMode &&
-            err?.statusCode === 400 &&
-            typeof weightMessage === "string"
-          ) {
-            setReplacementWeight((value) => value ?? "");
-            setWeightRule(weightMessage);
-            setErrors((prev) => ({ ...prev, weight: weightMessage }));
+          // A refused stored weight opens the Weight field in place, with
+          // the server's message as its error, instead of a toast. Text
+          // already typed there is kept.
+          const refusal = isEditMode ? weightRefusalMessage(err) : null;
+          if (refusal !== null) {
+            setWeightRepair((repair) => ({
+              text: repair?.text ?? "",
+              rule: refusal,
+            }));
+            setErrors((current) => ({ ...current, weight: refusal }));
             setSummaryDismissed(false);
             return;
           }
@@ -1290,11 +1316,14 @@ const AddProviderDialog = ({
     );
   };
 
-  const saveErrorDetails = updateProvider.error?.details;
-  const weightErrorShownInline =
-    replacementWeight !== null &&
-    saveErrorDetails?.weight &&
-    Object.keys(saveErrorDetails).length === 1;
+  // A failed save shows in the banner at the foot of the form, except a
+  // refusal of the weight alone while the Weight field already shows it.
+  const saveFailureDetails = updateProvider.error?.details;
+  const weightOnlyFailure =
+    Boolean(saveFailureDetails?.weight) &&
+    Object.keys(saveFailureDetails).length === 1;
+  const showSaveFailure =
+    updateProvider.isError && !(weightRepair && weightOnlyFailure);
   const modelsLoading = fetchScheduled || fetchModels.isPending;
   // A hand-entered model needs no listing, so a slow lookup does not hold it.
   const waitingForModels = modelsLoading && !manualModels;
@@ -1824,22 +1853,20 @@ const AddProviderDialog = ({
             />
           </Stack>
 
-          {isEditMode && replacementWeight !== null && (
+          {/* Shown only after a save was refused for the stored weight. */}
+          {isEditMode && weightRepair ? (
             <TextField
               label="Weight"
               type="number"
               inputProps={{ step: "any" }}
-              value={replacementWeight}
-              onChange={(e) => {
-                setReplacementWeight(e.target.value);
-                setErrors((prev) => ({ ...prev, weight: undefined }));
-              }}
+              value={weightRepair.text}
+              onChange={handleWeightChange}
               error={!!errors.weight}
-              helperText={errors.weight || weightRule}
+              helperText={errors.weight || weightRepair.rule}
             />
-          )}
+          ) : null}
 
-          {updateProvider.isError && !weightErrorShownInline && (
+          {showSaveFailure && (
             <Alert severity="error">
               {updateProvider.error?.message ||
                 (isEditMode

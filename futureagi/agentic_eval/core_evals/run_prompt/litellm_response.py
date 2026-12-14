@@ -16,6 +16,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
+from model_hub.services.provider_key_auth import (
+    ProviderKeyRejectedError,
+    is_short_circuited,
+    record_auth_failure,
+    record_auth_success,
+    tracked_key_entry,
+)
 from model_hub.utils import call_websocket
 from django.core.cache import cache
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
@@ -31,6 +38,7 @@ from model_hub.utils.custom_model_credentials import (
     require_string_api_key,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
 )
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
@@ -83,6 +91,7 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
 )
@@ -107,6 +116,17 @@ async def create_model_manager_async(model_name, organization_id):
     manager = LiteLLMModelManager(model_name)
     await sync_to_async(manager._add_custom_models)(organization_id)
     return manager
+
+
+def _handler_failure_cause(handler_response):
+    """The provider's authentication error behind a failed handler response
+    (handlers such as STT and TTS return failures instead of raising), so a
+    rejected saved key is recorded the same way as for chat models. Other
+    failures get no chained cause and keep their message as before."""
+    error = getattr(handler_response, "error", None)
+    if not isinstance(error, BaseException):
+        return None
+    return find_provider_auth_error(error)
 
 
 class RunPrompt:
@@ -1073,7 +1093,7 @@ class RunPrompt:
             return response_content, value_info, "completed"
         except Exception as e:
             logger.exception(f"An error occurred: {str(e)}")
-            return str(e), {}, "error"
+            return vertex_token_exchange_error(e) or str(e), {}, "error"
 
     def _streaming_response(
         self, payload, template_id, version, index, max_index, run_type
@@ -2343,7 +2363,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format=self.output_format,
@@ -2396,7 +2416,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",
@@ -2447,7 +2467,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2572,7 +2592,8 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(completion_e),
+                                error=vertex_token_exchange_error(completion_e)
+                                or str(completion_e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2694,7 +2715,8 @@ class RunPrompt:
                                 await ws_manager.send_error_message(
                                     template_id=str(template_id),
                                     version=version,
-                                    error=str(completion_e),
+                                    error=vertex_token_exchange_error(completion_e)
+                                    or str(completion_e),
                                     result_index=index,
                                     num_results=max_index,
                                     output_format="audio",
@@ -2706,7 +2728,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2759,7 +2781,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",
@@ -3200,6 +3222,8 @@ class RunPrompt:
 
         Enable via environment variable: USE_NEW_RUNPROMPT_HANDLERS=true
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3218,6 +3242,10 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
             api_key = normalize_saved_key_config(api_key)
@@ -3234,6 +3262,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3250,12 +3279,22 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
+
+            if key_entry is not None:
+                record_auth_success(key_entry)
 
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (MissingProviderKeyError, UnavailableModelError):
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3271,6 +3310,12 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                record_auth_failure(key_entry, auth_error.__class__.__name__)
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     async def _litellm_response_async_new(
@@ -3290,6 +3335,8 @@ class RunPrompt:
 
         NOTE: Uses 'type' parameter (NOT 'run_type') - must preserve this for backward compatibility.
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3310,6 +3357,10 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
             api_key = normalize_saved_key_config(api_key)
@@ -3327,6 +3378,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3343,12 +3395,22 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
+
+            if key_entry is not None:
+                await sync_to_async(record_auth_success)(key_entry)
 
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (MissingProviderKeyError, UnavailableModelError):
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3364,6 +3426,14 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                await sync_to_async(record_auth_failure)(
+                    key_entry, auth_error.__class__.__name__
+                )
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     # =========================================================================

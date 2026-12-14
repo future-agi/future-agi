@@ -32,6 +32,23 @@ from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
 
+_OPEN_TEMPLATE_TOOL = "get_prompt_template"
+
+
+def _opens_a_prompt_template(request) -> bool:
+    """Whether this tool call opens a prompt template.
+
+    Authentication then skips its blanket write check, so a Viewer can open a
+    saved template; tenant checks still run, and the view refuses the first
+    draft to a role that cannot write. Any other tool, or a body that cannot
+    be read, keeps the write check.
+    """
+    try:
+        data = request.data
+    except Exception:  # noqa: BLE001 - an unreadable body keeps the write check
+        return False
+    return isinstance(data, dict) and data.get("tool_name") == _OPEN_TEMPLATE_TOOL
+
 
 class MCPToolCallView(APIView):
     """Execute a tool call via internal API (used by stdio proxy)."""
@@ -177,6 +194,9 @@ class MCPToolCallView(APIView):
         except Exception:
             logger.exception("usage_recording_failed", tool=tool_name)
         return response
+
+    # Only opening a prompt template skips the write check; see the helper.
+    post._workspace_write_exempt_when = _opens_a_prompt_template
 
 
 class MCPToolListView(APIView):

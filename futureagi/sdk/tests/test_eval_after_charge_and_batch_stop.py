@@ -16,8 +16,10 @@ import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
+from django.core.cache import cache
 from drf_yasg import openapi
 from structlog.testing import capture_logs
 
@@ -109,7 +111,7 @@ def engine():
         yield SimpleNamespace(graded=graded, mock=mock_run)
 
 
-def _post(client, template, inputs, **extra):
+def _post(client, template, inputs, *, key=None, **extra):
     batch = isinstance(inputs, list)
     payload = {
         "eval_name": template.name,
@@ -120,7 +122,8 @@ def _post(client, template, inputs, **extra):
         "is_async": False,
         **extra,
     }
-    return client.post("/sdk/api/v1/new-eval/", payload, format="json")
+    headers = {"HTTP_IDEMPOTENCY_KEY": key} if key is not None else {}
+    return client.post("/sdk/api/v1/new-eval/", payload, format="json", **headers)
 
 
 def _entries(response):
@@ -406,6 +409,62 @@ def test_a_log_row_that_cannot_be_opened_stops_the_batch_with_its_results(
     assert response.data["completed_results"][0]["reason"] == "graded one"
     assert billing.charged == ["one"]
     assert engine.graded == ["one"]
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["unkeyed", "keyed-replay"])
+def test_insufficient_credits_row_stops_after_the_graded_item(
+    sdk_client, eval_template, organization, workspace, billing, engine, keyed
+):
+    from sdk.utils.eval_idempotency import (
+        NEW_EVAL_ROUTE,
+        idempotency_cache_key,
+        idempotency_key_digest,
+    )
+
+    def open_row(**kwargs):
+        row = billing.open_row(**kwargs)
+        if kwargs["config"]["mappings"]["input"] == "two":
+            row.status = "insufficient_credits"
+        return row
+
+    key = str(uuid4()) if keyed else None
+    inputs = ["one", "two"]
+    with patch(
+        "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
+        side_effect=open_row,
+    ) as bill:
+        response = _post(sdk_client, eval_template, inputs, key=key)
+        assert response.status_code == 402, response.data
+        body = response.json()
+        assert body["code"] == "insufficient_credits"
+        assert body["failed_index"] == 1
+        assert len(body["completed_results"]) == 1
+        entry = body["completed_results"][0]
+        assert entry["reason"] == "graded one"
+        assert entry["output"] == 1.0
+        assert entry["eval_id"] is not None
+
+        if key is not None:
+            cache_key = idempotency_cache_key(
+                str(organization.id),
+                str(workspace.id),
+                NEW_EVAL_ROUTE,
+                idempotency_key_digest(key),
+            )
+            stored = cache.get(cache_key)
+            assert stored["error"]["kind"] == "batch_error"
+            assert stored["error"]["failed_index"] == 1
+
+            replay = _post(sdk_client, eval_template, inputs, key=key)
+            assert replay.status_code == 402, replay.data
+            replay_body = replay.json()
+            assert replay_body["code"] == body["code"]
+            assert replay_body["failed_index"] == body["failed_index"]
+            assert replay_body["completed_results"] == body["completed_results"]
+
+    assert bill.call_count == 2
+    assert engine.graded == ["one"]
+    assert billing.charged == ["one"]
 
 
 def test_a_database_down_after_item_one(sdk_client, eval_template, billing, engine):

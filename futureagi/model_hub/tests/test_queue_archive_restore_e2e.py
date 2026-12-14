@@ -514,6 +514,31 @@ def test_archived_list_without_workspace_requires_request_org_admin(
 
 
 @pytest.mark.django_db
+def test_restore_uses_request_workspace(organization, workspace, user):
+    sibling = Workspace.objects.create(
+        organization=organization, created_by=user, name="Sibling", is_default=False
+    )
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="Archived sibling queue",
+        organization=organization,
+        workspace=sibling,
+        deleted=True,
+        deleted_at=timezone.now(),
+    )
+    member = create_workspace_member(organization, workspace, email_prefix="restore")
+    set_workspace_context(workspace=None)
+    request = APIRequestFactory().post(_restore_url(queue.pk), {}, format="json")
+    request.organization = organization
+    request.workspace = workspace
+    force_authenticate(request, user=member)
+    match = resolve(request.path)
+    response = match.func(request, **match.kwargs)
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+    queue.refresh_from_db()
+    assert queue.deleted
+
+
+@pytest.mark.django_db
 def test_remove_archived_member_uses_request_workspace(organization, workspace, user):
     sibling = Workspace.objects.create(
         organization=organization, created_by=user, name="Sibling", is_default=False
@@ -645,6 +670,10 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
         ),
         patch(
             "accounts.authentication.APIKeyAuthentication._get_user_default_workspace",
+            return_value=None,
+        ),
+        patch(
+            "accounts.authentication.APIKeyAuthentication._seated_default_workspace",
             return_value=None,
         ),
     ):

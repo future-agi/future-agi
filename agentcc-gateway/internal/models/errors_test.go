@@ -11,6 +11,27 @@ import (
 	"testing"
 )
 
+func TestNativeRelayStatusError(t *testing.T) {
+	for _, tc := range []struct{ status, want int }{
+		{199, http.StatusBadGateway},
+		{200, 0},
+		{299, 0},
+		{300, http.StatusBadGateway},
+		{399, http.StatusBadGateway},
+		{400, http.StatusBadRequest},
+		{503, http.StatusServiceUnavailable},
+	} {
+		err := NativeRelayStatusError(tc.status)
+		if tc.want == 0 {
+			if err != nil {
+				t.Errorf("status %d: want success, got %v", tc.status, err)
+			}
+		} else if err == nil || err.Status != tc.want || err.UpstreamStatus != tc.status {
+			t.Errorf("status %d: want HTTP %d with original provider status, got %+v", tc.status, tc.want, err)
+		}
+	}
+}
+
 func TestWriteError(t *testing.T) {
 	tests := []struct {
 		name       string

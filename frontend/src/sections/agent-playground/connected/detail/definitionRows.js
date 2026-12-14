@@ -1,6 +1,7 @@
 import { frameworkLabel } from "../../connect/frameworkLabels";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import { humanize, sourceLabel } from "../connectedAgentLabels";
+import { FLOW_NOT_DESCRIBED } from "./agentFlow";
 
 // Rows for the Definition cards. Each row is { label, value } or
 // { label, items }; `mono` and `multiline` shape how the value reads.
@@ -219,6 +220,9 @@ const modelRow = ({ kind, model, extension }) => {
 export const storedAgentRows = ({ agent }) => {
   const { voice, provider_ref: ref } = agent;
   const behaviour = (agent.behaviour ?? []).filter(Boolean);
+  const gaps = (agent.gaps ?? []).filter(
+    (gap) => behaviour.length < 2 || gap !== FLOW_NOT_DESCRIBED,
+  );
   const rows = [
     { label: "Kind", value: humanize(agent.kind) },
     { label: "Type", value: humanize(agent.type) },
@@ -273,8 +277,8 @@ export const storedAgentRows = ({ agent }) => {
       label: "Tracing library",
       value: TRACING[agent.instrumentation] ?? humanize(agent.instrumentation),
     },
-    agent.gaps?.length
-      ? { label: "Gaps", items: agent.gaps.map(sentence) }
+    gaps.length
+      ? { label: "Gaps", items: gaps.map(sentence) }
       : { label: "Gaps", value: "None" },
   );
   return rowsOf(rows);
