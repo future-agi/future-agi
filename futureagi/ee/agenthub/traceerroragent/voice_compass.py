@@ -141,6 +141,7 @@ class VoiceCategoryEvaluator:
     def __init__(self) -> None:
         cfg = ModelConfigs.VERTEX_GEMINI_3_FLASH
         self.llm = LLM(
+            is_judge=True,
             provider=cfg.provider,
             model_name=cfg.model_name,
             temperature=cfg.temperature,
@@ -185,7 +186,7 @@ class VoiceCategoryEvaluator:
         errors_detected = raw.get("errors_detected", [])
         if not isinstance(errors_detected, list):
             return []
-        
+
         span_id = voice_data.span_id
 
         # Normalize to DB schema
@@ -288,7 +289,9 @@ class VoiceCompassAgent:
         all_errors: list[dict[str, Any]] = []
         for cat_name in selected_categories:
             if cat_name not in VOICE_ERROR_TAXONOMY:
-                logger.warning("Unknown category from preplanner, skipping", category=cat_name)
+                logger.warning(
+                    "Unknown category from preplanner, skipping", category=cat_name
+                )
                 continue
             hint = plan.get("per_category_hints", {}).get(cat_name, "")
             errors = evaluator.run(cat_name, voice_data, call_summary, hint)
@@ -372,6 +375,7 @@ class VoiceCompassAgent:
         """Score the call on 4 dimensions using Gemini 3 Flash."""
         cfg = ModelConfigs.VERTEX_GEMINI_3_FLASH
         llm = LLM(
+            is_judge=True,
             provider=cfg.provider,
             model_name=cfg.model_name,
             temperature=cfg.temperature,
@@ -533,7 +537,11 @@ def _group_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups = []
     for group_name, group_errors in buckets.items():
         impacts = [e.get("impact", "MEDIUM") for e in group_errors]
-        combined_impact = "HIGH" if "HIGH" in impacts else ("MEDIUM" if "MEDIUM" in impacts else "LOW")
+        combined_impact = (
+            "HIGH"
+            if "HIGH" in impacts
+            else ("MEDIUM" if "MEDIUM" in impacts else "LOW")
+        )
         groups.append(
             {
                 "cluster_id": f"G-{uuid.uuid4().hex[:8]}",

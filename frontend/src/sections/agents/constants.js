@@ -31,6 +31,25 @@ export const PROVIDER_CHOICES = {
 export const isLiveKitProvider = (provider) =>
   provider === "livekit_bridge" || provider === "livekit";
 
+// The longest prompt a LiveKit or phone agent can be built with; the server
+// refuses a longer one.
+export const AGENT_PROMPT_MAX_CHARS = 65536;
+
+/**
+ * A prompt's length as the server counts it: in characters (code points), so
+ * an emoji counts once, not as the two UTF-16 units of `String.length`.
+ */
+export const promptLength = (prompt) => Array.from(String(prompt ?? "")).length;
+
+/** Why a LiveKit or phone agent's prompt can't be saved, or null when it can. */
+export const connectPromptError = (prompt) => {
+  const text = String(prompt ?? "").trim();
+  if (!text) return "Add the agent's prompt";
+  if (promptLength(text) > AGENT_PROMPT_MAX_CHARS)
+    return `The prompt can be at most ${AGENT_PROMPT_MAX_CHARS.toLocaleString("en-US")} characters`;
+  return null;
+};
+
 /**
  * Providers whose simulations run cases concurrently (bounded by the target's
  * max_concurrency). LiveKit, Vapi and Retell all run over web transports that
@@ -39,6 +58,20 @@ export const isLiveKitProvider = (provider) =>
  */
 export const supportsConcurrency = (provider) =>
   isLiveKitProvider(provider) || provider === "vapi" || provider === "retell";
+
+/**
+ * Helper text and input bounds for the "Max Concurrent Sessions" field.
+ * `orgLimit` is the organisation's cap when the caller knows it; the "max"
+ * part is left out when it is missing or not a positive number, rather than
+ * printing "max: undefined". The server still enforces its own cap.
+ */
+export const concurrencyFieldProps = (orgLimit) => {
+  const limit = Number.isFinite(orgLimit) && orgLimit > 0 ? orgLimit : null;
+  return {
+    inputProps: limit ? { min: 1, max: limit } : { min: 1 },
+    helperText: `Max simultaneous test calls. If you have multiple agent workers, set this to the total capacity across all workers (default: 5${limit ? `, max: ${limit}` : ""})`,
+  };
+};
 
 /**
  * Canonical copy for the Inbound/Outbound call toggle. Same semantic for
@@ -106,36 +139,36 @@ export const transportFromContactNumber = (contactNumber) =>
 export const callStatusCellStyle = {
   "in-progress": {
     sx: {
-      color: "orange.700",
-      backgroundColor: "orange.o10",
+      color: "status.warning.fg",
+      backgroundColor: "status.warning.bg",
     },
     icon: "/assets/icons/navbar/ic_new_clock.svg",
   },
   completed: {
     sx: {
-      color: "green.700",
-      backgroundColor: "green.o10",
+      color: "status.success.fg",
+      backgroundColor: "status.success.bg",
     },
     icon: "/assets/icons/agent/call_completed.svg",
   },
   failed: {
     sx: {
-      color: "red.700",
-      backgroundColor: "red.o10",
+      color: "status.danger.fg",
+      backgroundColor: "status.danger.bg",
     },
     icon: "/assets/icons/agent/call_failed.svg",
   },
   dropped: {
     sx: {
-      color: "blue.700",
-      backgroundColor: "blue.o10",
+      color: "status.info.fg",
+      backgroundColor: "status.info.bg",
     },
     icon: "/assets/icons/agent/call_dropped.svg",
   },
   "not-connected": {
     sx: {
-      color: "red.700",
-      backgroundColor: "red.o10",
+      color: "status.danger.fg",
+      backgroundColor: "status.danger.bg",
     },
     icon: "/assets/icons/ic_failed.svg",
   },

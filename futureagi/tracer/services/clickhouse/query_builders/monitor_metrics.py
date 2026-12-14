@@ -57,8 +57,7 @@ _TIME_BUCKET_EXPR = (
     "toDateTime(intDiv(toUInt32(start_time), %(freq_seconds)s) * %(freq_seconds)s)"
 )
 _EVAL_SPAN_BUCKET_EXPR = (
-    "toDateTime(intDiv(toUInt32(span_start_time), %(freq_seconds)s) "
-    "* %(freq_seconds)s)"
+    "toDateTime(intDiv(toUInt32(span_start_time), %(freq_seconds)s) * %(freq_seconds)s)"
 )
 
 # Statuses whose rows carry no real value (NULL outputs). NOT IN keeps legacy
@@ -66,6 +65,8 @@ _EVAL_SPAN_BUCKET_EXPR = (
 _EVAL_NON_VALUE_STATUSES = ", ".join(
     f"'{s.value}'" for s in EvalEntryStatus if s is not EvalEntryStatus.COMPLETED
 )
+
+
 def _pruned_window(start_param: str, end_param: str) -> str:
     """Half-open exact start_time window ``[start, end)`` + padded created_at guard.
 
@@ -361,9 +362,12 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         elif self.eval_output_type == "PASS_FAIL":
             output_bool_val = 1 if self.threshold_metric_value == "Passed" else 0
             params["output_bool_val"] = output_bool_val
+            # Only rows with a verdict count. A window with none yields NULL
+            # (no data), so a threshold monitor does not fire on it.
             query = f"""
-                SELECT ifNotFinite(avg(
-                    CASE WHEN output_bool = %(output_bool_val)s THEN 1.0 ELSE 0.0 END
+                SELECT ifNotFinite(avgIf(
+                    CASE WHEN output_bool = %(output_bool_val)s THEN 1.0 ELSE 0.0 END,
+                    output_bool IS NOT NULL
                 ), NULL) AS value
                 FROM {eval_rows}
             """
@@ -572,6 +576,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                     SELECT
                         CASE WHEN output_bool = %(output_bool_val)s THEN 1.0 ELSE 0.0 END AS pass_value
                     FROM {eval_rows}
+                    WHERE output_bool IS NOT NULL
                 )
             """
         elif self.eval_output_type == "CHOICES":
@@ -684,7 +689,8 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         ):
             obs_type = (
                 "tool"
-                if metric_type == MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING
+                if metric_type
+                == MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING
                 else "llm"
             )
             params["obs_type_ts"] = obs_type
@@ -784,7 +790,8 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             output_bool_val = 1 if self.threshold_metric_value == "Passed" else 0
             params["output_bool_val"] = output_bool_val
             agg = (
-                "avg(CASE WHEN output_bool = %(output_bool_val)s THEN 1.0 ELSE 0.0 END)"
+                "avgIf(CASE WHEN output_bool = %(output_bool_val)s "
+                "THEN 1.0 ELSE 0.0 END, output_bool IS NOT NULL)"
             )
         elif self.eval_output_type == "CHOICES":
             if not self.threshold_metric_value:
@@ -833,9 +840,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         version_column = eval_logger_version_column(eval_table)
         span_cols = "id, start_time" if include_span_start_time else "id"
         span_projection = (
-            ", sp.start_time AS span_start_time"
-            if include_span_start_time
-            else ""
+            ", sp.start_time AS span_start_time" if include_span_start_time else ""
         )
         return f"""
             (

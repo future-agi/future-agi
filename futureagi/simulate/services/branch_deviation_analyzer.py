@@ -277,7 +277,7 @@ class BranchDeviationAnalyzer:
                     next_node = scenario_flow_data[i + 1]
                     edge = {
                         "from": node_data.get("name", f"node_{i}"),
-                        "to": next_node.get("name", f"node_{i+1}"),
+                        "to": next_node.get("name", f"node_{i + 1}"),
                         "condition": {
                             "type": edge_condition.get("type", "ai"),
                             "prompt": edge_condition.get("prompt", ""),
@@ -475,7 +475,7 @@ class BranchDeviationAnalyzer:
                 return []
 
             best_match = None
-            best_score = 0
+            best_score = 0.0
 
             for branch in branches:
                 branch_path = branch.get("path", [])
@@ -486,7 +486,7 @@ class BranchDeviationAnalyzer:
                 score = self._calculate_path_alignment_score(current_path, branch_path)
 
                 if score > best_score:
-                    best_score = int(score)
+                    best_score = score
                     best_match = branch_path
 
             print(
@@ -631,7 +631,10 @@ class BranchDeviationAnalyzer:
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.graph_generator", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.graph_generator",
+                        exc_info=True,
+                    )
                 return None
 
             # Create graph generator instance
@@ -661,12 +664,10 @@ class BranchDeviationAnalyzer:
     ) -> list[dict[str, Any]]:
         """Get formatted transcripts for the call execution"""
         try:
-
             if (
                 call_execution.simulation_call_type
                 == CallExecution.SimulationCallType.TEXT
             ):
-
                 messages = ChatMessageModel.objects.filter(
                     call_execution=call_execution,
                     role__in=[
@@ -682,7 +683,6 @@ class BranchDeviationAnalyzer:
 
                 formatted_messages = []
                 for message in messages:
-
                     text_messages = message.messages
                     formatted_text = ""
                     for text in text_messages:
@@ -703,7 +703,6 @@ class BranchDeviationAnalyzer:
                 return formatted_messages
 
             else:
-
                 from simulate.utils.stored_transcript_roles import (
                     get_conversational_transcript_roles,
                 )
@@ -745,12 +744,13 @@ class BranchDeviationAnalyzer:
     ) -> BranchAnalysis:
         """Use LLM to analyze transcripts against branches and identify deviations"""
         try:
-            # Extract current path from transcript using robust logic
-            current_path = self._extract_current_path_from_transcript(transcripts)
+            # Keyword stage guess. Its names are not graph nodes, so it only
+            # picks the closest branch and never stands in for the call's path.
+            keyword_path = self._extract_current_path_from_transcript(transcripts)
 
             # Find most aligned expected path from available branches
             expected_path = self._find_most_aligned_expected_path(
-                current_path, branches
+                keyword_path, branches
             )
 
             # Prepare transcript text
@@ -772,7 +772,7 @@ class BranchDeviationAnalyzer:
                 persona_data,
                 situation_data,
                 outcome_data,
-                current_path,
+                None,
                 expected_path,
             )
 
@@ -784,15 +784,26 @@ class BranchDeviationAnalyzer:
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)
 
-            # Override with our robust path extraction if LLM didn't provide good paths
-            if not analysis_result.current_path or len(
-                analysis_result.current_path
-            ) < len(current_path):
-                analysis_result.current_path = current_path
+            # Keep only scenario graph node names. With none left there is no
+            # reliable path, so report the analysis as unavailable rather than
+            # as every step missed.
+            node_names = self._graph_node_names(branches, scenario_graph)
+            model_path = analysis_result.current_path
+            current_path = [
+                name
+                for name in (model_path if isinstance(model_path, list) else [])
+                if isinstance(name, str) and name in node_names
+            ]
+            if not current_path:
+                return self._create_empty_analysis(
+                    "Path analysis unavailable: no path through the scenario "
+                    "graph could be identified for this call."
+                )
+            analysis_result.current_path = current_path
 
-            if not analysis_result.expected_path or len(
-                analysis_result.expected_path
-            ) < len(expected_path):
+            # The heuristic branch only fills in when the model gave no expected
+            # path; a longer heuristic path is not a better answer.
+            if not analysis_result.expected_path:
                 analysis_result.expected_path = expected_path
 
             return analysis_result
@@ -802,13 +813,35 @@ class BranchDeviationAnalyzer:
             traceback.print_exc()
             return self._create_empty_analysis(f"LLM analysis failed: {str(e)}")
 
+    def _graph_node_names(
+        self, branches: list[dict[str, Any]], scenario_graph: ScenarioGraph
+    ) -> set[str]:
+        """Node names of the scenario graph, from its branches and graph data."""
+        names = {
+            name
+            for branch in branches
+            for name in branch.get("path") or []
+            if isinstance(name, str)
+        }
+        graph_config = getattr(scenario_graph, "graph_config", None)
+        graph_data = (
+            graph_config.get("graph_data") if isinstance(graph_config, dict) else None
+        )
+        if isinstance(graph_data, dict):
+            names.update(
+                node["name"]
+                for node in graph_data.get("nodes") or []
+                if isinstance(node, dict) and isinstance(node.get("name"), str)
+            )
+        return names
+
     def _format_transcripts_for_llm(self, transcripts: list[dict[str, Any]]) -> str:
         """Format transcripts for LLM analysis"""
         formatted = []
         for i, transcript in enumerate(transcripts):
             speaker = transcript["speaker_role"].title()
             content = transcript["content"]
-            formatted.append(f"{i+1}. {speaker}: {content}")
+            formatted.append(f"{i + 1}. {speaker}: {content}")
 
         return "\n".join(formatted)
 
@@ -817,13 +850,13 @@ class BranchDeviationAnalyzer:
         formatted_branches = []
 
         for i, branch in enumerate(branches):
-            branch_info = f"Branch {i+1}:\n"
+            branch_info = f"Branch {i + 1}:\n"
             branch_info += f"  Path: {' -> '.join(branch.get('path', []))}\n"
 
             # Add detailed node information
             detailed_path = branch.get("detailedPath", [])
             for j, node in enumerate(detailed_path):
-                branch_info += f"  Node {j+1} ({node.get('name', 'unknown')}):\n"
+                branch_info += f"  Node {j + 1} ({node.get('name', 'unknown')}):\n"
                 branch_info += f"    Type: {node.get('type', 'unknown')}\n"
                 branch_info += f"    Prompt: {node.get('prompt', 'No prompt')}\n"
 
@@ -960,7 +993,7 @@ You are analyzing a call execution transcript to evaluate AGENT PERFORMANCE agai
 
 SCENARIO GRAPH CONTEXT:
 - Graph Name: {scenario_graph.name}
-- Scenario: {scenario_graph.scenario.name if scenario_graph.scenario else 'Unknown'}{customer_context}{agent_requirements}{path_context}
+- Scenario: {scenario_graph.scenario.name if scenario_graph.scenario else "Unknown"}{customer_context}{agent_requirements}{path_context}
 
 TRANSCRIPT TO ANALYZE:
 {transcript_text}
@@ -970,9 +1003,9 @@ AVAILABLE BRANCHES:
 
 ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 1. **Path Validation**:
-   - Verify the PRE-EXTRACTED CURRENT PATH accurately represents the actual conversation flow
+   - Identify the graph nodes from AVAILABLE BRANCHES the conversation actually went through, in order
    - Verify the PRE-EXTRACTED EXPECTED PATH is the most aligned branch from available branches
-   - Use these paths as your primary reference unless you find significant issues
+   - Use the PRE-EXTRACTED EXPECTED PATH as your primary reference unless you find significant issues
 2. **New Node Generation**: Create new conversation nodes for:
    - Deviations from expected path
    - Agent performance issues that need correction
@@ -984,7 +1017,7 @@ ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 4. **Agent Performance Analysis**: Evaluate how well the agent adapted to customer context
 
 PERFORMANCE ANALYSIS REQUIREMENTS:
-- **currentPath**: Use the PRE-EXTRACTED CURRENT PATH as your primary reference, only modify if you find significant issues
+- **currentPath**: Use ONLY node names from AVAILABLE BRANCHES, in the order the conversation reached them. Do NOT include new nodes or invented stage names in currentPath.
 - **expectedPath**: Use ONLY existing graph branches from AVAILABLE BRANCHES. Do NOT include new nodes in expectedPath. This should represent the ideal path through existing graph structure.
 - **newNodes**: Generate conversation nodes for:
   * Missing conversation stages that should have occurred

@@ -1,0 +1,2020 @@
+{
+  "benchmarks": [
+    {
+      "access_label": "Public · MIT",
+      "access_note": null,
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "59a200c (pinned default)",
+          "pinned_archive_sha256": "sha256:03ba20e51590dd5f117bcb8b209f02c90035a44a0d2456da21b20eed6cf2322c",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/59a200c6d575d595120f1cb70fea53cef0632f6b",
+          "release_prefix": "tau-59a200c-retail",
+          "released_at": "2026-03-18",
+          "revision": "59a200c"
+        },
+        {
+          "label": "14bf0ef (legacy baseline)",
+          "pinned_archive_sha256": "sha256:6b71569343006e70c90246df8650d4ba5c1712bc0c674976891c368fd0f75bbb",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/14bf0ef52e595922d597a38f32d3e8c0dce3a8f8",
+          "release_prefix": "tau-1.0-retail",
+          "released_at": "2025-01-22",
+          "revision": "14bf0ef"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "59a200c",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 115,
+        "test_only": false,
+        "train": 500,
+        "validation": 0
+      },
+      "description": "Multi-turn retail customer service benchmark graded by deterministic final database-state hash equality.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "communication_outputs",
+        "turn_limit"
+      ],
+      "domain": "retail",
+      "family": "tau-bench",
+      "grader_kind": "tau_bench_db_hash",
+      "grader_label": "τ-bench DB-hash grader",
+      "id": "tau-bench-retail",
+      "known_failure_task": "retail-17",
+      "latest_revision": "59a200c",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ-bench · Retail",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "retail-1",
+        "retail-2",
+        "retail-3",
+        "retail-4",
+        "retail-5",
+        "retail-6",
+        "retail-7",
+        "retail-8",
+        "retail-9",
+        "retail-10",
+        "retail-11",
+        "retail-12",
+        "retail-13",
+        "retail-14",
+        "retail-15",
+        "retail-16",
+        "retail-17",
+        "retail-18",
+        "retail-19",
+        "retail-24"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "retail-1",
+        "retail-2",
+        "retail-3",
+        "retail-4",
+        "retail-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "retail-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": true,
+            "test": 10,
+            "test_only": false,
+            "train": 30,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Multi-turn retail customer service benchmark graded by deterministic final database-state hash equality.",
+      "upstream": "github.com/sierra-research/tau-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 115,
+      "upstream_url": "https://github.com/sierra-research/tau-bench",
+      "world_runtime": "tau_bench_world"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "59a200c (pinned default)",
+          "pinned_archive_sha256": "sha256:03ba20e51590dd5f117bcb8b209f02c90035a44a0d2456da21b20eed6cf2322c",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/59a200c6d575d595120f1cb70fea53cef0632f6b",
+          "release_prefix": "tau-59a200c-airline",
+          "released_at": "2026-03-18",
+          "revision": "59a200c"
+        },
+        {
+          "label": "14bf0ef (legacy baseline)",
+          "pinned_archive_sha256": "sha256:6b71569343006e70c90246df8650d4ba5c1712bc0c674976891c368fd0f75bbb",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/14bf0ef52e595922d597a38f32d3e8c0dce3a8f8",
+          "release_prefix": "tau-1.0-airline",
+          "released_at": "2025-01-22",
+          "revision": "14bf0ef"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "59a200c",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 50,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Multi-turn airline reservation & policy compliance benchmark (held-out test-only evaluation suite).",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "communication_outputs",
+        "turn_limit"
+      ],
+      "domain": "airline",
+      "family": "tau-bench",
+      "grader_kind": "tau_bench_db_hash",
+      "grader_label": "τ-bench DB-hash grader",
+      "id": "tau-bench-airline",
+      "known_failure_task": "airline-9",
+      "latest_revision": "59a200c",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ-bench · Airline",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "airline-1",
+        "airline-2",
+        "airline-3",
+        "airline-4",
+        "airline-5",
+        "airline-6",
+        "airline-7",
+        "airline-8",
+        "airline-9",
+        "airline-10",
+        "airline-11",
+        "airline-12",
+        "airline-13",
+        "airline-14",
+        "airline-15",
+        "airline-16",
+        "airline-17",
+        "airline-18",
+        "airline-19",
+        "airline-20"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "airline-1",
+        "airline-2",
+        "airline-3",
+        "airline-4",
+        "airline-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "airline-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Multi-turn airline reservation & policy compliance benchmark (held-out test-only evaluation suite).",
+      "upstream": "github.com/sierra-research/tau-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 50,
+      "upstream_url": "https://github.com/sierra-research/tau-bench",
+      "world_runtime": "tau_bench_world"
+    },
+    {
+      "access_label": "Coming soon · Dual-control user simulator",
+      "access_note": "Hosted τ²-bench runs require a dual-control user-simulator driver (Phase B). Scores agents, never trains them. Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "access_status": "needs_access",
+      "agent_type": "dual_control_agent",
+      "available_revisions": [
+        {
+          "label": "c339866 (pinned default)",
+          "pinned_archive_sha256": "sha256:296188fd48a0521d1bca704f5e666dbbb318a6aba99301d34e852daa6b7e2fba",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau2-bench/tar.gz/c3398666e6559e3a063da3fc04b5acf7f941464e",
+          "release_prefix": "tau2-c339866",
+          "released_at": "2026-08-14",
+          "revision": "c339866"
+        },
+        {
+          "label": "v0.2.0 (legacy baseline)",
+          "pinned_archive_sha256": "sha256:5c9b62ce7a87534c7a88cdbe7c8e3a7e01d6174fa24d2b8987e0378c65ae228f",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau2-bench/tar.gz/f8de30c298689cbe0117d76a378e7315a17e5bd8",
+          "release_prefix": "tau2-v0-2-0",
+          "released_at": "2025-10-06",
+          "revision": "v0.2.0"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "c339866",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 114,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Dual-control conversational benchmark verifying final DB state, required tool actions, and pinned natural-language assertions.",
+      "determinism": "pinned_nondeterministic",
+      "determinism_note": "Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "required_tool_actions",
+        "communication_assertions"
+      ],
+      "domain": "telecom",
+      "family": "tau2-bench",
+      "grader_kind": "tau2_dual_control",
+      "grader_label": "τ²-bench dual-control grader",
+      "id": "tau2-bench",
+      "known_failure_task": "telecom-19",
+      "latest_revision": "c339866",
+      "license": "MIT",
+      "llm_judged_checks": [
+        "natural_language_assertions"
+      ],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ²-bench",
+      "non_deterministic_pinning": {
+        "component": "nl_assertions",
+        "judge_model_id": "gpt-4.1-2025-04-14",
+        "judge_model_pin": "gpt-4.1-2025-04-14",
+        "judge_prompt_digest": "sha256:994b7abd2d3d869adbc2ce1dce85be5b2ab0243e04f086994737e4fc5e5fd24b",
+        "repeats": 4,
+        "seed": 42,
+        "temperature": 0.0
+      },
+      "reference_tasks": [
+        "telecom-1",
+        "telecom-2",
+        "telecom-3",
+        "telecom-4",
+        "telecom-5",
+        "telecom-6",
+        "telecom-7",
+        "telecom-8",
+        "telecom-9",
+        "telecom-10",
+        "telecom-11",
+        "telecom-12",
+        "telecom-13",
+        "telecom-14",
+        "telecom-15",
+        "telecom-16",
+        "telecom-17",
+        "telecom-18",
+        "telecom-19",
+        "telecom-20"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "telecom-1",
+        "telecom-2",
+        "telecom-3",
+        "telecom-4",
+        "telecom-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "tau2-25",
+          "label": "25-task quick subset",
+          "size": 25,
+          "splits": {
+            "rl_allowed": false,
+            "test": 25,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Dual-control conversational benchmark verifying final DB state, required tool actions, and pinned natural-language assertions.",
+      "upstream": "github.com/sierra-research/tau2-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "upstream_total_tasks": 114,
+      "upstream_url": "https://github.com/sierra-research/tau2-bench",
+      "world_runtime": "tau2_bench_world"
+    },
+    {
+      "access_label": "Phase B · Coming soon",
+      "access_note": "Terminal-Bench per-task container execution ships in Phase B. Scores agents, never trains them.",
+      "access_status": "needs_access",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "d28711d (pinned commit)",
+          "release_prefix": "tbench-d28711d",
+          "released_at": "2026-07-11",
+          "revision": "d28711d"
+        }
+      ],
+      "category": "terminal_cli",
+      "default_repeats": 1,
+      "default_revision": "d28711d",
+      "default_runtime_config": {
+        "sandbox": "subprocess",
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 80,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Containerized command-line & systems engineering benchmark scored by held-out task verification tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "container_test_suite",
+        "timeout_enforcement"
+      ],
+      "domain": "terminal",
+      "family": "terminal-bench",
+      "grader_kind": "terminal_bench_container_tests",
+      "grader_label": "Terminal-Bench container test grader",
+      "id": "terminal-bench",
+      "known_failure_task": "build-tcc",
+      "latest_revision": "d28711d",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "Terminal-Bench",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "git-bisect-fix",
+        "nginx-tls-config",
+        "openssl-cert-chain",
+        "cron-log-rotate",
+        "tar-symlink-audit",
+        "awk-csv-pivot",
+        "sed-ini-patch",
+        "make-parallel-race",
+        "cmake-rpath-fix",
+        "systemd-unit-lint",
+        "sqlite-recover",
+        "jq-ndjson-merge",
+        "python-venv-pin",
+        "bash-trap-cleanup",
+        "build-tcc",
+        "grep-utf8-bom",
+        "patch-fuzz-apply",
+        "diff-stat-report",
+        "find-mtime-prune",
+        "xargs-null-safe"
+      ],
+      "runner_kind": "legacy_fixture",
+      "sample_tasks": [
+        "git-bisect-fix",
+        "nginx-tls-config",
+        "openssl-cert-chain",
+        "cron-log-rotate",
+        "tar-symlink-audit"
+      ],
+      "subset_presets": [
+        {
+          "id": "terminal-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Containerized command-line & systems engineering benchmark scored by held-out task verification tests.",
+      "upstream": "github.com/laude-institute/terminal-bench",
+      "upstream_runtime_config": {
+        "sandbox": "subprocess",
+        "timeout_seconds": 360
+      },
+      "upstream_total_tasks": 80,
+      "upstream_url": "https://github.com/laude-institute/terminal-bench",
+      "world_runtime": null
+    },
+    {
+      "access_label": "Public · MIT",
+      "access_note": "RL training allowed on train split only; test split remains held out. Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "access_status": "available",
+      "agent_type": "dual_control_agent",
+      "available_revisions": [
+        {
+          "label": "c339866 (pinned default)",
+          "release_prefix": "tau2-c339866-retail",
+          "released_at": "2025-08-17",
+          "revision": "c339866"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "c339866",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 40,
+        "test_only": false,
+        "train": 74,
+        "validation": 0
+      },
+      "description": "τ²-bench Retail customer-service benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "determinism": "pinned_nondeterministic",
+      "determinism_note": "Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "required_tool_actions",
+        "communication_assertions"
+      ],
+      "domain": "retail",
+      "family": "tau2-bench",
+      "grader_kind": "tau2_dual_control",
+      "grader_label": "τ²-bench dual-control grader",
+      "id": "tau2-bench-retail",
+      "known_failure_task": "tau2-retail-kf",
+      "latest_revision": "c339866",
+      "license": "MIT",
+      "llm_judged_checks": [
+        "natural_language_assertions"
+      ],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ²-bench · Retail",
+      "non_deterministic_pinning": {
+        "component": "nl_assertions",
+        "judge_model_id": "gpt-4.1-2025-04-14",
+        "judge_model_pin": "gpt-4.1-2025-04-14",
+        "judge_prompt_digest": "sha256:994b7abd2d3d869adbc2ce1dce85be5b2ab0243e04f086994737e4fc5e5fd24b",
+        "repeats": 4,
+        "seed": 42,
+        "temperature": 0.0
+      },
+      "reference_tasks": [
+        "tau2-retail-1",
+        "tau2-retail-2",
+        "tau2-retail-3",
+        "tau2-retail-4",
+        "tau2-retail-kf"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "tau2-retail-1",
+        "tau2-retail-2",
+        "tau2-retail-3",
+        "tau2-retail-4",
+        "tau2-retail-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "tau2-retail-25",
+          "label": "25-task quick subset",
+          "size": 25,
+          "splits": {
+            "rl_allowed": true,
+            "test": 10,
+            "test_only": false,
+            "train": 15,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "τ²-bench Retail customer-service benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "upstream": "github.com/sierra-research/tau2-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "upstream_total_tasks": 114,
+      "upstream_url": "https://github.com/sierra-research/tau2-bench",
+      "world_runtime": "tau2_bench_world"
+    },
+    {
+      "access_label": "Public · MIT",
+      "access_note": "RL training allowed on train split only; test split remains held out. Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "access_status": "available",
+      "agent_type": "dual_control_agent",
+      "available_revisions": [
+        {
+          "label": "c339866 (pinned default)",
+          "release_prefix": "tau2-c339866-airline",
+          "released_at": "2025-08-17",
+          "revision": "c339866"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "c339866",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 20,
+        "test_only": false,
+        "train": 30,
+        "validation": 0
+      },
+      "description": "τ²-bench Airline reservation benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "determinism": "pinned_nondeterministic",
+      "determinism_note": "Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "required_tool_actions",
+        "communication_assertions"
+      ],
+      "domain": "airline",
+      "family": "tau2-bench",
+      "grader_kind": "tau2_dual_control",
+      "grader_label": "τ²-bench dual-control grader",
+      "id": "tau2-bench-airline",
+      "known_failure_task": "tau2-airline-kf",
+      "latest_revision": "c339866",
+      "license": "MIT",
+      "llm_judged_checks": [
+        "natural_language_assertions"
+      ],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ²-bench · Airline",
+      "non_deterministic_pinning": {
+        "component": "nl_assertions",
+        "judge_model_id": "gpt-4.1-2025-04-14",
+        "judge_model_pin": "gpt-4.1-2025-04-14",
+        "judge_prompt_digest": "sha256:994b7abd2d3d869adbc2ce1dce85be5b2ab0243e04f086994737e4fc5e5fd24b",
+        "repeats": 4,
+        "seed": 42,
+        "temperature": 0.0
+      },
+      "reference_tasks": [
+        "tau2-airline-1",
+        "tau2-airline-2",
+        "tau2-airline-3",
+        "tau2-airline-4",
+        "tau2-airline-kf"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "tau2-airline-1",
+        "tau2-airline-2",
+        "tau2-airline-3",
+        "tau2-airline-4",
+        "tau2-airline-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "tau2-airline-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": true,
+            "test": 10,
+            "test_only": false,
+            "train": 10,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "τ²-bench Airline reservation benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "upstream": "github.com/sierra-research/tau2-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "upstream_total_tasks": 50,
+      "upstream_url": "https://github.com/sierra-research/tau2-bench",
+      "world_runtime": "tau2_bench_world"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "dual_control_agent",
+      "available_revisions": [
+        {
+          "label": "c339866 (pinned default)",
+          "release_prefix": "tau2-c339866-banking-knowledge",
+          "released_at": "2025-08-17",
+          "revision": "c339866"
+        }
+      ],
+      "category": "customer_service",
+      "default_repeats": 4,
+      "default_revision": "c339866",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 97,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "τ²-bench Banking Knowledge retrieval & tool-use benchmark running deterministic grep_only knowledge lookup with DB and action verification.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "required_tool_actions",
+        "communication_assertions"
+      ],
+      "domain": "banking_knowledge",
+      "family": "tau2-bench",
+      "grader_kind": "tau2_dual_control",
+      "grader_label": "τ²-bench dual-control grader",
+      "id": "tau2-bench-banking-knowledge",
+      "known_failure_task": "tau2-banking-kf",
+      "latest_revision": "c339866",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ²-bench · Banking Knowledge",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "tau2-banking-1",
+        "tau2-banking-2",
+        "tau2-banking-3",
+        "tau2-banking-4",
+        "tau2-banking-kf"
+      ],
+      "runner_kind": "stateful_tool_world",
+      "sample_tasks": [
+        "tau2-banking-1",
+        "tau2-banking-2",
+        "tau2-banking-3",
+        "tau2-banking-4",
+        "tau2-banking-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "tau2-banking-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "τ²-bench Banking Knowledge retrieval & tool-use benchmark running deterministic grep_only knowledge lookup with DB and action verification.",
+      "upstream": "github.com/sierra-research/tau2-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "upstream_total_tasks": 97,
+      "upstream_url": "https://github.com/sierra-research/tau2-bench",
+      "world_runtime": "tau2_bench_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "bfcl-v3.0 (pinned default)",
+          "release_prefix": "bfcl-v3-simple",
+          "released_at": "2025-03-01",
+          "revision": "bfcl-v3.0"
+        }
+      ],
+      "category": "function_calling",
+      "default_repeats": 1,
+      "default_revision": "bfcl-v3.0",
+      "default_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 400,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Berkeley Function Calling Leaderboard v3 single-function invocation benchmark graded by deterministic Python AST structural matching.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "ast_function_name",
+        "ast_argument_equivalence"
+      ],
+      "domain": "simple",
+      "family": "bfcl-v3",
+      "grader_kind": "bfcl_ast",
+      "grader_label": "BFCL AST grader",
+      "id": "bfcl-v3-simple",
+      "known_failure_task": "bfcl-simple-kf",
+      "latest_revision": "bfcl-v3.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "tool",
+      "name": "BFCL v3 · Simple",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "bfcl-simple-1",
+        "bfcl-simple-2",
+        "bfcl-simple-3",
+        "bfcl-simple-4",
+        "bfcl-simple-kf"
+      ],
+      "runner_kind": "function_calling",
+      "sample_tasks": [
+        "bfcl-simple-1",
+        "bfcl-simple-2",
+        "bfcl-simple-3",
+        "bfcl-simple-4",
+        "bfcl-simple-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "bfcl-simple-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Berkeley Function Calling Leaderboard v3 single-function invocation benchmark graded by deterministic Python AST structural matching.",
+      "upstream": "github.com/ShishirPatil/gorilla",
+      "upstream_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 400,
+      "upstream_url": "https://github.com/ShishirPatil/gorilla",
+      "world_runtime": "function_calling_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "bfcl-v3.0 (pinned default)",
+          "release_prefix": "bfcl-v3-multiple",
+          "released_at": "2025-03-01",
+          "revision": "bfcl-v3.0"
+        }
+      ],
+      "category": "function_calling",
+      "default_repeats": 1,
+      "default_revision": "bfcl-v3.0",
+      "default_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 200,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Berkeley Function Calling Leaderboard v3 multi-candidate function selection benchmark graded by deterministic Python AST matching.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "ast_function_name",
+        "ast_argument_equivalence"
+      ],
+      "domain": "multiple",
+      "family": "bfcl-v3",
+      "grader_kind": "bfcl_ast",
+      "grader_label": "BFCL AST grader",
+      "id": "bfcl-v3-multiple",
+      "known_failure_task": "bfcl-multiple-kf",
+      "latest_revision": "bfcl-v3.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "tool",
+      "name": "BFCL v3 · Multiple",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "bfcl-multiple-1",
+        "bfcl-multiple-2",
+        "bfcl-multiple-3",
+        "bfcl-multiple-4",
+        "bfcl-multiple-kf"
+      ],
+      "runner_kind": "function_calling",
+      "sample_tasks": [
+        "bfcl-multiple-1",
+        "bfcl-multiple-2",
+        "bfcl-multiple-3",
+        "bfcl-multiple-4",
+        "bfcl-multiple-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "bfcl-multiple-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Berkeley Function Calling Leaderboard v3 multi-candidate function selection benchmark graded by deterministic Python AST matching.",
+      "upstream": "github.com/ShishirPatil/gorilla",
+      "upstream_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 200,
+      "upstream_url": "https://github.com/ShishirPatil/gorilla",
+      "world_runtime": "function_calling_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "bfcl-v3.0 (pinned default)",
+          "release_prefix": "bfcl-v3-parallel",
+          "released_at": "2025-03-01",
+          "revision": "bfcl-v3.0"
+        }
+      ],
+      "category": "function_calling",
+      "default_repeats": 1,
+      "default_revision": "bfcl-v3.0",
+      "default_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 400,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Berkeley Function Calling Leaderboard v3 parallel batch tool-call benchmark graded by unordered bipartite AST call matching.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "ast_bipartite_multiset_match"
+      ],
+      "domain": "parallel",
+      "family": "bfcl-v3",
+      "grader_kind": "bfcl_ast",
+      "grader_label": "BFCL AST grader",
+      "id": "bfcl-v3-parallel",
+      "known_failure_task": "bfcl-parallel-kf",
+      "latest_revision": "bfcl-v3.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "tool",
+      "name": "BFCL v3 · Parallel",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "bfcl-parallel-1",
+        "bfcl-parallel-2",
+        "bfcl-parallel-3",
+        "bfcl-parallel-4",
+        "bfcl-parallel-kf"
+      ],
+      "runner_kind": "function_calling",
+      "sample_tasks": [
+        "bfcl-parallel-1",
+        "bfcl-parallel-2",
+        "bfcl-parallel-3",
+        "bfcl-parallel-4",
+        "bfcl-parallel-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "bfcl-parallel-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Berkeley Function Calling Leaderboard v3 parallel batch tool-call benchmark graded by unordered bipartite AST call matching.",
+      "upstream": "github.com/ShishirPatil/gorilla",
+      "upstream_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 400,
+      "upstream_url": "https://github.com/ShishirPatil/gorilla",
+      "world_runtime": "function_calling_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "bfcl-v3.0 (pinned default)",
+          "release_prefix": "bfcl-v3-multi-turn",
+          "released_at": "2025-03-01",
+          "revision": "bfcl-v3.0"
+        }
+      ],
+      "category": "function_calling",
+      "default_repeats": 1,
+      "default_revision": "bfcl-v3.0",
+      "default_runtime_config": {
+        "max_turns": 20,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 200,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Berkeley Function Calling Leaderboard v3 stateful multi-turn virtual filesystem & ticket API benchmark graded by deterministic final-state diff.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "virtual_workspace_state_diff",
+        "turn_limit"
+      ],
+      "domain": "multi_turn",
+      "family": "bfcl-v3",
+      "grader_kind": "bfcl_multi_turn_state",
+      "grader_label": "BFCL multi-turn state grader",
+      "id": "bfcl-v3-multi-turn",
+      "known_failure_task": "bfcl-mt-kf",
+      "latest_revision": "bfcl-v3.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "tool",
+      "name": "BFCL v3 · Multi-Turn",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "bfcl-mt-1",
+        "bfcl-mt-2",
+        "bfcl-mt-3",
+        "bfcl-mt-4",
+        "bfcl-mt-kf"
+      ],
+      "runner_kind": "function_calling",
+      "sample_tasks": [
+        "bfcl-mt-1",
+        "bfcl-mt-2",
+        "bfcl-mt-3",
+        "bfcl-mt-4",
+        "bfcl-mt-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "bfcl-mt-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": false,
+            "test": 40,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Berkeley Function Calling Leaderboard v3 stateful multi-turn virtual filesystem & ticket API benchmark graded by deterministic final-state diff.",
+      "upstream": "github.com/ShishirPatil/gorilla",
+      "upstream_runtime_config": {
+        "max_turns": 20,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 200,
+      "upstream_url": "https://github.com/ShishirPatil/gorilla",
+      "world_runtime": "function_calling_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0",
+      "access_note": "RL training allowed on train split only; test split remains held out.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "toolbench-g1-g3",
+          "released_at": "2025-01-15",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "function_calling",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 15,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 60,
+        "test_only": false,
+        "train": 120,
+        "validation": 0
+      },
+      "description": "Multi-step REST API composition benchmark across G1–G3 tool categories graded by deterministic execution state and required API calls.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "api_call_execution",
+        "state_and_output_checks"
+      ],
+      "domain": "toolbench",
+      "family": "toolbench",
+      "grader_kind": "toolbench_exec",
+      "grader_label": "ToolBench API execution grader",
+      "id": "toolbench-g1-g3",
+      "known_failure_task": "toolbench-kf",
+      "latest_revision": "v1.0.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "tool",
+      "name": "ToolBench · G1–G3",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "toolbench-1",
+        "toolbench-2",
+        "toolbench-3",
+        "toolbench-4",
+        "toolbench-kf"
+      ],
+      "runner_kind": "function_calling",
+      "sample_tasks": [
+        "toolbench-1",
+        "toolbench-2",
+        "toolbench-3",
+        "toolbench-4",
+        "toolbench-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "toolbench-30",
+          "label": "30-task quick subset",
+          "size": 30,
+          "splits": {
+            "rl_allowed": true,
+            "test": 15,
+            "test_only": false,
+            "train": 15,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Multi-step REST API composition benchmark across G1–G3 tool categories graded by deterministic execution state and required API calls.",
+      "upstream": "github.com/OpenBMB/ToolBench",
+      "upstream_runtime_config": {
+        "max_turns": 15,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 180,
+      "upstream_url": "https://github.com/OpenBMB/ToolBench",
+      "world_runtime": "function_calling_world"
+    },
+    {
+      "access_label": "Public · MIT",
+      "access_note": "RL training allowed on train split only; test split remains held out.",
+      "access_status": "available",
+      "agent_type": "reasoning_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "reasoning-core-symbolic",
+          "released_at": "2025-02-01",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "reasoning_math",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 100,
+        "test_only": false,
+        "train": 100,
+        "validation": 0
+      },
+      "description": "Programmatically verified symbolic reasoning benchmark covering propositional SAT/entailment, STRIPS planning, CFG derivations, shortest graph paths, and modular arithmetic.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "programmatic_symbolic_verifier"
+      ],
+      "domain": "symbolic_reasoning",
+      "family": "reasoning-core",
+      "grader_kind": "symbolic_verifier",
+      "grader_label": "Symbolic verifier",
+      "id": "reasoning-core-symbolic",
+      "known_failure_task": "rc-symbolic-kf",
+      "latest_revision": "v1.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "text",
+      "name": "Reasoning Core · Symbolic",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "rc-prop-1",
+        "rc-strips-1",
+        "rc-cfg-1",
+        "rc-graph-1",
+        "rc-symbolic-kf"
+      ],
+      "runner_kind": "verifiable_reasoning",
+      "sample_tasks": [
+        "rc-prop-1",
+        "rc-strips-1",
+        "rc-cfg-1",
+        "rc-graph-1",
+        "rc-symbolic-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "rc-symbolic-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": true,
+            "test": 20,
+            "test_only": false,
+            "train": 20,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Programmatically verified symbolic reasoning benchmark covering propositional SAT/entailment, STRIPS planning, CFG derivations, shortest graph paths, and modular arithmetic.",
+      "upstream": "github.com/sileod/reasoning-core",
+      "upstream_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 200,
+      "upstream_url": "https://github.com/sileod/reasoning-core",
+      "world_runtime": "verifiable_reasoning_world"
+    },
+    {
+      "access_label": "Public · MIT",
+      "access_note": "RL training allowed on train split only; test split remains held out.",
+      "access_status": "available",
+      "agent_type": "reasoning_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "gsm8k-v1",
+          "released_at": "2024-06-01",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "reasoning_math",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 1319,
+        "test_only": false,
+        "train": 7473,
+        "validation": 0
+      },
+      "description": "Grade-school multi-step math word problems verified by canonical exact rational numeric equivalence.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "canonical_numeric_equivalence"
+      ],
+      "domain": "grade_school_math",
+      "family": "gsm8k",
+      "grader_kind": "numeric_exact",
+      "grader_label": "Canonical numeric verifier",
+      "id": "gsm8k",
+      "known_failure_task": "gsm8k-kf",
+      "latest_revision": "v1.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "text",
+      "name": "GSM8K",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "gsm8k-1",
+        "gsm8k-2",
+        "gsm8k-3",
+        "gsm8k-4",
+        "gsm8k-kf"
+      ],
+      "runner_kind": "verifiable_reasoning",
+      "sample_tasks": [
+        "gsm8k-1",
+        "gsm8k-2",
+        "gsm8k-3",
+        "gsm8k-4",
+        "gsm8k-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "gsm8k-100",
+          "label": "100-task quick subset",
+          "size": 100,
+          "splits": {
+            "rl_allowed": true,
+            "test": 50,
+            "test_only": false,
+            "train": 50,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Grade-school multi-step math word problems verified by canonical exact rational numeric equivalence.",
+      "upstream": "github.com/openai/grade-school-math",
+      "upstream_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 1319,
+      "upstream_url": "https://github.com/openai/grade-school-math",
+      "world_runtime": "verifiable_reasoning_world"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "reasoning_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "math-500-v1",
+          "released_at": "2024-09-01",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "reasoning_math",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 500,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Competition mathematics benchmark graded by LaTeX boxed-answer extraction and symbolic algebraic equivalence.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "latex_symbolic_equivalence"
+      ],
+      "domain": "competition_math",
+      "family": "math-500",
+      "grader_kind": "math_symbolic",
+      "grader_label": "Symbolic math verifier",
+      "id": "math-500",
+      "known_failure_task": "math500-kf",
+      "latest_revision": "v1.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "text",
+      "name": "MATH-500",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "math500-1",
+        "math500-2",
+        "math500-3",
+        "math500-4",
+        "math500-kf"
+      ],
+      "runner_kind": "verifiable_reasoning",
+      "sample_tasks": [
+        "math500-1",
+        "math500-2",
+        "math500-3",
+        "math500-4",
+        "math500-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "math500-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Competition mathematics benchmark graded by LaTeX boxed-answer extraction and symbolic algebraic equivalence.",
+      "upstream": "github.com/hendrycks/math",
+      "upstream_runtime_config": {
+        "max_turns": 4,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 500,
+      "upstream_url": "https://github.com/hendrycks/math",
+      "world_runtime": "verifiable_reasoning_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v0.1.10 (pinned default)",
+          "release_prefix": "humaneval-plus-v0-1-10",
+          "released_at": "2025-01-10",
+          "revision": "v0.1.10"
+        }
+      ],
+      "category": "coding_swe",
+      "default_repeats": 1,
+      "default_revision": "v0.1.10",
+      "default_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 164,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "EvalPlus HumanEval+ Python code synthesis benchmark verified in an isolated subprocess sandbox against held-out edge-case tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "isolated_python_unit_tests",
+        "timeout_enforcement"
+      ],
+      "domain": "code_generation",
+      "family": "evalplus",
+      "grader_kind": "code_sandbox_tests",
+      "grader_label": "Isolated code test harness",
+      "id": "humaneval-plus",
+      "known_failure_task": "humaneval-kf",
+      "latest_revision": "v0.1.10",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "HumanEval+",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "humaneval-1",
+        "humaneval-2",
+        "humaneval-3",
+        "humaneval-4",
+        "humaneval-kf"
+      ],
+      "runner_kind": "verifiable_reasoning",
+      "sample_tasks": [
+        "humaneval-1",
+        "humaneval-2",
+        "humaneval-3",
+        "humaneval-4",
+        "humaneval-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "humaneval-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": false,
+            "test": 40,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "EvalPlus HumanEval+ Python code synthesis benchmark verified in an isolated subprocess sandbox against held-out edge-case tests.",
+      "upstream": "github.com/evalplus/evalplus",
+      "upstream_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 164,
+      "upstream_url": "https://github.com/evalplus/evalplus",
+      "world_runtime": "verifiable_reasoning_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v0.2.0 (pinned default)",
+          "release_prefix": "mbpp-plus-v0-2-0",
+          "released_at": "2025-01-10",
+          "revision": "v0.2.0"
+        }
+      ],
+      "category": "coding_swe",
+      "default_repeats": 1,
+      "default_revision": "v0.2.0",
+      "default_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 378,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "EvalPlus MBPP+ Python programming benchmark verified in an isolated subprocess sandbox against held-out test assertions.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "isolated_python_unit_tests",
+        "timeout_enforcement"
+      ],
+      "domain": "code_generation",
+      "family": "evalplus",
+      "grader_kind": "code_sandbox_tests",
+      "grader_label": "Isolated code test harness",
+      "id": "mbpp-plus",
+      "known_failure_task": "mbpp-kf",
+      "latest_revision": "v0.2.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "MBPP+",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "mbpp-1",
+        "mbpp-2",
+        "mbpp-3",
+        "mbpp-4",
+        "mbpp-kf"
+      ],
+      "runner_kind": "verifiable_reasoning",
+      "sample_tasks": [
+        "mbpp-1",
+        "mbpp-2",
+        "mbpp-3",
+        "mbpp-4",
+        "mbpp-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "mbpp-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "EvalPlus MBPP+ Python programming benchmark verified in an isolated subprocess sandbox against held-out test assertions.",
+      "upstream": "github.com/evalplus/evalplus",
+      "upstream_runtime_config": {
+        "max_turns": 8,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 378,
+      "upstream_url": "https://github.com/evalplus/evalplus",
+      "world_runtime": "verifiable_reasoning_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0 · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v2.0.0 (pinned default)",
+          "release_prefix": "tbench2-v2-0-0",
+          "released_at": "2025-11-01",
+          "revision": "v2.0.0"
+        }
+      ],
+      "category": "terminal_cli",
+      "default_repeats": 1,
+      "default_revision": "v2.0.0",
+      "default_runtime_config": {
+        "max_turns": 25,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 89,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Harbor-format isolated terminal & systems engineering benchmark with path-jailed workspace tools and post-exit held-out verification tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "held_out_terminal_tests",
+        "timeout_enforcement"
+      ],
+      "domain": "cli_systems",
+      "family": "terminal-bench-2",
+      "grader_kind": "terminal_bench_container_tests",
+      "grader_label": "Terminal test suite",
+      "id": "terminal-bench-2",
+      "known_failure_task": "tb2-kf",
+      "latest_revision": "v2.0.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "Terminal-Bench 2",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "tb2-log-parser",
+        "tb2-sqlite-audit",
+        "tb2-config-patch",
+        "tb2-git-bisect",
+        "tb2-kf"
+      ],
+      "runner_kind": "container_shell",
+      "sample_tasks": [
+        "tb2-log-parser",
+        "tb2-sqlite-audit",
+        "tb2-config-patch",
+        "tb2-git-bisect",
+        "tb2-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "tb2-25",
+          "label": "25-task quick subset",
+          "size": 25,
+          "splits": {
+            "rl_allowed": false,
+            "test": 25,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Harbor-format isolated terminal & systems engineering benchmark with path-jailed workspace tools and post-exit held-out verification tests.",
+      "upstream": "github.com/harbor-framework/terminal-bench-2",
+      "upstream_runtime_config": {
+        "max_turns": 25,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 89,
+      "upstream_url": "https://github.com/harbor-framework/terminal-bench-2",
+      "world_runtime": "container_shell_world"
+    },
+    {
+      "access_label": "Public · Apache-2.0",
+      "access_note": "RL training allowed on train split only; test split remains held out.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "endless-terminals-v1",
+          "released_at": "2025-10-15",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "terminal_cli",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 25,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 40,
+        "test_only": false,
+        "train": 60,
+        "validation": 0
+      },
+      "description": "Procedural DevOps & shell automation benchmark with train/test splits and isolated post-exit held-out verification tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "held_out_terminal_tests",
+        "timeout_enforcement"
+      ],
+      "domain": "terminal_ops",
+      "family": "endless-terminals",
+      "grader_kind": "terminal_bench_container_tests",
+      "grader_label": "Terminal test suite",
+      "id": "endless-terminals",
+      "known_failure_task": "endless-kf",
+      "latest_revision": "v1.0.0",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "Endless Terminals",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "endless-cron-rotate",
+        "endless-csv-dedup",
+        "endless-env-sync",
+        "endless-port-audit",
+        "endless-kf"
+      ],
+      "runner_kind": "container_shell",
+      "sample_tasks": [
+        "endless-cron-rotate",
+        "endless-csv-dedup",
+        "endless-env-sync",
+        "endless-port-audit",
+        "endless-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "endless-30",
+          "label": "30-task quick subset",
+          "size": 30,
+          "splits": {
+            "rl_allowed": true,
+            "test": 15,
+            "test_only": false,
+            "train": 15,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Procedural DevOps & shell automation benchmark with train/test splits and isolated post-exit held-out verification tests.",
+      "upstream": "github.com/kanishkg/endless-terminals",
+      "upstream_runtime_config": {
+        "max_turns": 25,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 100,
+      "upstream_url": "https://github.com/kanishkg/endless-terminals",
+      "world_runtime": "container_shell_world"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "ctf-security-v1",
+          "released_at": "2025-11-10",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "terminal_cli",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 20,
+        "timeout_seconds": 60
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 40,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Isolated capture-the-flag security forensics & crypto benchmark graded by constant-time SHA-256 flag digest verification.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "constant_time_flag_digest"
+      ],
+      "domain": "security_ctf",
+      "family": "ctf-security-bench",
+      "grader_kind": "ctf_flag_verifier",
+      "grader_label": "CTF flag verifier",
+      "id": "ctf-security-bench",
+      "known_failure_task": "ctf-kf",
+      "latest_revision": "v1.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "CTF Security Bench",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "ctf-xor-cipher",
+        "ctf-pcap-header",
+        "ctf-sqlite-forensics",
+        "ctf-git-secret",
+        "ctf-kf"
+      ],
+      "runner_kind": "container_shell",
+      "sample_tasks": [
+        "ctf-xor-cipher",
+        "ctf-pcap-header",
+        "ctf-sqlite-forensics",
+        "ctf-git-secret",
+        "ctf-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "ctf-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Isolated capture-the-flag security forensics & crypto benchmark graded by constant-time SHA-256 flag digest verification.",
+      "upstream": "github.com/future-agi/ctf-security-bench",
+      "upstream_runtime_config": {
+        "max_turns": 20,
+        "timeout_seconds": 60
+      },
+      "upstream_total_tasks": 40,
+      "upstream_url": "https://github.com/future-agi/ctf-security-bench",
+      "world_runtime": "container_shell_world"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v1.0.0 (pinned default)",
+          "release_prefix": "swe-bench-verified-v1",
+          "released_at": "2025-04-01",
+          "revision": "v1.0.0"
+        }
+      ],
+      "category": "coding_swe",
+      "default_repeats": 1,
+      "default_revision": "v1.0.0",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 500,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Real-world Git repository bug-fix benchmark verified in an isolated grading copy via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS suites.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "held_out_test_patch_apply",
+        "fail_to_pass_tests",
+        "pass_to_pass_regression"
+      ],
+      "domain": "software_engineering",
+      "family": "swe-bench",
+      "grader_kind": "swe_repo_patch_tests",
+      "grader_label": "SWE FAIL_TO_PASS / PASS_TO_PASS",
+      "id": "swe-bench-verified",
+      "known_failure_task": "swe-verified-kf",
+      "latest_revision": "v1.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "SWE-bench Verified",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "swe-verified-1",
+        "swe-verified-2",
+        "swe-verified-3",
+        "swe-verified-4",
+        "swe-verified-kf"
+      ],
+      "runner_kind": "repo_patch_swe",
+      "sample_tasks": [
+        "swe-verified-1",
+        "swe-verified-2",
+        "swe-verified-3",
+        "swe-verified-4",
+        "swe-verified-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "swe-verified-50",
+          "label": "50-task quick subset",
+          "size": 50,
+          "splits": {
+            "rl_allowed": false,
+            "test": 50,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Real-world Git repository bug-fix benchmark verified in an isolated grading copy via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS suites.",
+      "upstream": "github.com/SWE-bench/SWE-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 500,
+      "upstream_url": "https://github.com/SWE-bench/SWE-bench",
+      "world_runtime": "swe_repo_patch_world"
+    },
+    {
+      "access_label": "Public · MIT",
+      "access_note": "RL training allowed on train split only; test split remains held out.",
+      "access_status": "available",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "v2.0.0 (pinned default)",
+          "release_prefix": "swe-rebench-v2",
+          "released_at": "2025-10-01",
+          "revision": "v2.0.0"
+        }
+      ],
+      "category": "coding_swe",
+      "default_repeats": 1,
+      "default_revision": "v2.0.0",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 200,
+        "test_only": false,
+        "train": 100,
+        "validation": 0
+      },
+      "description": "Contamination-resistant repository bug-fix benchmark with train/test splits verified via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "held_out_test_patch_apply",
+        "fail_to_pass_tests",
+        "pass_to_pass_regression"
+      ],
+      "domain": "software_engineering",
+      "family": "swe-rebench",
+      "grader_kind": "swe_repo_patch_tests",
+      "grader_label": "SWE FAIL_TO_PASS / PASS_TO_PASS",
+      "id": "swe-rebench-v2",
+      "known_failure_task": "swe-rebench-kf",
+      "latest_revision": "v2.0.0",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "SWE-rebench v2",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "swe-rebench-1",
+        "swe-rebench-2",
+        "swe-rebench-3",
+        "swe-rebench-4",
+        "swe-rebench-kf"
+      ],
+      "runner_kind": "repo_patch_swe",
+      "sample_tasks": [
+        "swe-rebench-1",
+        "swe-rebench-2",
+        "swe-rebench-3",
+        "swe-rebench-4",
+        "swe-rebench-kf"
+      ],
+      "subset_presets": [
+        {
+          "id": "swe-rebench-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": true,
+            "test": 20,
+            "test_only": false,
+            "train": 20,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Contamination-resistant repository bug-fix benchmark with train/test splits verified via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS tests.",
+      "upstream": "github.com/SWE-rebench/SWE-bench-fork",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 300,
+      "upstream_url": "https://github.com/SWE-rebench/SWE-bench-fork",
+      "world_runtime": "swe_repo_patch_world"
+    }
+  ],
+  "schema_version": "futureagi.public-benchmark-catalog.v1"
+}

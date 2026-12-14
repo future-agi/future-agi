@@ -55,23 +55,25 @@ class EvalTextLLM:
         if fewshots is None:
             fewshots = []
         if llm:
-            self.llm = llm
+            self.llm = llm.as_judge() if isinstance(llm, LLM) else llm
         else:
             self.llm = LLM(
+                is_judge=True,
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 provider=provider,
             )
         # Add audio model
-        self.audio_provider = ModelConfigs.VERTEX_GEMINI_2_5_PRO.provider
-        self.audio_model = ModelConfigs.VERTEX_GEMINI_2_5_PRO.model_name
+        self.audio_provider = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider
+        self.audio_model = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
         self.fewshots = fewshots
         self.check_internet = False
         self.is_audio = is_audio
         self.knowledge_base_id = knowledge_base_id
         if self.check_internet:
             self.online_llm = LLM(
+                is_judge=True,
                 model_name=ModelConfigs.INTERNET_SEARCH.model_name,
                 temperature=ModelConfigs.INTERNET_SEARCH.temperature,
                 max_tokens=ModelConfigs.INTERNET_SEARCH.max_tokens,

@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
@@ -23,6 +28,11 @@ export const integrationKeys = {
 // derived state. Listing them here so connection mutations can fan out
 // invalidations without taking an import cycle on those packages.
 const CROSS_FEATURE_INTEGRATION_KEYS = [["errorFeed", "linearTeams"]];
+
+const SOURCE_QUERY_NAMES = ["source-repositories", "source-branches"];
+
+const retryUnlessGone = (failureCount, error) =>
+  error?.response?.status !== 404 && failureCount < 3;
 
 const invalidateCrossFeatureIntegrationCaches = (queryClient) => {
   for (const queryKey of CROSS_FEATURE_INTEGRATION_KEYS) {
@@ -52,6 +62,111 @@ export const useIntegrationConnections = (options = {}) => {
     ...options,
   });
 };
+
+export const useSlackChannels = (connectionId, options = {}) =>
+  useInfiniteQuery({
+    queryKey: [...integrationKeys.all, "slack-channels", connectionId],
+    queryFn: ({ pageParam }) =>
+      axios.get(endpoints.integrations.slack.channels(connectionId), {
+        params: pageParam ? { cursor: pageParam } : undefined,
+      }),
+    select: (response) => ({
+      ...response,
+      channels: response.pages.flatMap((page) => {
+        const result = page?.data?.result || page?.data || {};
+        return result?.channels || [];
+      }),
+    }),
+    getNextPageParam: (lastPage) =>
+      lastPage?.data?.result?.next_cursor || undefined,
+    initialPageParam: undefined,
+    enabled: !!connectionId && (options.enabled ?? true),
+    staleTime: 30_000,
+    ...options,
+  });
+
+export const useStartSlackInstall = () =>
+  useMutation({
+    mutationFn: (connectionId) =>
+      axios.post(
+        endpoints.integrations.slack.install,
+        connectionId ? { connection_id: connectionId } : {},
+        { withCredentials: true },
+      ),
+  });
+
+export const useStartGitHubInstall = () =>
+  useMutation({
+    mutationFn: () => axios.post(endpoints.integrations.github.install, {}),
+  });
+
+// Finishes the install GitHub redirected back from, as the signed-in user who
+// started it; the callback itself saves nothing.
+export const useCompleteGitHubInstall = () =>
+  useMutation({
+    mutationFn: (handoff) =>
+      axios.post(endpoints.integrations.github.installComplete, handoff),
+  });
+
+export const useGitHubConnection = (options = {}) =>
+  useQuery({
+    queryKey: [...integrationKeys.connections(), "github"],
+    queryFn: () =>
+      axios.get(endpoints.integrations.connections.list, {
+        params: { platform: "github" },
+      }),
+    select: (response) => response.data?.result?.connections?.[0] ?? null,
+    staleTime: 1000 * 60 * 2,
+    ...options,
+  });
+
+export const useSourceRepositories = (
+  connectionId,
+  query,
+  { enabled = true, ...options } = {},
+) =>
+  useQuery({
+    queryKey: [
+      ...integrationKeys.all,
+      "source-repositories",
+      connectionId,
+      query,
+    ],
+    queryFn: () =>
+      axios.get(endpoints.integrations.connections.repositories(connectionId), {
+        params: { q: query },
+      }),
+    select: (response) => response.data?.result?.repositories ?? [],
+    enabled: !!connectionId && enabled,
+    staleTime: 1000 * 60,
+    retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
+    ...options,
+  });
+
+export const useSourceBranches = (
+  connectionId,
+  repositoryId,
+  { enabled = true, ...options } = {},
+) =>
+  useQuery({
+    queryKey: [
+      ...integrationKeys.all,
+      "source-branches",
+      connectionId,
+      repositoryId,
+    ],
+    queryFn: () =>
+      axios.get(
+        endpoints.integrations.connections.branches(connectionId, repositoryId),
+      ),
+    select: (response) => response.data?.result?.branches ?? [],
+    enabled: !!connectionId && !!repositoryId && enabled,
+    staleTime: 1000 * 60,
+    retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
+    ...options,
+  });
 
 export const useIntegrationConnection = (connectionId, options = {}) => {
   return useQuery({
@@ -151,8 +266,14 @@ export const useDeleteConnection = () => {
   return useMutation({
     mutationFn: (id) =>
       axios.delete(endpoints.integrations.connections.delete(id)),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       enqueueSnackbar("Integration deleted", { variant: "success" });
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === integrationKeys.all[0] &&
+          SOURCE_QUERY_NAMES.includes(queryKey[1]) &&
+          queryKey[2] === id,
+      });
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });

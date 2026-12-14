@@ -27,7 +27,14 @@ class ClickHouseHealthView(APIView):
     Returns JSON with:
     - status: healthy | degraded | unhealthy | disabled
     - clickhouse_connected: bool
-    - cdc_lag: per-table replication lag in seconds
+    - cdc_lag: per-table replication lag in seconds; -1 means unverified
+    - cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
+      outbox, every ready mirror reports lag 0 and verified true, even if the
+      mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
+      In PeerDB mode or with a non-empty outbox, verification requires complete
+      coverage and an observed sync timestamp on every relevant destination.
+      Incomplete coverage alone does not degrade health; metadata denial during
+      sampling does.
     - routing: per-query-type routing configuration
 
     No authentication required (intended for infrastructure monitoring).
@@ -52,6 +59,7 @@ class ClickHouseHealthView(APIView):
                     "status": health.status,
                     "clickhouse_connected": health.clickhouse_connected,
                     "cdc_lag": health.cdc_lag,
+                    "cdc_lag_verified": health.cdc_lag_verified,
                     "routing": health.details.get("routing", {}),
                 },
                 status=200,
@@ -67,6 +75,7 @@ class ClickHouseHealthView(APIView):
                         "health_status": "unhealthy",
                         "clickhouse_connected": False,
                         "cdc_lag": {},
+                        "cdc_lag_verified": {},
                         "routing": {},
                     },
                 ),

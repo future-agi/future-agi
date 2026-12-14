@@ -25,6 +25,19 @@ from unittest import mock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The session list asks whether the request's organization has a
+    simulation call, which decides whether a page's traces are read for the
+    recording gate. The organization here has no database behind it, so the
+    lookup answers as for one with no call (and, as the lookup does, for an
+    unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 @pytest.mark.unit
 class TestListSessionsClickHouseOrgScope:
     """Direct unit tests for ``_list_sessions_clickhouse``."""
@@ -168,6 +181,7 @@ class TestListSessionsClickHouseOrgScope:
             mock.patch(
                 "tracer.views.trace_session.SessionListQueryBuilderV2",
                 side_effect=_capture_builder,
+                wraps=RealBuilder,
             ),
         ):
             view._list_sessions_clickhouse(
@@ -236,6 +250,7 @@ class TestListSessionsClickHouseOrgScope:
             mock.patch(
                 "tracer.views.trace_session.SessionListQueryBuilderV2",
                 side_effect=_capture_builder,
+                wraps=RealBuilder,
             ),
         ):
             view._list_sessions_clickhouse(
@@ -292,6 +307,7 @@ class TestListSessionsClickHouseOrgScope:
             mock.patch(
                 "tracer.views.trace_session.SessionListQueryBuilderV2",
                 side_effect=_capture_builder,
+                wraps=RealBuilder,
             ),
         ):
             view._list_sessions_clickhouse(
@@ -343,6 +359,7 @@ class TestListSessionsClickHouseOrgScope:
             mock.patch(
                 "tracer.views.trace_session.SessionListQueryBuilderV2",
                 side_effect=_capture_builder,
+                wraps=RealBuilder,
             ),
         ):
             view._list_sessions_clickhouse(

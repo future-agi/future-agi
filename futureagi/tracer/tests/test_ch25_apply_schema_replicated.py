@@ -348,6 +348,10 @@ class TestGoldenOutputForShippedFiles:
                 "tracer_eval_logger_v2",
                 "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/tracer_eval_logger_v2', '{replica}', _version, is_deleted)",
             ),
+            (
+                "trajectory_items",
+                "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/trajectory_items', '{replica}', persisted_at)",
+            ),
         ],
     )
     def test_engine_substr_matches(self, table, expected_engine_substr):
@@ -402,9 +406,7 @@ class TestAttrValueBloomIndexFile:
             "arrayMap(x -> lower(x), mapValues(attrs_string))" in s for s in adds
         )
         # number values are indexed raw — number filters never case-fold
-        assert any(
-            "mapValues(attrs_number)" in s and "arrayMap" not in s for s in adds
-        )
+        assert any("mapValues(attrs_number)" in s and "arrayMap" not in s for s in adds)
         for s in adds:
             assert "IF NOT EXISTS" in s
             assert "TYPE bloom_filter(0.01)" in s

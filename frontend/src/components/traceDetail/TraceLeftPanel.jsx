@@ -1,20 +1,46 @@
 import React, { useState, useCallback, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box, Tab, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import AgentGraph from "src/sections/projects/LLMTracing/GraphSection/AgentGraph";
 import TraceTreeV2 from "./TraceTreeV2";
 import SpanTreeTimeline from "./SpanTreeTimeline";
-import { buildTraceGraph } from "./buildTraceGraph";
+import { buildObservedOrderEdges, buildTraceGraph } from "./buildTraceGraph";
+import { withoutTimingSpans } from "./timingSpans";
+
+// Agent Graph views (TH-11549). "structure" is the topology graph (default);
+// "as_it_ran" overlays the observed sibling order of this one trace.
+const GRAPH_VIEW = { STRUCTURE: "structure", AS_IT_RAN: "as_it_ran" };
 
 // Memoized agent graph from span tree — uses buildTraceGraph for grouping.
 // Click cycles through spans belonging to the clicked node.
+/**
+ * @typedef {{
+ *   spans?: Array<object>,
+ *   onSelectSpan?: (spanId: string) => void,
+ * }} TraceAgentGraphProps
+ */
+/** @type {import("react").NamedExoticComponent<TraceAgentGraphProps>} */
 export const TraceAgentGraph = React.memo(({ spans, onSelectSpan }) => {
   const graphData = useMemo(() => buildTraceGraph(spans), [spans]);
+  // Local view state only: not saved to the display config, storage or URL.
+  const [graphView, setGraphView] = useState(GRAPH_VIEW.STRUCTURE);
+  // Same span tree as buildTraceGraph, so both builders share node keys.
+  // undefined in Structure mode keeps AgentGraph identical to the topology view.
+  const observedOrderEdges = useMemo(
+    () =>
+      graphView === GRAPH_VIEW.AS_IT_RAN
+        ? buildObservedOrderEdges(spans)
+        : undefined,
+    [spans, graphView],
+  );
   const clickIndexRef = useRef({});
 
   const handleNodeClick = useCallback(
-    (nodeId) => {
+    (node) => {
+      // AgentGraph passes the clicked node's data object; accept an id too.
+      const nodeId = typeof node === "string" ? node : node?.id;
       const spanIds = graphData?.nodeToSpanIds?.[nodeId];
       if (!spanIds?.length || !onSelectSpan) return;
       const prev = clickIndexRef.current[nodeId] || 0;
@@ -36,11 +62,12 @@ export const TraceAgentGraph = React.memo(({ spans, onSelectSpan }) => {
         overflow: "hidden",
       }}
     >
-      <Typography
-        variant="caption"
-        fontWeight={600}
-        color="text.secondary"
+      <Box
         sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
           px: 1.5,
           py: 0.5,
           flexShrink: 0,
@@ -48,14 +75,47 @@ export const TraceAgentGraph = React.memo(({ spans, onSelectSpan }) => {
           borderColor: "divider",
         }}
       >
-        Agent Graph
-      </Typography>
+        <Typography variant="caption" fontWeight={600} color="text.secondary">
+          Agent Graph
+        </Typography>
+        <SegmentedTabs
+          value={graphView}
+          onChange={(_, value) => setGraphView(value)}
+          aria-label="Agent graph view"
+          data-testid="agent-graph-view-toggle"
+        >
+          <Tab
+            value={GRAPH_VIEW.STRUCTURE}
+            label="Structure"
+            data-testid="agent-graph-view-structure"
+          />
+          <Tab
+            value={GRAPH_VIEW.AS_IT_RAN}
+            label="As it ran"
+            data-testid="agent-graph-view-as-it-ran"
+          />
+        </SegmentedTabs>
+      </Box>
+      {graphView === GRAPH_VIEW.AS_IT_RAN &&
+        Array.isArray(observedOrderEdges) &&
+        observedOrderEdges.length === 0 && (
+          <Box sx={{ px: 1.5, py: 0.5, flexShrink: 0 }}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="observed-order-empty"
+            >
+              No sequential steps in this trace
+            </Typography>
+          </Box>
+        )}
       <Box sx={{ flex: 1, minHeight: 0 }}>
         <AgentGraph
           data={graphData}
           isLoading={false}
           onNodeClick={handleNodeClick}
           direction="TB"
+          observedOrderEdges={observedOrderEdges}
         />
       </Box>
     </Box>
@@ -70,6 +130,7 @@ TraceAgentGraph.propTypes = {
 
 // Left panel with vertical resizable split: Tree/Timeline (top) + Agent Graph (bottom).
 const LeftPanelSplit = ({
+  stacked = false,
   leftPanelWidth,
   viewMode,
   spans,
@@ -79,7 +140,17 @@ const LeftPanelSplit = ({
   setVisibleMetrics,
   showAgentGraph,
   onRefresh,
+  traceIssues = [],
+  activeClusterId = null,
+  defaultCompressed = false,
+  onSelectIssue,
+  onOpenIssue,
+  traceSummary = null,
+  summaryRootSpanId,
 }) => {
+  const [showTimingSpans, setShowTimingSpans] = useState(false);
+  const [isKeyPathMode, setIsKeyPathMode] = useState(Boolean(defaultCompressed));
+  const graphSpans = useMemo(() => showTimingSpans ? spans : withoutTimingSpans(spans || []), [spans, showTimingSpans]);
   const [topPercent, setTopPercent] = useState(showAgentGraph ? 50 : 100);
   const containerRef = useRef(null);
 
@@ -107,17 +178,38 @@ const LeftPanelSplit = ({
     [topPercent],
   );
 
-  const showGraph = showAgentGraph && spans?.length > 0;
+  const { spanCount, hasErrorFeedAnnotations } = useMemo(() => {
+    let count = 0;
+    let hasEf = false;
+    const walk = (list) => {
+      for (const e of list || []) {
+        count += 1;
+        if (e?.observation_span?.error_feed?.step != null) {
+          hasEf = true;
+        }
+        if (e?.children?.length) walk(e.children);
+      }
+    };
+    walk(spans);
+    return { spanCount: count, hasErrorFeedAnnotations: hasEf };
+  }, [spans]);
+
+  // Keep dense (> 25 spans) key-path lists uncluttered while leaving Agent Graph available in All mode.
+  const showGraph =
+    showAgentGraph &&
+    spans?.length > 0 &&
+    !(isKeyPathMode && hasErrorFeedAnnotations && spanCount > 25);
 
   return (
     <Box
       ref={containerRef}
       sx={{
-        width: leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        width: !stacked && leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        ...(stacked && { flexBasis: "40%", minHeight: 0 }),
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        borderRight: "1px solid",
+        [stacked ? "borderBottom" : "borderRight"]: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
       }}
@@ -126,7 +218,9 @@ const LeftPanelSplit = ({
       <Box
         sx={{
           height: showGraph ? `${topPercent}%` : "100%",
-          overflow: "auto",
+          display: "flex",
+          flexDirection: "column",
+          overflow: viewMode === "tree" ? "hidden" : "auto",
           flexShrink: 0,
         }}
       >
@@ -151,12 +245,24 @@ const LeftPanelSplit = ({
                 : undefined
             }
             onRefresh={onRefresh}
+            showTimingSpans={showTimingSpans}
+            onTimingVisibilityChange={setShowTimingSpans}
+            traceIssues={traceIssues}
+            activeClusterId={activeClusterId}
+            defaultCompressed={defaultCompressed}
+            onTreeModeChange={(mode) => setIsKeyPathMode(mode === "key_path")}
+            onSelectIssue={onSelectIssue}
+            onOpenIssue={onOpenIssue}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         ) : (
           <SpanTreeTimeline
             spans={spans}
             selectedSpanId={selectedSpanId}
             onSelectSpan={onSelectSpan}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         )}
       </Box>
@@ -179,7 +285,7 @@ const LeftPanelSplit = ({
           }}
         >
           <Iconify
-            icon="mdi:dots-horizontal"
+            icon="solar:menu-dots-linear"
             width={16}
             color="text.disabled"
           />
@@ -195,7 +301,7 @@ const LeftPanelSplit = ({
             flexShrink: 0,
           }}
         >
-          <TraceAgentGraph spans={spans} onSelectSpan={onSelectSpan} />
+          <TraceAgentGraph spans={graphSpans} onSelectSpan={onSelectSpan} />
         </Box>
       )}
     </Box>
@@ -203,6 +309,7 @@ const LeftPanelSplit = ({
 };
 
 LeftPanelSplit.propTypes = {
+  stacked: PropTypes.bool,
   leftPanelWidth: PropTypes.number,
   viewMode: PropTypes.string,
   spans: PropTypes.array,
@@ -212,6 +319,13 @@ LeftPanelSplit.propTypes = {
   setVisibleMetrics: PropTypes.func,
   showAgentGraph: PropTypes.bool,
   onRefresh: PropTypes.func,
+  traceIssues: PropTypes.array,
+  activeClusterId: PropTypes.string,
+  defaultCompressed: PropTypes.bool,
+  onSelectIssue: PropTypes.func,
+  onOpenIssue: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default LeftPanelSplit;

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_driver.errors import ServerException
 from django.db.models import Q
 from django.test import override_settings
 
@@ -24,6 +25,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services import simulation_recordings
 from tracer.services.clickhouse.query_builders.trace_detail import TraceDetailHandler
 from tracer.services.clickhouse.v2.query_builders.trace_detail import (
     TraceDetailHandlerV2,
@@ -146,7 +148,10 @@ class _SequenceAnalytics:
         self.query_calls.append((query, params or {}, timeout_ms, kwargs))
         if not self.responses:
             raise AssertionError("unexpected ClickHouse query")
-        return _FakeResult(list(self.responses.pop(0)))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return _FakeResult(list(response))
 
 
 def _root_span_row(**overrides):
@@ -183,6 +188,51 @@ def _root_span_row(**overrides):
     }
     row.update(overrides)
     return row
+
+
+@pytest.mark.unit
+def test_trace_detail_reads_selected_resources_beside_their_spans():
+    resource = '{"fi":{"simulation":{"origin":"simulation","label":"child"}}}'
+    analytics = _FakeAnalytics(
+        project_rows=[{"project_id": "P1"}],
+        span_rows=[
+            _root_span_row(id="root", recording_resource_json="{}"),
+            _root_span_row(
+                id="child",
+                parent_span_id="root",
+                recording_resource_json=resource,
+                has_superseded_rows=1,
+            ),
+            _root_span_row(
+                id="sibling",
+                parent_span_id="root",
+                recording_resource_json='{"fi.simulation.label":"sibling"}',
+            ),
+        ],
+    )
+    detail = read_trace_detail(
+        analytics=analytics,
+        project_ids=["P1"],
+        trace_id="T1",
+        include_annotations=False,
+    )
+
+    identity_query, content_query = analytics.queries
+    assert "count() > 1 AS has_superseded_rows" in identity_query
+    assert "count() > 1 AS has_superseded_rows" in content_query
+    assert "argMax(if(arrayExists(" in content_query
+    assert (
+        "JSONAllPaths(resource_attrs)), toJSONString(resource_attrs), '{}'), _version)"
+        in " ".join(content_query.split())
+    )
+    assert detail.resource_json_by_span == {
+        "child": '{"fi":{"simulation":{"origin":"simulation"}}}'
+    }
+    # The content read saw another version of one span after the identity read.
+    assert detail.has_unserved_span_rows
+    for row in detail.spans:
+        assert "recording_resource_json" not in row
+        assert "has_superseded_rows" not in row
 
 
 def _patch_v2_pg(
@@ -279,7 +329,9 @@ def test_trace_view_retrieve_routes_v2_detail_to_split_ch25_host():
     reset_v2_query_client()
     try:
         with patch.object(TraceDetailHandlerV2, "fetch", _fetch):
-            response = TraceView().retrieve(MagicMock(), pk="T1")
+            response = unwrap(TraceView.retrieve)(
+                TraceView(), SimpleNamespace(), pk="T1"
+            )
         analytics = captured["analytics"]
         assert response.status_code == 200
         assert isinstance(analytics, V2AnalyticsQueryService)
@@ -301,17 +353,19 @@ class TestV2TenantGate:
         analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}])
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=False)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
         # gate fails closed before the spans query runs
         assert not any("ORDER BY start_time" in q for q in analytics.queries)
+        assert raised.value.args == ("scope_empty",)
 
     def test_denies_when_trace_has_no_spans_in_ch(self):
         analytics = _FakeAnalytics(project_rows=[])  # no project resolved
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=True)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        assert raised.value.args == ("scope_searched",)
 
     def test_span_sentinel_fails_closed_before_content_hydration(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -333,31 +387,53 @@ class TestV2TenantGate:
         assert len(analytics.queries) == 1
         assert "LIMIT 1001" in analytics.queries[0]
 
-    def test_cross_project_trace_collision_fails_before_content_hydration(self):
+    def test_cross_project_trace_collision_serves_newest_copy(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
         identity_rows = [
             {
                 "project_id": project_id,
                 "trace_id": "T1",
-                "span_id": f"root-{project_id}",
+                "span_id": "S1",
                 "start_time": started,
                 "latest_is_deleted": 0,
+                "latest_version": version,
+                # Only the copy in the project that is not served has one.
+                "has_superseded_rows": project_id == "P1",
             }
-            for project_id in ("P1", "P2")
+            for project_id, version in (("P2", 20), ("P1", 10))
         ]
-        analytics = _SequenceAnalytics([identity_rows])
+        analytics = _SequenceAnalytics(
+            [
+                identity_rows,
+                [_root_span_row(project_id="P2", start_time=started)],
+                [],
+            ]
+        )
+        resolved_projects = []
 
-        with pytest.raises(
-            TraceDetailReadUnavailable, match="ambiguous_trace_identity"
-        ):
-            read_trace_detail(
-                analytics=analytics,
-                project_ids=["P1", "P2"],
-                trace_id="T1",
-                deadline_ms=1000,
-            )
+        def resolve_project_configs(project_id):
+            resolved_projects.append(project_id)
+            return []
 
-        assert len(analytics.query_calls) == 1
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1", "P2"],
+            trace_id="T1",
+            eval_config_ids_resolver=resolve_project_configs,
+            deadline_ms=1000,
+        )
+
+        assert "max(_version) AS latest_version" in analytics.query_calls[0][0]
+        assert detail.project_id == "P2"
+        assert not detail.has_unserved_span_rows
+        assert resolved_projects == ["P2"]
+        content_params = analytics.query_calls[1][1]
+        assert content_params["detail_project_ids"] == ("P2",)
+        assert [
+            identity[0] for identity in content_params["detail_span_identities"]
+        ] == ["P2"]
+        annotation_params = analytics.query_calls[2][1]
+        assert annotation_params["detail_annotation_project_id"] == "P2"
 
     def test_trace_latest_tombstone_is_not_resurrected(self):
         analytics = _SequenceAnalytics(
@@ -384,6 +460,119 @@ class TestV2TenantGate:
 
         assert len(analytics.query_calls) == 1
         assert "argMax(is_deleted, _version)" in analytics.query_calls[0][0]
+
+    @pytest.mark.parametrize(
+        "identity_extra",
+        [{"has_superseded_rows": 1}, {"has_superseded_rows": 0}],
+        ids=["superseded", "single_version"],
+    )
+    def test_detail_read_reports_unserved_span_rows(self, identity_extra):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+            **identity_extra,
+        }
+        analytics = _SequenceAnalytics([[identity], [span], []])
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=1000,
+        )
+
+        assert detail.has_unserved_span_rows is bool(
+            identity_extra["has_superseded_rows"]
+        )
+
+    def test_detail_read_reports_a_deleted_sibling(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=1000,
+        )
+
+        assert detail.has_unserved_span_rows
+
+    def test_trace_without_superseded_rows_runs_no_evidence_statement(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+            "has_superseded_rows": 0,
+        }
+        analytics = _SequenceAnalytics([[identity], [span], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        (entry,) = result["observation_spans"]
+        assert entry["observation_span"]["id"] == span["id"]
+        execute.assert_not_called()
+
+    @pytest.mark.parametrize("over_bound", [True, False], ids=["strict", "missing"])
+    def test_deleted_sibling_requires_a_recording_verdict(self, over_bound):
+        span = _root_span_row(input='{"note":"https://example.test/audio"}')
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+        probe = {
+            "ev_project_id": "P1",
+            "ev_trace_id": "T1",
+            "ev_rows": simulation_recordings.EVIDENCE_MAX_ROWS + 1,
+        }
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            execute = stack.enter_context(
+                patch.object(
+                    simulation_recordings,
+                    "evidence_execute",
+                    return_value=[probe] if over_bound else [],
+                )
+            )
+            if over_bound:
+                result = retrieve_trace_detail_ch(
+                    MagicMock(), MagicMock(), "T1", analytics
+                )
+                (entry,) = result["observation_spans"]
+                assert entry["observation_span"]["id"] == span["id"]
+                assert "://" not in str(result)
+            else:
+                with pytest.raises(TraceDetailReadUnavailable) as exc:
+                    retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+                assert exc.value.code == "recording_evidence_unavailable"
+        execute.assert_called_once()
+        assert execute.call_args.args[1]["ev_pairs"] == (("P1", "T1"), ("", ""))
 
     def test_all_trace_detail_queries_share_one_wall_deadline(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -423,6 +612,95 @@ class TestV2TenantGate:
         assert 90 <= timeouts[2] <= 100
 
 
+@pytest.mark.unit
+class TestTraceDetailAnnotationFailure:
+    @staticmethod
+    def _analytics(*enrichment_responses):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": span["trace_id"],
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+        }
+        return _SequenceAnalytics([[identity], [span], *enrichment_responses])
+
+    @pytest.mark.parametrize("eval_fails", [False, True])
+    @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger")
+    def test_annotation_failure_preserves_spans(self, eval_fails):
+        analytics = self._analytics(
+            EOFError() if eval_fails else [],
+            ServerException("unknown identifier tracer_project_id", code=47),
+        )
+        with patch("tracer.services.clickhouse.v2.trace_detail_reads.logger") as logger:
+            detail = read_trace_detail(
+                analytics=analytics,
+                project_ids=["P1"],
+                trace_id="T1",
+                eval_config_ids_resolver=lambda _: ["C1"],
+            )
+
+        assert detail.spans == (_root_span_row(),)
+        assert detail.eval_unavailable is eval_fails
+        assert detail.annotation_unavailable is True
+        assert detail.annotations == ()
+        logger.warning.assert_called_once_with(
+            "trace_detail_annotations_unavailable",
+            trace_id="T1",
+            error_code="clickhouse_query_failed",
+        )
+
+    def test_annotation_deadline_propagates(self):
+        analytics = self._analytics()
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.trace_detail_reads.monotonic",
+                side_effect=[0, 0.1, 0.2, 1],
+            ),
+            pytest.raises(TraceDetailReadUnavailable, match="deadline_exceeded"),
+        ):
+            read_trace_detail(
+                analytics=analytics, project_ids=["P1"], trace_id="T1", deadline_ms=1000
+            )
+        assert len(analytics.query_calls) == 2
+
+    @pytest.mark.parametrize(
+        ("response", "code"),
+        [
+            (
+                ServerException("memory limit exceeded", code=241),
+                "read_budget_exceeded",
+            ),
+            ([{}, {}], "annotation_limit_exceeded"),
+        ],
+    )
+    def test_annotation_bounds_propagate(self, response, code):
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.trace_detail_reads._MAX_ANNOTATION_ROWS",
+                1,
+            ),
+            pytest.raises(TraceDetailReadUnavailable, match=code),
+        ):
+            read_trace_detail(
+                analytics=self._analytics(response), project_ids=["P1"], trace_id="T1"
+            )
+
+    @pytest.mark.parametrize("unavailable", [False, True])
+    def test_rendered_spans_distinguish_unavailable_from_empty(self, unavailable):
+        analytics = self._analytics(EOFError() if unavailable else [])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        span = result["observation_spans"][0]
+        assert span["annotations"] == []
+        if unavailable:
+            assert span["annotation_unavailable"] is True
+        else:
+            assert "annotation_unavailable" not in span
+
+
 class TestDirectSpanDetailAnchor:
     @staticmethod
     def _anchor_row(*, project_id="P1", deleted=0):
@@ -450,20 +728,32 @@ class TestDirectSpanDetailAnchor:
         assert "argMax(is_deleted, _version)" in query
         assert params["detail_project_ids"] == ("P1",)
 
-    def test_cross_project_live_collision_fails_before_hydration(self):
+    def test_cross_project_live_collision_resolves_to_newest_copy_in_sql(self):
+        anchor = self._anchor_row(project_id="P2")
         analytics = _SequenceAnalytics(
-            [[self._anchor_row(project_id="P1"), self._anchor_row(project_id="P2")]]
+            [
+                [anchor],
+                [dict(anchor)],
+                [_root_span_row(project_id="P2", trace_id="T-P2")],
+                [],
+            ]
         )
 
-        with pytest.raises(TraceDetailReadUnavailable, match="ambiguous_span_identity"):
-            read_span_detail(
-                analytics=analytics,
-                project_ids=["P1", "P2"],
-                span_id="S1",
-                deadline_ms=1000,
-            )
+        detail = read_span_detail(
+            analytics=analytics,
+            project_ids=["P1", "P2"],
+            span_id="S1",
+            deadline_ms=1000,
+        )
 
-        assert len(analytics.query_calls) == 1
+        query, params, _timeout, kwargs = analytics.query_calls[0]
+        assert params["detail_project_ids"] == ("P1", "P2")
+        assert "HAVING latest_is_deleted = 0" in query
+        assert "ORDER BY latest_version DESC" in query
+        assert "LIMIT 1" in query
+        assert kwargs["settings"]["max_result_rows"] == 1
+        assert detail.project_id == "P2"
+        assert analytics.query_calls[1][1]["detail_project_ids"] == ("P2",)
 
     def test_one_live_anchor_replays_only_its_project_and_trace(self):
         anchor = self._anchor_row(project_id="P1")
@@ -622,6 +912,8 @@ def test_eval_detail_keeps_organization_gate_without_workspace_context():
         user=SimpleNamespace(organization=organization),
     )
     config_manager = MagicMock()
+    # The view reads the config on the primary: .using("default").filter(...)
+    config_manager.using.return_value = config_manager
     config_manager.filter.return_value.values.return_value.first.return_value = None
     view = ObservationSpanView()
     view.request = request
@@ -633,6 +925,7 @@ def test_eval_detail_keeps_organization_gate_without_workspace_context():
         response = unwrap(ObservationSpanView.get_evaluation_details)(view, request)
 
     assert response.status_code == 400
+    config_manager.using.assert_called_once_with("default")
     _, filter_kwargs = config_manager.filter.call_args
     assert filter_kwargs["project__organization"] is organization
 
@@ -664,6 +957,44 @@ class TestV2SynthesisFromRootSpan:
         assert len(result["observation_spans"]) == 1
         assert result["summary"]["total_spans"] == 1
         assert result["summary"]["total_tokens"] == 15
+
+    @staticmethod
+    def _synthesized_session(span_rows):
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=span_rows,
+        )
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        return result["trace"]["session"]
+
+    def test_session_comes_from_root_when_earliest_span_has_none(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id=None)
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_prefers_root_over_other_spans(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id="SESS2")
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_falls_back_to_any_span_when_root_has_none(self):
+        root = _root_span_row(id="S1", trace_session_id=None)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_nil_uuid_root_session_falls_to_child_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_all_nil_uuid_sessions_give_no_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id=nil)
+        assert self._synthesized_session([root, child]) is None
 
     def test_serializer_used_when_pg_trace_present(self):
         """With a PG row, the trace metadata comes from the serializer, not
@@ -760,6 +1091,73 @@ class TestV2SpanAttributesMerge:
             span_attributes='{"dupe": "from_extra"}',
         )
         assert attrs["dupe"] == "from_extra"
+
+
+# --------------------------------------------------------------------------- #
+# 2c) An llm span with no usage keys has an unknown total, not a measured 0
+# --------------------------------------------------------------------------- #
+class TestV2UnreportedTokenUsage:
+    """The total_tokens column defaults to 0, so an llm span sent without usage
+    must read back as None while an explicitly reported 0 stays 0."""
+
+    def _result(self, **overrides):
+        row = _root_span_row(
+            observation_type="llm",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            attrs_string={"gen_ai.operation.name": "chat"},
+        )
+        row.update(overrides)
+        analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}], span_rows=[row])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            return retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+    def _total(self, **overrides):
+        result = self._result(**overrides)
+        return result["observation_spans"][0]["observation_span"]["total_tokens"]
+
+    def test_absent_usage_is_unknown(self):
+        result = self._result()
+        span = result["observation_spans"][0]["observation_span"]
+        assert span["total_tokens"] is None
+        assert result["summary"]["total_tokens"] == 0
+
+    @pytest.mark.parametrize(
+        "attrs_number",
+        [
+            {"gen_ai.usage.total_tokens": 0.0},
+            {"llm.token_count.total": 0.0},
+            {"gen_ai.usage.input_tokens": 0.0, "gen_ai.usage.output_tokens": 0.0},
+            {"gen_ai.usage.prompt_tokens": 0.0},
+        ],
+    )
+    def test_reported_zero_stays_zero(self, attrs_number):
+        assert self._total(attrs_number=attrs_number) == 0
+
+    def test_reported_zero_as_numeric_string_stays_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": " 0 "}
+        assert self._total(attrs_string=attrs) == 0
+
+    @pytest.mark.parametrize("value", ["n/a", "nan", ""])
+    def test_unparseable_usage_is_unknown(self, value):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": value}
+        assert self._total(attrs_string=attrs) is None
+
+    def test_uppercase_llm_type_is_checked(self):
+        assert self._total(observation_type="LLM") is None
+
+    @pytest.mark.parametrize("observation_type", ["chain", "tool", "unknown"])
+    def test_non_llm_span_keeps_stored_zero(self, observation_type):
+        assert self._total(observation_type=observation_type) == 0
+
+    def test_non_additive_span_keeps_stored_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "fi.usage.contribution": "none"}
+        assert self._total(attrs_string=attrs) == 0
+
+    def test_nonzero_total_is_returned(self):
+        assert self._total(total_tokens=42) == 42
 
 
 # --------------------------------------------------------------------------- #

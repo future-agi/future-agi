@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent } from "src/utils/test-utils";
 import DashboardDetailView from "../DashboardDetailView";
 import { DATE_PRESETS } from "../constants";
@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   deleteDashboard: { mutate: vi.fn(), isPending: false },
   widgets: [{ id: "w-1", name: "Tokens", position: 0, width: 12 }],
   widgetChartProps: null,
+  shareDialogProps: null,
   dashboardId: "dash-1",
   // Permission state the useCanEditDashboard mock returns; per-test controllable
   // so we can drive both the writer and viewer (read-only) paths.
@@ -71,6 +72,13 @@ vi.mock("../WidgetChart", () => ({
 
 vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+}));
+
+vi.mock("src/components/share-dialog", () => ({
+  ShareDialog: (props) => {
+    h.shareDialogProps = props;
+    return null;
+  },
 }));
 
 const openWidgetDeleteDialog = () => {
@@ -345,7 +353,7 @@ describe("DashboardDetailView — widget description (TH-7678)", () => {
     const { container } = render(<DashboardDetailView />);
     // The card header holds the title row and nothing else.
     const header = container.querySelector(
-      '[data-widget-id="w-1"] .MuiCardContent-root > div',
+      '[data-widget-id="w-1"] > div > div > div',
     );
     expect(header.children).toHaveLength(1);
   });
@@ -362,8 +370,122 @@ describe("DashboardDetailView — widget description (TH-7678)", () => {
     ];
     const { container } = render(<DashboardDetailView />);
     const header = container.querySelector(
-      '[data-widget-id="w-1"] .MuiCardContent-root > div',
+      '[data-widget-id="w-1"] > div > div > div',
     );
     expect(header.children).toHaveLength(1);
   });
+});
+
+describe("DashboardDetailView — share", () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const originalClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.canEdit = { ...WRITER };
+    h.shareDialogProps = null;
+    h.widgets = [{ id: "w-1", name: "Tokens", position: 0, width: 12 }];
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, "clipboard", originalClipboard);
+    } else {
+      delete navigator.clipboard;
+    }
+  });
+
+  it("Share button opens the share dialog for the current dashboard and leaves the clipboard alone", () => {
+    render(<DashboardDetailView />);
+    expect(h.shareDialogProps.open).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
+
+    expect(h.shareDialogProps).toMatchObject({
+      open: true,
+      resourceType: "dashboard",
+      resourceId: "dash-1",
+    });
+    expect(writeText).not.toHaveBeenCalled();
+
+    act(() => h.shareDialogProps.onClose());
+    expect(h.shareDialogProps.open).toBe(false);
+  });
+
+  it("an open share dialog closes when another dashboard is opened", () => {
+    const view = render(<DashboardDetailView />);
+    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
+    expect(h.shareDialogProps).toMatchObject({
+      open: true,
+      resourceId: "dash-1",
+    });
+
+    h.dashboardId = "dash-2";
+    view.rerender(<DashboardDetailView />);
+
+    expect(h.shareDialogProps).toMatchObject({
+      open: false,
+      resourceId: "dash-2",
+    });
+  });
+
+  it("after a route change the dialog targets the newly opened dashboard", () => {
+    const view = render(<DashboardDetailView />);
+    h.dashboardId = "dash-2";
+    view.rerender(<DashboardDetailView />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
+
+    expect(h.shareDialogProps).toMatchObject({
+      open: true,
+      resourceType: "dashboard",
+      resourceId: "dash-2",
+    });
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("read-only viewer can still open the share dialog", () => {
+    h.canEdit = { ...VIEWER };
+    render(<DashboardDetailView />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
+
+    expect(h.shareDialogProps).toMatchObject({
+      open: true,
+      resourceType: "dashboard",
+      resourceId: "dash-1",
+    });
+    expect(writeText).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps a custom calendar day on apply / close / reopen without a phantom day", () => {
+  h.canEdit = { ...WRITER };
+  h.widgets = [{ id: "w-1", name: "Tokens", position: 0, width: 12 }];
+  render(<DashboardDetailView />);
+  fireEvent.click(screen.getByText("Custom", { exact: true }));
+  for (const label of ["Start Date", "End Date"]) {
+    fireEvent.change(screen.getByLabelText(label), {
+      target: { value: "2026-11-01" },
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  const expected = {
+    start: new Date(2026, 10, 1).toISOString(),
+    end: new Date(2026, 10, 2).toISOString(),
+  };
+  expect(h.widgetChartProps.globalDateRange).toEqual(expected);
+  fireEvent.click(screen.getByText("Nov 01 - Nov 01", { exact: true }));
+  expect(screen.getByLabelText("Start Date")).toHaveValue("2026-11-01");
+  expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-01");
+  expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(h.widgetChartProps.globalDateRange).toEqual(expected);
 });

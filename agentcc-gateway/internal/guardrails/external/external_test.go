@@ -109,6 +109,8 @@ func TestAzure_HighSeverity(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"categoriesAnalysis": []map[string]interface{}{
 				{"category": "Hate", "severity": 0},
+				{"category": "SelfHarm", "severity": 0},
+				{"category": "Sexual", "severity": 0},
 				{"category": "Violence", "severity": 4},
 			},
 		})
@@ -137,6 +139,8 @@ func TestAzure_LowSeverity(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"categoriesAnalysis": []map[string]interface{}{
 				{"category": "Hate", "severity": 0},
+				{"category": "SelfHarm", "severity": 0},
+				{"category": "Sexual", "severity": 0},
 				{"category": "Violence", "severity": 1},
 			},
 		})
@@ -225,7 +229,7 @@ func TestLlamaGuard_Unsafe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "unsafe\nS6"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "unsafe\nS6"}},
 			},
 		})
 	}))
@@ -251,7 +255,7 @@ func TestLlamaGuard_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "safe"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
 			},
 		})
 	}))
@@ -267,6 +271,32 @@ func TestLlamaGuard_Safe(t *testing.T) {
 	}
 }
 
+func TestLlamaGuard_FullChatCompletionsEndpoint(t *testing.T) {
+	var requestedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPath = r.URL.Path
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"choices": []map[string]interface{}{
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	g := New("test-llamaguard", map[string]interface{}{
+		"provider": "llama_guard",
+		"endpoint": srv.URL + "/v1/chat/completions",
+	})
+
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello")}))
+	if !result.Pass {
+		t.Fatal("expected pass")
+	}
+	if requestedPath != "/v1/chat/completions" {
+		t.Fatalf("expected /v1/chat/completions, got %s", requestedPath)
+	}
+}
+
 func TestLlamaGuard_EmptyChoices(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"choices": []interface{}{}})
@@ -278,8 +308,8 @@ func TestLlamaGuard_EmptyChoices(t *testing.T) {
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("expected pass for empty choices")
+	if result.Pass || result.Err == nil {
+		t.Fatal("empty choices must be a typed execution failure")
 	}
 }
 
@@ -297,13 +327,13 @@ func TestBedrock_Intervened(t *testing.T) {
 	defer srv.Close()
 
 	g := New("test-bedrock", map[string]interface{}{
-		"provider":           "bedrock_guardrails",
-		"endpoint":           srv.URL,
-		"guardrail_id":       "abc123",
-		"guardrail_version":  "1",
-		"access_key":         "ak",
-		"secret_key":         "sk",
-		"region":             "us-east-1",
+		"provider":          "bedrock_guardrails",
+		"endpoint":          srv.URL,
+		"guardrail_id":      "abc123",
+		"guardrail_version": "1",
+		"access_key":        "ak",
+		"secret_key":        "sk",
+		"region":            "us-east-1",
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "attack")}))
@@ -356,8 +386,8 @@ func TestExternal_EmptyMessages(t *testing.T) {
 func TestExternal_NoAdapter(t *testing.T) {
 	g := New("test", nil)
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("no adapter should pass")
+	if result.Pass || result.Err == nil {
+		t.Fatal("missing adapter must be a typed execution failure")
 	}
 }
 
@@ -662,6 +692,9 @@ func TestEnkrypt_ArraySummary(t *testing.T) {
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "insult")}))
+	if result.Err != nil {
+		t.Fatalf("summary without the untriggered default detector is a verdict, got execution failure: %v", result.Err)
+	}
 	if result.Pass {
 		t.Fatal("expected fail for array toxicity summary")
 	}
@@ -806,8 +839,8 @@ func TestLasso_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"violations_detected": false,
-			"deputies":           map[string]bool{},
-			"findings":           map[string]interface{}{},
+			"deputies":            map[string]bool{},
+			"findings":            map[string]interface{}{},
 		})
 	}))
 	defer srv.Close()
@@ -829,8 +862,8 @@ func TestLasso_EndpointAppendClassify(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"violations_detected": false,
-			"deputies":           map[string]bool{},
-			"findings":           map[string]interface{}{},
+			"deputies":            map[string]bool{},
+			"findings":            map[string]interface{}{},
 		})
 	}))
 	defer srv.Close()
@@ -868,7 +901,7 @@ func TestIBM_Flagged(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "Yes"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "Yes"}},
 			},
 		})
 	}))
@@ -896,7 +929,7 @@ func TestIBM_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))
@@ -939,7 +972,7 @@ func TestIBM_CustomCriteria(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&receivedBody)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))

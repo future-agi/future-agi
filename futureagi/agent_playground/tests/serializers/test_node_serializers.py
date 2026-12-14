@@ -968,6 +968,21 @@ class TestNodeWriteSerializer:
         # Serializer validates format, not existence
         assert serializer.is_valid(), serializer.errors
 
+    # ==================== Config Validation Tests ====================
+
+    def test_config_non_object_rejected(self, node_template):
+        """Config must be a JSON object."""
+        data = {
+            "id": str(uuid.uuid4()),
+            "type": NodeType.ATOMIC,
+            "name": "Test Node",
+            "node_template_id": str(node_template.id),
+            "config": [1, 2],
+        }
+        serializer = NodeWriteSerializer(data=data)
+        assert not serializer.is_valid()
+        assert "config" in serializer.errors
+
 
 @pytest.mark.unit
 class TestPromptTemplateDataSerializer:
@@ -1121,9 +1136,9 @@ class TestPromptTemplateDataSerializer:
         s_no_id = PromptTemplateDataSerializer(data=data_no_id)
         assert s_no_id.is_valid(), s_no_id.errors
         vd_no_id = s_no_id.validated_data
-        assert (
-            "id" not in vd_no_id["response_format"]
-        ), "id should not be present when not provided"
+        assert "id" not in vd_no_id["response_format"], (
+            "id should not be present when not provided"
+        )
         assert vd_no_id["response_format"]["name"] == "ResponseSchema"
         assert "schema" in vd_no_id["response_format"]
 

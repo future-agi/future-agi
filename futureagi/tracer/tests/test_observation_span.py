@@ -25,6 +25,8 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.utils import pii_scrubber
+from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -278,6 +280,118 @@ class TestObservationSpanWorkspaceScopeAPI:
             str(custom_eval_config.id),
             project_id=str(custom_eval_config.project_id),
         )
+
+    @staticmethod
+    def _eval_detail_with_localizer_task(
+        auth_client, observation_span, custom_eval_config, task_org, **task_fields
+    ):
+        from model_hub.models.error_localizer_model import (
+            ErrorLocalizerSource,
+            ErrorLocalizerTask,
+        )
+
+        eval_logger_id = uuid.uuid4()
+        ErrorLocalizerTask.no_workspace_objects.create(
+            source=ErrorLocalizerSource.OBSERVE,
+            source_id=eval_logger_id,
+            organization=task_org,
+            **task_fields,
+        )
+        with patch(
+            "tracer.views.observation_span.V2AnalyticsQueryService"
+        ) as analytics_cls:
+            analytics_cls.return_value.get_eval_detail_ch.return_value = {
+                "id": str(eval_logger_id),
+                "output_bool": 0,
+                "output_float": None,
+                "output_str_list": [],
+                "output_str": None,
+                "eval_explanation": "The moon is not made of cheese.",
+                "error": 0,
+                "error_message": None,
+                "output_metadata": {},
+            }
+            response = auth_client.get(
+                "/tracer/observation-span/get_evaluation_details/",
+                {
+                    "observation_span_id": observation_span.id,
+                    "custom_eval_config_id": str(custom_eval_config.id),
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK
+        return response.json()["result"]
+
+    def test_eval_detail_reports_failed_localization_reason(
+        self, auth_client, observation_span, custom_eval_config, organization
+    ):
+        result = self._eval_detail_with_localizer_task(
+            auth_client,
+            observation_span,
+            custom_eval_config,
+            organization,
+            status="failed",
+            error_message="Error localization failed (timeout).",
+        )
+
+        assert result["error_localizer_status"] == "failed"
+        assert (
+            result["error_localizer_message"] == "Error localization failed (timeout)."
+        )
+        assert result["error_analysis"] is None
+
+    def test_eval_detail_serves_completed_localization_before_ch_catches_up(
+        self, auth_client, observation_span, custom_eval_config, organization
+    ):
+        analysis = {
+            "input_1": [
+                {
+                    "unit_key": "s1",
+                    "rank": "1",
+                    "orgSen": {
+                        "text": "made of cheese",
+                        "start_idx": 12,
+                        "end_idx": 26,
+                    },
+                    "reason": "The moon is rock.",
+                }
+            ]
+        }
+        result = self._eval_detail_with_localizer_task(
+            auth_client,
+            observation_span,
+            custom_eval_config,
+            organization,
+            status="completed",
+            error_analysis=analysis,
+            selected_input_key="output",
+            input_data={"output": "The moon is made of cheese."},
+            input_types={"output": "text"},
+        )
+
+        assert result["error_localizer_status"] == "completed"
+        assert result["error_analysis"] == analysis
+        assert result["selected_input_key"] == "output"
+        assert result["input_data"] == {"output": "The moon is made of cheese."}
+
+    def test_eval_detail_ignores_another_orgs_localizer_task(
+        self, auth_client, observation_span, custom_eval_config
+    ):
+        from accounts.models import Organization
+
+        other_org = Organization.objects.create(
+            name=f"Other Org {uuid.uuid4().hex[:8]}"
+        )
+        result = self._eval_detail_with_localizer_task(
+            auth_client,
+            observation_span,
+            custom_eval_config,
+            other_org,
+            status="failed",
+            error_message="foreign reason",
+        )
+
+        assert result["error_localizer_status"] is None
+        assert result["error_localizer_message"] is None
 
     def test_root_spans_omits_same_org_other_workspace_trace(
         self, auth_client, organization, user
@@ -584,6 +698,113 @@ class TestObservationSpanBulkCreateAPI:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not ObservationSpan.objects.filter(id=span_id).exists()
+
+    def test_bulk_create_drops_sent_skill_read_markers_and_redacts_availability(
+        self, auth_client, project, trace
+    ):
+        """A bulk row is stored as sent, so a skill-read marker it carries is
+        dropped under either spelling, and a redacting project's scrub applies,
+        including to the input, output and metadata columns."""
+        email = "jane.doe@example.com"
+        token = "<EMAIL_ADDRESS>"
+        project.metadata = {**(project.metadata or {}), "pii_redaction_enabled": True}
+        project.save()
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            NATIVE_AVAILABILITY: [{"name": "refund-policy", "contact": email}],
+        }
+        # An id written as OTel writes one (16 hex digits with a letter) is kept
+        # as sent; the row's id is otherwise scanned with the analyzer.
+        span_id = uuid.uuid4().hex[:15] + "a"
+        analyzer = MagicMock()
+        analyzer.analyze.return_value = []
+
+        # Stands in for Presidio: each email becomes its token.
+        with (
+            patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            patch.object(pii_scrubber, "_analyzer", analyzer),
+            patch.object(
+                pii_scrubber,
+                "scrub_pii_in_string",
+                side_effect=lambda text, strict=False: text.replace(email, token),
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/observation-span/bulk_create/",
+                {
+                    "observation_spans": [
+                        {
+                            "id": span_id,
+                            "project": str(project.id),
+                            "trace": str(trace.id),
+                            "name": "Bulk Skill Span",
+                            "observation_type": "chain",
+                            "span_attributes": attributes,
+                            "eval_attributes": attributes,
+                            "input": f"Customer {email} asked about a refund",
+                            "output": {"reply": f"Sent the form to {email}"},
+                            "metadata": {"contact": email},
+                        }
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert stored["fi.span.kind"] == "CHAIN"
+            assert not [
+                key
+                for key in stored
+                if key.replace("\x00", "").startswith(MARKER_PREFIX)
+            ]
+            availability = json.dumps(stored[NATIVE_AVAILABILITY])
+            assert email not in availability
+            assert token in availability
+        for column in (span.input, span.output, span.metadata):
+            text = json.dumps(column)
+            assert email not in text
+            assert token in text
+
+    def test_bulk_create_drops_skill_read_markers_sent_as_json_text(
+        self, auth_client, project, trace
+    ):
+        """Attributes sent as JSON text are cleaned and stay text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            "fi.external.langfuse.skills": {"loaded_skills": []},
+            "fi.external.langfuse.skills_status": "retained",
+        }
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Skill Text Span",
+                        "observation_type": "chain",
+                        "span_attributes": json.dumps(attributes),
+                        "eval_attributes": json.dumps(attributes),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str)
+            decoded = json.loads(stored)
+            assert decoded == {"fi.span.kind": "CHAIN"}
 
 
 @pytest.mark.integration
@@ -1091,12 +1312,11 @@ class TestObservationSpanGraphMethodsAPI:
 
         from tracer.views.observation_span import ObservationSpanView
 
+        # The view now uses the CH25 graph helper, not the legacy analytics
+        # service. Patch the actual boundary so this test cannot schedule a
+        # live Temporal refresh when a developer has local workers running.
         monkeypatch.setattr(
-            "tracer.services.clickhouse.query_service.AnalyticsQueryService.should_use_clickhouse",
-            lambda self, query_type: True,
-        )
-        monkeypatch.setattr(
-            "tracer.services.clickhouse.query_service.AnalyticsQueryService.execute_ch_query",
+            "tracer.views.observation_span.fetch_system_metric_graph_ch",
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 ServerException("private timeout detail", code=159)
             ),

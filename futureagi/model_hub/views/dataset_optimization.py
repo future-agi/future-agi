@@ -33,6 +33,7 @@ from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationTrialSerializer,
 )
 from model_hub.utils.llm_providers import is_model_in_catalog
+from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
     TRIAL_TABLE_BASE_COLUMNS,
@@ -44,11 +45,13 @@ from model_hub.utils.dataset_optimization import (
 from tfc.temporal.dataset_optimization.client import (
     cancel_dataset_optimization,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
 
@@ -62,7 +65,8 @@ class DatasetOptimizationPagination(ExtendedPageNumberPagination):
 def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         organization = getattr(workspace, "organization", None)
         query = Q(**{field_name: workspace})
@@ -181,6 +185,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             return DatasetOptimizationDetailSerializer
         return DatasetOptimizationSerializer
 
+    @validated_request(
+        query_serializer=OptimizationListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+    )
     def list(self, request, *args, **kwargs):
         """
         List all dataset optimization runs with table config for dynamic columns.
@@ -494,6 +502,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             eval_metrics = {}
             table_data = []
 
+            listed = []
             for item in trial_items:
                 # Parse input_text if it's JSON
                 import json
@@ -524,6 +533,13 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                         else None
                     )
 
+                listed.append(
+                    {
+                        "id": str(item.id),
+                        "row_id": item.row_id,
+                        "metadata": item.metadata,
+                    }
+                )
                 table_data.append(row)
 
             # Fallback to metadata if no trial items exist yet (backwards compatibility)
@@ -567,6 +583,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "table": table_data,
                     "column_config": column_config,
                     "total_items": len(table_data),
+                    # What was run but not graded: rows with every eval
+                    # refused unsent (not in the table) and refused evals.
+                    "not_measured": not_measured_listing(trial.metadata, listed),
                 }
             )
         except Http404:

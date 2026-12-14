@@ -1,0 +1,16 @@
+# Overlay on docker-compose.test.yml; inherit the backend image, both published
+# ports, Keeper, storage policy and health check. Some live fixtures refuse
+# 19000 even on loopback; the session fixture checks both 29073 and hostName().
+services:
+  test-clickhouse:
+    hostname: catalog-session-test
+    ports:
+      - "127.0.0.1:29073:9000"
+    environment:
+      CLICKHOUSE_DB: ch_rehearsal
+
+networks:
+  default:
+    name: ${COMPOSE_PROJECT_NAME}_default
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"

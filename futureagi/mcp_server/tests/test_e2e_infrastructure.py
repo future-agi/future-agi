@@ -6,14 +6,14 @@ usage recording, connections, and tool listing through the
 actual HTTP endpoints.
 """
 
-import time
 from unittest.mock import patch
 
 import pytest
-from django.conf import settings
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
-from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
+from mcp_server.api_executor import APIExecutionError
+from mcp_server.constants import DEFAULT_TOOL_GROUPS
 from mcp_server.exceptions import RateLimitExceededError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
@@ -125,29 +125,15 @@ class TestSessionManagementE2E:
 
     def test_error_counter_increments(self, auth_client):
         """error_count should increment when a tool call produces an error."""
-        # Call a tool that does not exist -> 404 from the view, no session counter update.
-        # Instead, call whoami first to get a session, then call a nonexistent tool
-        # with the session_id. The view returns 404 before session handling, so we
-        # need a tool that exists but returns an error result.
-        # We mock the tool's run() to return an error result.
-        from ai_tools.base import ToolResult
-        from ai_tools.registry import registry
-
-        tool = registry.get("whoami")
-        original_run = tool.run
-
-        def _error_run(raw_params, context):
-            return ToolResult.error("forced error for testing")
-
         resp = _call_tool(auth_client, "whoami")
         session_id = resp.json()["session_id"]
 
-        try:
-            tool.run = _error_run
+        with patch(
+            "mcp_server.views.transport.executor.execute_sync",
+            side_effect=APIExecutionError("forced error for testing"),
+        ):
             _call_tool(auth_client, "whoami", session_id=session_id)
             _call_tool(auth_client, "whoami", session_id=session_id)
-        finally:
-            tool.run = original_run
 
         session = MCPSession.objects.get(id=session_id)
         # 1 success + 2 errors = 3 total calls, 2 errors
@@ -198,20 +184,11 @@ class TestUsageRecordingE2E:
 
     def test_error_call_records_usage(self, auth_client):
         """A tool call that returns an error result should record status='error'."""
-        from ai_tools.base import ToolResult
-        from ai_tools.registry import registry
-
-        tool = registry.get("whoami")
-        original_run = tool.run
-
-        def _error_run(raw_params, context):
-            return ToolResult.error("forced error for testing")
-
-        try:
-            tool.run = _error_run
+        with patch(
+            "mcp_server.views.transport.executor.execute_sync",
+            side_effect=APIExecutionError("forced error for testing"),
+        ):
             _call_tool(auth_client, "whoami")
-        finally:
-            tool.run = original_run
 
         record = MCPUsageRecord.objects.first()
         assert record is not None
@@ -263,21 +240,31 @@ class TestToolGroupsE2E:
         config = mcp_connection.tool_config
         assert set(config.enabled_groups) == set(DEFAULT_TOOL_GROUPS)
 
-    def test_disable_group_blocks_tool(self, auth_client, user, workspace):
-        """Disabling the 'datasets' group should prevent list_datasets calls."""
-        # Ensure a connection exists by making an initial call
-        _call_tool(auth_client, "whoami")
-
-        conn = MCPConnection.objects.get(user=user, workspace=workspace, deleted=False)
-        config = conn.tool_config
-
-        # Remove 'datasets' from enabled groups
+    def test_disabled_tool_preserves_shared_quota(
+        self, auth_client, mcp_connection, other_workspace_member, seed_call_counts
+    ):
+        config = mcp_connection.tool_config
         config.enabled_groups = [g for g in config.enabled_groups if g != "datasets"]
         config.save()
+        minute, day = seed_call_counts(4999)
 
         response = _call_tool(auth_client, "list_datasets")
         assert response.status_code == 403
-        assert "disabled" in response.json().get("error", "").lower()
+        assert "disabled" in response.json()["error"].lower()
+        assert cache.get(minute) is None
+        assert cache.get(day) == 4999
+
+        member, other = other_workspace_member
+        auth_client.force_authenticate(user=member)
+        auth_client.set_workspace(other)
+        admitted = _call_tool(auth_client, "whoami")
+        assert admitted.status_code == 200
+        assert admitted.json()["result"]["data"]["id"] == str(member.id)
+        assert cache.get(day) == 5000
+        limited = _call_tool(auth_client, "whoami")
+        assert limited.status_code == 429
+        assert "5000 calls/day" in limited.json()["error"]
+        assert cache.get(day) == 5000
 
     def test_enable_group_allows_tool(self, auth_client, user, workspace):
         """With only 'context' enabled, whoami should still work."""
@@ -334,6 +321,22 @@ class TestToolGroupsE2E:
 @pytest.mark.django_db
 class TestRateLimitingE2E:
     """Verify rate limiting enforcement on tool calls."""
+
+    @pytest.mark.requires_ee
+    def test_daily_limit_uses_enterprise_plan(
+        self, auth_client, subscription_plan, seed_call_counts, user
+    ):
+        _, day = seed_call_counts(5000)
+        response = _call_tool(auth_client, "whoami")
+
+        if subscription_plan == "enterprise":
+            assert response.status_code == 200
+            assert response.json()["result"]["data"]["id"] == str(user.id)
+            assert cache.get(day) == 5001
+        else:
+            assert response.status_code == 429
+            assert "5000 calls/day" in response.json()["error"]
+            assert cache.get(day) == 5000
 
     def test_rate_limit_allows_normal_usage(self, auth_client):
         """A few calls should all succeed without rate limiting."""
@@ -421,24 +424,21 @@ class TestToolListE2E:
             assert "description" in tool
             assert "category" in tool
 
-    def test_tool_count_matches_registry(self, auth_client):
-        from ai_tools.registry import registry
+    def test_tool_count_matches_registry(self, auth_client, monkeypatch):
+        from mcp_server.generated_registry import registry
 
+        # Entitled to every feature, so each available default-group tool lists.
+        monkeypatch.setattr(
+            "mcp_server.usage_helpers.check_ee_feature", lambda *_, **__: None
+        )
         response = auth_client.get(TOOL_LIST_URL)
         data = response.json()
 
         returned_count = data["result"]["total"]
-        # The returned count should match the number of tools whose groups
-        # are all enabled (which is all of them by default).
-        all_tools = registry.list_all()
-        # Some tools may belong to categories not in CATEGORY_TO_GROUP;
-        # the endpoint only returns tools with a valid enabled group.
-        from mcp_server.constants import CATEGORY_TO_GROUP
-
         expected = sum(
             1
-            for t in all_tools
-            if CATEGORY_TO_GROUP.get(t.category) in DEFAULT_TOOL_GROUPS
+            for tool in registry.list_all()
+            if tool.group in DEFAULT_TOOL_GROUPS and tool.is_available()
         )
         assert returned_count == expected
 

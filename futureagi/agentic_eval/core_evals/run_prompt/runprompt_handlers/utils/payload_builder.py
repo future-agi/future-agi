@@ -30,6 +30,16 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.parameter_valid
     ParametersValidator,
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    VERTEX_CREDENTIALS_REQUIRED,
+    CustomModelCredentialError,
+    api_key_kwargs,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
+    log_dropped_credential_fields,
+    service_account_info,
+    vertex_location,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -52,6 +62,8 @@ class PayloadBuilder:
         context: ModelHandlerContext,
         provider: str,
         api_key: Any,
+        *,
+        custom_goes_to_http: bool = False,
     ) -> Dict[str, Any]:
         """
         Build payload for litellm.completion() call.
@@ -60,6 +72,8 @@ class PayloadBuilder:
             context: Handler context with model and parameters
             provider: Provider name (openai, anthropic, etc.)
             api_key: API key (string or dict)
+            custom_goes_to_http: set only by callers that hand a "custom"
+                payload to the plain-HTTP handler instead of LiteLLM
 
         Returns:
             Clean payload dict ready for litellm.completion()
@@ -121,7 +135,9 @@ class PayloadBuilder:
         payload = {k: v for k, v in payload.items() if v not in [None, [], {}, ""]}
 
         # Add API key configuration (provider-specific)
-        PayloadBuilder._add_api_key(payload, provider, api_key)
+        PayloadBuilder._add_api_key(
+            payload, provider, api_key, custom_goes_to_http=custom_goes_to_http
+        )
 
         # Add reasoning parameters if present
         if context.reasoning_effort:
@@ -297,7 +313,13 @@ class PayloadBuilder:
         return messages
 
     @staticmethod
-    def _add_api_key(payload: Dict[str, Any], provider: str, api_key: Any):
+    def _add_api_key(
+        payload: dict[str, Any],
+        provider: str,
+        api_key: Any,
+        *,
+        custom_goes_to_http: bool = False,
+    ):
         """
         Add API key configuration to payload.
 
@@ -314,6 +336,7 @@ class PayloadBuilder:
             api_key: API key (string or dict)
         """
         if isinstance(api_key, dict):
+            log_dropped_credential_fields(api_key, provider, "payload_builder")
             # Set custom_llm_provider for non-OpenAI providers
             provider_for_payload = provider
             normalized = None
@@ -326,7 +349,13 @@ class PayloadBuilder:
                 payload["custom_llm_provider"] = provider_for_payload
 
             # Handle specific providers
-            if provider_for_payload in ["bedrock", "azure", "openai", "azure_ai"]:
+            if provider_for_payload in [
+                "bedrock",
+                "sagemaker",
+                "azure",
+                "openai",
+                "azure_ai",
+            ]:
                 if provider_for_payload == "azure":
                     # Normalize and filter Azure config - only pass litellm-supported fields
                     if normalized is None:
@@ -351,25 +380,44 @@ class PayloadBuilder:
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
+                elif provider_for_payload in ("bedrock", "sagemaker"):
+                    # Only the caller's own AWS credentials are copied; a
+                    # saved profile, role without keys, endpoint or routing
+                    # override never reaches LiteLLM.
+                    payload.update(aws_credential_kwargs(api_key, provider_for_payload))
                 else:
-                    payload.update(api_key)
+                    payload.update(api_key_kwargs(api_key))
                 # Add openai/ prefix for OpenAI models
                 if provider_for_payload == "openai":
                     payload["model"] = "openai/" + payload["model"]
 
             elif provider_for_payload.startswith("vertex_ai"):
-                # Vertex AI uses JSON credentials
-                vertex_location = api_key.get("location") if isinstance(api_key, dict) else None
-                creds = {k: v for k, v in api_key.items() if k != "location"} if isinstance(api_key, dict) else api_key
+                # Vertex AI runs only on a service account key; anything else
+                # would leave LiteLLM on the platform's Google identity.
+                creds = service_account_info(api_key)
+                if creds is None:
+                    raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                 payload["vertex_credentials"] = json.dumps(creds)
-                if vertex_location:
-                    payload["vertex_location"] = vertex_location
+                location = vertex_location(api_key)
+                if location:
+                    payload["vertex_location"] = location
 
             else:
-                # Generic dict API key
-                payload["api_key"] = api_key
+                # Every other provider: only the saved key and API base.
+                payload.update(api_key_kwargs(api_key))
         else:
-            # Simple string API key
-            if provider != "openai":
+            # Simple string API key. The provider is always pinned so a model
+            # name such as "vertex_ai/..." cannot route the key elsewhere.
+            if provider:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
+
+        # Last check on what LiteLLM receives, by the provider it will use.
+        # Only callers that hand a "custom" payload to CustomModelHandler
+        # (plain HTTP with its own request guards) let it through.
+        check_litellm_payload_credentials(
+            payload,
+            provider,
+            custom_goes_to_http=custom_goes_to_http,
+            org_credential=api_key not in (None, ""),
+        )

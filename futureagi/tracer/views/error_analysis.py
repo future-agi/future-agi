@@ -14,6 +14,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis_task import TraceErrorTaskStatus
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
+from tracer.queries.projects import projects_for_config_request
 
 logger = structlog.get_logger(__name__)
 
@@ -80,7 +81,9 @@ class TraceErrorAnalysisResultSerializer(serializers.Serializer):
     memory_enhanced = serializers.BooleanField(required=False)
     summary = serializers.JSONField(required=False)
     errors = serializers.ListField(child=serializers.JSONField(), required=False)
-    grouped_errors = serializers.ListField(child=serializers.JSONField(), required=False)
+    grouped_errors = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
     scores = serializers.JSONField(required=False)
     memory_context = serializers.JSONField(required=False)
 
@@ -110,12 +113,15 @@ class TraceErrorAnalysisView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = workspace.id if workspace else None
 
-            analysis = self.db.get_analysis_by_trace_id(
-                trace_id,
-                (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id,
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            project_ids = self.db.get_analysis_project_ids(
+                organization.id if organization else None,
                 workspace_id=workspace_id,
+            )
+            analysis = self.db.get_analysis_by_trace_id(
+                trace_id, project_ids=project_ids
             )
 
             if not analysis:
@@ -565,13 +571,8 @@ class TraceErrorTaskView(APIView):
         GET /api/trace-error-task/<project_id>/
         """
         try:
-
             try:
-                project = Project.objects.get(
-                    id=project_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                project = projects_for_config_request(request).get(id=project_id)
             except Project.DoesNotExist:
                 return self._gm.not_found("Project not found")
 
@@ -615,11 +616,7 @@ class TraceErrorTaskView(APIView):
             sampling_rate = data.get("sampling_rate")
             status = data.get("status")
             try:
-                project = Project.objects.get(
-                    id=project_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                project = projects_for_config_request(request).get(id=project_id)
             except Project.DoesNotExist:
                 return self._gm.not_found("Project not found")
 

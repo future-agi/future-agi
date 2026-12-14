@@ -8,13 +8,41 @@ Tests cover:
 - Agent run with mocked LLM
 """
 
+import json
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from asgiref.sync import sync_to_async
 
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
+
+
+def _gateway_stream(calls, cost):
+    """One managed model call: the provider's usage, then the gateway's copy."""
+
+    async def stream(payload):
+        calls.append(payload)
+        usage = {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+        yield {
+            "choices": [{"delta": {"content": "Hello there"}, "finish_reason": None}],
+            "model": "turing_small",
+        }
+        yield {
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+            "model": "turing_small",
+            "usage": dict(usage),
+        }
+        yield {
+            "choices": [],
+            "model": "turing_small",
+            "usage": dict(usage),
+            "agentcc_metadata": {"cost": cost, "latency_ms": 9},
+        }
+
+    return stream
 
 
 @pytest.mark.django_db
@@ -76,9 +104,7 @@ class TestCompletionCard:
         card = agent._build_completion_card("create_experiment", "OK")
         assert card["title"] == "Experiment created"
 
-    def test_deep_link_uses_entity_id_from_result(
-        self, falcon_context, conversation
-    ):
+    def test_deep_link_uses_entity_id_from_result(self, falcon_context, conversation):
         """When result_text carries a UUID in backticks, deep-link to detail."""
         agent = AgentLoop(falcon_context, conversation)
         result_text = (
@@ -156,6 +182,43 @@ class TestAgentRun:
         assert len(iter_calls) >= 1
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("selected", "override", "expect_search"),
+        [(True, None, True), (False, None, False), (True, [], False)],
+    )
+    async def test_selected_skill_tools_on_dataset_turn(
+        self, falcon_context, conversation, selected, override, expect_search
+    ):
+        skill = Skill(
+            name="Source Check",
+            instructions="Look up a public reference.",
+            tool_names=["web_search"],
+        )
+        agent = AgentLoop(falcon_context, conversation)
+        agent._load_mcp_tools = AsyncMock(return_value=[])
+        agent._load_memories = AsyncMock(return_value=[])
+        requests = []
+
+        async def stream(messages, tools=None):
+            requests.append({tool["function"]["name"] for tool in tools or []})
+            yield {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
+
+        agent.llm_client.stream_completion = stream
+        await agent.run(
+            "Search the web for a reference",
+            [],
+            AsyncMock(),
+            context_page="datasets",
+            skill=skill if selected else None,
+            tools_override=override,
+        )
+
+        assert agent.mode == "datasets"
+        candidates = {tool.name for tool in agent._all_tools}
+        assert ("web_search" in candidates) is expect_search
+        assert ("web_search" in requests[0]) is expect_search
+
+    @pytest.mark.asyncio
     async def test_llm_error_handling(self, falcon_context, conversation):
         """Agent should handle LLM errors gracefully."""
         agent = AgentLoop(falcon_context, conversation)
@@ -212,6 +275,35 @@ class TestAgentRun:
         uuid.UUID(result["id"])
 
     @pytest.mark.asyncio
+    async def test_a_run_with_no_workspace_names_none_in_the_prompt(
+        self, user, conversation
+    ):
+        """The system prompt the model receives shows no workspace label."""
+        from ai_tools.base import ToolContext
+
+        context = ToolContext(user=user, organization=user.organization, workspace=None)
+        agent = AgentLoop(context, conversation)
+        prompts = []
+
+        async def record(messages, tools=None):
+            prompts.append(messages[0]["content"])
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = record
+
+        await agent.run("Hi", [], AsyncMock())
+
+        lines = prompts[0].splitlines()
+        at = [line.startswith("Current workspace") for line in lines].index(True)
+        assert lines[at : at + 2] == [
+            "Current workspace: none",
+            f"Current user: {user.email}",
+        ]
+
+    @pytest.mark.asyncio
     async def test_title_generation_tokens_are_accumulated(
         self, falcon_context, conversation
     ):
@@ -253,6 +345,352 @@ class TestAgentRun:
         assert result["title"] == "Short Title"
 
     @pytest.mark.asyncio
+    async def test_managed_model_call_tokens_are_counted_once(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        calls = []
+
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion",
+            new=_gateway_stream(calls, cost=0.25),
+        ):
+            result = await agent.run("Hello", [], AsyncMock())
+
+        assert len(calls) == 1
+        assert result["content"] == "Hello there"
+        assert (result["input_tokens"], result["output_tokens"]) == (10, 20)
+        assert agent.llm_client._gateway_cost == 0.25
+
+    @pytest.mark.asyncio
+    async def test_token_priced_credits_use_the_single_count(
+        self, falcon_context, conversation
+    ):
+        from ee.falcon_ai.consumers import FalconAIConsumer
+
+        agent = AgentLoop(falcon_context, conversation)
+        # The gateway reports no cost, so credits come from token pricing.
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion",
+            new=_gateway_stream([], cost=0),
+        ):
+            result = await agent.run("Hello", [], AsyncMock())
+
+        consumer = FalconAIConsumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as mock_emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as mock_billing_config,
+            patch(
+                "agentic_eval.core_evals.fi_utils.token_count_helper"
+                ".calculate_total_cost"
+            ) as mock_cost,
+        ):
+            mock_cost.return_value = {
+                "total_cost": 0.003,
+                "pricing_source": "available_models",
+            }
+            credits = mock_billing_config.get.return_value.calculate_ai_credits
+            credits.return_value = 2
+            consumer._emit_chat_usage(
+                result["input_tokens"],
+                result["output_tokens"],
+                result["model_used"],
+                str(conversation.id),
+                agent.llm_client._gateway_cost,
+            )
+
+        mock_cost.assert_called_once_with(
+            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}
+        )
+        credits.assert_called_once_with(0.003)
+        event = mock_emit.call_args.args[0]
+        assert event.properties["prompt_tokens"] == 10
+        assert event.properties["completion_tokens"] == 20
+        assert event.properties["total_tokens"] == 30
+        assert event.properties["pricing_source"] == "available_models"
+
+    @pytest.mark.asyncio
     async def test_max_iterations_constant(self):
         """MAX_ITERATIONS should be a reasonable limit."""
         assert AgentLoop.MAX_ITERATIONS == 200
+
+
+def _model_that_calls_when_offered(tool_name, arguments, offered_tool_names):
+    async def stream(messages, tools=None):
+        names = {t["function"]["name"] for t in tools or []}
+        offered_tool_names.append(names)
+        if len(offered_tool_names) == 1 and tool_name in names:
+            call = {
+                "index": 0,
+                "id": "call_1",
+                "function": {"name": tool_name, "arguments": json.dumps(arguments)},
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ],
+                "model": "test-model",
+            }
+            return
+        yield {
+            "choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}],
+            "model": "test-model",
+        }
+
+    return stream
+
+
+def _events(send_callback, event_type):
+    return [
+        c[0][0] for c in send_callback.call_args_list if c[0][0]["type"] == event_type
+    ]
+
+
+RENDER_ALL = {
+    "action": "replace_all",
+    "widgets": [{"type": "metric_card", "title": "Runs", "config": {"value": 5}}],
+}
+DASHBOARD_ASK = "Can you build a dashboard for my auto-sc project?"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDashboardRequestFromFalcon:
+    @pytest.mark.asyncio
+    async def test_general_chat_is_not_offered_the_imagine_canvas(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "render_widget", RENDER_ALL, offered
+        )
+        send_callback = AsyncMock()
+
+        result = await agent.run(
+            DASHBOARD_ASK, [], send_callback, context_page="general"
+        )
+
+        assert agent.mode == "general"
+        assert "render_widget" not in offered[0]
+        assert _events(send_callback, "widget_render") == []
+        assert "render_widget" not in [tc["tool_name"] for tc in result["tool_calls"]]
+
+    @pytest.mark.asyncio
+    async def test_imagine_chat_still_renders_widgets_on_its_canvas(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "render_widget", RENDER_ALL, offered
+        )
+        send_callback = AsyncMock()
+
+        result = await agent.run(
+            DASHBOARD_ASK, [], send_callback, context_page="imagine"
+        )
+
+        assert agent.mode == "imagine"
+        [event] = _events(send_callback, "widget_render")
+        assert event["data"]["widgets"][0]["title"] == "Runs"
+        assert [tc["tool_name"] for tc in result["tool_calls"]] == ["render_widget"]
+
+    @pytest.mark.asyncio
+    async def test_general_chat_dashboard_is_saved_and_listed_on_dashboards(
+        self, falcon_context, conversation, auth_client
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "create_dashboard", {"name": "SC Generation"}, offered
+        )
+
+        result = await agent.run(DASHBOARD_ASK, [], AsyncMock(), context_page="general")
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
+        listed = await sync_to_async(auth_client.get)("/tracer/dashboard/")
+        [dashboard] = [
+            d for d in listed.json()["result"] if d["name"] == "SC Generation"
+        ]
+        assert result["completion_card"]["action_path"] == (
+            f"/dashboard/dashboards/{dashboard['id']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_blank_dashboard_name_saves_nothing_and_claims_nothing(
+        self, falcon_context, conversation, auth_client
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "create_dashboard", {"name": "   "}, []
+        )
+
+        result = await agent.run(DASHBOARD_ASK, [], AsyncMock(), context_page="general")
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_dashboard", "error")
+        assert result["completion_card"] is None
+        listed = await sync_to_async(auth_client.get)("/tracer/dashboard/")
+        assert listed.json()["result"] == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            "Create a dashboard for my dataset",
+            "Create a dashboard for my data",
+            "Create a dashboard of my costs",
+            "Create a dashboard for my evaluation results",
+        ],
+    )
+    async def test_dashboard_ask_naming_another_domain_still_saves_it(
+        self, falcon_context, conversation, ask
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "create_dashboard", {"name": "Domain Ask"}, offered
+        )
+
+        result = await agent.run(ask, [], AsyncMock(), context_page="general")
+
+        assert "create_dashboard" in offered[0]
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
+
+
+def _model_that_creates_a_key(requests):
+    """Calls create_api_key on the first request; records every request."""
+
+    async def stream(messages, tools=None):
+        requests.append(json.dumps(messages, default=str))
+        if len(requests) == 1:
+            call = {
+                "index": 0,
+                "id": "call_key",
+                "function": {
+                    "name": "create_api_key",
+                    "arguments": json.dumps({"name": "qa-key", "key_type": "user"}),
+                },
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ],
+                "model": "test-model",
+            }
+            return
+        yield {
+            "choices": [
+                {"delta": {"content": "Your key is ready."}, "finish_reason": "stop"}
+            ],
+            "model": "test-model",
+        }
+
+    return stream
+
+
+@pytest.mark.django_db(transaction=True)
+class TestApiKeyCreatedFromFalcon:
+    @pytest.mark.asyncio
+    async def test_new_key_pair_is_shown_once_and_kept_out_of_history(
+        self, falcon_context, conversation, auth_client
+    ):
+        from accounts.models.user import OrgApiKey
+        from ee.falcon_ai.consumers import FalconAIConsumer
+        from ee.falcon_ai.models import Message
+
+        api_value = f"synthetic-api-{uuid.uuid4().hex}"
+        secret_value = f"synthetic-secret-{uuid.uuid4().hex}"
+        sentinels = (api_value, secret_value)
+
+        def values_in(text):
+            return [value for value in sentinels if value in text]
+
+        agent = AgentLoop(falcon_context, conversation)
+        requests = []
+        agent.llm_client.stream_completion = _model_that_creates_a_key(requests)
+        send_callback = AsyncMock()
+        one_time_callback = AsyncMock()
+
+        with (
+            patch.object(OrgApiKey, "generate_api_key", return_value=api_value),
+            patch.object(OrgApiKey, "generate_secret_key", return_value=secret_value),
+        ):
+            result = await agent.run(
+                "Create a user API key named qa-key",
+                [],
+                send_callback,
+                context_page="general",
+                one_time_callback=one_time_callback,
+            )
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_api_key", "completed")
+
+        # The creator's live display receives the full pair once.
+        [shown] = [c.args[0] for c in one_time_callback.call_args_list]
+        assert shown["type"] == "tool_call_result"
+        assert shown["data"]["call_id"] == call["call_id"]
+        assert values_in(shown["data"]["result_full"]) == list(sentinels)
+
+        # The next model request, the replayable events and the result to save
+        # carry the key ID and a masked prefix only.
+        key_id = await sync_to_async(
+            lambda: str(OrgApiKey.no_workspace_objects.get(api_key=api_value).id)
+        )()
+        assert len(requests) == 2
+        assert key_id in requests[1]
+        assert f"{api_value[:8]}..." in requests[1]
+        assert values_in(requests[1]) == []
+        assert key_id in call["result_full"]
+        events = [c.args[0] for c in send_callback.call_args_list]
+        assert values_in(json.dumps(events, default=str)) == []
+        assert values_in(json.dumps(result, default=str)) == []
+
+        consumer = FalconAIConsumer()
+        consumer.user = falcon_context.user
+        consumer.organization = falcon_context.organization
+        consumer.organization_id = str(falcon_context.organization.pk)
+        consumer.workspace = falcon_context.workspace
+        consumer.scope = {"user": falcon_context.user}
+        await consumer._save_assistant_message(
+            str(conversation.id), result, mode=result["mode"]
+        )
+
+        stored = await sync_to_async(
+            lambda: list(
+                Message.objects.filter(id=result["id"]).values("content", "tool_calls")
+            )
+        )()
+        assert len(stored) == 1
+        assert values_in(json.dumps(stored, default=str)) == []
+
+        # Reopening the conversation shows no reusable credential.
+        reloaded = await sync_to_async(auth_client.get)(
+            f"/falcon-ai/conversations/{conversation.id}/"
+        )
+        assert reloaded.status_code == 200
+        assert result["id"] in reloaded.content.decode()
+        assert values_in(reloaded.content.decode()) == []
+
+        # A follow-up turn built from the saved history does not resend them.
+        _, history = await consumer._get_conversation_and_history(str(conversation.id))
+        follow_up_requests = []
+        follow_up = AgentLoop(falcon_context, conversation)
+
+        async def record_follow_up(messages, tools=None):
+            follow_up_requests.append(json.dumps(messages, default=str))
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        follow_up.llm_client.stream_completion = record_follow_up
+        await follow_up.run(
+            "What was the secret key?", history, AsyncMock(), context_page="general"
+        )
+        assert len(follow_up_requests) == 1
+        assert values_in(follow_up_requests[0]) == []

@@ -10,9 +10,9 @@ rows are isolated; the test ClickHouse is ephemeral so no cleanup is needed
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 
@@ -24,17 +24,28 @@ from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
 )
 from tracer.utils.monitor import _get_historical_stats, _get_metric_value
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
 # Whole-second, tz-naive: CH DateTime64 and the builder's _parse_dt both want naive.
-NOW = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+NOW = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
 WINDOW_START = NOW - timedelta(minutes=30)
 WINDOW_END = NOW + timedelta(minutes=1)
 
 _SPAN_COLS = [
-    "id", "trace_id", "project_id", "name", "observation_type", "status",
-    "start_time", "created_at", "total_tokens", "latency_ms", "is_deleted",
-    "trace_session_id", "provider", "attrs_string",
+    "id",
+    "trace_id",
+    "project_id",
+    "name",
+    "observation_type",
+    "status",
+    "start_time",
+    "created_at",
+    "total_tokens",
+    "latency_ms",
+    "is_deleted",
+    "trace_session_id",
+    "provider",
+    "attrs_string",
 ]
 
 
@@ -48,25 +59,35 @@ def project_id() -> str:
     return str(uuid.uuid4())
 
 
-def _span(project_id: str, **kw: Any) -> Dict[str, Any]:
-    row = dict(
-        id=str(uuid.uuid4()), trace_id=str(uuid.uuid4()), project_id=project_id,
-        name="s", observation_type="llm", status="OK", start_time=NOW,
-        created_at=NOW, total_tokens=0, latency_ms=0, is_deleted=0,
-        trace_session_id=None, provider="", attrs_string={},
-    )
+def _span(project_id: str, **kw: Any) -> dict[str, Any]:
+    row = {
+        "id": str(uuid.uuid4()),
+        "trace_id": str(uuid.uuid4()),
+        "project_id": project_id,
+        "name": "s",
+        "observation_type": "llm",
+        "status": "OK",
+        "start_time": NOW,
+        "created_at": NOW,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "is_deleted": 0,
+        "trace_session_id": None,
+        "provider": "",
+        "attrs_string": {},
+    }
     row.update(kw)
     return row
 
 
-def _seed_spans(ch, rows: List[Dict[str, Any]]) -> None:
+def _seed_spans(ch, rows: list[dict[str, Any]]) -> None:
     ch.execute(
-        "INSERT INTO spans (%s) VALUES" % ",".join(_SPAN_COLS),
+        "INSERT INTO spans ({}) VALUES".format(",".join(_SPAN_COLS)),
         [{c: r[c] for c in _SPAN_COLS} for r in rows],
     )
 
 
-def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
+def _seed_evals(ch, config_id: str, evals: list[dict[str, Any]]) -> None:
     table, _ = eval_logger_source()
     # id is part of the ReplacingMergeTree sort key — must be unique per row or
     # FINAL collapses distinct evals of the same config.
@@ -74,8 +95,13 @@ def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
     # v2 has ``is_deleted`` — both DEFAULT to not-deleted, so neither is
     # seeded (keeps the insert valid on a fresh CH for either shape).
     cols = [
-        "id", "custom_eval_config_id", "observation_span_id", "output_float",
-        "output_bool", "output_str_list", "created_at",
+        "id",
+        "custom_eval_config_id",
+        "observation_span_id",
+        "output_float",
+        "output_bool",
+        "output_str_list",
+        "created_at",
     ]
     rows = []
     for ev in evals:
@@ -90,19 +116,24 @@ def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
                 "created_at": ev.get("created_at", NOW),
             }
         )
-    ch.execute("INSERT INTO %s (%s) VALUES" % (table, ",".join(cols)), rows)
+    ch.execute("INSERT INTO {} ({}) VALUES".format(table, ",".join(cols)), rows)
 
 
 def _monitor(project_id: str, metric_type: str, **kw: Any) -> SimpleNamespace:
-    base = dict(
-        id=uuid.uuid4(), metric_type=metric_type, project_id=project_id,
-        filters=None, metric=None, threshold_metric_value=None, alert_frequency=60,
-    )
+    base = {
+        "id": uuid.uuid4(),
+        "metric_type": metric_type,
+        "project_id": project_id,
+        "filters": None,
+        "metric": None,
+        "threshold_metric_value": None,
+        "alert_frequency": 60,
+    }
     base.update(kw)
     return SimpleNamespace(**base)
 
 
-def _value(project_id: str, metric_type: str, **kw: Any) -> Optional[float]:
+def _value(project_id: str, metric_type: str, **kw: Any) -> float | None:
     return _get_metric_value(
         _monitor(project_id, metric_type, **kw), WINDOW_START, WINDOW_END
     )
@@ -153,16 +184,25 @@ def test_error_rates_for_function_calling(ch, project_id):
     # tool spans: 1 error of 4 -> 0.25; llm span ignored.
     _seed_spans(
         ch,
-        [_span(project_id, observation_type="tool", status=s) for s in ["ERROR", "OK", "OK", "OK"]]
+        [
+            _span(project_id, observation_type="tool", status=s)
+            for s in ["ERROR", "OK", "OK", "OK"]
+        ]
         + [_span(project_id, observation_type="llm", status="ERROR")],
     )
-    assert _value(project_id, MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING) == 0.25
+    assert (
+        _value(project_id, MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING)
+        == 0.25
+    )
 
 
 def test_llm_api_failure_rates(ch, project_id):
     _seed_spans(
         ch,
-        [_span(project_id, observation_type="llm", status=s) for s in ["ERROR", "ERROR", "ERROR", "OK", "OK"]],
+        [
+            _span(project_id, observation_type="llm", status=s)
+            for s in ["ERROR", "ERROR", "ERROR", "OK", "OK"]
+        ],
     )
     assert _value(project_id, MonitorMetricTypeChoices.LLM_API_FAILURE_RATES) == 0.6
 
@@ -177,7 +217,9 @@ def test_service_provider_error_free_rate(ch, project_id):
             _span(project_id, provider="p2", status="OK"),
         ],
     )
-    assert _value(project_id, MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES) == 0.5
+    assert (
+        _value(project_id, MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES) == 0.5
+    )
 
 
 def test_error_free_session_rates(ch, project_id):
@@ -227,7 +269,14 @@ def test_entity_scoping_filter_is_ignored(ch, project_id):
         [_span(project_id, trace_session_id=s1, status="ERROR") for _ in range(2)]
         + [_span(project_id, trace_session_id=s2, status="ERROR") for _ in range(5)],
     )
-    assert _value(project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, filters={"session_id": [s1]}) == 7
+    assert (
+        _value(
+            project_id,
+            MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+            filters={"session_id": [s1]},
+        )
+        == 7
+    )
 
 
 def test_observation_type_filter(ch, project_id):
@@ -236,7 +285,11 @@ def test_observation_type_filter(ch, project_id):
         [_span(project_id, observation_type="tool", status="ERROR") for _ in range(2)]
         + [_span(project_id, observation_type="llm", status="ERROR") for _ in range(4)],
     )
-    val = _value(project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, filters={"observation_type": ["tool"]})
+    val = _value(
+        project_id,
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        filters={"observation_type": ["tool"]},
+    )
     assert val == 2
 
 
@@ -247,21 +300,33 @@ def test_historical_stats_count_of_errors(ch, project_id):
     # Two hourly buckets: 4 errors then 2 errors -> mean 3, sample stddev sqrt(2).
     b1 = NOW - timedelta(hours=2)
     b2 = NOW - timedelta(hours=1)
-    rows = [_span(project_id, status="ERROR", start_time=b1, created_at=b1) for _ in range(4)]
-    rows += [_span(project_id, status="ERROR", start_time=b2, created_at=b2) for _ in range(2)]
+    rows = [
+        _span(project_id, status="ERROR", start_time=b1, created_at=b1)
+        for _ in range(4)
+    ]
+    rows += [
+        _span(project_id, status="ERROR", start_time=b2, created_at=b2)
+        for _ in range(2)
+    ]
     _seed_spans(ch, rows)
-    m = _monitor(project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=60)
+    m = _monitor(
+        project_id, MonitorMetricTypeChoices.COUNT_OF_ERRORS, alert_frequency=60
+    )
     mean, stddev = _get_historical_stats(m, NOW - timedelta(hours=3), NOW)
     assert mean == pytest.approx(3.0)
-    assert stddev == pytest.approx(2.0 ** 0.5, rel=1e-6)
+    assert stddev == pytest.approx(2.0**0.5, rel=1e-6)
 
 
 # --- Evaluation metrics (eval-logger table) -----------------------------------
 
 
 def _eval_value(
-    project_id, cfg, output_type, threshold_metric_value=None,
-    start=None, end=None,
+    project_id,
+    cfg,
+    output_type,
+    threshold_metric_value=None,
+    start=None,
+    end=None,
 ):
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
 
@@ -272,18 +337,20 @@ def _eval_value(
         threshold_metric_value=threshold_metric_value,
     )
     query, params = builder.build_metric_value_query(
-        MonitorMetricTypeChoices.EVALUATION_METRICS, start or WINDOW_START, end or WINDOW_END
+        MonitorMetricTypeChoices.EVALUATION_METRICS,
+        start or WINDOW_START,
+        end or WINDOW_END,
     )
-    return AnalyticsQueryService().execute_ch_query(
-        query, params, timeout_ms=10000
-    ).data[0]["value"]
+    return (
+        AnalyticsQueryService()
+        .execute_ch_query(query, params, timeout_ms=10000)
+        .data[0]["value"]
+    )
 
 
 # prod uses the legacy `tracer_eval_logger`; test settings default to `_v2`. The
 # two use different not-deleted predicates, so assert the value on BOTH.
-@pytest.mark.parametrize(
-    "eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
-)
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
 def test_evaluation_metrics_score_avg(ch, project_id, eval_table):
     from django.test import override_settings
 
@@ -302,9 +369,7 @@ def test_evaluation_metrics_score_avg(ch, project_id, eval_table):
         assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.5)
 
 
-@pytest.mark.parametrize(
-    "eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
-)
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
 def test_evaluation_metrics_pass_fail_rate(ch, project_id, eval_table):
     from django.test import override_settings
 
@@ -327,9 +392,7 @@ def test_evaluation_metrics_pass_fail_rate(ch, project_id, eval_table):
         ) == pytest.approx(2 / 3)
 
 
-@pytest.mark.parametrize(
-    "eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
-)
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
 def test_evaluation_metrics_choices_rate(ch, project_id, eval_table):
     from django.test import override_settings
 
@@ -378,7 +441,7 @@ def test_historical_stats_token_usage(ch, project_id):
     m = _monitor(project_id, MonitorMetricTypeChoices.TOKEN_USAGE, alert_frequency=60)
     mean, stddev = _get_historical_stats(m, NOW - timedelta(hours=3), NOW)
     assert mean == pytest.approx(20.0)  # buckets [10, 30]
-    assert stddev == pytest.approx(200.0 ** 0.5, rel=1e-6)  # sample stddev
+    assert stddev == pytest.approx(200.0**0.5, rel=1e-6)  # sample stddev
 
 
 # --- End-to-end: real monitor row -> real alert log ---------------------------
@@ -453,15 +516,58 @@ def test_graph_percentage_change_marks_current_bucket_critical(ch, observe_proje
         + [_span(pid, status="ERROR") for _ in range(10)],
     )
     monitor = SimpleNamespace(
-        id=uuid.uuid4(), metric_type="count_of_errors", project_id=pid, filters=None,
-        metric=None, threshold_metric_value=None, alert_frequency=60,
-        auto_threshold_time_window=60 * 24 * 7, threshold_type="percentage_change",
-        threshold_operator="greater_than", critical_threshold_value=0,
+        id=uuid.uuid4(),
+        metric_type="count_of_errors",
+        project_id=pid,
+        filters=None,
+        metric=None,
+        threshold_metric_value=None,
+        alert_frequency=60,
+        auto_threshold_time_window=60 * 24 * 7,
+        threshold_type="percentage_change",
+        threshold_operator="greater_than",
+        critical_threshold_value=0,
         warning_threshold_value=None,
     )
     out = get_percentage_change_metric_graph_data(monitor)
-    # The alert bars use the evaluator's band; the spike bucket must be critical.
-    assert any(bar["status"] == "critical" for bar in out["alert_bar_data"])
+    # The alert bars use the evaluator's threshold: previous-period mean 2 and
+    # 0% gives 2, so the current 10-error bucket (the last bar) is critical.
+    assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.django_db
+def test_end_to_end_percentage_change_fires_from_a_clean_baseline(ch, observe_project):
+    """Spans but no errors in the previous period (mean 0), errors now: the
+    monitor fires and the chart's current bar is critical."""
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+    from tracer.utils.monitor_graphs import get_percentage_change_metric_graph_data
+
+    pid = str(observe_project.id)
+    h1, h2 = NOW - timedelta(hours=4), NOW - timedelta(hours=3)
+    _seed_spans(
+        ch,
+        [_span(pid, start_time=h1, created_at=h1)]
+        + [_span(pid, start_time=h2, created_at=h2) for _ in range(3)]
+        + [_span(pid, status="ERROR") for _ in range(5)],
+    )
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E pct change clean baseline",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="percentage_change",
+        critical_threshold_value=50,
+        alert_frequency=60,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    assert UserAlertMonitorLog.objects.get(alert=monitor).type == "critical"
+
+    out = get_percentage_change_metric_graph_data(monitor)
+    assert out["alert_bar_data"][-1]["status"] == "critical"
 
 
 @pytest.mark.django_db
@@ -488,13 +594,66 @@ def test_end_to_end_no_data_no_alert(ch, observe_project):
     assert UserAlertMonitorLog.objects.filter(alert=monitor).count() == 0
 
 
+@pytest.mark.django_db
+def test_end_to_end_eval_fraction_threshold_fires(ch, observe_project):
+    # TH-7789: eval alert thresholds are 0-1 fractions — the same scale the
+    # metric queries emit (PG parity). This pins the scale contract end to
+    # end: an accidental x100 on either side breaks this test loudly.
+    from model_hub.models.evals_metric import EvalTemplate
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+
+    spans = [_span(str(observe_project.id)) for _ in range(10)]
+    _seed_spans(ch, spans)
+    template = EvalTemplate.objects.create(
+        name="completeness",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        config={"output": "choices", "choices": ["Complete", "Incomplete"]},
+    )
+    cfg = CustomEvalConfig.objects.create(
+        name="completeness",
+        project=observe_project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+    _seed_evals(
+        ch,
+        str(cfg.id),
+        [{"span_id": spans[0]["id"], "output_str_list": '["Incomplete"]'}]
+        + [{"span_id": s["id"], "output_str_list": '["Complete"]'} for s in spans[1:]],
+    )
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E eval fraction threshold",
+        metric_type="evaluation_metrics",
+        metric=str(cfg.id),
+        threshold_metric_value="Incomplete",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.095,  # fraction: 9.5%
+        alert_frequency=60,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    # 1 of 10 "Incomplete" -> 0.1 > 0.095 -> critical.
+    assert UserAlertMonitorLog.objects.get(alert=monitor).type == "critical"
+
+
 # --- Window boundary + time-series values -------------------------------------
 
 
 def _run_query(query, params):
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
 
-    return AnalyticsQueryService().execute_ch_query(query, params, timeout_ms=10000).data
+    return (
+        AnalyticsQueryService().execute_ch_query(query, params, timeout_ms=10000).data
+    )
 
 
 def test_half_open_window_excludes_end_boundary(ch, project_id):
@@ -519,8 +678,14 @@ def test_time_series_bucket_values(ch, project_id):
     # Two hourly buckets with 4 and 2 errors -> per-bucket values [4, 2].
     b1 = NOW - timedelta(hours=2)
     b2 = NOW - timedelta(hours=1)
-    rows = [_span(project_id, status="ERROR", start_time=b1, created_at=b1) for _ in range(4)]
-    rows += [_span(project_id, status="ERROR", start_time=b2, created_at=b2) for _ in range(2)]
+    rows = [
+        _span(project_id, status="ERROR", start_time=b1, created_at=b1)
+        for _ in range(4)
+    ]
+    rows += [
+        _span(project_id, status="ERROR", start_time=b2, created_at=b2)
+        for _ in range(2)
+    ]
     _seed_spans(ch, rows)
     b = MonitorMetricsQueryBuilderV2(project_id=project_id)
     query, params = b.build_time_series_query(
@@ -595,7 +760,9 @@ def test_attr_filter_is_span_scoped_and_windowed(ch, project_id):
     rows = [
         # attr + ERROR, in window -> the only counted span
         _span(
-            project_id, trace_id=t1, status="ERROR",
+            project_id,
+            trace_id=t1,
+            status="ERROR",
             attrs_string={"llm.model_name": "gpt-4o"},
         ),
         # attr but OK -> not counted
@@ -605,7 +772,8 @@ def test_attr_filter_is_span_scoped_and_windowed(ch, project_id):
         _span(project_id, trace_id=t1, status="ERROR"),
         # attr + ERROR but outside the window -> not counted
         _span(
-            project_id, status="ERROR",
+            project_id,
+            status="ERROR",
             attrs_string={"llm.model_name": "gpt-4o"},
             start_time=NOW - timedelta(days=3),
             created_at=NOW - timedelta(days=3),
@@ -633,7 +801,9 @@ def test_attr_filter_is_span_scoped_and_windowed(ch, project_id):
     query, params = builder.build_metric_value_query(
         MonitorMetricTypeChoices.COUNT_OF_ERRORS, WINDOW_START, WINDOW_END
     )
-    value = AnalyticsQueryService().execute_ch_query(
-        query, params, timeout_ms=10000
-    ).data[0]["value"]
+    value = (
+        AnalyticsQueryService()
+        .execute_ch_query(query, params, timeout_ms=10000)
+        .data[0]["value"]
+    )
     assert value == 1  # only the in-window ERROR span carrying the attr

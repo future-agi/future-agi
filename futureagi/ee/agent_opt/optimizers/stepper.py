@@ -16,10 +16,22 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from ee.agent_opt.types import IterationHistory
+import structlog
+
+from ee.agent_opt.types import EvaluationResult, IterationHistory
+
+logger = structlog.get_logger(__name__)
+
+
+def _score_text(result: EvaluationResult) -> str:
+    """A result's score for a teacher prompt; a refused row has none."""
+    return f"{result.score:.2f}" if result.measured else "not measured"
+
+
+TEACHER_ATTEMPTS = 3
 
 VariationGenerator = Callable[
-    [str, int, str, Dict[str, Any], Optional[str], str], List[str]
+    [str, int, str, dict[str, Any], str | dict[str, Any] | None, str], list[str]
 ]
 
 
@@ -28,37 +40,30 @@ class OptimizerStepper(ABC):
 
     @classmethod
     @abstractmethod
-    def from_state(cls, state: Dict[str, Any], *, config: Dict[str, Any]):
-        ...
+    def from_state(cls, state: Dict[str, Any], *, config: Dict[str, Any]): ...
 
     @abstractmethod
-    def next_candidate(self) -> Optional[str]:
-        ...
+    def next_candidate(self) -> Optional[str]: ...
 
     @abstractmethod
     def on_result(
         self, *, prompt: str, score: float, metadata: Optional[Dict[str, Any]] = None
-    ) -> None:
-        ...
+    ) -> None: ...
 
     @abstractmethod
-    def to_state(self) -> Dict[str, Any]:
-        ...
+    def to_state(self) -> Dict[str, Any]: ...
 
     @property
     @abstractmethod
-    def remaining(self) -> int:
-        ...
+    def remaining(self) -> int: ...
 
     @property
     @abstractmethod
-    def best_prompt(self) -> str:
-        ...
+    def best_prompt(self) -> str: ...
 
     @property
     @abstractmethod
-    def best_score(self) -> float:
-        ...
+    def best_score(self) -> float: ...
 
 
 @dataclass
@@ -74,7 +79,7 @@ class RandomSearchStepper(OptimizerStepper):
     variations: List[str]
     teacher_model: str
     teacher_model_kwargs: Dict[str, Any] = field(default_factory=dict)
-    api_key: Optional[str] = None
+    api_key: str | dict[str, Any] | None = None
     current_index: int = 0
     _best_prompt: str = ""
     _best_score: float = -1.0
@@ -87,13 +92,18 @@ class RandomSearchStepper(OptimizerStepper):
         num_variations: int,
         teacher_model: str,
         teacher_model_kwargs: Optional[Dict[str, Any]] = None,
-        api_key: Optional[str] = None,
+        api_key: str | dict[str, Any] | None = None,
         variation_generator: VariationGenerator,
         task_description: str = "",
     ) -> "RandomSearchStepper":
         teacher_kwargs = teacher_model_kwargs or {}
         variations = variation_generator(
-            initial_prompt, num_variations, teacher_model, teacher_kwargs, api_key, task_description
+            initial_prompt,
+            num_variations,
+            teacher_model,
+            teacher_kwargs,
+            api_key,
+            task_description,
         )
         return cls(
             initial_prompt=initial_prompt,
@@ -196,7 +206,10 @@ class MetaPromptStepper(OptimizerStepper):
     teacher_generate: Callable[[str, Dict[str, Any]], str]
     num_rounds: int
     eval_subset_indices: List[int]
-    api_key: Optional[str] = None
+    # Saved credentials and the provider they were saved for; neither is
+    # part of the stored state.
+    api_key: str | dict[str, Any] | None = None
+    api_key_provider: str | None = None
     round_index: int = 0
     _best_prompt: str = ""
     _best_score: float = -1.0
@@ -214,7 +227,8 @@ class MetaPromptStepper(OptimizerStepper):
         eval_subset_size: int,
         dataset_size: int,
         meta_prompt_template: str,
-        api_key: Optional[str] = None,
+        api_key: str | dict[str, Any] | None = None,
+        api_key_provider: str | None = None,
     ) -> "MetaPromptStepper":
         subset_size = min(eval_subset_size, dataset_size) if dataset_size else 0
         subset_indices = list(range(subset_size))
@@ -225,6 +239,7 @@ class MetaPromptStepper(OptimizerStepper):
             num_rounds=num_rounds,
             eval_subset_indices=subset_indices,
             api_key=api_key,
+            api_key_provider=api_key_provider,
             _best_prompt=initial_prompt,
             meta_prompt_template=meta_prompt_template,
         )
@@ -249,6 +264,7 @@ class MetaPromptStepper(OptimizerStepper):
             num_rounds=state.get("num_rounds") or config.get("num_rounds", 0),
             eval_subset_indices=subset_indices,
             api_key=config.get("api_key"),
+            api_key_provider=config.get("api_key_provider"),
             round_index=state.get("round_index", 0),
             _best_prompt=state.get("best_prompt", state.get("current_prompt", "")),
             _best_score=state.get("best_score", -1.0),
@@ -295,13 +311,19 @@ class MetaPromptStepper(OptimizerStepper):
             task_description=metadata.get("task_description", "Improve the prompt."),
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         improved_prompt = self._generate_improved_prompt(meta_prompt, generate_kwargs)
         if improved_prompt:
             self.current_prompt = improved_prompt
+        else:
+            logger.warning(
+                "Teacher model produced no improved prompt; keeping current prompt",
+                round_index=self.round_index,
+            )
 
     def to_state(self) -> Dict[str, Any]:
         return {
@@ -332,22 +354,30 @@ class MetaPromptStepper(OptimizerStepper):
         if not self.eval_subset_indices:
             return dataset
         return [
-            dataset[idx]
-            for idx in self.eval_subset_indices
-            if 0 <= idx < len(dataset)
+            dataset[idx] for idx in self.eval_subset_indices if 0 <= idx < len(dataset)
         ]
 
     def _generate_improved_prompt(
         self, meta_prompt: str, generate_kwargs: Dict[str, Any]
     ) -> Optional[str]:
-        for attempt in range(3):
+        for attempt in range(TEACHER_ATTEMPTS):
             try:
                 response = self.teacher_generate(meta_prompt, generate_kwargs)
                 parsed = self._parse_output_from_json(response)
                 if parsed:
                     return parsed.get("improved_prompt")
+                logger.warning(
+                    "Teacher response was not parseable JSON",
+                    attempt=attempt + 1,
+                    max_attempts=TEACHER_ATTEMPTS,
+                )
             except Exception:
-                continue
+                logger.warning(
+                    "Teacher model call failed",
+                    attempt=attempt + 1,
+                    max_attempts=TEACHER_ATTEMPTS,
+                    exc_info=True,
+                )
         return None
 
     @staticmethod
@@ -364,7 +394,7 @@ class MetaPromptStepper(OptimizerStepper):
                 continue
             lines.append(f"Example {idx + 1}:")
             lines.append(f"  Input: {example}")
-            lines.append(f"  Score: {result.score:.2f}")
+            lines.append(f"  Score: {_score_text(result)}")
             lines.append(f"  Reason: {result.reason}")
             lines.append("---")
 
@@ -421,7 +451,9 @@ class BayesianStepper(OptimizerStepper):
         return cls(n_trials=n_trials, completed_trials=0, _best_prompt=initial_prompt)
 
     @classmethod
-    def from_state(cls, state: Dict[str, Any], *, config: Dict[str, Any]) -> "BayesianStepper":
+    def from_state(
+        cls, state: Dict[str, Any], *, config: Dict[str, Any]
+    ) -> "BayesianStepper":
         return cls(
             n_trials=state.get("n_trials", config.get("n_trials", 0)),
             completed_trials=state.get("completed_trials", 0),
@@ -475,12 +507,16 @@ class ProTeGiStepper(OptimizerStepper):
     _best_score: float = -1.0
 
     @classmethod
-    def from_config(cls, *, num_rounds: int, initial_prompts: List[str]) -> "ProTeGiStepper":
+    def from_config(
+        cls, *, num_rounds: int, initial_prompts: List[str]
+    ) -> "ProTeGiStepper":
         base = initial_prompts[0] if initial_prompts else ""
         return cls(num_rounds=num_rounds, beam=set(initial_prompts), _best_prompt=base)
 
     @classmethod
-    def from_state(cls, state: Dict[str, Any], *, config: Dict[str, Any]) -> "ProTeGiStepper":
+    def from_state(
+        cls, state: Dict[str, Any], *, config: Dict[str, Any]
+    ) -> "ProTeGiStepper":
         return cls(
             num_rounds=state.get("num_rounds", config.get("num_rounds", 0)),
             beam=set(state.get("beam", [])),
@@ -559,7 +595,9 @@ class PromptWizardStepper(OptimizerStepper):
         )
 
     @classmethod
-    def from_state(cls, state: Dict[str, Any], *, config: Dict[str, Any]) -> "PromptWizardStepper":
+    def from_state(
+        cls, state: Dict[str, Any], *, config: Dict[str, Any]
+    ) -> "PromptWizardStepper":
         return cls(
             refine_iterations=state.get(
                 "refine_iterations", config.get("refine_iterations", 0)

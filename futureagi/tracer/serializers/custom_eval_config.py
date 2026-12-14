@@ -1,3 +1,5 @@
+from typing import cast
+
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -7,6 +9,7 @@ from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
+from tracer.utils.workspace_scope import project_workspace_scope_q
 
 
 class CustomEvalConfigSerializer(serializers.ModelSerializer):
@@ -40,6 +43,45 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             "model",
             "eval_group",
         ]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request is None:
+            return fields
+
+        # The class-level querysets are built once at import, with no request
+        # context. Narrow each related row to what the caller can see.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            organization = getattr(getattr(request, "user", None), "organization", None)
+        related = {
+            name: cast(serializers.PrimaryKeyRelatedField, fields[name])
+            for name in ("project", "eval_template", "kb_id")
+        }
+        if organization is None:
+            related["project"].queryset = Project.objects.none()
+            related["eval_template"].queryset = EvalTemplate.objects.none()
+            related["kb_id"].queryset = KnowledgeBaseFile.objects.none()
+            return fields
+
+        # Imported here: model_hub.services.eval_group imports this module.
+        from model_hub.services.eval_group import (
+            filter_eval_templates_for_group_scope,
+        )
+
+        workspace = getattr(request, "workspace", None)
+        workspace_scope = project_workspace_scope_q(request, project_prefix="")
+        related["project"].queryset = Project.no_workspace_objects.filter(
+            workspace_scope
+        )
+        related["eval_template"].queryset = filter_eval_templates_for_group_scope(
+            EvalTemplate.no_workspace_objects.all(), organization, workspace
+        )
+        related["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_scope
+        )
+        return fields
 
     def get_eval_group(self, obj):
         if obj.eval_group:
@@ -87,3 +129,7 @@ class GetCustomEvalTemplateSerializer(serializers.Serializer):
 class CustomEvalConfigListQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=False)
     task_id = serializers.UUIDField(required=False)
+    # Read the list from the primary. For a caller that decides from the list
+    # what to create next (the Ask page reuses an evaluator or picks a unique
+    # name), so a config it created moments ago must be in it.
+    fresh = serializers.BooleanField(required=False, default=False)

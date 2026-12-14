@@ -1,13 +1,12 @@
 import json
-import os
 import uuid
 
 from openai import OpenAI
 
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 # NOTE: chromadb is lazy-loaded in Tags.__init__ to avoid loading onnxruntime at startup
-
 
 
 # class EmbeddingModel:
@@ -29,7 +28,7 @@ class Tags:
         self.chroma_client = chromadb.Client()
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.embedding_model = get_embedding_model()
         self.tag_db = self.chroma_client.get_or_create_collection(
@@ -51,7 +50,7 @@ class Tags:
                 {
                     "role": "user",
                     "content": f"""You are the very best tag generator. You will take a review. This review is a critique of outputs of an AI model against some evaluation criteria. You will generate tags, which reflect the nature of the review. You will pick up key points which the review states and make a tag out of those. You can make anywhere between 2 to 5 tags, but you will keep it to a minimum to keep the tags unique. The least number of tags is desirable, covering all aspects. Each tag can have a maximum of 2 words. Prepend it with the sentiment of the tag. By sentiment, I mean if the tag represents a good thing for the critique or a bad thing. It can only be "POSITIVE" or "NEGATIVE". For e.g. POSTIVE:concise, NEGATIVE:inaccurate, NEGATIVE:bad-chronology. You will return a list of tags with the key "tags" in JSON format. Do not insert backticks.
-                    Evaluation Criteria: {self.metric_properties['eval_instructions']}
+                    Evaluation Criteria: {self.metric_properties["eval_instructions"]}
                     Critique: {reason}""",
                 },
             ],

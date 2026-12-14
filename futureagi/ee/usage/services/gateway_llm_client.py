@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
@@ -12,8 +12,11 @@ from ee.licensing.activation_client import ManagedServiceError
 
 logger = structlog.get_logger(__name__)
 
-_client = None
-_async_client = None
+# Keep the original config alongside the SDK client: the SDK normalizes URLs.
+# The managed mock probe runs the factory without importing this module.
+_ClientEntry = tuple[tuple[str, str, str], Any]
+_client: _ClientEntry | None = None
+_async_client: _ClientEntry | None = None
 
 
 def _get_setting(name: str, default: str = "") -> str:
@@ -37,7 +40,7 @@ def _resolve_gateway_config() -> tuple[str, str, str]:
     mode = _deployment_mode()
     if mode == "cloud":
         return (
-            _get_setting("AGENTCC_INTERNAL_URL", "http://agentcc-gateway:8090"),
+            _get_setting("AGENTCC_INTERNAL_URL", "http://agentcc-gateway:8080"),
             _get_setting("AGENTCC_INTERNAL_API_KEY"),
             mode,
         )
@@ -70,16 +73,13 @@ def _get_ee_service_token():
 def get_gateway_client(force_new: bool = False):
     global _client
 
-    mode = _deployment_mode()
-    if _client is not None and not force_new:
-        if mode != "ee":
-            return _client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
-            return _client
-        _client = None
+    config = _resolve_gateway_config()
+    cached = _client
+    if cached is not None and cached[0] == config and not force_new:
+        return cached[1]
+    _client = None
+    base_url, api_key, mode = config
 
-    base_url, api_key, mode = _resolve_gateway_config()
     if not api_key:
         if mode == "ee":
             raise ManagedServiceError(
@@ -91,14 +91,15 @@ def get_gateway_client(force_new: bool = False):
     try:
         from openai import OpenAI
 
-        _client = OpenAI(
+        client = OpenAI(
             api_key=api_key,
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,
         )
+        _client = (config, client)
         logger.info("gateway_client_ready", base_url=base_url, mode=mode)
-        return _client
+        return client
     except ImportError as exc:
         if mode == "ee":
             raise ManagedServiceError(
@@ -141,7 +142,7 @@ def call_llm(
     temperature: float = 0.7,
     max_tokens: int = 8100,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     mode = _deployment_mode()
     client = get_gateway_client()
 
@@ -179,7 +180,7 @@ def _call_litellm(
     temperature: float,
     max_tokens: int,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     try:
         import litellm
 
@@ -201,16 +202,13 @@ def _call_litellm(
 def get_async_gateway_client(force_new: bool = False):
     global _async_client
 
-    mode = _deployment_mode()
-    if _async_client is not None and not force_new:
-        if mode != "ee":
-            return _async_client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
-            return _async_client
-        _async_client = None
+    config = _resolve_gateway_config()
+    cached = _async_client
+    if cached is not None and cached[0] == config and not force_new:
+        return cached[1]
+    _async_client = None
+    base_url, api_key, mode = config
 
-    base_url, api_key, mode = _resolve_gateway_config()
     if not api_key:
         if mode == "ee":
             raise ManagedServiceError(
@@ -222,14 +220,15 @@ def get_async_gateway_client(force_new: bool = False):
     try:
         from openai import AsyncOpenAI
 
-        _async_client = AsyncOpenAI(
+        client = AsyncOpenAI(
             api_key=api_key,
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,
         )
+        _async_client = (config, client)
         logger.info("async_gateway_client_ready", base_url=base_url, mode=mode)
-        return _async_client
+        return client
     except ImportError as exc:
         if mode == "ee":
             raise ManagedServiceError(
@@ -254,7 +253,7 @@ async def acall_llm(
     temperature: float = 0.7,
     max_tokens: int = 8100,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     mode = _deployment_mode()
     client = get_async_gateway_client()
 

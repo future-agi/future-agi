@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from agentcc.models import AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccRequestLog
 
 ADMIN_TOKEN = "agentcc-admin-secret"
 
@@ -42,11 +42,15 @@ def now():
 @pytest.fixture
 def request_logs(organization, workspace, now):
     """Create a set of request logs with known costs."""
+    AgentccAPIKey.objects.create(
+        organization=organization, gateway_key_id="key-1", name="build-service"
+    )
     logs = []
     base = [
         {
             "model": "gpt-4o",
-            "api_key_id": "key-1",
+            "api_key_id": "key-old",
+            "metadata": {"auth_key_name": "build-service"},
             "user_id": "alice",
             "cost": Decimal("10.50"),
         },
@@ -59,12 +63,14 @@ def request_logs(organization, workspace, now):
         {
             "model": "claude-3",
             "api_key_id": "key-2",
+            "metadata": {"auth_key_name": "batch-service"},
             "user_id": "bob",
             "cost": Decimal("20.00"),
         },
         {
             "model": "gpt-4o",
             "api_key_id": "key-2",
+            "metadata": {"auth_key_name": "batch-service"},
             "user_id": "bob",
             "cost": Decimal("4.25"),
         },
@@ -113,12 +119,57 @@ class TestSpendSummary:
         org_data = data["result"]["orgs"][str(organization.id)]
         assert org_data["total_spend"] == pytest.approx(40.0, abs=0.01)
 
-    def test_per_key_spend(self, admin_client, request_logs, organization):
+    def test_per_key_spend_uses_budget_names(
+        self, admin_client, request_logs, organization
+    ):
         response = admin_client.get("/agentcc/spend-summary/")
         data = response.json()
         per_key = data["result"]["orgs"][str(organization.id)]["per_key"]
-        assert per_key["key-1"] == pytest.approx(15.75, abs=0.01)
-        assert per_key["key-2"] == pytest.approx(24.25, abs=0.01)
+        assert per_key == {"build-service": 15.75, "batch-service": 24.25}
+
+    def test_per_key_spend_keeps_request_name_after_rename(
+        self, admin_client, organization, workspace, now
+    ):
+        key = AgentccAPIKey.objects.create(
+            organization=organization, gateway_key_id="key-1", name="build-service"
+        )
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-before-rename",
+            api_key_id=key.gateway_key_id,
+            metadata={"auth_key_name": key.name},
+            model="gpt-4o",
+            cost=Decimal("3.25"),
+            started_at=now,
+            status_code=200,
+        )
+        key.name = "renamed-service"
+        key.save(update_fields=["name"])
+
+        response = admin_client.get("/agentcc/spend-summary/?period=total")
+        assert response.status_code == status.HTTP_200_OK
+        org_data = response.json()["result"]["orgs"][str(organization.id)]
+        assert org_data["per_key"] == {"build-service": 3.25}
+
+    def test_per_key_spend_without_key_id(
+        self, admin_client, organization, workspace, now
+    ):
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-name-only",
+            api_key_id="",
+            metadata={"auth_key_name": "build-service"},
+            model="gpt-4o",
+            cost=Decimal("3.25"),
+            started_at=now,
+            status_code=200,
+        )
+        response = admin_client.get("/agentcc/spend-summary/?period=total")
+        assert response.status_code == status.HTTP_200_OK
+        org_data = response.json()["result"]["orgs"][str(organization.id)]
+        assert org_data["per_key"] == {"build-service": 3.25}
 
     def test_per_user_spend(self, admin_client, request_logs, organization):
         response = admin_client.get("/agentcc/spend-summary/")
@@ -155,6 +206,7 @@ class TestSpendSummary:
         AgentccRequestLog.objects.create(
             organization=org2,
             request_id="req-other",
+            api_key_id="key-1",  # Only the first org has a name for this ID.
             model="gpt-4o",
             cost=Decimal("99.00"),
             started_at=timezone.now(),
@@ -169,6 +221,7 @@ class TestSpendSummary:
             40.0, abs=0.01
         )
         assert orgs[str(org2.id)]["total_spend"] == pytest.approx(99.0, abs=0.01)
+        assert orgs[str(org2.id)]["per_key"] == {}
 
     def test_zero_cost_logs_excluded(
         self, admin_client, organization, workspace, now, db

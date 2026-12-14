@@ -17,6 +17,11 @@ import {
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import { getTypeConfig } from "./spanTypeConfig";
+import { getOwnEvalScores } from "./evalScores";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 // ---------------------------------------------------------------------------
 // Helpers (same logic as TraceTreeV2)
@@ -60,7 +65,7 @@ function countErrors(entry) {
 }
 
 function collectSubtreeEvals(entry) {
-  const evals = entry?.eval_scores || [];
+  const evals = getOwnEvalScores(entry);
   let pass = 0;
   let fail = 0;
   let total = evals.length;
@@ -92,7 +97,7 @@ function getLatencyColor(latency, rootLatency) {
   if (!rootLatency || !latency) return "text.disabled";
   const ratio = latency / rootLatency;
   if (ratio >= 0.75) return "accent.fail";
-  if (ratio >= 0.5) return "#D97706";
+  if (ratio >= 0.5) return "status.warning.fg";
   return "text.disabled";
 }
 
@@ -126,11 +131,11 @@ const TimelineToolbar = ({
     <Stack direction="row" alignItems="center" justifyContent="space-between">
       <Typography
         sx={{
-          fontSize: 10.5,
+          fontSize: 12,
           fontWeight: 600,
           color: "text.disabled",
           letterSpacing: "0.03em",
-          textTransform: "uppercase",
+          textTransform: "none",
         }}
       >
         Trace Timeline
@@ -147,13 +152,12 @@ const TimelineToolbar = ({
           <IconButton
             size="small"
             onClick={allCollapsed ? onExpandAll : onCollapseAll}
-            sx={{ p: 0.25 }}
           >
             <Iconify
               icon={
                 allCollapsed
-                  ? "mdi:unfold-more-horizontal"
-                  : "mdi:unfold-less-horizontal"
+                  ? "solar:chevrons-up-down-linear"
+                  : "solar:chevrons-down-up-linear"
               }
               width={14}
               color="text.disabled"
@@ -168,9 +172,11 @@ const TimelineToolbar = ({
           size="small"
           type="black"
         >
-          <IconButton size="small" onClick={onToggleMetrics} sx={{ p: 0.25 }}>
+          <IconButton size="small" onClick={onToggleMetrics}>
             <Iconify
-              icon={showMetrics ? "mdi:eye-outline" : "mdi:eye-off-outline"}
+              icon={
+                showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
+              }
               width={14}
               color="text.disabled"
             />
@@ -187,10 +193,10 @@ const TimelineToolbar = ({
         py: 0.25,
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
+        borderRadius: "4px",
       }}
     >
-      <Iconify icon="mdi:magnify" width={11} color="text.disabled" />
+      <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
       <Box
         component="input"
         placeholder="Search spans"
@@ -200,7 +206,7 @@ const TimelineToolbar = ({
           border: "none",
           outline: "none",
           flex: 1,
-          fontSize: 11,
+          fontSize: 12,
           color: "text.primary",
           bgcolor: "transparent",
           fontFamily: "inherit",
@@ -239,6 +245,8 @@ const TimelineRow = ({
   expandedSet,
   onToggleExpand,
   leftWidth,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const hasChildren = entry.children?.length > 0;
@@ -256,7 +264,13 @@ const TimelineRow = ({
   const durationMs = span.latency_ms || span.latency || 0;
   const leftPct = traceDuration > 0 ? (startMs / traceDuration) * 100 : 0;
   const widthPct = traceDuration > 0 ? (durationMs / traceDuration) * 100 : 0;
-  const tokens = span.total_tokens || 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens || 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const isLlm = type === "llm" || type === "generation";
@@ -264,7 +278,7 @@ const TimelineRow = ({
 
   // Eval scores
   const subtreeEvals = useMemo(() => collectSubtreeEvals(entry), [entry]);
-  const ownEvals = entry?.eval_scores || [];
+  const ownEvals = getOwnEvalScores(entry);
 
   // Bar label — duration only (metrics are in the left panel)
   const durationLabel = formatLatency(durationMs);
@@ -294,12 +308,11 @@ const TimelineRow = ({
           alignItems: "center",
           height: 28,
           cursor: "pointer",
-          bgcolor: isSelected ? "rgba(120, 87, 252, 0.08)" : "transparent",
-          borderLeft: isSelected
-            ? "2px solid #7C3AED"
-            : "2px solid transparent",
+          bgcolor: isSelected ? "action.selected" : "transparent",
+          borderLeft: "2px solid",
+          borderLeftColor: isSelected ? "primary.main" : "transparent",
           "&:hover": {
-            bgcolor: isSelected ? "rgba(120, 87, 252, 0.08)" : "action.hover",
+            bgcolor: isSelected ? "action.selected" : "action.hover",
           },
           borderBottom: "1px solid",
           borderColor: "divider",
@@ -341,10 +354,10 @@ const TimelineRow = ({
                   e.stopPropagation();
                   onToggleExpand(span.id);
                 }}
-                sx={{ p: 0, mr: 0.25, flexShrink: 0 }}
+                sx={{ mr: 0.25, flexShrink: 0 }}
               >
                 <Iconify
-                  icon="mdi:chevron-down"
+                  icon="solar:alt-arrow-down-linear"
                   width={12}
                   color="text.disabled"
                   sx={{
@@ -390,7 +403,7 @@ const TimelineRow = ({
               {modelName && (
                 <Typography
                   component="span"
-                  sx={{ fontSize: 10, color: "text.disabled" }}
+                  sx={{ fontSize: 12, color: "text.disabled" }}
                 >
                   {modelName}
                 </Typography>
@@ -401,14 +414,14 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         color: getLatencyColor(durationMs, rootLatency),
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "2px",
                       }}
                     >
-                      <Iconify icon="mdi:clock-outline" width={9} />
+                      <Iconify icon="solar:clock-circle-linear" width={9} />
                       {formatLatency(durationMs)}
                     </Typography>
                   )}
@@ -416,37 +429,40 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "2px",
                       }}
                     >
-                      <Iconify icon="mdi:pound" width={9} />
+                      <Iconify icon="solar:hashtag-linear" width={9} />
                       {formatTokenCount(tokens)}
                     </Typography>
                   )}
-                  {visibleMetrics?.cost && span.cost > 0 && (
+                  {visibleMetrics?.cost && resolvedCost > 0 && (
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "2px",
                       }}
                     >
-                      <Iconify icon="mdi:currency-usd" width={9} />
-                      {formatCost(span.cost)}
+                      <Iconify
+                        icon="solar:dollar-minimalistic-linear"
+                        width={9}
+                      />
+                      {formatCost(resolvedCost)}
                     </Typography>
                   )}
                   {errorCount > 0 && (
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         color: "accent.fail",
                         fontWeight: 600,
                         display: "inline-flex",
@@ -454,7 +470,7 @@ const TimelineRow = ({
                         gap: "2px",
                       }}
                     >
-                      <Iconify icon="mdi:alert-outline" width={9} />
+                      <Iconify icon="solar:danger-triangle-linear" width={9} />
                       {errorCount}
                     </Typography>
                   )}
@@ -462,7 +478,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         color:
                           subtreeEvals.fail > 0 ? "accent.fail" : "accent.pass",
                         fontWeight: 500,
@@ -477,14 +493,14 @@ const TimelineRow = ({
                             0.08,
                           ),
                         px: "3px",
-                        borderRadius: "3px",
+                        borderRadius: "4px",
                       }}
                     >
                       <Iconify
                         icon={
                           subtreeEvals.fail > 0
-                            ? "mdi:shield-alert-outline"
-                            : "mdi:shield-check-outline"
+                            ? "solar:shield-warning-linear"
+                            : "solar:shield-check-linear"
                         }
                         width={9}
                       />
@@ -507,6 +523,7 @@ const TimelineRow = ({
                       const ownFail = ownEvals.length - ownPass;
                       return (
                         <CustomTooltip
+                          card
                           show
                           type="black"
                           size="small"
@@ -515,7 +532,7 @@ const TimelineRow = ({
                             <Box sx={{ p: 0.25, minWidth: 120 }}>
                               <Typography
                                 sx={{
-                                  fontSize: 10,
+                                  fontSize: 12,
                                   color: "rgba(255,255,255,0.5)",
                                   mb: 0.25,
                                 }}
@@ -544,16 +561,20 @@ const TimelineRow = ({
                                     <Iconify
                                       icon={
                                         p
-                                          ? "mdi:check-circle-outline"
-                                          : "mdi:alert-circle-outline"
+                                          ? "solar:check-circle-linear"
+                                          : "solar:danger-circle-linear"
                                       }
-                                      width={10}
-                                      sx={{ color: p ? "#4ade80" : "#f87171" }}
+                                      width={12}
+                                      sx={{
+                                        color: p
+                                          ? "status.success.solid"
+                                          : "status.danger.solid",
+                                      }}
                                     />
                                     <Typography
                                       sx={{
-                                        fontSize: 10,
-                                        color: "#fff",
+                                        fontSize: 12,
+                                        color: "text.primary",
                                         flex: 1,
                                       }}
                                     >
@@ -561,8 +582,10 @@ const TimelineRow = ({
                                     </Typography>
                                     <Typography
                                       sx={{
-                                        fontSize: 10,
-                                        color: p ? "#4ade80" : "#f87171",
+                                        fontSize: 12,
+                                        color: p
+                                          ? "status.success.solid"
+                                          : "status.danger.solid",
                                         fontWeight: 600,
                                       }}
                                     >
@@ -577,7 +600,7 @@ const TimelineRow = ({
                           <Typography
                             component="span"
                             sx={{
-                              fontSize: 10,
+                              fontSize: 12,
                               fontWeight: 600,
                               color:
                                 ownFail > 0 ? "accent.fail" : "accent.pass",
@@ -590,10 +613,10 @@ const TimelineRow = ({
                             <Iconify
                               icon={
                                 ownFail > 0
-                                  ? "mdi:shield-alert-outline"
-                                  : "mdi:shield-check-outline"
+                                  ? "solar:shield-warning-linear"
+                                  : "solar:shield-check-linear"
                               }
-                              width={10}
+                              width={12}
                             />
                             {ownFail > 0 ? ownFail : ""}
                           </Typography>
@@ -626,7 +649,7 @@ const TimelineRow = ({
               width: `${Math.max(widthPct, 0.3)}%`,
               height: 16,
               bgcolor: cfg.color,
-              borderRadius: "2px",
+              borderRadius: "4px",
               minWidth: 3,
               opacity: isSelected ? 1 : 0.8,
               "&:hover": { opacity: 1 },
@@ -638,16 +661,20 @@ const TimelineRow = ({
               top: "50%",
               transform: "translateY(-50%)",
               ...(hasError && {
-                border: "1.5px solid #DC2626",
-                background: `linear-gradient(rgba(220,38,38,0.25), rgba(220,38,38,0.25)), ${cfg.color}`,
+                border: "1.5px solid",
+                borderColor: "status.danger.solid",
+                background: (t) => {
+                  const tint = alpha(t.palette.status.danger.solid, 0.25);
+                  return `linear-gradient(${tint}, ${tint}), ${cfg.color}`;
+                },
               }),
             }}
           >
             {widthPct > 30 && (
               <Typography
                 sx={{
-                  fontSize: 10,
-                  color: "#fff",
+                  fontSize: 12,
+                  color: "common.white",
                   fontWeight: 600,
                   whiteSpace: "nowrap",
                   pr: 0.5,
@@ -665,7 +692,7 @@ const TimelineRow = ({
                 left: `${Math.max(leftPct + widthPct + 0.5, 0)}%`,
                 top: "50%",
                 transform: "translateY(-50%)",
-                fontSize: 10,
+                fontSize: 12,
                 color: "text.secondary",
                 whiteSpace: "nowrap",
                 fontWeight: 500,
@@ -718,6 +745,8 @@ TimelineRow.propTypes = {
   expandedSet: PropTypes.instanceOf(Set).isRequired,
   onToggleExpand: PropTypes.func.isRequired,
   leftWidth: PropTypes.number.isRequired,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -730,6 +759,8 @@ const SpanTreeTimeline = ({
   showMetrics: showMetricsProp,
   visibleMetrics: visibleMetricsProp,
   onToggleMetrics: onToggleMetricsProp,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
@@ -783,6 +814,11 @@ const SpanTreeTimeline = ({
   );
   const allCollapsed = expandedSet.size === 0;
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
 
   // Re-expand all when a new trace loads
   const spansKey = spans?.length ? getSpan(spans[0])?.id : null;
@@ -938,7 +974,7 @@ const SpanTreeTimeline = ({
                   left: `${tick.pct}%`,
                   top: "50%",
                   transform: "translate(-50%, -50%)",
-                  fontSize: 9,
+                  fontSize: 12,
                   color: "text.disabled",
                   whiteSpace: "nowrap",
                   fontWeight: 500,
@@ -998,6 +1034,8 @@ const SpanTreeTimeline = ({
                 expandedSet={expandedSet}
                 onToggleExpand={handleToggleExpand}
                 leftWidth={leftWidth}
+                summaryRootSpanId={summaryRootSpanId}
+                traceSummary={traceSummary}
               />
             ))}
           </Box>
@@ -1014,6 +1052,8 @@ SpanTreeTimeline.propTypes = {
   showMetrics: PropTypes.bool,
   visibleMetrics: PropTypes.object,
   onToggleMetrics: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(SpanTreeTimeline);

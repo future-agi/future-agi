@@ -12,7 +12,10 @@ class BaseOptimizer(ABC):
     """
 
     def __init__(self) -> None:
-        self.api_key = None
+        self.api_key: str | dict[str, Any] | None = None
+        # The provider the saved credentials were saved for; every model call
+        # maps them by it.
+        self.api_key_provider: str | None = None
         super().__init__()
 
     @abstractmethod

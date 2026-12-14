@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
 import { useShallow } from "zustand/react/shallow";
 
 let _blockIdCounter = 0;
@@ -32,7 +32,7 @@ function _buildBlocksFromLegacy(msg) {
   return blocks;
 }
 
-const useFalconStore = create((set, _get) => ({
+const useFalconStore = create((set, get) => ({
   // Sidebar state
   isSidebarOpen: false,
   openSidebar: () => set({ isSidebarOpen: true }),
@@ -84,14 +84,19 @@ const useFalconStore = create((set, _get) => ({
   // Chat state
   conversations: [],
   currentConversationId: null,
+  selectionToken: null,
   messages: [],
   isStreaming: false,
   streamingMessageId: null,
 
   // Conversation actions
   setConversations: (conversations) => set({ conversations }),
-  setCurrentConversation: (id) =>
-    set({ currentConversationId: id, messages: [] }),
+  setCurrentConversation: (id) => {
+    // Each opening owns its responses, even when the same chat is reopened.
+    const selectionToken = Symbol();
+    set({ currentConversationId: id, selectionToken, messages: [] });
+    return () => get().selectionToken === selectionToken;
+  },
 
   // Message actions
   setMessages: (messages) =>
@@ -223,6 +228,7 @@ const useFalconStore = create((set, _get) => ({
       isSidebarOpen: false,
       conversations: [],
       currentConversationId: null,
+      selectionToken: null,
       messages: [],
       isStreaming: false,
       streamingMessageId: null,

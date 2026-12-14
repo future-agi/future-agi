@@ -1,11 +1,14 @@
 import inspect
 import json
+import secrets
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.test import RequestFactory, override_settings
+from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
 from simulate.views.livekit_api import (
@@ -275,6 +278,69 @@ def test_livekit_internal_routes_reject_missing_worker_bearer_before_secret_conf
     assert "INTERNAL_API_SECRET not configured" not in str(response.data)
 
 
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_livekit_internal_routes_compare_bearer_with_compare_digest():
+    factory = RequestFactory()
+    request = _django_json_request(
+        factory,
+        "get",
+        f"/simulate/api/livekit/call-config/{ANONYMOUS_LIVEKIT_CALL_ID}/",
+    )
+    request.META["HTTP_AUTHORIZATION"] = "Bearer wrong-secret"
+
+    with patch(
+        "simulate.views.livekit_api.secrets.compare_digest",
+        wraps=secrets.compare_digest,
+    ) as compare_digest:
+        response = _dispatch_view(
+            CallConfigView, request, call_id=ANONYMOUS_LIVEKIT_CALL_ID
+        )
+
+    assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
+    compare_digest.assert_any_call(b"wrong-secret", b"test-secret")
+
+
+@pytest.mark.parametrize("configured_secret", ["test-secret", "tést-secret"])
+def test_livekit_internal_routes_reject_non_ascii_bearer_as_invalid(configured_secret):
+    factory = RequestFactory()
+    request = _django_json_request(
+        factory,
+        "get",
+        f"/simulate/api/livekit/call-config/{ANONYMOUS_LIVEKIT_CALL_ID}/",
+    )
+    request.META["HTTP_AUTHORIZATION"] = "Bearer tést-wrong"
+
+    with override_settings(INTERNAL_API_SECRET=configured_secret):
+        response = _dispatch_view(
+            CallConfigView, request, call_id=ANONYMOUS_LIVEKIT_CALL_ID
+        )
+
+    assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
+
+
+@pytest.mark.parametrize("configured_secret", ["test-secret", "tést-secret"])
+def test_service_authentication_refuses_a_non_ascii_bearer(configured_secret):
+    from simulate.authentication import InternalServiceAuthentication
+
+    # UTF-8 bytes, as a server hands them on in a header (decoded as Latin-1).
+    bearer = "tést-wrong".encode().decode("latin-1")
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {bearer}")
+    with override_settings(INTERNAL_API_SECRET=configured_secret):
+        assert InternalServiceAuthentication().authenticate(request) is None
+
+
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_service_authentication_accepts_the_configured_secret():
+    from simulate.authentication import InternalServiceAuthentication
+
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION="Bearer test-secret")
+    user, auth = InternalServiceAuthentication().authenticate(request)
+    assert user.is_internal_service is True
+    assert auth is None
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("method", "path", "body"),
@@ -364,6 +430,61 @@ def test_livekit_webhook_rejects_missing_authorization_before_verification():
     assert response.status_code == 401
     assert response.data["code"] == "not_authenticated"
     assert response.data["message"] == "Missing Authorization header"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        (
+            "get",
+            f"/simulate/api/livekit/listener-token/{ANONYMOUS_LIVEKIT_CALL_ID}/",
+            None,
+        ),
+        (
+            "post",
+            "/simulate/api/livekit/validate-credentials/",
+            {
+                "livekit_url": "wss://example.livekit.cloud",
+                "api_key": "key",
+                "api_secret": "secret",
+            },
+        ),
+    ],
+)
+def test_livekit_user_routes_return_voice_gate_response(
+    auth_client, method, path, body
+):
+    denial = Response(
+        {"message": "Voice simulation is unavailable", "feature": "voice_sim"},
+        status=402,
+    )
+    with patch("tfc.ee_gates.voice_sim_gate_response", return_value=denial):
+        request = getattr(auth_client, method)
+        response = request(path, body, format="json") if body else request(path)
+
+    assert response.status_code == 402
+    assert response.json()["feature"] == "voice_sim"
+
+
+def test_livekit_webhook_returns_voice_gate_response_before_sdk_import():
+    denial = Response(
+        {"message": "Voice simulation is unavailable", "feature": "voice_sim"},
+        status=402,
+    )
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/simulate/api/livekit/webhook/",
+        {},
+        format="json",
+        HTTP_AUTHORIZATION="signed-livekit-token",
+    )
+
+    with patch("tfc.ee_gates.voice_sim_oss_gate_response", return_value=denial):
+        response = _dispatch_view(LiveKitWebhookView, request)
+
+    assert response.status_code == 402
+    assert response.data["feature"] == "voice_sim"
 
 
 @pytest.mark.django_db

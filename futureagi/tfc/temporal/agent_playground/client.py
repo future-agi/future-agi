@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from channels.db import database_sync_to_async
+from django.db import transaction
 from django.utils import timezone
 
 from tfc.temporal.common.client import (
@@ -45,22 +46,68 @@ def _get_graph_execution_workflow_id(graph_execution_id: str) -> str:
 def _create_graph_execution(
     graph_version_id: UUID,
     input_payload: dict[str, Any],
+    *,
+    parent_node_execution=None,
 ) -> str:
     """
     Create a GraphExecution record in the database.
 
     Returns the graph_execution_id as string.
     """
-    from agent_playground.models import GraphExecution
-    from agent_playground.models.choices import GraphExecutionStatus
-
-    graph_execution = GraphExecution.no_workspace_objects.create(
-        graph_version_id=graph_version_id,
-        status=GraphExecutionStatus.PENDING,
-        input_payload=input_payload,
+    from agent_playground.models import (
+        Graph,
+        GraphExecution,
+        GraphVersion,
+        NodeExecution,
     )
+    from agent_playground.models.choices import GraphExecutionStatus
+    from agent_playground.utils.reference_locks import lock_reference_graphs
+
+    versions = GraphVersion.no_workspace_objects.using("default")
+    with transaction.atomic():
+        if parent_node_execution is None:
+            try:
+                Graph.no_workspace_objects.using("default").select_for_update(
+                    of=("self",)
+                ).get(versions__pk=graph_version_id)
+            except Graph.DoesNotExist as exc:
+                raise GraphVersion.DoesNotExist from exc
+        else:
+            parents = NodeExecution.no_workspace_objects.using("default").filter(
+                pk=parent_node_execution.pk,
+                graph_execution__deleted=False,
+                graph_execution__graph_version__deleted=False,
+            )
+            parent = parents.select_related(
+                "graph_execution__graph_version__graph"
+            ).get()
+            parent_version = parent.graph_execution.graph_version
+            lock_reference_graphs(
+                parent_version.graph, [parent_version.pk, graph_version_id]
+            )
+            if not parents.exists():
+                raise ValueError("Parent execution no longer exists")
+
+        # Recheck the live version after any wait for graph/version deletion.
+        version = versions.get(pk=graph_version_id)
+        graph_execution = GraphExecution.no_workspace_objects.create(
+            graph_version=version,
+            status=GraphExecutionStatus.PENDING,
+            input_payload=input_payload,
+            parent_node_execution=parent_node_execution,
+        )
 
     return str(graph_execution.id)
+
+
+def _execution_is_live(graph_execution_id: str) -> bool:
+    from agent_playground.models import GraphExecution
+
+    return (
+        GraphExecution.no_workspace_objects.using("default")
+        .filter(pk=graph_execution_id)
+        .exists()
+    )
 
 
 def _mark_graph_execution_start_failed(
@@ -112,6 +159,8 @@ async def start_graph_execution_async(
     workflow_id = _get_graph_execution_workflow_id(graph_execution_id)
 
     try:
+        if not await database_sync_to_async(_execution_is_live)(graph_execution_id):
+            raise ValueError("Graph execution deleted before dispatch")
         await start_workflow_async(
             workflow_class=GraphExecutionWorkflow,
             workflow_input=ExecuteGraphInput(
@@ -125,6 +174,10 @@ async def start_graph_execution_async(
             workflow_id=workflow_id,
             task_queue=task_queue,
         )
+        # Deletion during the RPC may have tried to cancel before Temporal knew the ID.
+        if not await database_sync_to_async(_execution_is_live)(graph_execution_id):
+            if not await cancel_graph_execution_async(graph_execution_id):
+                raise RuntimeError("Unable to confirm cancellation after dispatch")
     except Exception as exc:
         await database_sync_to_async(_mark_graph_execution_start_failed)(
             graph_execution_id, exc
@@ -168,6 +221,8 @@ def start_graph_execution(
     workflow_id = _get_graph_execution_workflow_id(graph_execution_id)
 
     try:
+        if not _execution_is_live(graph_execution_id):
+            raise ValueError("Graph execution deleted before dispatch")
         start_workflow_sync(
             workflow_class=GraphExecutionWorkflow,
             workflow_input=ExecuteGraphInput(
@@ -181,6 +236,9 @@ def start_graph_execution(
             workflow_id=workflow_id,
             task_queue=task_queue,
         )
+        if not _execution_is_live(graph_execution_id):
+            if not cancel_graph_execution(graph_execution_id):
+                raise RuntimeError("Unable to confirm cancellation after dispatch")
     except Exception as exc:
         _mark_graph_execution_start_failed(graph_execution_id, exc)
         raise GraphExecutionWorkflowStartError(graph_execution_id, exc) from exc

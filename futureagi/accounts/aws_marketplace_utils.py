@@ -5,30 +5,37 @@ from datetime import date, datetime
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.utils import timezone
+from django.utils.functional import SimpleLazyObject
 
-from accounts.authentication import generate_encrypted_message
-from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.aws_marketplace import AWSMarketplaceCustomer, SubscriptionStatus
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.services.aws_marketplace import AWSMarketplaceService
+from accounts.services.token_service import issue_tokens
 from accounts.utils import generate_password, process_post_registration
 from tfc.constants.roles import OrganizationRoles
 
 logger = structlog.get_logger(__name__)
 try:
-    from ee.usage.models.usage import OrganizationSubscription, SubscriptionTier, SubscriptionTierChoices
+    from ee.usage.models.usage import (
+        OrganizationSubscription,
+        SubscriptionTier,
+        SubscriptionTierChoices,
+    )
 except ImportError:
     OrganizationSubscription = None
     SubscriptionTier = None
     SubscriptionTierChoices = None
 try:
-    from ee.usage.utils.usage_entries import create_organization_subscription_if_not_exists
+    from ee.usage.utils.usage_entries import (
+        create_organization_subscription_if_not_exists,
+    )
 except ImportError:
     create_organization_subscription_if_not_exists = None
 
-aws_marketplace_service = AWSMarketplaceService()
+# Lazy: building boto3 clients at import costs ~8 MB RSS in every process
+# and only AWS Marketplace deployments use them.
+aws_marketplace_service = SimpleLazyObject(AWSMarketplaceService)
 
 
 def get_aws_customer_defaults(
@@ -149,11 +156,15 @@ def get_onboarding_session(onboarding_token):
     return customer_identifier, product_code
 
 
+def _normalize_email(email):
+    return (email or "").strip().lower()
+
+
 def check_if_user_exists(email):
     """
-    Check if a user with this email already exists
+    Check if a user with this email already exists, ignoring case
     """
-    if User.objects.filter(email=email).exists():
+    if User.objects.filter(email__iexact=_normalize_email(email)).exists():
         raise ValueError("An account with this email already exists")
 
 
@@ -161,6 +172,7 @@ def _create_user_account(email, full_name, aws_customer):
     """
     Create a user account
     """
+    email = _normalize_email(email)
     generated_password = generate_password()
 
     user = User.objects.create_user(
@@ -171,6 +183,18 @@ def _create_user_account(email, full_name, aws_customer):
         organization_role=OrganizationRoles.OWNER,
     )
 
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    OrganizationMembership.objects.get_or_create(
+        user=user,
+        organization=aws_customer.organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
     return user, generated_password
 
 
@@ -178,6 +202,7 @@ def process_aws_signup(email, full_name, customer_identifier):
     """
     Process the AWS signup process
     """
+    email = _normalize_email(email)
     aws_customer = AWSMarketplaceCustomer.objects.get(
         customer_identifier=customer_identifier
     )
@@ -383,65 +408,14 @@ def _create_onboarding_token_for_launch(
     return onboarding_token
 
 
-def _deactivate_previous_tokens(user):
-    """
-    Deactivate previous refresh tokens for the user
-    """
-    AuthToken.objects.filter(
-        user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-    ).update(is_active=False)
-
-
-def _create_refresh_token(user):
-    """
-    Create and cache a new refresh token for the user
-    """
-    refresh_token = AuthToken.objects.create(
-        user=user,
-        auth_type=AuthTokenType.REFRESH.value,
-        last_used_at=timezone.now(),
-        is_active=True,
+def _issue_launch_tokens(user):
+    access_seconds = getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60) * 60
+    return issue_tokens(
+        user,
+        accept_invites=False,
+        access_cache_seconds=access_seconds,
+        refresh_cache_seconds=access_seconds * 24 * 7,
     )
-
-    refresh_token_encrypted = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(refresh_token.id)}
-    )
-
-    cache.set(
-        f"refresh_token_{str(refresh_token.id)}",
-        {"token": refresh_token_encrypted, "user": user},
-        timeout=getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60)
-        * 60
-        * 24
-        * 7,
-    )
-
-    return refresh_token_encrypted
-
-
-def _create_access_token(user):
-    """
-    Create and cache a new access token for the user
-    """
-
-    access_token = AuthToken.objects.create(
-        user=user,
-        auth_type=AuthTokenType.ACCESS.value,
-        last_used_at=timezone.now(),
-        is_active=True,
-    )
-
-    access_token_encrypted = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(access_token.id)}
-    )
-
-    cache.set(
-        f"access_token_{str(access_token.id)}",
-        {"token": access_token_encrypted, "user": user},
-        timeout=getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60) * 60,
-    )
-
-    return access_token_encrypted
 
 
 def _get_user_for_launch(aws_customer):
@@ -511,27 +485,26 @@ def process_aws_launch_software(registration_token):
         if not user:
             return None, "No user account found. Please complete signup first."
 
-        _deactivate_previous_tokens(user)
-        refresh_token_encrypted = _create_refresh_token(user)
-        access_token_encrypted = _create_access_token(user)
-
         response_data = {
-            "access": access_token_encrypted,
-            "refresh": refresh_token_encrypted,
+            **_issue_launch_tokens(user),
             "new_org": aws_customer.organization.is_new,
         }
 
         return response_data, None
 
     except Exception as e:
-        logger.error(f"Error processing AWS launch software: {str(e)}")
-        return None, f"Launch processing failed: {str(e)}"
+        # The text can carry the registration token or a provider error body.
+        logger.error(
+            "aws_marketplace_launch_processing_failed", error_type=type(e).__name__
+        )
+        return None, "Could not process the marketplace launch."
 
 
 def process_aws_onboarding(onboarding_token, email, full_name):
     """
     Process the AWS onboarding process
     """
+    email = _normalize_email(email)
     customer_identifier, product_code = get_onboarding_session(onboarding_token)
     process_aws_entitlements(customer_identifier, product_code)
     check_if_user_exists(email)

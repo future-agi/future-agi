@@ -251,14 +251,32 @@ class TestLegacyKbCreateHappyPath:
     def test_kb_created_without_files_is_scoped_to_caller_org(
         self, auth_client, allow_entitlements, stub_upload_pipeline, organization
     ):
-        response = auth_client.post(
-            KB_URL, {"name": "empty-kb"}, format="multipart"
-        )
+        response = auth_client.post(KB_URL, {"name": "empty-kb"}, format="multipart")
 
         assert response.status_code == status.HTTP_200_OK
         kb = KnowledgeBaseFile.objects.get(id=response.json()["result"]["kb_id"])
         assert kb.organization_id == organization.id
         assert kb.size == 0
+
+    def test_sdk_create_reports_kb_id_in_analytics_properties(
+        self, mocker, auth_client, allow_entitlements, stub_upload_pipeline
+    ):
+        track = mocker.patch(f"{MODULE}.track_mixpanel_event")
+
+        response = auth_client.post(
+            KB_URL,
+            {"name": "sdk-kb", "file": _upload()},
+            format="multipart",
+            HTTP_X_API_KEY="sdk-client",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        track.assert_called_once()
+        event, properties = track.call_args.args
+        assert event == "SDK_kb_create"
+        assert properties.get("kb_id") == str(result["kb_id"])
+        assert properties.get("file_ids") == result["file_ids"]
 
 
 @pytest.mark.integration
@@ -271,7 +289,7 @@ class TestLegacyKbSdkSnippet:
 
         assert response.status_code == status.HTTP_200_OK
         code = response.json()["result"]["code"]
-        assert "client.create_kb(name=\"snippet-kb\"" in code
+        assert 'client.create_kb(name="snippet-kb"' in code
         assert "from fi.kb.client import KnowledgeBase" in code
 
     def test_update_branch_is_selected_by_type_param(self, auth_client):

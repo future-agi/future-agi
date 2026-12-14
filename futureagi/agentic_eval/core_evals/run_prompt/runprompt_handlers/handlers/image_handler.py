@@ -22,6 +22,10 @@ import litellm
 import structlog
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from model_hub.utils.custom_model_credentials import (
+    check_litellm_payload_credentials,
+    require_string_api_key,
+)
 from tfc.utils.storage import upload_image_to_s3
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -194,15 +198,23 @@ class ImageHandler(BaseModelHandler):
             "prompt": prompt,
         }
 
-        # Add API key based on provider
+        # Add API key based on provider. Image generation passes only an API
+        # key, so a saved credential without one (AWS, Vertex AI or a custom
+        # endpoint) is refused rather than left on the environment's.
         api_key = self.context.api_key
         if isinstance(api_key, dict):
-            if "api_key" in api_key:
-                image_params["api_key"] = api_key["api_key"]
-            if "api_base" in api_key:
+            image_params["api_key"] = require_string_api_key(api_key)
+            if api_key.get("api_base"):
                 image_params["api_base"] = api_key["api_base"]
         elif api_key:
             image_params["api_key"] = api_key
+        has_credential = api_key not in (None, "")
+        if has_credential and self.context.provider:
+            # A saved key always goes to its own provider.
+            image_params["custom_llm_provider"] = self.context.provider
+        check_litellm_payload_credentials(
+            image_params, self.context.provider, org_credential=has_credential
+        )
 
         # Get configuration from run_prompt_config
         config = self.context.run_prompt_config or {}
@@ -252,7 +264,12 @@ class ImageHandler(BaseModelHandler):
         try:
             response = litellm.image_generation(**image_params, drop_params=True)
         except Exception as e:
-            self.logger.exception("Image generation failed", error=str(e))
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Image generation failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
         # Validate response is not None

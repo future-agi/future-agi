@@ -1,32 +1,43 @@
+import { Suspense } from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import CircularProgress from "@mui/material/CircularProgress";
 import Iconify from "src/components/iconify";
-import OSSUpgradeGate from "src/components/oss-upgrade-gate";
 import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
+import ContentSkeleton from "src/components/content-skeleton";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The upgrade preview only shows when a feature is locked, so it loads then.
+const OSSUpgradeGate = lazyWithRetry(
+  () => import("src/components/oss-upgrade-gate"),
+);
 
 const CONTACT_URL = "https://futureagi.com/talk-to-human";
 
 const CAPABILITY_PREVIEW = Object.freeze({
   [CAPABILITY.ERROR_FEED]: "errorFeed",
   [CAPABILITY.FALCON_AI]: "falconAI",
+  [CAPABILITY.INSTANT_EVAL]: "instantEval",
+  [CAPABILITY.INSIGHTS]: "insights",
 });
 
-export default function CapabilityGate({ feature, children }) {
+const GateLoading = () => (
+  <Stack
+    alignItems="center"
+    justifyContent="center"
+    sx={{ height: 1, minHeight: 240 }}
+  >
+    <ContentSkeleton variant="panel" />
+  </Stack>
+);
+
+// `label` names the feature in the fallback, so a user never reads its key.
+export default function CapabilityGate({ feature, label, children }) {
   const { data, isLoading, isError, refetch } = useCapabilities();
 
   if (isLoading) {
-    return (
-      <Stack
-        alignItems="center"
-        justifyContent="center"
-        sx={{ height: 1, minHeight: 240 }}
-      >
-        <CircularProgress size={32} />
-      </Stack>
-    );
+    return <GateLoading />;
   }
 
   // A transient /api/capabilities/ failure is not a denial — showing the
@@ -41,7 +52,7 @@ export default function CapabilityGate({ feature, children }) {
         sx={{ height: 1, minHeight: 240, px: 3, textAlign: "center" }}
       >
         <Iconify
-          icon="mdi:cloud-alert-outline"
+          icon="solar:cloud-cross-linear"
           sx={{ width: 48, height: 48, color: "text.secondary" }}
         />
         <Typography variant="body1">
@@ -68,7 +79,11 @@ export default function CapabilityGate({ feature, children }) {
 
   const previewFeature = CAPABILITY_PREVIEW[feature];
   if (previewFeature) {
-    return <OSSUpgradeGate feature={previewFeature} reasonCode={reasonCode} />;
+    return (
+      <Suspense fallback={<GateLoading />}>
+        <OSSUpgradeGate feature={previewFeature} reasonCode={reasonCode} />
+      </Suspense>
+    );
   }
 
   return (
@@ -79,14 +94,16 @@ export default function CapabilityGate({ feature, children }) {
       sx={{ height: 1, minHeight: 480, px: 3, textAlign: "center" }}
     >
       <Iconify
-        icon="mdi:rocket-launch-outline"
+        icon="solar:rocket-linear"
         sx={{ width: 64, height: 64, color: "primary.main" }}
       />
       <Typography variant="h5">This feature requires an upgrade.</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 480 }}>
-        {reasonCode
-          ? `Access to "${feature}" is restricted: ${reasonCode}.`
-          : `"${feature}" is not included in your current license. Upgrade to unlock this feature.`}
+        {label
+          ? `${label} is not included in your current license. Upgrade to unlock this feature.`
+          : reasonCode
+            ? `Access to "${feature}" is restricted: ${reasonCode}.`
+            : `"${feature}" is not included in your current license. Upgrade to unlock this feature.`}
       </Typography>
       <Button
         variant="contained"
@@ -103,5 +120,6 @@ export default function CapabilityGate({ feature, children }) {
 
 CapabilityGate.propTypes = {
   feature: PropTypes.string.isRequired,
+  label: PropTypes.string,
   children: PropTypes.node,
 };

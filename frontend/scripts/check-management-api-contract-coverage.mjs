@@ -27,8 +27,10 @@ const MIN_GROUP_PATHS = {
   "model-hub": 360,
   simulate: 100,
   // OTLP trace ingestion routes migrated to fi-collector; Django no longer serves them.
-  tracer: 154,
-  usage: 55,
+  // Retell webhook route removed in favour of polling.
+  tracer: 153,
+  // Unused internal support admin routes (subscription tiers, pricing, limits, organizations) removed.
+  usage: 48,
 };
 const MUTATION_METHODS = new Set(["post", "put", "patch"]);
 const NON_RESPONSE_OPTIONAL_METHODS = new Set(["delete"]);
@@ -242,7 +244,7 @@ const broadErrorResponseSchemas = operations.flatMap(
 );
 
 const unsupportedSchemaKeys = [];
-function walkSchema(value, pathParts = []) {
+function walkSchema(value, pathParts = [], propertyNames = false) {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
     value.forEach((item, index) => walkSchema(item, [...pathParts, index]));
@@ -251,10 +253,10 @@ function walkSchema(value, pathParts = []) {
 
   Object.entries(value).forEach(([key, child]) => {
     const nextPath = [...pathParts, key];
-    if (UNSUPPORTED_SWAGGER_2_SCHEMA_KEYS.has(key)) {
+    if (!propertyNames && UNSUPPORTED_SWAGGER_2_SCHEMA_KEYS.has(key)) {
       unsupportedSchemaKeys.push(nextPath.join("/"));
     }
-    walkSchema(child, nextPath);
+    walkSchema(child, nextPath, !propertyNames && key === "properties");
   });
 }
 walkSchema(swagger);

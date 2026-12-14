@@ -17,6 +17,8 @@ the primary-key prefix prunes too. A revert of either fails here, not as a prod
 OOM.
 """
 
+import pytest
+
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
 
@@ -72,6 +74,33 @@ def test_distinct_end_users_prunes_by_project():
     assert client.params.get("pids") == ("p1",)
 
 
+def test_distinct_end_users_batches_large_issue_without_losing_users():
+    class BoundedClient:
+        def __init__(self):
+            self.batches = []
+
+        def query(self, sql, parameters=None, settings=None):
+            tids = parameters["tids"]
+            assert len(tids) <= 1000
+            assert parameters["pids"] == ("p1",)
+            assert settings["use_skip_indexes_if_final"] == 1
+            self.batches.append(tids)
+
+            class Result:
+                result_rows = [(tid, "user-1") for tid in tids]
+
+            return Result()
+
+    client = BoundedClient()
+    trace_ids = [f"trace-{i}" for i in range(2501)]
+
+    result = _reader_with(client).distinct_end_users_by_trace_ids(trace_ids, ["p1"])
+
+    assert [len(batch) for batch in client.batches] == [1000, 1000, 501]
+    assert set().union(*map(set, client.batches)) == set(trace_ids)
+    assert result == {tid: {"user-1"} for tid in trace_ids}
+
+
 def test_trace_session_ids_is_final_oom_safe():
     client = _RecordingClient()
     _reader_with(client).trace_session_ids_by_trace_ids(["t1"])
@@ -84,6 +113,31 @@ def test_trace_session_ids_prunes_by_project():
     _reader_with(client).trace_session_ids_by_trace_ids(["t1"], ["p1"])
     _assert_final_oom_safe(client, "trace_id IN %(trace_ids)s")
     assert "project_id IN %(project_ids)s" in client.sql
+
+
+def test_trace_session_ids_batches_large_issue_and_keeps_first_root():
+    class BoundedClient:
+        def __init__(self):
+            self.batches = []
+
+        def query(self, sql, parameters=None, settings=None):
+            tids = parameters["trace_ids"]
+            assert len(tids) <= 1000
+            assert parameters["project_ids"] == ("p1",)
+            self.batches.append(tids)
+
+            class Result:
+                result_rows = [(tid, "session-1") for tid in tids]
+
+            return Result()
+
+    client = BoundedClient()
+    trace_ids = [f"trace-{i}" for i in range(2501)]
+
+    result = _reader_with(client).trace_session_ids_by_trace_ids(trace_ids, ["p1"])
+
+    assert [len(batch) for batch in client.batches] == [1000, 1000, 501]
+    assert result == dict.fromkeys(trace_ids, "session-1")
 
 
 def test_per_trace_root_span_start_times_is_final_oom_safe():
@@ -114,11 +168,14 @@ def test_session_trace_ids_is_final_oom_safe():
     _assert_final_oom_safe(client, "spans.project_id = %(p)s")
 
 
-def test_list_by_session_keeps_legacy_unscoped_contract():
+def test_list_by_session_refuses_an_unscoped_read():
+    # A session id can be held by several tenants: no project, no SQL.
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
     client = _RecordingClient()
-    _reader_with(client).list_by_session("s1")
-    assert "spans.project_id = %(project_id)s" not in client.sql
-    assert client.params == {"session_id": "s1"}
+    with pytest.raises(UnscopedSpanReadError):
+        _reader_with(client).list_by_session("s1")
+    assert client.sql is None
 
 
 def test_list_by_session_prunes_by_project_when_supplied():
@@ -197,7 +254,7 @@ def test_project_root_count_arrival_window_supports_half_open_end():
 # threading (half the fix) leaves the reader tests green while the hot-path reads
 # silently go unscoped again. One assertion per caller that owns a project_id.
 
-from unittest.mock import MagicMock, call, patch  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 from tracer.queries import feed  # noqa: E402
 
@@ -252,11 +309,3 @@ def test_root_input_texts_threads_project():
     with patch.object(feed, "_get_root_spans_batch", return_value={}) as roots:
         feed._root_input_texts(["t1", "t2"], "p1")
     roots.assert_called_once_with(["t1", "t2"], "p1")
-
-
-def test_distribution_shift_threads_project_on_both_reads():
-    # Overview pattern-summary path (_insight_distribution_shift): both the
-    # failing totals read and the baseline totals read must pin the project.
-    with patch.object(feed, "_get_trace_totals_batch", return_value={}) as totals:
-        feed._insight_distribution_shift(["t1"], ["b1"], "latency", "p1")
-    assert totals.call_args_list == [call(["t1"], "p1"), call(["b1"], "p1")]

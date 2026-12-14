@@ -121,7 +121,7 @@ def test_voice_list_endpoint_binds_v2_service_when_routing_is_disabled(monkeypat
     legacy_factory = _legacy_factory()
     list_impl = MagicMock(return_value="voice-result")
 
-    monkeypatch.setattr(trace_view.Project.objects, "get", MagicMock())
+    monkeypatch.setattr(trace_view, "_project_queryset_for_request", MagicMock())
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", v2_factory)
     monkeypatch.setattr(trace_view, "AnalyticsQueryService", legacy_factory)
     monkeypatch.setattr(trace_view.TraceView, "_list_voice_calls_clickhouse", list_impl)
@@ -163,7 +163,7 @@ def test_trace_detail_binds_v2_handler_and_service_when_routing_is_disabled(
     request = SimpleNamespace()
     view.request = request
 
-    response = view.retrieve(request, pk="trace-1")
+    response = unwrap(trace_view.TraceView.retrieve)(view, request, pk="trace-1")
 
     assert response == ("ok", {"trace": {"id": "trace-1"}})
     assert isinstance(captured["handler"], TraceDetailHandlerV2)

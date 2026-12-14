@@ -1,11 +1,11 @@
 import logging
-import os
-import tempfile
 from typing import Any, Optional
 
 import requests
 
+from integrations.services import outbound
 from integrations.services.base import BaseIntegrationService, register_service
+from tfc.utils.ssrf_guard import SsrfBlocked
 
 logger = logging.getLogger(__name__)
 
@@ -37,32 +37,16 @@ class LangfuseService(BaseIntegrationService):
         params: Optional[dict] = None,
     ) -> requests.Response:
         url = f"{host_url.rstrip('/')}{path}"
-        verify: Any = True
-        tmp_path = None
-
-        if ca_certificate and ca_certificate.strip():
-            tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".pem", delete=False)
-            tmp.write(ca_certificate)
-            tmp.close()
-            tmp_path = tmp.name
-            verify = tmp_path
-
-        try:
-            response = requests.request(
-                method=method,
-                url=url,
-                auth=self._get_auth(credentials),
-                params=params,
-                timeout=self.TIMEOUT,
-                verify=verify,
-            )
-            return response
-        finally:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+        # The connection goes only to the checked address, every redirect hop
+        # is checked again, and a custom CA bundle replaces the default one.
+        return outbound.request(
+            method=method,
+            url=url,
+            auth=self._get_auth(credentials),
+            params=params,
+            timeout=self.TIMEOUT,
+            ca_certificate=ca_certificate,
+        )
 
     def validate_credentials(
         self,
@@ -136,6 +120,8 @@ class LangfuseService(BaseIntegrationService):
                 "valid": False,
                 "error": "Connection timed out. Please try again.",
             }
+        except SsrfBlocked:
+            return {"valid": False, "error": outbound.HOST_URL_NOT_ALLOWED}
         except Exception as e:
             logger.exception("Unexpected error validating Langfuse credentials")
             return {

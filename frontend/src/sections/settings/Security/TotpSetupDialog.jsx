@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { emptyRequestBody } from "src/auth/passkey-requests";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -37,7 +38,10 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
   // Fetch setup data when dialog opens
   const { mutate: fetchSetup, isPending: isSettingUp } = useMutation({
     mutationFn: async () => {
-      const response = await axios.post(endpoints.twoFactor.totp.setup);
+      const response = await axios.post(
+        endpoints.twoFactor.totp.setup,
+        emptyRequestBody(),
+      );
       return response.data;
     },
     onSuccess: (data) => {
@@ -124,7 +128,8 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
       <Dialog
         open={open && !recoveryDialogOpen}
         onClose={handleDialogClose}
-        maxWidth="sm"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 720 } }}
         fullWidth
       >
         <DialogTitle>
@@ -213,7 +218,11 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                   <Tooltip title={secretCopied ? "Copied!" : "Copy secret"}>
                     <IconButton size="small" onClick={handleCopySecret}>
                       <Iconify
-                        icon={secretCopied ? "mdi:check" : "mdi:content-copy"}
+                        icon={
+                          secretCopied
+                            ? "solar:check-linear"
+                            : "solar:copy-linear"
+                        }
                         sx={{ width: "18px", height: "18px" }}
                       />
                     </IconButton>

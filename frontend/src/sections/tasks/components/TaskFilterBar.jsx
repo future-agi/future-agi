@@ -13,6 +13,7 @@ import { getRandomId } from "src/utils/utils";
 import TraceFilterPanel, {
   findTraceFilterProperty,
   parseMapFilterValue,
+  serializeFilterSet,
   useTraceFilterProperties,
 } from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import {
@@ -120,11 +121,70 @@ const OP_DISPLAY = {
 // Panel filter → form row(s). List/range ops keep array `filterValue`;
 // no-value ops drop it; other ops explode into one scalar row per value.
 // eslint-disable-next-line react-refresh/only-export-components
-export function convertNewToOld(newFilters, { rowType } = {}) {
+export function convertNewToOld(
+  newFilters,
+  { rowType, previousRows = [] } = {},
+) {
+  // Display hydration turns legacy string equals into a multi-select "in".
+  // Applying a change to a *different* chip must not rewrite that clause.
+  // The text editor can reconstruct chips without their source slot: match
+  // identical clauses first and consume each occurrence only once.
+  const filters = (newFilters || []).filter((f) => f?.field);
+  const originals = previousRows
+    .filter((row) => row?.storedFilterList)
+    .map((row) => ({
+      row,
+      panel: convertOldToNew([row], { rowType })[0],
+    }))
+    .filter(({ panel }) => panel);
+  const remaining = new Set(originals);
+  const matches = new Map();
+  for (const f of filters) {
+    const original = originals.find(
+      ({ row }) =>
+        f.storedFilterList === row.storedFilterList &&
+        f.storedFilterIndex === row.storedFilterIndex,
+    );
+    if (original) {
+      matches.set(f, original);
+      remaining.delete(original);
+    }
+  }
+  for (const f of filters) {
+    if (matches.has(f)) continue;
+    const original = [...remaining].find(
+      ({ panel }) => serializeFilterSet([panel]) === serializeFilterSet([f]),
+    );
+    if (original) {
+      matches.set(f, original);
+      remaining.delete(original);
+    }
+  }
   const isVoiceCalls = String(rowType || "").toLowerCase() === "voicecalls";
   const out = [];
-  (newFilters || []).forEach((f) => {
-    if (!f?.field) return;
+  filters.forEach((f) => {
+    let slot = f;
+    const previous = matches.get(f);
+    if (
+      previous &&
+      serializeFilterSet([previous.panel]) === serializeFilterSet([f])
+    ) {
+      out.push(previous.row);
+      return;
+    }
+    // If a text edit lost slot metadata but still refers to one unambiguous
+    // existing field, keep the edited restriction in its original list.
+    if (!previous && !f.storedFilterList) {
+      const candidates = [...remaining].filter(
+        ({ panel }) =>
+          panel.field === f.field && panel.apiColType === f.apiColType,
+      );
+      if (candidates.length === 1) {
+        const [{ row }] = candidates;
+        slot = row;
+        remaining.delete(candidates[0]);
+      }
+    }
     // A simulator project still exposes raw span attributes. Matching an
     // attribute named `call.status` must not turn it into the normalized
     // lifecycle SYSTEM_METRIC merely because the row type is voiceCalls.
@@ -149,6 +209,10 @@ export function convertNewToOld(newFilters, { rowType } = {}) {
       voiceField ? toVoiceCallApiValue(canonicalField, value) : value;
 
     const base = {
+      ...(slot.storedFilterList && {
+        storedFilterList: slot.storedFilterList,
+        storedFilterIndex: slot.storedFilterIndex,
+      }),
       property: isAttribute ? "attributes" : canonicalField,
       propertyId: canonicalField,
       ...(f.registryId || f.property_id
@@ -260,15 +324,11 @@ export function convertNewToOld(newFilters, { rowType } = {}) {
 }
 
 // ── form filter → new panel format ──
-// One form row → one panel row. Only ops with a natural multi-value shape
-// (range, list, or string equals/not_equals just rewritten to in/not_in via
-// HYDRATE_STRING_OP) collapse same-(field, op) rows into one multi-value
-// panel row — grouping any other op (e.g. not_contains) would let the chip
-// + panel UI fold "exclude A AND exclude B" into a single "[A, B]" row.
+// Keep each AND clause separate; list values belong to their own row and
+// separate range clauses must never overwrite one another on edit-open.
 // eslint-disable-next-line react-refresh/only-export-components
 export function convertOldToNew(oldFilters, { rowType } = {}) {
   const isVoiceCalls = String(rowType || "").toLowerCase() === "voicecalls";
-  const groups = new Map();
   const result = [];
   (oldFilters || []).forEach((f) => {
     if (!f) return;
@@ -302,51 +362,26 @@ export function convertOldToNew(oldFilters, { rowType } = {}) {
       op = HYDRATE_STRING_OP[op];
     }
 
-    const isMultiValueOp =
-      RANGE_OPS.has(op) || LIST_OPS.has(op) || Boolean(hydrated);
-
-    let entry;
-    if (isMultiValueOp) {
-      const key = `${registryId || "legacy"}|${field}|${op}|${category}`;
-      entry = groups.get(key);
-      if (!entry) {
-        entry = {
-          field,
-          ...(registryId ? { registryId } : {}),
-          fieldLabel: voiceField?.label || f.fieldLabel || field,
-          fieldType,
-          fieldCategory: category,
-          apiColType:
-            voiceField?.apiColType ||
-            resolveApiColType(
-              f.apiColType || f?.filterConfig?.colType,
-              category,
-            ),
-          operator: op,
-          value: [],
-          valueTypes: [],
-        };
-        groups.set(key, entry);
-        result.push(entry);
-      }
-    } else {
-      entry = {
-        field,
-        ...(registryId ? { registryId } : {}),
-        fieldLabel: voiceField?.label || f.fieldLabel || field,
-        fieldType,
-        fieldCategory: category,
-        // Preserved so the panel re-renders the right chip on edit-open.
-        apiColType: resolveApiColType(
-          voiceField?.apiColType || f.apiColType || f?.filterConfig?.colType,
-          category,
-        ),
-        operator: op,
-        value: [],
-        valueTypes: [],
-      };
-      result.push(entry);
-    }
+    const entry = {
+      ...(f.storedFilterList && {
+        storedFilterList: f.storedFilterList,
+        storedFilterIndex: f.storedFilterIndex,
+      }),
+      field,
+      ...(registryId ? { registryId } : {}),
+      fieldLabel: voiceField?.label || f.fieldLabel || field,
+      fieldType,
+      fieldCategory: category,
+      // Preserved so the panel re-renders the right chip on edit-open.
+      apiColType: resolveApiColType(
+        voiceField?.apiColType || f.apiColType || f?.filterConfig?.colType,
+        category,
+      ),
+      operator: op,
+      value: [],
+      valueTypes: [],
+    };
+    result.push(entry);
 
     if (NO_VALUE_OPS.has(op)) return;
 
@@ -389,34 +424,31 @@ const FilterChip = ({ filter, onRemove }) => {
 
   return (
     <Box
-      sx={(theme) => ({
+      sx={() => ({
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
         px: 0.75,
         py: 0.25,
-        bgcolor:
-          theme.palette.mode === "dark"
-            ? "rgba(255,255,255,0.06)"
-            : "rgba(0,0,0,0.04)",
+        bgcolor: "background.neutral",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "6px",
-        fontSize: 11,
+        fontSize: 12,
         color: "text.primary",
         whiteSpace: "nowrap",
         minHeight: 26,
       })}
     >
       <Iconify
-        icon="mdi:filter-variant"
+        icon="solar:filter-linear"
         width={12}
         sx={{ color: "text.disabled" }}
       />
       <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
         {filter.fieldName || filter.fieldLabel || filter.field}
       </Typography>
-      <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
         {opLabel}
       </Typography>
       <Typography
@@ -432,7 +464,7 @@ const FilterChip = ({ filter, onRemove }) => {
         {valueStr}
       </Typography>
       <Iconify
-        icon="mdi:close"
+        icon="solar:close-linear"
         width={12}
         sx={{
           cursor: "pointer",
@@ -484,6 +516,7 @@ const TaskFilterBar = ({
   projectId,
   isSimulator = false,
   rowType,
+  toolbarStart,
 }) => {
   // Read the form filters (old format) and mirror them in local state (new format).
   const formFilters = useWatch({ control, name: "filters" });
@@ -577,12 +610,16 @@ const TaskFilterBar = ({
     (next) => {
       setPanelFilters(next || []);
       suppressNextSync.current = true;
-      setValue("filters", convertNewToOld(next, { rowType }), {
-        shouldDirty: true,
-        shouldValidate: false,
-      });
+      setValue(
+        "filters",
+        convertNewToOld(next, { rowType, previousRows: formFilters || [] }),
+        {
+          shouldDirty: true,
+          shouldValidate: false,
+        },
+      );
     },
-    [setValue, rowType],
+    [setValue, rowType, formFilters],
   );
 
   const handleRemove = useCallback(
@@ -625,7 +662,31 @@ const TaskFilterBar = ({
 
   return (
     <Box ref={barRef} sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      {hasFilters ? (
+      {(toolbarStart || !hasFilters) && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          {toolbarStart}
+          <Button
+            onClick={openPanel}
+            variant="outlined"
+            size="small"
+            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+            sx={{
+              width: "fit-content",
+              flexShrink: 0,
+              borderColor: "divider",
+              color: "text.secondary",
+              "&:hover": {
+                borderColor: "text.disabled",
+                bgcolor: "action.hover",
+                color: "text.primary",
+              },
+            }}
+          >
+            Add filter
+          </Button>
+        </Box>
+      )}
+      {hasFilters && (
         <Box
           sx={{
             display: "flex",
@@ -642,46 +703,40 @@ const TaskFilterBar = ({
             />
           ))}
 
-          <Box
-            component="button"
-            type="button"
-            onClick={openPanel}
-            sx={(theme) => ({
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 26,
-              height: 26,
-              p: 0,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "6px",
-              bgcolor:
-                theme.palette.mode === "dark"
-                  ? "rgba(255,255,255,0.04)"
-                  : "background.paper",
-              color: "text.secondary",
-              cursor: "pointer",
-              "&:hover": {
-                color: "text.primary",
-                bgcolor:
-                  theme.palette.mode === "dark"
-                    ? "rgba(255,255,255,0.08)"
-                    : "action.hover",
-                borderColor: "text.disabled",
-              },
-            })}
-          >
-            <Iconify icon="mdi:plus" width={14} />
-          </Box>
+          {!toolbarStart && (
+            <Box
+              component="button"
+              type="button"
+              onClick={openPanel}
+              sx={() => ({
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 26,
+                height: 26,
+                p: 0,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "6px",
+                bgcolor: "background.paper",
+                color: "text.secondary",
+                cursor: "pointer",
+                "&:hover": {
+                  color: "text.primary",
+                  bgcolor: "action.hover",
+                  borderColor: "text.disabled",
+                },
+              })}
+            >
+              <Iconify icon="solar:add-linear" width={14} />
+            </Box>
+          )}
 
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
             onClick={handleClear}
             sx={{
-              textTransform: "none",
-              fontSize: 12,
               color: "text.secondary",
               minWidth: "auto",
               p: 0,
@@ -691,29 +746,6 @@ const TaskFilterBar = ({
             Clear
           </Button>
         </Box>
-      ) : (
-        <Button
-          onClick={openPanel}
-          variant="outlined"
-          size="small"
-          startIcon={<Iconify icon="mdi:filter-variant" width={14} />}
-          sx={{
-            textTransform: "none",
-            fontWeight: 500,
-            fontSize: "12px",
-            height: 30,
-            width: "fit-content",
-            borderColor: "divider",
-            color: "text.secondary",
-            "&:hover": {
-              borderColor: "text.disabled",
-              bgcolor: "action.hover",
-              color: "text.primary",
-            },
-          }}
-        >
-          Add filter
-        </Button>
       )}
 
       <TraceFilterPanel
@@ -746,6 +778,7 @@ TaskFilterBar.propTypes = {
   projectId: PropTypes.string,
   isSimulator: PropTypes.bool,
   rowType: PropTypes.string,
+  toolbarStart: PropTypes.node,
 };
 
 export default TaskFilterBar;

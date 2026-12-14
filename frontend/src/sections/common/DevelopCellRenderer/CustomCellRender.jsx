@@ -25,7 +25,7 @@ import {
   RefreshStatus,
 } from "./CellRenderers/cellRendererHelper";
 import { useRowHover } from "src/hooks/use-row-hover";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsCodeEvalColumn } from "./useIsCodeEvalColumn";
 import JsonCellRenderer from "./CellRenderers/JsonCellRenderer";
 import FileCellRenderer from "./CellRenderers/FileCellRenderer";
 import PersonaCellRenderer from "./CellRenderers/PersonaCellRenderer";
@@ -51,36 +51,13 @@ const CustomCellRender = (props) => {
   const isFutureAgiEval = evalTag.includes("futureagi");
 
   // Detect code-eval columns so we can hide "Add feedback" — code evals
-  // don't expose a feedback surface. We look up the eval_type via the
-  // cached saved-evals list (queryKey set in getEvalsList.jsx). The
-  // cache stores the raw axios response (not the `select`-transformed
-  // data), so we have to dig through `data.data.result.evals`. This is
-  // a synchronous read from the react-query cache so it adds no network
-  // cost when the cache is already populated by EvaluationDrawer or
-  // DatapointDrawerV2.
-  const queryClient = useQueryClient();
-  const isCodeEvalColumn = (() => {
-    const sourceId = column?.sourceId || column?.source_id;
-    if (!sourceId) return false;
-    const queries = queryClient.getQueriesData({
-      queryKey: ["develop", "user-eval-list"],
-    });
-    for (const [, raw] of queries) {
-      // Support both shapes: raw axios response and select-transformed.
-      const evals =
-        raw?.data?.result?.evals || raw?.result?.evals || raw?.evals || [];
-      const match = evals.find(
-        (e) =>
-          e.id === sourceId ||
-          e.user_eval_id === sourceId ||
-          e.userEvalId === sourceId,
-      );
-      if (match) {
-        return (match.eval_type || match.evalType) === "code";
-      }
-    }
-    return false;
-  })();
+  // don't expose a feedback surface. The eval_type comes from the cached
+  // saved-evals list (queryKey set in getEvalsList.jsx), which the grid
+  // warms on open. The cell subscribes to that list, so it updates when the
+  // list arrives after the cell has rendered; it adds no network cost.
+  const isCodeEvalColumn = useIsCodeEvalColumn(
+    column?.sourceId || column?.source_id,
+  );
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
   const choicesMap = props?.column?.colDef?.col?.choices_map;
@@ -177,13 +154,11 @@ const CustomCellRender = (props) => {
           <Button
             onClick={() => setExpanded(!expanded)}
             sx={{
-              textTransform: "none",
               p: 0,
               mt: 0.5,
               minWidth: "auto",
               color: "text.primary",
               textDecoration: "underline",
-              fontSize: "14px",
               "&:hover": {
                 backgroundColor: "transparent",
               },

@@ -3,11 +3,16 @@ import json
 import structlog
 from django.core.cache import cache
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -38,7 +43,12 @@ logger = structlog.get_logger(__name__)
 class PasskeyRegisterOptionsView(APIView):
     """POST /accounts/passkey/register/options/ - Get registration options."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -52,15 +62,18 @@ class PasskeyRegisterOptionsView(APIView):
             return Response(options_json)
         except Exception as e:
             logger.exception("passkey_register_options_failed", error=str(e))
-            return self._gm.bad_request(
-                "Failed to generate registration options."
-            )
+            return self._gm.bad_request("Failed to generate registration options.")
 
 
 class PasskeyRegisterVerifyView(APIView):
     """POST /accounts/passkey/register/verify/ - Verify registration."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -119,7 +132,7 @@ class PasskeyRegisterVerifyView(APIView):
 class PasskeyListView(APIView):
     """GET /accounts/passkeys/ - List user's passkeys."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresPersonalSignIn]
 
     @validated_request(
         responses={
@@ -138,6 +151,14 @@ class PasskeyDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
+        if self.request.method in {"PATCH", "DELETE"}:
+            permission_classes.append(RequiresIndependentAuth)
+            permission_classes.append(RequiresPersonalSignIn)
+            permission_classes.append(RequiresUserSignIn)
+        return [permission() for permission in permission_classes]
 
     @validated_request(
         request_serializer=PasskeyRenameSerializer,
@@ -192,9 +213,7 @@ class PasskeyAuthenticateOptionsView(APIView):
             return Response(options_json)
         except Exception as e:
             logger.exception("passkey_auth_options_failed", error=str(e))
-            return self._gm.bad_request(
-                "Failed to generate authentication options."
-            )
+            return self._gm.bad_request("Failed to generate authentication options.")
 
 
 class PasskeyAuthenticateVerifyView(APIView):

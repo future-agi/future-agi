@@ -11,17 +11,22 @@ from tqdm import tqdm
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 import structlog
+from evaluations.engine.refusals import input_too_large_refusal
+from model_hub.utils.optimization_scope import optimization_metrics
 
 logger = structlog.get_logger(__name__)
 
 PROMPT_OPTIMIZER_THREAD_WORKER_COUNT = 2
 
-from agentic_eval.core_evals.fi_evals import *
 from model_hub.models.develop_dataset import Column
-from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.views.eval_runner import EvaluationRunner
+
 try:
-    from ee.usage.utils.usage_entries import APICallStatusChoices, APICallTypeChoices, log_api_call
+    from ee.usage.utils.usage_entries import (
+        APICallStatusChoices,
+        APICallTypeChoices,
+        log_api_call,
+    )
 except ImportError:
     APICallStatusChoices = None
     APICallTypeChoices = None
@@ -203,9 +208,8 @@ class PromptOptimizer:
         self.train_data = train_data
         self.variables = variables
         self.optimizer = optimizer
-        self.user_eval_metrics = UserEvalMetric.objects.filter(
-            id__in=optimizer.user_eval_template_ids.all()
-        ).select_related("template")
+        self.dataset = optimizer.dataset
+        self.user_eval_metrics = optimization_metrics(optimizer)
         self.client = LLM(
             model_name=model_name,
             temperature=temperature,
@@ -230,9 +234,13 @@ class PromptOptimizer:
 
         all_judgements = []
         scores = []
+        # A metric refused before anything was sent is not measured: it gets a
+        # judgement saying so, but no score.
+        refusal = None
 
         # Process each evaluation metric
         for eval_metric in self.user_eval_metrics:
+            api_call_log_row = None
             try:
                 # Get the evaluation template configuration
                 eval_template = eval_metric.template
@@ -250,11 +258,14 @@ class PromptOptimizer:
                     source="optimization",
                     source_id=eval_metric.id,
                     source_configs=user_eval_metric_config["mapping"],
+                    organization_id=self.dataset.organization_id,
+                    workspace_id=self.dataset.workspace_id,
                 )
                 runner.eval_template = eval_template
                 # Get the evaluation class and run evaluation
                 eval_class_name = eval_config.get("eval_type_id")
                 from evaluations.engine.registry import get_eval_class, is_registered
+
                 if not is_registered(eval_class_name):
                     continue
                 eval_class = get_eval_class(eval_class_name)
@@ -274,9 +285,13 @@ class PromptOptimizer:
                 )
 
                 cols = Column.objects.filter(
-                    id__in=user_eval_metric_config["mapping"].values()
+                    id__in=user_eval_metric_config["mapping"].values(),
+                    dataset=self.dataset,
+                    dataset__organization_id=self.dataset.organization_id,
+                    dataset__workspace_id=self.dataset.workspace_id,
+                    dataset__deleted=False,
                 ).values("id", "data_type")
-                col_map = {col["id"]: col["data_type"] for col in cols}
+                col_map = {str(col["id"]): col["data_type"] for col in cols}
                 input_types = {
                     key: col_map.get(str(value))
                     if col_map.get(str(value)) in ["image", "audio"]
@@ -285,12 +300,12 @@ class PromptOptimizer:
                 }
                 config = {"mappings": run_params, "input_data_types": input_types}
                 api_call_log_row = log_api_call(
-                    organization=eval_metric.organization,
+                    organization=self.dataset.organization,
                     api_call_type=APICallTypeChoices.OPTIMISATION_EVALUATION.value,
                     source="optimization",
                     source_id=eval_metric.template.id,
                     config=config,
-                    workspace=eval_metric.workspace,
+                    workspace=self.dataset.workspace,
                 )
 
                 if not api_call_log_row:
@@ -333,10 +348,22 @@ class PromptOptimizer:
                 scores.append(score)
 
             except Exception as e:
+                refused = input_too_large_refusal(e)
+                if refused:
+                    refusal = refusal or refused
+                    self._record_not_measured(
+                        eval_metric, api_call_log_row, refused, all_judgements
+                    )
+                    continue
                 logger.exception(
                     f"Error processing evaluation metric {eval_metric.id}: {str(e)}"
                 )
                 continue
+
+        if not scores and refusal is not None:
+            # Nothing was measured: stop with the refusal, not a made-up score.
+            raise refusal
+
         # Format aggregated judgement criterias
         aggregated_judgement_criterias = self._format_judgements(all_judgements)
 
@@ -344,6 +371,33 @@ class PromptOptimizer:
         aggregated_score = round((sum(scores) / len(scores)) * 100, 2)
 
         return aggregated_judgement_criterias, aggregated_score
+
+    def _record_not_measured(
+        self, eval_metric, api_call_log_row, refusal, all_judgements
+    ):
+        """Record a metric whose eval refused its input: logged, never scored."""
+        reason = f"Not measured: {refusal}"
+        logger.info(
+            "optimization_metric_not_measured",
+            metric_id=str(eval_metric.id),
+            code=getattr(refusal, "code", None),
+        )
+        if api_call_log_row is not None:
+            config_dict = json.loads(api_call_log_row.config)
+            config_dict["output"] = {"output": None, "reason": reason}
+            api_call_log_row.config = json.dumps(config_dict)
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            api_call_log_row.save(update_fields=["config", "status"])
+        eval_template = eval_metric.template
+        all_judgements.append(
+            {
+                "criteria": eval_template.description
+                if not hasattr(eval_template, "criteria")
+                else eval_template.criteria,
+                "judgment": reason,
+                "score": None,
+            }
+        )
 
     def _setup_eval_params(
         self,
