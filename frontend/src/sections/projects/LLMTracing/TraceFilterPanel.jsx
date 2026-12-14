@@ -147,10 +147,23 @@ const filterValueAdapterMetricName = (source, propertyId, metricType) => {
   );
 };
 
-const filterValueTransportSource = (source, metricType) =>
-  source === "sessions" && metricType === "custom_attribute"
-    ? "traces"
-    : source;
+// eslint-disable-next-line react-refresh/only-export-components
+export const filterValueTransportSource = (source, metricType, registryId) => {
+  if (
+    (source === "sessions" || source === "users") &&
+    typeof registryId === "string" &&
+    registryId.startsWith("system_attribute:traces:")
+  ) {
+    return "traces";
+  }
+  if (
+    (source === "sessions" || source === "users") &&
+    metricType === "custom_attribute"
+  ) {
+    return "traces";
+  }
+  return source;
+};
 
 const defaultPropertyNamespace = (tab, source) => {
   if (tab === "voiceCalls") return "voice_calls";
@@ -3406,7 +3419,11 @@ function ValuePicker({
 
   const isSessionFreeTextField =
     !hasStaticChoices && SESSION_FREE_TEXT_FIELDS.has(propertyId);
-  const filterValueSource = filterValueTransportSource(source, metricType);
+  const filterValueSource = filterValueTransportSource(
+    source,
+    metricType,
+    property?.registryId,
+  );
   const filterValueMetricName = filterValueAdapterMetricName(
     filterValueSource,
     propertyId,
@@ -5335,6 +5352,7 @@ const TraceFilterPanel = ({
   const queryValueSource = filterValueTransportSource(
     source === "dataset" ? "dataset_column" : source,
     queryMetricType,
+    queryFieldProp?.registryId,
   );
   const queryValueMetricName = filterValueAdapterMetricName(
     queryValueSource,

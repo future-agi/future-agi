@@ -15,6 +15,7 @@ name an account or a resource, not a credential.
 
 import logging
 import re
+from typing import Any
 
 TOKEN_PLACEHOLDER = "[token]"
 
@@ -25,7 +26,10 @@ _TOKEN_PATH = re.compile(
     r"("
     r"/accounts/(?:activate|password-reset-confirm|accept-invitation)/"
     r"[^/?#\s\"']+/"
+    r"|/auth/jwt/(?:invitation/(?:accept|set-password)|verify)/"
+    r"[^/?#\s\"']+/"
     r"|/tracer/shared/"
+    r"|(?:(?<=^)|(?<=[\s\"'(\[=]))(?:https?://[^/?#\s\"']+)?/shared/"
     r"|/simulate/api/harness/ingress/"
     r")[^/?#\s\"']+"
 )
@@ -44,21 +48,58 @@ def redact_token_path(text: str) -> str:
     return _TOKEN_PATH.sub(r"\g<1>" + TOKEN_PLACEHOLDER, text)
 
 
-def _redact_arg(value: object) -> object:
-    return redact_token_path(value) if isinstance(value, str) else value
+def redact_request_path(request: Any) -> str:
+    """Return the request path with update detail IDs and capability tokens redacted."""
+    from tfc.telemetry.middleware import recorded_path
+
+    return redact_token_path(recorded_path(request))
+
+
+def _redact_text(value: str, raw_path: str | None, safe_path: str | None) -> str:
+    if raw_path and safe_path is not None and raw_path != safe_path:
+        value = value.replace(raw_path, safe_path)
+    return redact_token_path(value)
+
+
+def _redact_arg(
+    value: object, raw_path: str | None = None, safe_path: str | None = None
+) -> object:
+    return _redact_text(value, raw_path, safe_path) if isinstance(value, str) else value
+
+
+def _record_request_paths(record: logging.LogRecord) -> tuple[str | None, str | None]:
+    request = getattr(record, "request", None)
+    if request is None:
+        return None, None
+    raw_path = getattr(request, "path", None)
+    path_info = getattr(request, "path_info", None)
+    meta = getattr(request, "META", None)
+    method = getattr(request, "method", None)
+    if (
+        not isinstance(raw_path, str)
+        or not isinstance(path_info, str)
+        or not isinstance(meta, dict)
+        or not isinstance(method, str)
+    ):
+        return None, None
+    return raw_path, redact_request_path(request)
 
 
 class TokenPathFilter(logging.Filter):
-    """Redact token paths in a stdlib record's message and arguments."""
+    """Redact token paths and sensitive update detail IDs in stdlib log records."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        raw_path, safe_path = _record_request_paths(record)
         if isinstance(record.msg, str):
-            record.msg = redact_token_path(record.msg)
+            record.msg = _redact_text(record.msg, raw_path, safe_path)
         args = record.args
         if isinstance(args, tuple):
-            record.args = tuple(_redact_arg(arg) for arg in args)
+            record.args = tuple(_redact_arg(arg, raw_path, safe_path) for arg in args)
         elif isinstance(args, dict):
-            record.args = {key: _redact_arg(value) for key, value in args.items()}
+            record.args = {
+                key: _redact_arg(value, raw_path, safe_path)
+                for key, value in args.items()
+            }
         return True
 
 

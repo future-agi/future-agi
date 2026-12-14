@@ -1,20 +1,22 @@
 import json
+import math
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
 import numpy as np
 import structlog
-from django.db.models import Count, F, Sum
+from django.db.models import Case, Count, F, FloatField, Q, Sum, Value, When
 
-logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.clickhouse import ClickHouseClientSingleton
+
+logger = structlog.get_logger(__name__)
 
 
 def add_one_day_in_date(date_str):
@@ -964,11 +966,18 @@ def get_choices_stats(
     return {"result": result, "total_avg": total_avg}
 
 
+# Legacy run-prompt cells written before millisecond standardization stored
+# latency in seconds (fractional values < 10s). Current writers always store
+# milliseconds (pinned by test_response_time_units.py).
+_LEGACY_SECONDS_THRESHOLD_MS = 10.0
+
+
 def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     result = []
     total_tokens = 0
     total_cost = 0
-    total_time = 0
+    total_time = 0.0
+    total_timed_cells = 0
     total_cells = 0
 
     def process_run_prompter(run_prompter):
@@ -985,12 +994,38 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
         ).aggregate(
             total_prompt_tokens=Sum(F("prompt_tokens"), default=0),
             total_completion_tokens=Sum(F("completion_tokens"), default=0),
-            total_response_time=Sum(F("response_time"), default=0),
+            total_response_time=Sum(
+                Case(
+                    When(
+                        response_time__gt=0,
+                        response_time__lt=_LEGACY_SECONDS_THRESHOLD_MS,
+                        then=F("response_time") * 1000.0,
+                    ),
+                    When(
+                        response_time__gte=_LEGACY_SECONDS_THRESHOLD_MS,
+                        then=F("response_time"),
+                    ),
+                    default=Value(0.0),
+                    output_field=FloatField(),
+                ),
+                default=0.0,
+            ),
+            timed_cells_count=Count("id", filter=Q(response_time__gt=0)),
             cells_count=Count("id"),
         )
 
         cells_count = cells_stats.get("cells_count", 0)
-        total_response_time = cells_stats.get("total_response_time", 0)
+        timed_cells_count = cells_stats.get("timed_cells_count", 0)
+        raw_response_time = cells_stats.get("total_response_time")
+        if (
+            timed_cells_count > 0
+            and raw_response_time is not None
+            and math.isfinite(float(raw_response_time))
+        ):
+            total_response_time = float(raw_response_time)
+        else:
+            total_response_time = 0.0
+            timed_cells_count = 0
         total_prompt_tokens = cells_stats.get("total_prompt_tokens", 0)
         total_completion_tokens = cells_stats.get("total_completion_tokens", 0)
 
@@ -1026,26 +1061,37 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
                 calculated_cost.get("total_cost", 0) if calculated_cost else 0
             ),
             "total_response_time": total_response_time,
+            "timed_cells_count": timed_cells_count,
             "cells_count": cells_count,
             "total_tokens": total_prompt_tokens + total_completion_tokens,
         }
 
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        future_to_prompter = {
-            executor.submit(process_run_prompter, rp): rp for rp in run_prompters
-        }
-        for future in as_completed(future_to_prompter):
-            res = future.result()
-            result.append(res["prompt_result"])
-            total_cost += res["calculated_cost"]
-            total_time += res["total_response_time"]
-            total_cells += res["cells_count"]
-            total_tokens += res["total_tokens"]
+    prompters_list = list(run_prompters)
+    if len(prompters_list) <= 1:
+        responses = [process_run_prompter(rp) for rp in prompters_list]
+    else:
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            future_to_prompter = {
+                executor.submit(process_run_prompter, rp): rp for rp in prompters_list
+            }
+            responses = [future.result() for future in as_completed(future_to_prompter)]
+    for res in responses:
+        result.append(res["prompt_result"])
+        total_cost += res["calculated_cost"]
+        total_time += res["total_response_time"]
+        total_timed_cells += res["timed_cells_count"]
+        total_cells += res["cells_count"]
+        total_tokens += res["total_tokens"]
 
+    avg_time = (
+        round(total_time / total_timed_cells, 2)
+        if total_timed_cells > 0 and math.isfinite(total_time)
+        else None
+    )
     response = {
         "avg_tokens": round(total_tokens / total_cells, 2) if total_cells > 0 else 0,
         "avg_cost": round(total_cost / total_cells, 4) if total_cells > 0 else 0,
-        "avg_time": round(total_time / total_cells, 2) if total_cells > 0 else 0,
+        "avg_time": avg_time,
         "prompts": result,
     }
 
