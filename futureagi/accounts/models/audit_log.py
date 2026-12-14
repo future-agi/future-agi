@@ -19,6 +19,13 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
+    ANNOTATION_QUEUE_HARD_DELETE = "annotation_queue.hard_delete"
+    DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+    GATEWAY_KEY_CREATED = "gateway_api_key.created"
+    GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    TRACES_TAGGED = "traces.tagged"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

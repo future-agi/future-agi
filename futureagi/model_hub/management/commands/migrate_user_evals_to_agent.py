@@ -151,16 +151,23 @@ class Command(BaseCommand):
             with transaction.atomic():
                 for row in batch_rows:
                     row.save(update_fields=["eval_type", "config", "updated_at"])
-                    # Keep the active version snapshot in sync with the
-                    # flipped template. Historical (non-default) versions
-                    # are left alone as audit.
+                    # Keep the active version in sync with the flipped
+                    # template. A saved version is immutable, so the new
+                    # config is a new default version; the earlier versions
+                    # stay as audit.
                     default_version = EvalTemplateVersion.objects.filter(
                         eval_template=row, is_default=True
                     ).first()
                     if default_version is not None:
-                        default_version.config_snapshot = row.config
-                        default_version.save(
-                            update_fields=["config_snapshot", "updated_at"]
+                        EvalTemplateVersion.objects.create_version(
+                            eval_template=row,
+                            prompt_messages=default_version.prompt_messages,
+                            config_snapshot=row.config,
+                            criteria=default_version.criteria,
+                            model=default_version.model,
+                            user=default_version.created_by,
+                            organization=default_version.organization,
+                            workspace=default_version.workspace,
                         )
             return len(batch_rows)
 

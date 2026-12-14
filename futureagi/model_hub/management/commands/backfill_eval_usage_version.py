@@ -31,7 +31,7 @@ Usage:
 """
 
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import structlog
 from django.core.management.base import BaseCommand
@@ -112,7 +112,7 @@ def _ensure_default_version(template):
             model=template.model or "",
             organization=template.organization,
             workspace=template.workspace,
-            make_default=True,
+            set_default=True,
         )
     except Exception:
         logger.warning(
@@ -124,8 +124,8 @@ def _ensure_default_version(template):
 
 
 def _build_version_mapping(
-    only_template: Optional[str] = None,
-    emit: Optional[Callable[[str], None]] = None,
+    only_template: str | None = None,
+    emit: Callable[[str], None] | None = None,
 ) -> dict:
     """Map template id (str) -> (version_id, version_number), creating missing v1s."""
     from model_hub.models.evals_metric import EvalTemplate
@@ -210,9 +210,9 @@ def _backfill_pass_sql(
 def backfill_usage_logs(
     chunk_size: int = 5000,
     sleep_s: float = 0.0,
-    only_template: Optional[str] = None,
+    only_template: str | None = None,
     database: str = "default_direct",
-    log: Optional[Callable[[str], None]] = None,
+    log: Callable[[str], None] | None = None,
 ) -> dict:
     """Unwrap double-encoded configs and stamp untagged APICallLog rows with
     their template's default version — one combined pass.

@@ -48,6 +48,7 @@ AddToQueueDialog.propTypes = {
   // true, the resolver excludes VAPI simulator calls so the queue receives
   // the same set the grid shows.
   removeSimulationCalls: PropTypes.bool,
+  itemMetadata: PropTypes.object,
 };
 
 export default function AddToQueueDialog({
@@ -62,6 +63,7 @@ export default function AddToQueueDialog({
   projectId = null,
   isVoiceCall = false,
   removeSimulationCalls = false,
+  itemMetadata = null,
 }) {
   const open = Boolean(anchorEl);
   const [searchQuery, setSearchQuery] = useState("");
@@ -181,6 +183,7 @@ export default function AddToQueueDialog({
             items: sourceIds.map((id) => ({
               source_type: sourceType,
               source_id: id,
+              ...(itemMetadata ? { metadata: itemMetadata } : {}),
             })),
             ...(projectId ? { project_id: projectId } : {}),
           };
@@ -202,6 +205,7 @@ export default function AddToQueueDialog({
       projectId,
       isVoiceCall,
       removeSimulationCalls,
+      itemMetadata,
       addItems,
       showAddResult,
       onSuccess,

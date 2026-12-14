@@ -215,6 +215,20 @@ def _request_run_prompter_queryset(request):
     )
 
 
+def _run_prompt_columns_belong_to_dataset(messages, dataset):
+    """Whether every column a run prompt's messages reference is a live
+    column of ``dataset``. Used after a copy remaps the references, so a
+    prompt never keeps pointing at another dataset's columns."""
+    from model_hub.utils.optimizer_prompt_text import optimizer_column_references
+
+    ids = optimizer_column_references(messages)
+    if not ids:
+        return True
+    return Column.no_workspace_objects.filter(
+        id__in=ids, dataset=dataset, deleted=False
+    ).count() == len(ids)
+
+
 def _extract_tool_ids(tools):
     tool_ids = []
     for tool in tools or []:

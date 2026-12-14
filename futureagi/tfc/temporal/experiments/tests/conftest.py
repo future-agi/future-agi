@@ -650,9 +650,15 @@ def llm_prompt_template(db):
             "description": "Test LLM prompt template",
             "categories": ["testing"],
             "input_definition": [],
-            "output_definition": [],
+            "output_definition": [
+                {
+                    "key": "response",
+                    "data_schema": {},
+                    "schema_source": "prompt_version",
+                }
+            ],
             "input_mode": PortMode.DYNAMIC,
-            "output_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.STRICT,
             "config_schema": {},
         },
     )
@@ -684,9 +690,7 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="LLM Node",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom", and
-    # the user-facing name goes in `display_name` (per agent_playground Port
-    # validator — see agent_playground/models/port.py).
+    # Inputs are dynamic (custom + display_name); the strict output is response.
     Port.no_workspace_objects.create(
         node=node,
         key="custom",
@@ -696,7 +700,7 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -734,7 +738,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="Summarizer",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom".
+    # Inputs are dynamic (custom + display_name); the strict output is response.
     Port.no_workspace_objects.create(
         node=node1,
         key="custom",
@@ -744,7 +748,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     p1_out = Port.no_workspace_objects.create(
         node=node1,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -767,7 +771,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node2,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},

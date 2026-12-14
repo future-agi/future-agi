@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -23,6 +24,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { LoadingButton } from "@mui/lab";
 import { useNavigate } from "react-router";
 import UploadCard from "./UploadCard";
+import { getImportSnapshotWarning } from "../snapshotSizeWarning";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
@@ -270,7 +272,14 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
                 }
               />
             ) : (
-              <UploadCard fileData={field?.value?.file} onDelete={onDelete} />
+              <>
+                <UploadCard fileData={field?.value?.file} onDelete={onDelete} />
+                {getImportSnapshotWarning(field?.value) && (
+                  <Alert severity="warning" data-testid="dataset-import-size-warning">
+                    {getImportSnapshotWarning(field?.value)}
+                  </Alert>
+                )}
+              </>
             )}
           </Box>
         </DialogContent>

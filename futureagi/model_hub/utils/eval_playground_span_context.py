@@ -13,6 +13,17 @@ if TYPE_CHECKING:
     from tracer.services.simulation_recordings import EvidenceExecute, SpanEvidence
 
 
+def resolve_span_context_media(span_context: dict, project_id) -> dict:
+    """``span_context`` with offloaded media tokens replaced by data URIs, so
+    the evaluator receives the media itself; scoped to the span's project."""
+    try:
+        from tracer.utils.media_offload import resolve_media
+    except ImportError:
+        from model_hub._compat.media_offload import resolve_media
+
+    return resolve_media(span_context, project_id)
+
+
 def build_span_context(span) -> dict:
     """Build a span_context dict from an ObservationSpan row.
 

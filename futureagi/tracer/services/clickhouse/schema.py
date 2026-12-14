@@ -455,6 +455,7 @@ CREATE TABLE IF NOT EXISTS model_hub_score (
     label_id UUID,
     value String DEFAULT '{}',
     value_history String DEFAULT '[]',
+    value_updated_at Nullable(DateTime64(6)),
 
     -- Who scored it
     annotator_id Nullable(UUID),
@@ -1111,6 +1112,10 @@ CDC_MODEL_HUB_DATASET = """
 CREATE TABLE IF NOT EXISTS model_hub_dataset (
     id UUID,
     name String,
+    description String,
+    metadata String,
+    tags String,
+    folder_id Nullable(UUID),
     source String,
     organization_id UUID,
     workspace_id UUID,
@@ -1975,8 +1980,7 @@ POST_DDL_ALTERS: list[str] = [
     # drains.
     "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
     "skipped_reason Nullable(String)",
-    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS "
-    "attempts Int32 DEFAULT 0",
+    "ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS attempts Int32 DEFAULT 0",
     # Strip the legacy 365d TTL from the v1 hourly rollup tables. The CREATE
     # strings above no longer declare TTL, but existing prod clusters carry
     # the original TTL on the live tables — these ALTERs remove it.

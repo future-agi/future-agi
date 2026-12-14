@@ -307,3 +307,75 @@ def tombstone_feedback_vectors_on_delete(sender, instance, using, **kwargs):
         partial(tombstone_feedback_vectors, instance.id),
         using=using,
     )
+
+
+def _purge_import_image_slots(using, **scope):
+    """Delete the objects of the image slots in ``scope``. Never raises: the
+    delete has committed, and anything left is deleted by the sweeper
+    (import_image_slots.sweep_orphaned_slots), which keeps the claims."""
+    from model_hub.models.dataset_imports import ImportImageSlotClaim
+    from model_hub.services.import_image_slots import (
+        SlotPurgeIncomplete,
+        delete_slot_objects,
+    )
+
+    try:
+        delete_slot_objects(ImportImageSlotClaim.objects.using(using).filter(**scope))
+    except SlotPurgeIncomplete as error:
+        reason = ",".join(error.args[0]) if error.args else "incomplete"
+    except Exception:  # noqa: BLE001 - left for the sweeper
+        reason = "purge_error"
+    else:
+        return
+    logger.warning(
+        "import_image_slot_purge_failed",
+        scope={name: str(value) for name, value in scope.items()},
+        reason=reason,
+    )
+
+
+def _schedule_import_image_slot_purge(using, **scope):
+    """After the deleting transaction commits, delete every object under the
+    image slot prefixes in ``scope``: the recorded one and any attempt's
+    uncommitted one. Only physical (collector) deletes reach this; soft
+    deletes keep a restorable cell's object. Each purge is its own robust
+    callback, so one that fails neither reaches the caller nor stops the
+    others; the sweeper deletes what it left."""
+    from model_hub.models.dataset_imports import ImportImageSlotClaim
+
+    try:
+        # A savepoint: a failed lookup leaves the deleting transaction usable,
+        # and the purge is then scheduled anyway.
+        with transaction.atomic(using=using):
+            if not ImportImageSlotClaim.objects.using(using).filter(**scope).exists():
+                return
+    except Exception:  # noqa: BLE001 - never fail the delete
+        logger.warning(
+            "import_image_slot_purge_lookup_failed",
+            scope={name: str(value) for name, value in scope.items()},
+            reason="lookup_failed",
+        )
+    transaction.on_commit(
+        partial(_purge_import_image_slots, using, **scope), using=using, robust=True
+    )
+
+
+@receiver(post_delete, sender="model_hub.Dataset")
+def purge_import_image_slots_of_deleted_dataset(sender, instance, using, **kwargs):
+    _schedule_import_image_slot_purge(using, dataset_id=instance.pk)
+
+
+@receiver(post_delete, sender="model_hub.Row")
+def purge_import_image_slots_of_deleted_row(sender, instance, using, **kwargs):
+    _schedule_import_image_slot_purge(
+        using, dataset_id=instance.dataset_id, row_id=instance.pk
+    )
+
+
+@receiver(post_delete, sender="model_hub.Column")
+def purge_import_image_slots_of_deleted_column(sender, instance, using, **kwargs):
+    if instance.dataset_id is None:
+        return
+    _schedule_import_image_slot_purge(
+        using, dataset_id=instance.dataset_id, column_id=instance.pk
+    )

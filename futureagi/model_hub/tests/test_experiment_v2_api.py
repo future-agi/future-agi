@@ -6,16 +6,17 @@ Run with: pytest model_hub/tests/test_experiment_v2_api.py -v
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
-from django.conf import settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -26,6 +27,8 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 # ==================== Fixtures ====================
 
@@ -37,12 +40,22 @@ def organization(db):
 
 @pytest.fixture
 def user(db, organization):
-    return User.objects.create_user(
+    user = User.objects.create_user(
         email="test@example.com",
         password="testpassword123",
         name="Test User",
         organization=organization,
     )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    return user
 
 
 @pytest.fixture
@@ -57,11 +70,11 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    settings.CURRENT_WORKSPACE = workspace
-    settings.ORGANIZATION = user.organization
-    return client
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture
@@ -362,11 +375,12 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        today = datetime.now(timezone.utc).strftime("%y/%m/%d")
-        assert name == f"DS_Test Dataset_exp_{today}"
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
+        assert name == f"Test Dataset · {today}"
 
     def test_suggest_name_second_experiment(self, auth_client, dataset):
-        """Test name suggestion with one existing experiment today → _v2."""
+        """Test name suggestion with one existing experiment today → " (2)"."""
         ExperimentsTable.objects.create(
             name="Existing",
             dataset=dataset,
@@ -379,11 +393,12 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        today = datetime.now(timezone.utc).strftime("%y/%m/%d")
-        assert name == f"DS_Test Dataset_exp_{today}_v2"
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
+        assert name == f"Test Dataset · {today} (2)"
 
     def test_suggest_name_third_experiment(self, auth_client, dataset):
-        """Test name suggestion with two existing experiments today → _v3."""
+        """Test name suggestion with two existing experiments today → " (3)"."""
         for i in range(2):
             ExperimentsTable.objects.create(
                 name=f"Existing {i}",
@@ -397,13 +412,14 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        today = datetime.now(timezone.utc).strftime("%y/%m/%d")
-        assert name == f"DS_Test Dataset_exp_{today}_v3"
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
+        assert name == f"Test Dataset · {today} (3)"
 
-    def test_suggest_name_long_dataset_name_cropped(
+    def test_suggest_name_long_dataset_name_kept_whole(
         self, auth_client, organization, workspace
     ):
-        """Test that long dataset names are cropped to fit 98 char max."""
+        """A long dataset name is kept whole, with no ellipsis in the name."""
         long_name = "A" * 200
         ds = Dataset.objects.create(
             name=long_name,
@@ -418,15 +434,17 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        assert len(name) <= 98
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
+        assert name == f"{long_name} · {today}"
+        assert "…" not in name
 
-    def test_suggest_name_min_4_chars_dataset_name(
+    def test_suggest_name_keeps_hyphenated_dataset_name_whole(
         self, auth_client, organization, workspace
     ):
-        """Test that dataset name is at least 4 chars even when cropped."""
-        long_name = "ABCD" + "X" * 200
+        """The dataset part is the whole dataset name, date after it."""
         ds = Dataset.objects.create(
-            name=long_name,
+            name="support-qa-w1r4nokey1440light",
             organization=organization,
             workspace=workspace,
             source=DatasetSourceChoices.BUILD.value,
@@ -438,9 +456,63 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        # Extract dataset name portion: between "DS_" and "_exp_"
-        ds_part = name.split("DS_")[1].split("_exp_")[0]
-        assert len(ds_part) >= 4
+        ds_part = name.rsplit(" · ", 1)[0]
+        assert ds_part == "support-qa-w1r4nokey1440light"
+
+    def test_suggest_name_long_dataset_name_numbered(
+        self, auth_client, organization, workspace
+    ):
+        """A repeat on a long dataset name keeps the whole name and numbers it."""
+        long_name = "ABCD" + "X" * 200
+        ds = Dataset.objects.create(
+            name=long_name,
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        ExperimentsTable.objects.create(
+            name="Existing",
+            dataset=ds,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/experiments/v2/suggest-name/{ds.id}/",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        name = response.json()["result"]["suggested_name"]
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
+        assert name == f"{long_name} · {today} (2)"
+
+    def test_suggest_name_dataset_name_past_limit_fits(
+        self, auth_client, organization, workspace
+    ):
+        """A dataset name past the name limit is cut plainly to fit 255."""
+        long_name = "B" * 300
+        ds = Dataset.objects.create(
+            name=long_name,
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        ExperimentsTable.objects.create(
+            name="Existing",
+            dataset=ds,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/experiments/v2/suggest-name/{ds.id}/",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        name = response.json()["result"]["suggested_name"]
+        assert len(name) == 255
+        assert name.endswith(" (2)")
+        assert name.startswith("B" * 200)
+        assert "…" not in name
 
     def test_suggest_name_nonexistent_dataset(self, auth_client):
         """Test with a non-existent dataset returns 404."""
@@ -493,9 +565,10 @@ class TestExperimentNameSuggestionView:
 
         assert response.status_code == status.HTTP_200_OK
         name = response.json()["result"]["suggested_name"]
-        today = datetime.now(timezone.utc).strftime("%y/%m/%d")
+        now = datetime.now(UTC)
+        today = f"{now.day} {now.strftime('%b')}"
         # Deleted experiment shouldn't count, so no version suffix
-        assert name == f"DS_Test Dataset_exp_{today}"
+        assert name == f"Test Dataset · {today}"
 
 
 # ==================== ExperimentNameValidationView Tests ====================
