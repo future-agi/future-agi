@@ -19,9 +19,12 @@ import {
   buildPinnedIndex,
   classifyChange,
   classifyPath,
+  createDiffParser,
   decide,
   detectHits,
   detectNewSurface,
+  gitLines,
+  gitText,
   globToRegExp,
   parseArgs,
   parseDiff,
@@ -1048,7 +1051,7 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
   });
 }
 
-test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS", (t) => {
+test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS and matches surface hits after the 64 MiB mark", (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "e2e-cov-large-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = {
@@ -1075,23 +1078,39 @@ test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS", (t) => {
     new URL("./flow-ids.mjs", import.meta.url),
     path.join(root, "e2e/scripts/flow-ids.mjs"),
   );
+  write(
+    "e2e/flows/observe/large-diff-stream.spec.ts",
+    `test('OBS-E2E-991: streamed hit check', { tag: ['@flow'], annotation: flowAnnotation({ id: 'OBS-E2E-991', area: 'observe' }) }, async ({ page }) => {\n` +
+      `  const EP = "/tracer/large-diff-stream-probe/";\n` +
+      `  await page.goto('/dashboard/observe');\n` +
+      `});\n`,
+  );
+  write(
+    "futureagi/tracer/views/large_diff_probe.py",
+    `def handler():\n    return "/tracer/initial/"\n`,
+  );
   git("add", ".");
   git("commit", "-qm", "baseline");
   const base = git("rev-parse", "HEAD");
 
-  // Emit >66 MiB of unified diff (generated contract + a small surface change)
-  // so a single-shot 64 MiB execFileSync buffer would fail with ENOBUFS.
+  // Emit >66 MiB of unified diff before the surface file so single-shot 64 MiB
+  // execFileSync would fail with ENOBUFS, and include the pinned endpoint in
+  // the E0 file too (which must be ignored) as well as the B3 file sorted after
+  // it (which must be parsed and matched into report.hits).
   const line = `${"a".repeat(127)}\n`;
-  write("api_contracts/openapi/swagger.json", line.repeat(540_000));
   write(
-    "frontend/src/pages/observe/large-diff-probe.jsx",
-    "export default function LargeDiffProbe() { return null; }\n",
+    "api_contracts/openapi/swagger.json",
+    '"/tracer/large-diff-stream-probe/"\n' + line.repeat(540_000),
+  );
+  write(
+    "futureagi/tracer/views/large_diff_probe.py",
+    `def handler():\n    return "/tracer/large-diff-stream-probe/"\n`,
   );
   git("add", ".");
   git("commit", "-qm", "large release diff");
 
   const body = path.join(root, "pr-body.txt");
-  writeFileSync(body, "E2E: exempt (unclassified)\n");
+  writeFileSync(body, "E2E: covered-by OBS-E2E-991\n");
   const result = spawnSync(
     process.execPath,
     [
@@ -1101,7 +1120,7 @@ test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS", (t) => {
       "--head",
       "HEAD",
       "--title",
-      "chore(release): large diff",
+      "fix(observe): large diff hit check",
       "--body",
       body,
       "--json",
@@ -1109,16 +1128,72 @@ test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS", (t) => {
     { env, encoding: "utf8" },
   );
   assert.equal(result.stderr, "");
+  assert.equal(result.status, 0, result.stdout);
   const report = JSON.parse(result.stdout);
-  assert.equal(report.classification, "NEW-FLOW");
-  assert.equal(report.verdict, "block");
-  assert.equal(result.status, 1);
+  assert.equal(report.classification, "UPDATE-EXISTING");
+  assert.equal(report.verdict, "pass");
   assert.ok(
     report.files.some((f) => f.path === "api_contracts/openapi/swagger.json"),
   );
   assert.ok(
-    report.newSurfaceSignals.includes(
-      "new page frontend/src/pages/observe/large-diff-probe.jsx",
+    report.hits.some(
+      (h) =>
+        h.id === "OBS-E2E-991" &&
+        h.via.startsWith("futureagi/tracer/views/large_diff_probe.py:"),
     ),
+    `expected surface hit after >64 MiB diff, got ${JSON.stringify(report.hits)}`,
+  );
+  assert.ok(
+    !report.hits.some((h) => h.via.startsWith("api_contracts/")),
+    `non-surface E0 file must not produce hits, got ${JSON.stringify(report.hits)}`,
+  );
+});
+
+test("streaming helpers enforce explicit byte, line, and collected-diff bounds", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "e2e-cov-cap-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Coverage Fixture",
+    GIT_AUTHOR_EMAIL: "coverage@example.com",
+    GIT_COMMITTER_NAME: "Coverage Fixture",
+    GIT_COMMITTER_EMAIL: "coverage@example.com",
+  };
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { env, encoding: "utf8" }).trim();
+  git("init", "-q");
+  writeFileSync(path.join(root, "a.txt"), "seed\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  writeFileSync(path.join(root, "a.txt"), `${"x".repeat(200)}\n${"y".repeat(200)}\n`);
+  git("add", ".");
+  git("commit", "-qm", "bigger");
+
+  await assert.rejects(
+    () => gitText(["diff", "HEAD~1", "HEAD"], { cwd: root, maxBytes: 64 }),
+    (err) => err?.code === "EMAXBYTES" && /exceeded 64 bytes/.test(err.message),
+  );
+  await assert.rejects(
+    () => gitLines(["diff", "HEAD~1", "HEAD"], () => {}, { cwd: root, maxBytes: 64 }),
+    (err) => err?.code === "EMAXBYTES" && /exceeded 64 bytes/.test(err.message),
+  );
+  await assert.rejects(
+    () =>
+      gitLines(["diff", "HEAD~1", "HEAD"], () => {}, {
+        cwd: root,
+        maxBytes: 4096,
+        maxLineBytes: 50,
+      }),
+    (err) => err?.code === "EMAXLINEBYTES" && /exceeded 50 bytes/.test(err.message),
+  );
+
+  const parser = createDiffParser("M\tfutureagi/tracer/views/x.py\n", {
+    maxCollectedBytes: 20,
+  });
+  parser.pushLine("diff --git a/futureagi/tracer/views/x.py b/futureagi/tracer/views/x.py");
+  parser.pushLine("@@ -1 +1 @@");
+  assert.throws(
+    () => parser.pushLine(`+${"z".repeat(25)}`),
+    (err) => err?.code === "EMAXCOLLECTEDBYTES" && /exceeded 20 bytes/.test(err.message),
   );
 });

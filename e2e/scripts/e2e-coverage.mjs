@@ -702,13 +702,29 @@ function git(args) {
   });
 }
 
-function gitStream(args, onChunk, { cwd = REPO_ROOT } = {}) {
+const DEFAULT_MAX_TEXT_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_STREAM_BYTES = 512 * 1024 * 1024;
+const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_COLLECTED_BYTES = 128 * 1024 * 1024;
+
+function limitError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function gitStream(
+  args,
+  onChunk,
+  { cwd = REPO_ROOT, maxBytes = DEFAULT_MAX_STREAM_BYTES } = {},
+) {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
+    let totalBytes = 0;
     let settled = false;
     const fail = (err) => {
       if (settled) return;
@@ -718,6 +734,18 @@ function gitStream(args, onChunk, { cwd = REPO_ROOT } = {}) {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
+      if (settled) return;
+      totalBytes += Buffer.byteLength(chunk, "utf8");
+      if (totalBytes > maxBytes) {
+        child.kill();
+        fail(
+          limitError(
+            "EMAXBYTES",
+            `git ${args[0] ?? ""} output exceeded ${maxBytes} bytes`,
+          ),
+        );
+        return;
+      }
       try {
         onChunk(chunk);
       } catch (err) {
@@ -747,24 +775,55 @@ function gitStream(args, onChunk, { cwd = REPO_ROOT } = {}) {
   });
 }
 
-async function gitText(args, opts) {
+export async function gitText(
+  args,
+  { cwd = REPO_ROOT, maxBytes = DEFAULT_MAX_TEXT_BYTES } = {},
+) {
   const chunks = [];
-  await gitStream(args, (chunk) => chunks.push(chunk), opts);
+  await gitStream(args, (chunk) => chunks.push(chunk), { cwd, maxBytes });
   return chunks.join("");
 }
 
-async function gitLines(args, onLine, opts) {
+export async function gitLines(
+  args,
+  onLine,
+  {
+    cwd = REPO_ROOT,
+    maxBytes = DEFAULT_MAX_STREAM_BYTES,
+    maxLineBytes = DEFAULT_MAX_LINE_BYTES,
+  } = {},
+) {
   let remainder = "";
+  const checkLineLength = (line) => {
+    if (Buffer.byteLength(line, "utf8") > maxLineBytes) {
+      throw limitError(
+        "EMAXLINEBYTES",
+        `git ${args[0] ?? ""} line exceeded ${maxLineBytes} bytes`,
+      );
+    }
+  };
   await gitStream(
     args,
     (chunk) => {
+      if (!chunk.includes("\n")) {
+        remainder += chunk;
+        checkLineLength(remainder);
+        return;
+      }
       const parts = (remainder + chunk).split("\n");
       remainder = parts.pop();
-      for (const line of parts) onLine(line);
+      for (const line of parts) {
+        checkLineLength(line);
+        onLine(line);
+      }
+      checkLineLength(remainder);
     },
-    opts,
+    { cwd, maxBytes },
   );
-  if (remainder) onLine(remainder);
+  if (remainder) {
+    checkLineLength(remainder);
+    onLine(remainder);
+  }
 }
 
 const VALUE_FLAGS = ["base", "head", "pr", "body", "title"];
@@ -797,9 +856,12 @@ export function resolveBase({ base, prBase }) {
   return "origin/dev";
 }
 
-function createDiffParser(
+export function createDiffParser(
   nameStatus,
-  { collectLines = () => true } = {},
+  {
+    collectLines = () => true,
+    maxCollectedBytes = DEFAULT_MAX_COLLECTED_BYTES,
+  } = {},
 ) {
   const fileDiffs = {};
   for (const line of nameStatus.trim().split("\n").filter(Boolean)) {
@@ -815,6 +877,7 @@ function createDiffParser(
   let current = null;
   let collectCurrent = false;
   let inHeader = false;
+  let collectedBytes = 0;
   return {
     fileDiffs,
     pushLine(line) {
@@ -831,8 +894,18 @@ function createDiffParser(
       if (!current || !collectCurrent) return;
       if (line.startsWith("@@")) inHeader = false;
       else if (!inHeader) {
-        if (line.startsWith("+")) current.added.push(line.slice(1));
-        else if (line.startsWith("-")) current.removed.push(line.slice(1));
+        if (line.startsWith("+") || line.startsWith("-")) {
+          const content = line.slice(1);
+          collectedBytes += Buffer.byteLength(content, "utf8");
+          if (collectedBytes > maxCollectedBytes) {
+            throw limitError(
+              "EMAXCOLLECTEDBYTES",
+              `collected diff exceeded ${maxCollectedBytes} bytes`,
+            );
+          }
+          if (line.startsWith("+")) current.added.push(content);
+          else current.removed.push(content);
+        }
       }
     },
   };
