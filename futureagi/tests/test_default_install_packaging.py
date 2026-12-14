@@ -376,6 +376,13 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
         in sandbox["command"]
     )
+    # Its bearer token comes from the file bin/start writes, never from the
+    # command line.
+    assert (
+        "CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token"
+        in sandbox["command"]
+    )
+    assert "CODE_EXECUTOR_API_TOKEN=" not in sandbox["command"]
     assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
@@ -439,6 +446,61 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
         assert result.stdout == configured
     else:
         assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
+
+
+@pytest.mark.parametrize("configured", ["", "from-dot-env"])
+def test_start_makes_a_code_executor_token_only_when_none_is_set(
+    tmp_path, configured
+) -> None:
+    import subprocess
+
+    section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
+    script = tmp_path / "token.sh"
+    script.write_text(
+        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_API_TOKEN"\n',
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "CODE_EXECUTOR_API_TOKEN": configured,
+        "COMPOSE_PROFILES": "sandbox",
+    }
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    if configured:
+        assert result.stdout == configured
+        assert result.stderr == ""
+    else:
+        assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
+        # The nsjail sandbox is another container: it cannot get this one.
+        assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
+
+
+def test_start_hands_the_sandbox_its_token_in_a_private_file() -> None:
+    start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
+    write = start.index("> /run/futureagi/code-executor-token")
+    # After the directory is made afresh, after the token is settled, before
+    # supervisord starts the sandbox; owner-only, owned by its user.
+    assert start.index("install -d -m 0755 /run/futureagi") < write
+    assert start.index('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then') < write
+    assert write < start.index("exec supervisord")
+    assert "umask 077" in start[start.rindex("(", 0, write) : write]
+    assert "chown sandbox:sandbox /run/futureagi/code-executor-token" in start
+
+
+def test_code_evals_share_one_executor_token() -> None:
+    """The app or backends send the token code-executor checks, from .env."""
+    token = "${CODE_EXECUTOR_API_TOKEN:-}"
+    standalone = _compose(STANDALONE_COMPOSE)["services"]
+    assert standalone["app"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    assert (
+        standalone["code-executor"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    )
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    assert distributed["x-backend-env"]["CODE_EXECUTOR_API_TOKEN"] == token
+    executor = distributed["services"]["code-executor"]["environment"]
+    assert executor["CODE_EXECUTOR_API_TOKEN"] == token
 
 
 def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
@@ -1381,6 +1443,7 @@ def test_a_malformed_egress_port_list_stops_the_server(monkeypatch, setting) -> 
 def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, expected):
     seen = []
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", False)
+    monkeypatch.setattr(executor, "API_TOKEN", "unit-test-token")
     monkeypatch.setattr(
         executor,
         "_execute_python_fallback",
@@ -1388,6 +1451,10 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
     )
 
     class Request:
+        @staticmethod
+        def get_header(name):
+            return "Bearer unit-test-token" if name == "Authorization" else None
+
         class bounded_stream:
             @staticmethod
             def read():

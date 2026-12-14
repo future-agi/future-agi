@@ -1057,6 +1057,7 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
+| `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
@@ -1065,9 +1066,10 @@ PostgreSQL keeps the password it was initialized with: set
 To manage the application keys yourself (required with Argo CD),
 create a Secret with all seven keys and set `secrets.existingSecret`
 (`secrets.agentccWebhookSecret`, when set, takes the place of
-`AGENTCC_WEBHOOK_SECRET`). Moving an existing install over? Copy the seven
-values out of `<release>-secrets` first: new keys sign everyone out and cannot
-decrypt stored credentials.
+`AGENTCC_WEBHOOK_SECRET`). Add `CODE_EXECUTOR_API_TOKEN` to it too: the pods
+start without it, but code-executor then refuses every code eval. Moving an
+existing install over? Copy the values out of `<release>-secrets` first: new
+keys sign everyone out and cannot decrypt stored credentials.
 
 ```sh
 kubectl -n futureagi create secret generic futureagi-app \
@@ -1077,7 +1079,8 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)"
+  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
+  --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
 Every other credential also takes an existing Secret: `postgres`,

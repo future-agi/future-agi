@@ -870,6 +870,40 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         failed.append(
             f"{name}: the gateway and the backend do not share AGENTCC_WEBHOOK_SECRET"
         )
+    # code-executor runs only calls that carry its bearer token: every Python
+    # pod that calls it reads the token from the Secret key code-executor does,
+    # and a Secret the chart renders holds it (secrets.existingSecret aside).
+    token_refs = {}
+    for doc in workloads:
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    token_refs[doc["metadata"]["name"]] = (ref.get("name"), ref.get("key"))
+    executors = [d["metadata"]["name"] for d in workloads if component(d) == "code-executor"]
+    for executor in executors:
+        expected = token_refs.get(executor)
+        if not expected or None in expected:
+            failed.append(f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret")
+            continue
+        for doc in workloads:
+            calls = any(
+                env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc)
+            )
+            if calls and token_refs.get(doc["metadata"]["name"]) != expected:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} calls code-executor without "
+                    f"its CODE_EXECUTOR_API_TOKEN {expected}"
+                )
+    rendered = {
+        (d["metadata"]["name"], key)
+        for d in docs
+        if d["kind"] == "Secret"
+        for key in d.get("data") or {}
+    }
+    for ref in set(token_refs.values()):
+        if ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} and ref not in rendered:
+            failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
