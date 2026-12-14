@@ -119,6 +119,7 @@ export default function BuildStoppedStrip({
   onOpenLogs,
   newerOffer = null,
   providerImport = false,
+  newBuildHref = null,
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -177,7 +178,12 @@ export default function BuildStoppedStrip({
   const allowRetry = publicFailure
     ? attribution !== "outside_scope" && actions.includes("retry")
     : Boolean(retryFrom);
-  const showRetry = !isNeedsInput && allowRetry && !newerOffer;
+  const showCapabilityHint =
+    providerImport && publicFailure?.code === "entrypoint_ambiguous";
+  // Retry and resume reuse the stopped build's settings, so they would stop here again.
+  const needsNewBuild = showCapabilityHint;
+  const showRetry =
+    !isNeedsInput && allowRetry && !newerOffer && !needsNewBuild;
   const showAnswer = Boolean(
     publicFailure && actions.includes("answer") && onAnswer,
   );
@@ -186,9 +192,6 @@ export default function BuildStoppedStrip({
     !showWhatWeSupport &&
     (publicFailure?.code === "tool_not_bound" ||
       status?.failure?.cause === "tool_not_bound");
-
-  const showCapabilityHint =
-    providerImport && publicFailure?.code === "entrypoint_ambiguous";
 
   const { label: retryLabel, tip: retryTip } = retryFrom
     ? retryCopyFor(retryFrom, readsAgent)
@@ -220,10 +223,16 @@ export default function BuildStoppedStrip({
   );
   const hasMidPipelineResume = Boolean(retryFrom && retryFrom !== "start");
   const showStartOver =
-    !isNeedsInput && hasMidPipelineResume && allowRetry && !newerOffer;
+    !isNeedsInput &&
+    hasMidPipelineResume &&
+    allowRetry &&
+    !newerOffer &&
+    !needsNewBuild;
 
   const metaParts = [
-    step ? keptLine(step, counts, { designApproved, retryFrom }) : "",
+    step && !needsNewBuild
+      ? keptLine(step, counts, { designApproved, retryFrom })
+      : "",
     spent,
   ]
     .filter(Boolean)
@@ -404,6 +413,22 @@ export default function BuildStoppedStrip({
             >
               {C.answerQuestion}
             </Button>
+          )}
+          {needsNewBuild && newBuildHref && (
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!canEdit}
+                  href={newBuildHref}
+                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                >
+                  {C.newBuild}
+                </Button>
+              </span>
+            </ViewerLock>
           )}
           {showStartOver && (
             <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
@@ -625,4 +650,5 @@ BuildStoppedStrip.propTypes = {
     facts: PropTypes.object,
   }),
   providerImport: PropTypes.bool,
+  newBuildHref: PropTypes.string,
 };

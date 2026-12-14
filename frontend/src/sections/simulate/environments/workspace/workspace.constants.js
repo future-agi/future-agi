@@ -1157,12 +1157,14 @@ export const FAILURE_ATTRIBUTION_COPY = {
   whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
   toolShapes: "Supported tool shapes",
   toolShapesHref: TOOL_SHAPES_DOCS_HREF,
-  // A Clone & rewire repo with more than one HTTP service; names the form field to fill.
+  // A Clone & rewire repo with more than one HTTP service. A resume reuses the same settings,
+  // so the fix is a new build with the field set.
   capabilityHint: {
-    before: "Set ",
+    before: "Start a new build with ",
     field: "Public HTTP capability",
-    after: " to the one that serves your tools, then build again.",
+    after: " set to the one that serves your tools.",
   },
+  newBuild: "New build",
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",

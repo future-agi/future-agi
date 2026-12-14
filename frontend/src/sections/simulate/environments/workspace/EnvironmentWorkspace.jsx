@@ -1511,6 +1511,11 @@ export default function EnvironmentWorkspace() {
           providerImport={
             backedDetail?.settings?.agent?.mode === "provider_import"
           }
+          newBuildHref={
+            backedDetail?.settings?.agent?.connector
+              ? `${paths.dashboard.simulate.environments.root}?build=${backedDetail.settings.agent.connector}`
+              : null
+          }
         />
       )}
       {!designBuilds && designPanel}
