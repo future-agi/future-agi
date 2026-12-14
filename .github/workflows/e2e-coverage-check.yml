@@ -90,7 +90,7 @@ jobs:
             echo
             echo '| line | when |'
             echo '| --- | --- |'
-            echo '| `E2E: new <ID>` | this PR adds the flow (it must appear in the `e2e/FLOWS.md` diff) |'
+            echo '| `E2E: new <ID>` | this PR adds the flow (a spec under `e2e/flows` in this diff must declare the id) |'
             echo '| `E2E: updated <ID>` | this PR changes an existing flow |'
             echo '| `E2E: covered-by <ID>` | an existing, unchanged flow already proves it |'
             echo '| `E2E: exempt (<reason>)` | no flow needed — see `e2e/README.md` for the reasons |'
