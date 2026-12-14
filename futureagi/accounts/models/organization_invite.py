@@ -135,14 +135,70 @@ class OrganizationInvite(BaseModel):
             ),
         )
 
-    def accept(self, user):
+    @classmethod
+    def cancel_pending_for(cls, user, organization) -> int:
+        """Cancel every pending invite for ``user`` in ``organization``."""
+        if user is None or organization is None:
+            return 0
+        return (
+            cls.objects.using("default")
+            .filter(
+                pk__in=cls.pending_for(user)
+                .filter(organization=organization)
+                .values("pk")
+            )
+            .update(status=InviteStatus.CANCELLED)
+        )
+
+    def is_for_removed_membership(self, user, org_membership) -> bool:
+        """Whether ``org_membership`` was removed or deactivated rather than waiting on this invite."""
+        if user is None:
+            return False
+        if user.is_deactivated:
+            return True
+        if org_membership is None:
+            return False
+        if not org_membership.deleted and org_membership.is_active:
+            return False
+        if org_membership.deleted:
+            deleted_at = org_membership.deleted_at or org_membership.updated_at
+            return deleted_at is None or deleted_at >= self.created_at
+        if not user.is_active and not user.ever_activated:
+            return False
+        if org_membership.updated_at and org_membership.updated_at > self.created_at:
+            return True
+        if (
+            self.accepted_by_id == user.pk
+            and org_membership.invited_by_id == self.invited_by_id
+            and org_membership.updated_at is not None
+            and self.created_at >= org_membership.updated_at
+        ):
+            return False
+        if user.organization_id == self.organization_id:
+            # The account's own organization: its membership there was turned off.
+            return True
+        return (
+            type(self)
+            .objects.using("default")
+            .filter(
+                organization_id=self.organization_id,
+                accepted_by=user,
+                status=InviteStatus.ACCEPTED,
+            )
+            .exists()
+        )
+
+    def accept(self, user, *, restore_removed=False):
         """
         Atomically:
         1. Create OrganizationMembership (with integer level).
         2. Create WorkspaceMembership for each entry in workspace_access.
         3. Mark this invite as accepted.
 
-        Raises ValueError if the invite is expired or not pending.
+        Raises ValueError if the invite is expired or not pending, or when it
+        would restore a removed or deactivated membership. ``restore_removed``
+        is for an organization Admin's explicit, permission-checked invite of
+        that member; sign-in and the accept links never pass it.
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
@@ -195,6 +251,12 @@ class OrganizationInvite(BaseModel):
                 .order_by("deleted", "-updated_at")
                 .first()
             )
+            if not restore_removed and self.is_for_removed_membership(
+                user, org_membership
+            ):
+                raise ValueError(
+                    "This invite cannot restore a removed or deactivated membership."
+                )
             if org_membership is None:
                 org_membership = OrganizationMembership(
                     user=user, organization=self.organization
