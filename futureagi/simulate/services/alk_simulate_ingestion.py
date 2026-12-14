@@ -1376,7 +1376,7 @@ def ingest_alk_sim_result(
                 ),
             )
 
-    _roll_up_external_execution(call_execution.test_execution_id)
+    all_terminal = _roll_up_external_execution(call_execution.test_execution_id)
 
     try:
         notify_simulation_update(
@@ -1391,12 +1391,15 @@ def ingest_alk_sim_result(
 
     # Roll up parent TestExecution when children reach terminal states — mirrors
     # store_chat_messages so the frontend's simulation-runs grid actually moves
-    # off "pending" once a call lands.
+    # off "pending" once a call lands. Debounce non-terminal bursts to at most
+    # one pending monitor per execution while always dispatching once all calls
+    # have reached a terminal state.
     try:
-        from simulate.tasks.chat_sim import monitor_test_execution_for_chat
+        from simulate.tasks.chat_sim import enqueue_monitor_test_execution_for_chat
 
-        monitor_test_execution_for_chat.apply_async(
-            args=(str(call_execution.test_execution_id),)
+        enqueue_monitor_test_execution_for_chat(
+            str(call_execution.test_execution_id),
+            force=all_terminal,
         )
     except Exception:
         logger.exception(
@@ -1439,26 +1442,29 @@ def _claim_result_digest(
     call_execution.call_metadata = metadata
 
 
-def _roll_up_external_execution(test_execution_id) -> None:
+def _roll_up_external_execution(test_execution_id) -> bool:
     """Synchronously close an SDK-owned parent once all child calls finish.
 
     The regular platform executor has Temporal/Celery monitoring its lifecycle.
     An external SDK runner does not, so ingestion itself must make the terminal
     transition deterministic. Async monitoring still runs for summaries and
     notifications, but the list view no longer depends on a worker race.
+
+    Returns ``True`` when every non-deleted call on the execution is in a
+    terminal state, ``False`` otherwise.
     """
     calls = CallExecution.objects.filter(
         test_execution_id=test_execution_id, deleted=False
     )
     if not calls.exists():
-        return
+        return False
     terminal = (
         CallExecution.CallStatus.COMPLETED,
         CallExecution.CallStatus.FAILED,
         CallExecution.CallStatus.CANCELLED,
     )
     if calls.exclude(status__in=terminal).exists():
-        return
+        return False
 
     # Transport, not verdicts; scenario outcomes are counted on the job.
     completed_calls = calls.filter(status=CallExecution.CallStatus.COMPLETED).count()
@@ -1488,6 +1494,7 @@ def _roll_up_external_execution(test_execution_id) -> None:
             completed_at=timezone.now(),
             **counts,
         )
+    return True
 
 
 # ---------------------------------------------------------------------------
