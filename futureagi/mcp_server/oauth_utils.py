@@ -95,6 +95,7 @@ def generate_oauth_token(
     scope,
     expires_in=3600,
     *,
+    grant_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
@@ -112,6 +113,8 @@ def generate_oauth_token(
         "scope": scope,
         "expires_at": expires_at.isoformat(),
     }
+    if grant_id:
+        payload["grant_id"] = grant_id
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:

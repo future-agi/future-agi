@@ -243,6 +243,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
+        grant_is_revoked,
     )
     from mcp_server.oauth_revocation import (
         connection_is_usable,
@@ -253,8 +254,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
     # Cache-backed SDK tokens also require their active allowlist entry, so
