@@ -204,7 +204,9 @@ class CreateSyntheticDataset(APIView):
             if kb_refusal is not None:
                 return kb_refusal
 
-            cred_refusal = _synthetic_credentials_refusal(self._gm, request, organization)
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, organization
+            )
             if cred_refusal is not None:
                 return cred_refusal
 

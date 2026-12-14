@@ -54,9 +54,7 @@ def test_d7_oss_optimization_create_refused_with_clear_ee_error(
 
 
 @pytest.mark.django_db
-def test_d7_missing_ee_packages_refused_with_clear_ee_error(
-    auth_client, monkeypatch
-):
+def test_d7_missing_ee_packages_refused_with_clear_ee_error(auth_client, monkeypatch):
     monkeypatch.setattr("tfc.ee_loader.has_ee", lambda module: False)
 
     with patch.object(DatasetOptimizationViewSet, "perform_create") as perform_create:
