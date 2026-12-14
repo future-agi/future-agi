@@ -11,10 +11,11 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from agent_playground.models.choices import GraphVersionStatus, NodeType
+from agent_playground.models.choices import GraphVersionStatus, NodeType, PortDirection
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.port import Port
 from agent_playground.services import dataset_bridge
 from agent_playground.services.dataset_bridge import activate_version_and_sync
 from agent_playground.services.node_crud import create_node
@@ -43,6 +44,51 @@ def _node_create_url(graph, version):
         "graph-version-node-create",
         kwargs={"pk": str(graph.id), "version_id": str(version.id)},
     )
+
+
+def _strict_template_ports_payload() -> list[dict]:
+    return [
+        {
+            "id": str(uuid.uuid4()),
+            "key": "input1",
+            "display_name": "Input 1",
+            "direction": PortDirection.INPUT,
+            "data_schema": {"type": "string"},
+        },
+        {
+            "id": str(uuid.uuid4()),
+            "key": "output1",
+            "display_name": "Output 1",
+            "direction": PortDirection.OUTPUT,
+            "data_schema": {"type": "string"},
+        },
+    ]
+
+
+def _create_strict_node(version, node_template, name: str) -> Node:
+    node = Node.no_workspace_objects.create(
+        graph_version=version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name=name,
+        config={},
+        position={"x": 0, "y": 0},
+    )
+    Port.no_workspace_objects.create(
+        node=node,
+        key="input1",
+        display_name="Input 1",
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    )
+    Port.no_workspace_objects.create(
+        node=node,
+        key="output1",
+        display_name="Output 1",
+        direction=PortDirection.OUTPUT,
+        data_schema={"type": "string"},
+    )
+    return node
 
 
 def _lock_graph(graph_id):
@@ -119,6 +165,7 @@ def test_update_version_activation_blocks_on_owner_graph_lock_for_node_write(
                 "type": NodeType.ATOMIC,
                 "name": "Pre-Activation Node",
                 "node_template_id": node_template.id,
+                "ports": _strict_template_ports_payload(),
             },
             user=user,
             organization=organization,
@@ -168,6 +215,7 @@ def test_activation_holds_owner_graph_lock_and_refuses_racing_node_write(
             "type": NodeType.ATOMIC,
             "name": "Before Activation",
             "node_template_id": str(node_template.id),
+            "ports": _strict_template_ports_payload(),
         },
         format="json",
     )
@@ -257,14 +305,7 @@ def test_activate_version_endpoint_and_service_block_on_owner_graph_lock(
         status=initial_status,
         tags=[],
     )
-    Node.no_workspace_objects.create(
-        graph_version=version,
-        node_template=node_template,
-        type=NodeType.ATOMIC,
-        name="Valid Node",
-        config={},
-        position={"x": 0, "y": 0},
-    )
+    _create_strict_node(version, node_template, "Valid Node")
 
     def hold_graph_lock():
         return _lock_graph(graph.pk).pk
@@ -306,14 +347,7 @@ def test_concurrent_activations_serialize_and_refuse_second_caller(
         status=initial_status,
         tags=[],
     )
-    Node.no_workspace_objects.create(
-        graph_version=version,
-        node_template=node_template,
-        type=NodeType.ATOMIC,
-        name="Concurrent Node",
-        config={},
-        position={"x": 0, "y": 0},
-    )
+    _create_strict_node(version, node_template, "Concurrent Node")
 
     def call_endpoint(client):
         if mode == "update_version":
