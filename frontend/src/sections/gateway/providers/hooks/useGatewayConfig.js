@@ -105,6 +105,9 @@ export function useUpdateProvider() {
         throw asRequestError(err, "Saving the provider");
       }
     },
+    // The dialog toasts a failed save itself (a duplicate provider name, a
+    // timeout...), so the app-wide handler must not toast it a second time.
+    meta: { errorHandled: true },
     onSuccess: () =>
       refreshGatewayConfig(queryClient, ["agentcc-provider-health"]),
   });

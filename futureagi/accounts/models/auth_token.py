@@ -42,6 +42,7 @@ class AuthToken(BaseModel):
         related_name="saml_auth_tokens",
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
+    refresh_family = models.UUIDField(null=True, blank=True)
     # When FutureAGI itself last checked this person's credential interactively
     # (password, passkey or a second factor) for the session this ACCESS row is.
     # Only those sign-in steps write it, with the server clock. A refresh, an SSO

@@ -4,13 +4,17 @@ import {
   addToQueue,
   clearTokens,
   getIsRefreshing,
-  getRefreshToken,
   getRememberMe,
+  hasRefreshCredential,
   processQueue,
   refreshTokenRequest,
   setIsRefreshing,
   setSession,
 } from "src/auth/context/jwt/utils";
+import {
+  TOKEN_TRANSPORT_COOKIE,
+  TOKEN_TRANSPORT_HEADER,
+} from "src/auth/context/jwt/refresh-credential";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -112,7 +116,44 @@ const usesContextCredential = (config) =>
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
   );
 
+// The calls that start, renew or end a browser session. They ask the API to
+// keep the refresh token in its HttpOnly cookie instead of the JSON body, and
+// send cookies so the API can set, read and clear it.
+const COOKIE_TOKEN_TRANSPORT_PATHS = [
+  "/accounts/token/",
+  "/accounts/token/refresh/",
+  "/accounts/logout/",
+  "/accounts/signup/",
+  "/accounts/passkey/authenticate/verify/",
+  "/accounts/2fa/verify/totp/",
+  "/accounts/2fa/verify/recovery/",
+  "/accounts/2fa/verify/passkey/",
+];
+const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
+
+export const usesCookieTokenTransport = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
+  let path;
+  try {
+    path = new URL(String(config?.url ?? ""), "http://relative.invalid")
+      .pathname;
+  } catch {
+    return false;
+  }
+  return (
+    COOKIE_TOKEN_TRANSPORT_PATHS.some((suffix) => path.endsWith(suffix)) ||
+    COOKIE_TOKEN_TRANSPORT_PREFIXES.some((prefix) => path.includes(prefix))
+  );
+};
+
 axiosInstance.interceptors.request.use((config) => {
+  if (usesCookieTokenTransport(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      TOKEN_TRANSPORT_HEADER,
+      TOKEN_TRANSPORT_COOKIE,
+    );
+    config.withCredentials = true;
+  }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
@@ -185,7 +226,7 @@ axiosInstance.interceptors.response.use(
     // let the page show its own "Sign in required" screen.
     const signedOutOnSharedLink =
       window.location.pathname.startsWith("/shared/") &&
-      (!getRememberMe() || !getRefreshToken());
+      (!getRememberMe() || !hasRefreshCredential());
 
     // A dead session token on a shared link (nothing to refresh it with)
     // turns even a public link into a 401. Drop the session and ask once
@@ -210,11 +251,11 @@ axiosInstance.interceptors.response.use(
       !originalRequest?._retry &&
       !signedOutOnSharedLink
     ) {
-      const refreshToken = getRefreshToken();
+      const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
 
       // 🚫 No refresh token or remember me: force logout
-      if (!rememberMe || !refreshToken) {
+      if (!rememberMe || !canRefresh) {
         setSession(null);
         resetPostHogUser();
         clearTokens();

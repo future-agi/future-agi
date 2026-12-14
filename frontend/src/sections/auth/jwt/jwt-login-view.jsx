@@ -12,7 +12,7 @@ import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
-import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 
 import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
@@ -316,7 +316,8 @@ export default function JwtLoginView() {
         // User was removed from their org — redirect to org-removed page
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
-          if (response.data.refresh) setRefreshToken(response.data.refresh);
+          // The API keeps the refresh token in its HttpOnly cookie.
+          if (!response.data.refresh) adoptRefreshCookie();
           // This sign-in's account is read on the next page load; an id the
           // tab kept from an earlier account must not name it until then.
           sessionStorage.removeItem(SS_KEY_USER_ID);

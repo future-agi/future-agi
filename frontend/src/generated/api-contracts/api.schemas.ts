@@ -1370,8 +1370,7 @@ export interface LoginRequestApi {
 }
 
 export interface TokenRefreshRequestApi {
-  /** @minLength 1 */
-  refresh: string;
+  refresh?: string;
   recaptcha_response?: string;
   localhost_bypass?: boolean;
 }
@@ -11385,6 +11384,7 @@ export interface PreviewRunEvalRequestApi {
 export interface StartEvalsProcessRequestApi {
   user_eval_ids: string[];
   experiment_id?: string;
+  /** Retry only failed cells. Requires experiment_id when true. */
   failed_only?: boolean;
 }
 

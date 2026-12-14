@@ -1,3 +1,5 @@
+import uuid
+
 import structlog
 from django.core.cache import cache
 from django.db import transaction
@@ -61,12 +63,14 @@ def _mint_with_row(
     timeout,
     auth_origin=None,
     extra_claims=None,
+    refresh_family=None,
     interactive_auth_at=None,
 ):
     row = AuthToken.objects.create(
         user=user,
         auth_type=token_type.value,
         auth_origin=auth_origin,
+        refresh_family=refresh_family,
         last_used_at=timezone.now(),
         is_active=True,
         interactive_auth_at=interactive_auth_at,
@@ -92,6 +96,7 @@ def _mint(
     timeout,
     auth_origin=None,
     extra_claims=None,
+    refresh_family=None,
     interactive_auth_at=None,
 ):
     token, _ = _mint_with_row(
@@ -100,6 +105,7 @@ def _mint(
         timeout,
         auth_origin=auth_origin,
         extra_claims=extra_claims,
+        refresh_family=refresh_family,
         interactive_auth_at=interactive_auth_at,
     )
     return token
@@ -126,14 +132,16 @@ def issue_tokens(
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)
+    family = uuid.uuid4()
     refresh_token, refresh_row = _mint_with_row(
-        user, AuthTokenType.REFRESH, refresh_cache_seconds
+        user, AuthTokenType.REFRESH, refresh_cache_seconds, refresh_family=family
     )
     access_token = _mint(
         user,
         AuthTokenType.ACCESS,
         access_cache_seconds,
         extra_claims={"refresh_id": str(refresh_row.pk)},
+        refresh_family=family,
         interactive_auth_at=timezone.now() if interactive else None,
     )
     return {
@@ -150,11 +158,13 @@ def issue_sos_tokens(user):
     user's own sign-in.
     """
     user = lock_current_user(user)
+    family = uuid.uuid4()
     refresh_token, refresh_row = _mint_with_row(
         user,
         AuthTokenType.REFRESH,
         REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
         auth_origin=SOS_ORIGIN,
+        refresh_family=family,
     )
     access_token = _mint(
         user,
@@ -162,6 +172,7 @@ def issue_sos_tokens(user):
         AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
         auth_origin=SOS_ORIGIN,
         extra_claims={"refresh_id": str(refresh_row.pk)},
+        refresh_family=family,
     )
     return {
         "refresh": refresh_token,

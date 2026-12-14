@@ -1679,6 +1679,49 @@ class TestAddExperimentEvalView:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert bad_id in str(resp.data)
 
+    def test_add_experiment_eval_save_as_template_bad_column_saves_no_template(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """A refused mapping must not leave a save-as-template copy behind,
+        or a retry with the same name fails with EVAL_NAME_EXISTS."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 3",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 3",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            {
+                "name": "saved-tmpl-bad-col-eval",
+                "template_id": str(eval_template.id),
+                "save_as_template": True,
+                "config": {"mapping": {"output": str(output_column.id)}},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert str(output_column.id) in str(resp.data)
+        assert not EvalTemplate.no_workspace_objects.filter(
+            name="saved-tmpl-bad-col-eval", deleted=False
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            name="saved-tmpl-bad-col-eval", source_id=str(exp.id)
+        ).exists()
+
 
 @pytest.fixture
 def own_knowledge_base(db, organization, workspace):

@@ -743,8 +743,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "876b82bef037fd992beeaad8e4b7b67024422e92d8f27ad7d99e47af3cb3488c",
-      "after_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
+      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
+      "after_sha256": "24a6c0ab32695cc70109b23c24d006724dbd764c05b2fb43a6fc06030f360fbb",
       "declaration": {
         "schema_version": 1,
         "risk_classes": ["clickhouse_change"],
@@ -786,8 +786,8 @@
           "clickhouse:simulate_test_execution_dict",
           "clickhouse:simulate_calls"
         ],
-        "mitigation": "Bootstrap applies cdc_003 through the existing versioned upgrade path and accepts the three nullable columns as additive; a source type mismatch fails closed before writes. Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448513",
+        "mitigation": "No statement is added or edited. The PostgreSQL type check that covered only cdc_003 now covers every packaged source-field addition (cdc_003 and cdc_004), so a simulate_call_execution.surface_measurement_status whose PeerDB mapping is not Nullable(String) stops inspection before any CREATE, ADD or receipt. CREATE, ADD and receipt order is unchanged; cdc_004 is applied through the existing migration_names() loop after cdc_003.",
+        "review": "https://github.com/future-agi/future-agi/pull/10737#discussion_r4913289946",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -864,8 +864,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
-      "after_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
+      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
+      "after_sha256": "18c038faef30c26fa8de9d342f90e30e10dbf44e93fc62a8d095355ae524d985",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -894,8 +894,8 @@
           "clickhouse:tracer_trace",
           "clickhouse:usage_apicalllog"
         ],
-        "mitigation": "Fresh-install DDL only: every PeerDB CDC landing CREATE declares _peerdb_synced_at DateTime64(6) DEFAULT now64(6), so PeerDB normalize (which leaves the column to its default) records the arrival time. CREATE TABLE IF NOT EXISTS: existing tables and stored rows are unchanged; existing clusters get the default only through the operator files.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "mitigation": "Fresh-install DDL only: CDC_SIMULATE_CALL_EXECUTION declares surface_measurement_status Nullable(String), the same shape cdc_004 adds, so fresh and upgraded mirrors converge. CREATE TABLE IF NOT EXISTS: existing tables and stored rows are unchanged; existing installs get the column only through cdc_004. The simulate_calls view lists its columns, so its header is unchanged.",
+        "review": "https://github.com/future-agi/future-agi/pull/10737#discussion_r4913290211",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -948,6 +948,25 @@
         ],
         "mitigation": "Operator-run on US only, by name: ALTER TABLE default.tracer_eval_logger MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6). Default only, type kept, no part rewritten; the other US landing tables already have PeerDB DEFAULT now64() and are untouched. Stored rows keep 1970-01-01. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
         "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "e33e87a79ffbdc0e9f614a9a61a931dadda882f579f55fb53ea4e99a6ad758ab",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_call_execution",
+          "clickhouse:schema_versions"
+        ],
+        "mitigation": "Adds one nullable column to simulate_call_execution only if absent (surface_measurement_status Nullable(String)), matching the PeerDB mapping of the nullable varchar(32) PostgreSQL column from simulate 0171; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_004 after cdc_003; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
+        "review": "https://github.com/future-agi/future-agi/pull/10737#discussion_r4913278019",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
