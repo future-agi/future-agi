@@ -598,9 +598,9 @@ def _fetch_workspace_run_inputs(
         .select_related("training_run", "locked_version")
         .order_by("created_at")
     ):
-        environment_id = s.locked_version.environment_id
-        if s.organization_id == org_of[environment_id]:
-            sessions_by_env[environment_id].append(s)
+        lock = s.locked_version
+        if lock is not None and s.organization_id == org_of[lock.environment_id]:
+            sessions_by_env[lock.environment_id].append(s)
 
     jobs_by_env: dict[uuid.UUID, list[HostedHarnessJob]] = defaultdict(list)
     for j in (
