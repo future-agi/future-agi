@@ -11,9 +11,13 @@ import litellm
 import pytest
 from structlog.testing import capture_logs
 
+from agentic_eval.core_evals.run_prompt.litellm_models import MissingProviderKeyError
 from model_hub.models.api_key import ApiKey
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from model_hub.views.prompt_template import PromptTemplateViewSet
+from model_hub.views.prompt_template import (
+    PromptTemplateViewSet,
+    _is_expected_row_failure,
+)
 
 MISSING_KEY_MESSAGE = (
     "API key not configured for openai. Please add your API key in settings."
@@ -132,3 +136,83 @@ def test_provider_rate_limit_row_is_not_logged_as_error(
     assert len(version.output) == 1
     assert "Rate limit reached for gpt-4o" in version.output[0]
     assert _row_errors(logs) == []
+
+
+@pytest.mark.django_db
+def test_unexpected_row_exception_is_still_logged_as_error(
+    organization, workspace, user
+):
+    ApiKey.objects.create(provider="openai", organization=organization, key="sk-test")
+    template, version = _make_version(organization, workspace, user, ["Ada"])
+
+    with (
+        patch(
+            "model_hub.views.prompt_template.RunPrompt.litellm_response",
+            side_effect=KeyError("usage"),
+        ),
+        capture_logs() as logs,
+    ):
+        PromptTemplateViewSet().run(
+            template,
+            version,
+            organization.id,
+            None,
+            is_run="prompt",
+            is_sdk=True,
+            workspace=workspace,
+            ws_manager=MagicMock(),
+        )
+
+    version.refresh_from_db()
+    assert len(version.output) == 1
+    # A bug in the row loop keeps its error-level log (and traceback).
+    assert len(_row_errors(logs)) == 1
+
+
+def _wrapped(cause):
+    # RunPrompt re-raises provider errors as a plain Exception.
+    try:
+        raise cause
+    except Exception as inner:
+        try:
+            raise Exception(str(inner)) from inner
+        except Exception as outer:
+            return outer
+
+
+def _wrapped_implicitly(cause):
+    try:
+        raise cause
+    except Exception as inner:
+        try:
+            raise Exception(str(inner))
+        except Exception as outer:
+            return outer
+
+
+@pytest.mark.parametrize(
+    "exc, expected",
+    [
+        (MissingProviderKeyError("openai"), True),
+        (
+            litellm.RateLimitError(
+                message="slow down", llm_provider="openai", model="gpt-4o"
+            ),
+            True,
+        ),
+        (
+            _wrapped(
+                litellm.AuthenticationError(
+                    message="bad key", llm_provider="openai", model="gpt-4o"
+                )
+            ),
+            True,
+        ),
+        (_wrapped_implicitly(MissingProviderKeyError("openai")), True),
+        (KeyError("usage"), False),
+        (_wrapped(KeyError("usage")), False),
+        (Exception("boom"), False),
+    ],
+)
+def test_is_expected_row_failure(exc, expected):
+    assert _is_expected_row_failure(exc) is expected
