@@ -765,8 +765,6 @@ export default function RunTraceTable({
     [chatRun, visibleColumns],
   );
 
-  // A group row has no single scenario to show, so the column stays out while
-  // every group is closed and returns once one is open.
   const anyGroupOpen = groupView.all || groupView.expanded.size > 0;
   const tableColumns = useMemo(() => {
     if (!groupBy || anyGroupOpen || !shownColumns.has("scenario"))
