@@ -157,6 +157,15 @@ func refusedFallbackError(rc *models.RequestContext) error {
 // point's ordinary-error policy, independently of admission. A fallback
 // model's own tool refusal ends the chain: the next model would not make the
 // request valid, and one that ignored the setting would answer 200.
+//
+// A scheduled job's key, read again as it is now, is checked against every
+// candidate before it is dispatched: one whose provider, or whose model (both
+// the logical name and the name to be sent), the key does not grant is skipped.
+// Skipping a candidate is not a refusal of the job: when no granted candidate
+// serves it, the primary's own error is returned, so a transient primary
+// failure stays retryable. Only a primary the key does not grant is refused,
+// and that arrives here already as a dispatch rejection; a key that is gone,
+// changed or inactive by the time a candidate is checked refuses the job too.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
@@ -166,6 +175,8 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	}
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
+	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
 	for _, model := range h.modelFallbackChain(rc) {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
@@ -182,6 +193,18 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			if !ok || ctx.Err() != nil {
 				break
 			}
+			// Check the candidate against the key as it is now, before anything
+			// is put on the request or sent; an ungranted one is skipped and the
+			// next provider or model tried. A key that is gone, changed or
+			// inactive ends the run with nothing sent.
+			refusal, stop := scheduledCandidateRefusal(ctx, model, resolvedModel, id, h.scheduledGroupsFor(model))
+			if stop {
+				return refusal // as a dispatch rejection of the primary is returned above
+			}
+			if refusal != nil {
+				excluded[id] = true
+				continue
+			}
 			// A provider the request may not use is skipped like an open
 			// circuit, so another provider for the same model can serve it.
 			if !h.fallbackProviderAllowed(ctx, rc, id) {
@@ -189,6 +212,10 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 				continue
 			}
 			rc.Provider, rc.Request.Model = id, resolvedModel
+			// The upstream name serves the candidate's own logical model, which
+			// the key was just checked against.
+			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: resolvedModel}
+			rc.Flags.FallbackAccessGroupModel = model
 			err := call(p)
 			if err == nil {
 				rc.Flags.FallbackUsed = true
@@ -212,6 +239,8 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	}
 	rc.Request.Model, rc.Provider = originalModel, originalProvider
 	rc.Metadata["org_provider_model_match"] = originalMatch
+	rc.Flags.UpstreamOverride = originalOverride
+	rc.Flags.FallbackAccessGroupModel = originalGroupModel
 	rc.FallbackModel = originalFallback
 	return firstErr
 }

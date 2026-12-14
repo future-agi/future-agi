@@ -89,6 +89,7 @@ def _sqlstate(error):
 def _locked_account_for_address(address, organization):
     """Resolve only an unambiguous account in this organization, under lock."""
     from accounts.models.user import User
+    from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
     matches = User.objects.filter(email__iexact=address)
@@ -108,7 +109,11 @@ def _locked_account_for_address(address, organization):
     if not candidates:
         return None
     account = candidates[0]
-    if account.organization_id != organization.pk:
+    # An account homed elsewhere is still a member here when it holds an active
+    # membership of this organization; one with none is refused.
+    if account.organization_id != organization.pk and not (
+        org_member_user_ids(organization).filter(id=account.pk).exists()
+    ):
         logger.info("invite_users: account not homed here (user_id=%s)", account.pk)
         raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
     return account
@@ -208,9 +213,14 @@ class InviteUsersTool(BaseTool):
             persist_pending_org_invite,
             send_invite_email,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         inviter = context.user
@@ -331,6 +341,13 @@ class InviteUsersTool(BaseTool):
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
                     found_user = _locked_account_for_address(address, org)
+                    # As on the Members page, a deactivated account gets no
+                    # invite: it is refused under its account lock, before
+                    # anything is written for the address.
+                    if found_user is not None and found_user.is_deactivated:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;

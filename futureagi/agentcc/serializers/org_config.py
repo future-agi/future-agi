@@ -8,17 +8,25 @@ from rest_framework import serializers
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
+    check_collision_error,
+    guardrail_check_collisions,
+    runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
+from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
     normalize_cache_config,
     normalize_cost_tracking_config,
+)
+from agentcc.services.org_config_secrets import (
+    MASKED_SECTIONS,
+    mask_org_config_secrets,
 )
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
@@ -226,11 +234,29 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("cost_tracking")
         )
         data["cache"] = normalize_cache_config(data.get("cache"))
+        # Saved MCP server credentials read as the placeholder, for every role.
+        data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
         data["guardrails"] = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
+        # The credentials in MCP server URLs and their header values, and those
+        # in the A2A, cache, alerting and audit sections, read as the same
+        # placeholder, after the normalising above; a save that sends it back
+        # keeps the stored value.
+        data["mcp"] = mask_org_config_secrets("mcp", data["mcp"])
+        for section in MASKED_SECTIONS:
+            data[section] = mask_org_config_secrets(section, data.get(section))
+        # Read-only, never saved back: what the gateway runs for each check
+        # (a map entry with no action runs as log), and the checks a stored
+        # config names twice, which a push merges into one entry until one is
+        # removed.
+        data["guardrail_runtime_actions"] = runtime_check_actions(data["guardrails"])
+        data["guardrail_conflicts"] = [
+            {"section": section, "keys": [first, later]}
+            for section, first, later in guardrail_check_collisions(data["guardrails"])
+        ]
         return data
 
     class Meta:
@@ -300,6 +326,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("guardrails must be a JSON object")
         lookups = self.context.get("lookups")
         if reason := guardrail_settings_error(value, lookups=lookups):
+            raise serializers.ValidationError(reason)
+        if reason := check_collision_error(value):
             raise serializers.ValidationError(reason)
         try:
             return normalize_guardrail_settings(value)

@@ -174,6 +174,7 @@ export function issueJob(ids: Ids, phase: IssuePhase): Json {
             step: "done",
             failure_code: null,
             retryable: false,
+            continuable: false,
             limited_validation: false,
             pull_request_url: null,
           }
@@ -403,4 +404,5 @@ export const RUN_BODY: Json = {
   budget_credits: 1500,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
+  notify_me: true,
 };

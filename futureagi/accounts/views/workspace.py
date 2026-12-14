@@ -46,6 +46,11 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    _is_workspace_bound_key,
+    bound_key_names_other_workspace,
+)
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
@@ -77,6 +82,9 @@ class WorkspaceManagementView(APIView):
     )
     def get(self, request, workspace_id=None, *args, **kwargs):
         """Get workspaces for the current organization"""
+        # A bound key reads only its own workspace's detail.
+        if workspace_id and bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
         user = request.user
         organization = resolve_org(request)
         if not organization:
@@ -111,6 +119,11 @@ class WorkspaceManagementView(APIView):
             workspaces = workspaces.filter(id=workspace_id)
             if not workspaces.exists():
                 return self._gm.not_found("Workspace not found")
+        elif _is_workspace_bound_key(request):
+            # A bound key lists only its own workspace.
+            if bound_key_names_other_workspace(request, None):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+            workspaces = workspaces.filter(id=request.org_api_key.workspace_id)
 
         # Apply ordering
         workspaces = workspaces.order_by("-created_at")
@@ -132,7 +145,9 @@ class WorkspaceManagementView(APIView):
                     "allow_production_scenarios": workspace.allow_production_scenarios,
                     "member_count": member_count,
                     "created_at": workspace.created_at.strftime("%Y-%m-%d"),
-                    "created_by": workspace.created_by.name,
+                    "created_by": (
+                        workspace.created_by.name if workspace.created_by else None
+                    ),
                 }
             )
 
@@ -156,6 +171,10 @@ class WorkspaceManagementView(APIView):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
             )
+
+        # A bound key acts only in its own workspace, so it creates none.
+        if _is_workspace_bound_key(request):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
         organization = resolve_org(request)
         if not organization:
@@ -284,9 +303,21 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users = []
             for email in emails:
+                # Addresses are stored lower-case, as the other invite paths do.
+                email = email.strip().lower()
                 try:
-                    # Find user by email in the organization
-                    member = User.objects.get(email=email)
+                    # Find user by email in the organization. Two accounts
+                    # that differ only by case are never resolved by picking
+                    # one: the address is reported as not added.
+                    matches = list(User.objects.filter(email__iexact=email)[:2])
+                    if len(matches) > 1:
+                        failed_users.append(
+                            {"email": email, "error": INVITE_FAILED_MESSAGE}
+                        )
+                        continue
+                    member = matches[0] if matches else None
+                    if member is None:
+                        raise User.DoesNotExist
                     if not OrganizationMembership.no_workspace_objects.filter(
                         user=member, organization=organization, is_active=True
                     ).exists():
@@ -312,7 +343,7 @@ class WorkspaceManagementView(APIView):
                 except User.DoesNotExist:
                     # Check if user exists in another organization
                     user_in_other_org = (
-                        User.objects.filter(email=email)
+                        User.objects.filter(email__iexact=email)
                         .exclude(
                             id__in=OrganizationMembership.no_workspace_objects.filter(
                                 organization=organization, is_active=True
@@ -517,6 +548,10 @@ class WorkspaceManagementView(APIView):
         """Update workspace details"""
         if not workspace_id:
             return self._gm.bad_request("workspace_id is required")
+
+        # A bound key updates only its own workspace.
+        if bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
         user = request.user
         organization = resolve_org(request)
@@ -797,6 +832,14 @@ class WorkspaceMembershipView(APIView):
             refusal = self._sub_admin_grant_refusal(organization, workspace, users_data)
             if refusal is not None:
                 return refusal
+
+        emails = [
+            email
+            for user_data in users_data
+            if (email := (user_data.get("email") or "").strip().lower())
+        ]
+        if workspace_invite_has_deactivated_account(emails):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
         # Define organization-level and workspace-level roles
         organization_level_roles = [

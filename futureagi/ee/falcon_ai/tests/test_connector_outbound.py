@@ -248,3 +248,7 @@ class TestFailureMessages:
             outbound.failure_message(ssrf_guard.SsrfBlocked("x"))
             == outbound.URL_NOT_ALLOWED
         )
+        assert (
+            outbound.failure_message(outbound.ResponseTooLarge())
+            == outbound.RESPONSE_TOO_LARGE
+        )

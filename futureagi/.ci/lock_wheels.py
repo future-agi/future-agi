@@ -27,12 +27,16 @@ by their sha256, and `check` imports the package after the install.
                                              verify DIR (no network), write REQ
   lock_wheels.py check [--require-built] LOCK PYTHON
                                              installed versions equal the lock
+  lock_wheels.py skip-torch-cuda LOCK        print Torch/CUDA package names in LOCK
 """
 
 import argparse
 import dataclasses
 import hashlib
 import http.client
+import io
+import json
+import os
 import pathlib
 import platform
 import posixpath
@@ -48,6 +52,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from datetime import datetime
 
 # The direct-URL packages the backend jobs install. Each must stay a
 # `source = { url = ... }` entry with exactly one wheel in uv.lock.
@@ -55,6 +60,13 @@ PACKAGES = ("en-core-web-sm",)
 # PyPI packages with no wheel for the runners, as {distribution: import name}.
 # Remove one when it ships a manylinux wheel (test_lock_wheels.py fails then).
 BUILT = {"hdbscan": "hdbscan"}
+# Torch/CUDA wheels in core-backend[ml] (~2.6 GiB on Linux x86_64) needed only
+# by the agentic_eval shard suite (test_image_evals.py); every other backend
+# job skips them with --no-install-package so uv sync stays fast and cacheable.
+TORCH_CUDA_EXACT = frozenset(
+    {"torch", "torchvision", "torchmetrics", "torch-fidelity", "triton"}
+)
+TORCH_CUDA_PREFIXES = ("nvidia-", "cuda-")
 # The host uv already downloads these from (its redirects included). No new hosts.
 HOST = "github.com"
 SDIST_HOST = "files.pythonhosted.org"
@@ -74,6 +86,16 @@ CHUNK = 1 << 20
 # (asset moved or deleted) cannot change on retry and fails at once.
 RETRY_STATUSES = frozenset({403, 408, 429})
 WHEEL_NAME = re.compile(r"[A-Za-z0-9_.+-]+\.whl")
+# Dev-push artifact fallback for refs outside the dev cache scope (merge_group).
+# Follows fetch_migrated_db.py's trust model: only a push to dev of this
+# repository by Backend CI whose plan job succeeded and created the artifact
+# while it ran. Every extracted wheel is re-verified against uv.lock / built_ok.
+WORKFLOW = ".github/workflows/backend-ci.yml"
+PRODUCER_JOB = "plan"
+ARTIFACT_CANDIDATES = 5
+ARTIFACT_MAX_BYTES = 128 << 20
+ARTIFACT_API_TIMEOUT_SECONDS = 30
+ARTIFACT_JOB_PAGES = 2
 
 
 class LockError(Exception):
@@ -193,6 +215,32 @@ def built_all(lock_path):
     text = lock_path.read_text(encoding="utf-8")
     names = {p.get("name") for p in tomllib.loads(text).get("package", [])}
     return [built(text, name) for name in BUILT if name in names]
+
+
+def torch_cuda_packages(lock_text):
+    """Sorted package names in ``uv.lock`` belonging to the Torch/CUDA stack."""
+    try:
+        lock = tomllib.loads(lock_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise LockError(f"uv.lock is not TOML: {exc}") from exc
+    packages = lock.get("package")
+    if not isinstance(packages, list):
+        raise LockError("uv.lock has no [[package]] entries")
+    found = set()
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name = pkg.get("name")
+        if not isinstance(name, str):
+            continue
+        if name in TORCH_CUDA_EXACT or name.startswith(TORCH_CUDA_PREFIXES):
+            found.add(name)
+    return sorted(found)
+
+
+def torch_cuda_all(lock_path):
+    """Sorted Torch/CUDA package names locked in ``lock_path``."""
+    return torch_cuda_packages(lock_path.read_text(encoding="utf-8"))
 
 
 def skipped(python):
@@ -453,6 +501,197 @@ def check(items, python):
         say(f"{item.name} {found} installed from the verified lock wheel")
 
 
+def _instant(value):
+    """Parse an API timestamp with timezone; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _api(endpoint):
+    """Bounded read of the GitHub REST API; never forwards API bodies to logs."""
+    return subprocess.run(
+        ["gh", "api", endpoint],
+        capture_output=True,
+        check=True,
+        timeout=ARTIFACT_API_TIMEOUT_SECONDS,
+    ).stdout
+
+
+def _read_jobs(root, run_id, *, api=_api):
+    """All jobs of a run's latest attempt, or None unless every page was read."""
+    jobs = []
+    for page in range(1, ARTIFACT_JOB_PAGES + 1):
+        reply = json.loads(
+            api(f"{root}/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}")
+        )
+        if not isinstance(reply, dict):
+            return None
+        listed_jobs, total = reply.get("jobs"), reply.get("total_count")
+        if not isinstance(listed_jobs, list) or type(total) is not int:
+            return None
+        jobs += listed_jobs
+        if len(jobs) >= total:
+            return jobs
+        if not listed_jobs:
+            return None
+    return None
+
+
+def listed_artifact(artifact, name):
+    """Pre-filter a listed artifact to non-expired dev runs of this repository."""
+    origin = artifact.get("workflow_run") or {}
+    return (
+        artifact.get("name") == name
+        and not artifact.get("expired")
+        and origin.get("head_branch") == "dev"
+        and origin.get("repository_id") is not None
+        and origin.get("head_repository_id") == origin.get("repository_id")
+    )
+
+
+def trusted_artifact_run(run, repository, jobs, artifact):
+    """True only when a dev push of Backend CI in this repo produced the artifact."""
+    if not (
+        isinstance(run, dict)
+        and run.get("event") == "push"
+        and run.get("head_branch") == "dev"
+        and run.get("path") == WORKFLOW
+        and (run.get("head_repository") or {}).get("full_name") == repository
+        and (run.get("repository") or {}).get("full_name") == repository
+    ):
+        return False
+    if not isinstance(jobs, list) or not all(isinstance(job, dict) for job in jobs):
+        return False
+    matched = [job for job in jobs if job.get("name") == PRODUCER_JOB]
+    if len(matched) != 1:
+        return False
+    job = matched[0]
+    if (
+        type(job.get("run_id")) is not int
+        or job["run_id"] != run.get("id")
+        or job.get("status") != "completed"
+        or job.get("conclusion") != "success"
+    ):
+        return False
+    created = _instant(artifact.get("created_at"))
+    started = _instant(job.get("started_at"))
+    finished = _instant(job.get("completed_at"))
+    return None not in (created, started, finished) and started <= created <= finished
+
+
+def unpack_saved_artifact(raw, digest, items, built_items, cache):
+    """Verify and unpack a saved dev-push lock-wheels archive into ``cache``."""
+    if digest != "sha256:" + hashlib.sha256(raw).hexdigest():
+        raise WheelError("saved artifact digest mismatch")
+    cache.mkdir(parents=True, exist_ok=True)
+    expected_urls = {item.filename: item for item in items}
+    expected_built = {wheel_name(item): item for item in built_items}
+    expected_names = set(expected_urls) | set(expected_built)
+    restored = []
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        members = archive.infolist()
+        if not members:
+            raise WheelError("saved artifact is empty")
+        if sum(member.file_size for member in members) > ARTIFACT_MAX_BYTES:
+            raise WheelError("saved artifact too large")
+        names = [member.filename for member in members]
+        if any(not WHEEL_NAME.fullmatch(name) for name in names):
+            raise WheelError("unexpected entry in saved artifact")
+        if len(set(names)) != len(names) or set(names) != expected_names:
+            raise WheelError("saved artifact wheels do not match uv.lock")
+        with tempfile.TemporaryDirectory(dir=cache) as work:
+            staged = {}
+            for member in members:
+                target = pathlib.Path(work) / member.filename
+                target.write_bytes(archive.read(member))
+                if member.filename in expected_urls:
+                    if not verified(target, expected_urls[member.filename]):
+                        raise WheelError(
+                            f"saved artifact {member.filename} sha256 differs from uv.lock"
+                        )
+                elif not built_ok(target, expected_built[member.filename]):
+                    raise WheelError(
+                        f"saved artifact {member.filename} failed built wheel checks"
+                    )
+                staged[member.filename] = target
+            for name, target in sorted(staged.items()):
+                target.replace(cache / name)
+                restored.append(name)
+    return restored
+
+
+def _cache_complete(items, built_items, cache):
+    return all(verified(cache / item.filename, item) for item in items) and all(
+        built_ok(cache / wheel_name(item), item) for item in built_items
+    )
+
+
+def restore_saved_artifact(
+    artifact_key, items, built_items, cache, *, api=_api, environ=None
+):
+    """On cache miss, populate ``cache`` from the newest verified dev-push artifact.
+
+    Fail-open: any API error or rejected artifact returns [] so ``fetch`` and
+    ``build`` fall back to downloading and compiling from the pinned lock.
+    """
+    if _cache_complete(items, built_items, cache):
+        return []
+    env = os.environ if environ is None else environ
+    repository = env.get("GITHUB_REPOSITORY", "")
+    if not repository or not env.get("GH_TOKEN"):
+        return []
+    root = f"repos/{repository}/actions"
+    try:
+        listing = json.loads(api(f"{root}/artifacts?name={artifact_key}&per_page=100"))
+        candidates = sorted(
+            (
+                a
+                for a in listing.get("artifacts", [])
+                if listed_artifact(a, artifact_key)
+            ),
+            key=lambda a: (a.get("created_at", ""), a.get("id", 0)),
+            reverse=True,
+        )
+        for artifact in candidates[:ARTIFACT_CANDIDATES]:
+            run_id = int(artifact["workflow_run"]["id"])
+            run = json.loads(api(f"{root}/runs/{run_id}"))
+            jobs = _read_jobs(root, run_id, api=api)
+            if not trusted_artifact_run(run, repository, jobs, artifact):
+                continue
+            if int(artifact.get("size_in_bytes", 0)) > ARTIFACT_MAX_BYTES:
+                continue
+            raw = api(f"{root}/artifacts/{int(artifact['id'])}/zip")
+            try:
+                restored = unpack_saved_artifact(
+                    raw, artifact.get("digest", ""), items, built_items, cache
+                )
+            except WheelError as exc:
+                say(f"Lock wheel saved artifact from dev run {run_id} rejected ({exc})")
+                continue
+            say(
+                f"Lock wheel saved artifact hit from dev run {run_id}: "
+                f"{', '.join(restored)}"
+            )
+            return restored
+        say(
+            f"Lock wheel saved artifact miss for {artifact_key}; "
+            "falling back to direct fetch/build"
+        )
+    except Exception as exc:  # noqa: BLE001 - fallback must never fail the plan
+        reason = str(exc) if isinstance(exc, WheelError) else type(exc).__name__
+        say(
+            f"Lock wheel saved artifact unavailable ({reason}); "
+            "falling back to direct fetch/build"
+        )
+    return []
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -471,15 +710,25 @@ def main(argv=None):
     command.add_argument("--require-built", action="store_true")
     command.add_argument("lock", type=pathlib.Path)
     command.add_argument("python")
+    command = commands.add_parser("skip-torch-cuda")
+    command.add_argument("lock", type=pathlib.Path)
     args = parser.parse_args(argv)
     try:
+        if args.command == "skip-torch-cuda":
+            for name in torch_cuda_all(args.lock):
+                say(name)
+            return 0
         items = locked_all(args.lock)
         if args.command == "key":
             say(f"key={key(items, built_all(args.lock) if args.build else ())}")
         elif args.command == "fetch":
+            built_items = built_all(args.lock) if args.build else ()
+            restore_saved_artifact(
+                key(items, built_items), items, built_items, args.cache
+            )
             fetch(items, args.cache, args.out)
             if args.build:
-                build(built_all(args.lock), args.cache, args.out)
+                build(built_items, args.cache, args.out)
         elif args.command == "requirements":
             built_items = () if args.skip_built else built_all(args.lock)
             text = requirements(items, args.directory, built_items)
