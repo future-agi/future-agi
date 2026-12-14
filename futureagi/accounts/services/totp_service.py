@@ -83,7 +83,9 @@ def confirm_totp_device(user, code):
     return True
 
 
-def _match_totp_step(totp: pyotp.TOTP, code: str, *, for_time, valid_window: int = 1) -> int | None:
+def _match_totp_step(
+    totp: pyotp.TOTP, code: str, *, for_time, valid_window: int = 1
+) -> int | None:
     """Return the matching TOTP counter step within ``valid_window``, else None."""
     normalized = str(code).strip()
     if not normalized:
@@ -109,10 +111,7 @@ def verify_totp_code(user, code):
 
     now = timezone.now()
     # Prevent replay: reject if last_used_at is within the current TOTP period (30s)
-    if (
-        device.last_used_at
-        and (now - device.last_used_at).total_seconds() < 30
-    ):
+    if device.last_used_at and (now - device.last_used_at).total_seconds() < 30:
         return False
 
     decrypted = decrypt_message(device.secret_encrypted)
