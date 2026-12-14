@@ -37,10 +37,10 @@ from accounts.authentication import (
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
-    SOS_ORIGIN,
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )

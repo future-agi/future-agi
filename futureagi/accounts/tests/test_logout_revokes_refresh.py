@@ -15,7 +15,8 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from accounts.services.token_service import issue_sos_tokens, issue_tokens
+from accounts.services.sos_service import start_sos_session
+from accounts.services.token_service import issue_tokens
 
 pytestmark = pytest.mark.django_db
 
@@ -83,7 +84,7 @@ def test_refreshed_access_token_logout_also_revokes_refresh_token():
 def test_sos_access_only_logout_revokes_sos_refresh_without_touching_user_session():
     user = _make_user()
     user_tokens = issue_tokens(user, accept_invites=False)
-    sos_tokens = issue_sos_tokens(user)
+    sos_tokens = start_sos_session(user, source="test")
 
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {sos_tokens['access']}")

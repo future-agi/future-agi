@@ -3,8 +3,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from drf_yasg.utils import swagger_serializer_method
 from django.conf import settings
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from simulate.models import (

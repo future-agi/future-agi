@@ -141,9 +141,13 @@ def bump_connection_generation(connection_id: Any) -> str:
     now = timezone.now()
     updated = 0
     try:
-        updated = _all_connections().filter(pk=connection_id).update(
-            oauth_generation=F("oauth_generation") + 1,
-            oauth_disabled_at=now,
+        updated = (
+            _all_connections()
+            .filter(pk=connection_id)
+            .update(
+                oauth_generation=F("oauth_generation") + 1,
+                oauth_disabled_at=now,
+            )
         )
     except (ValueError, ValidationError):
         updated = 0
@@ -257,9 +261,7 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
         oauth_disabled_at=now,
     )
     for conn_id, generation in (
-        _all_connections()
-        .filter(pk__in=conn_ids)
-        .values_list("pk", "oauth_generation")
+        _all_connections().filter(pk__in=conn_ids).values_list("pk", "oauth_generation")
     ):
         sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
 
@@ -593,8 +595,8 @@ def ensure_active_grant_connection(
         or (
             expected_generation is not None
             and not connection_generation_matches(
-                    connection.pk, expected_generation, connection=connection
-                )
+                connection.pk, expected_generation, connection=connection
+            )
         )
         or (
             not created

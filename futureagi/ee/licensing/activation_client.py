@@ -136,15 +136,15 @@ def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
 
 def compute_activation_proof(license_key: str, instance_id: str, timestamp: int) -> str:
     """Prove possession of the raw license key without sending only its stored verifier."""
-    message = f"futureagi-activation-v2:{instance_id}:{timestamp}".encode("utf-8")
-    return hmac.new(license_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    message = f"futureagi-activation-v2:{instance_id}:{timestamp}".encode()
+    return hmac.new(license_key.encode(), message, hashlib.sha256).hexdigest()
 
 
 def get_heartbeat_secret() -> bytes | None:
     """Return the per-instance heartbeat secret issued during activation, if any."""
     token = get_service_token()
     if token is not None and token.heartbeat_secret:
-        return token.heartbeat_secret.encode("utf-8")
+        return token.heartbeat_secret.encode()
     return None
 
 
