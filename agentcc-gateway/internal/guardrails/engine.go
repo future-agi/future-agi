@@ -311,14 +311,6 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 		return
 	}
 
-	// Async observers can outlive a rewrite or the request itself. Snapshot
-	// even a read-only observer's input before the next rule can mutate it.
-	owned, err := cloneCheckInput(input)
-	if err != nil {
-		<-e.asyncSem
-		e.handleError(rule, err)
-		return
-	}
 	go func() {
 		defer func() { <-e.asyncSem }()
 		defer func() {
