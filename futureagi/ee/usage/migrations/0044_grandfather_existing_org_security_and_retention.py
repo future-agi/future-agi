@@ -21,6 +21,28 @@ of these features.
 
 from django.db import migrations
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:usage_planentitlement",
+        "postgres:accounts_organization",
+        "postgres:usage_organizationsubscription",
+    ],
+    "mitigation": (
+        "Reads organization ids and subscription plans in chunks of 2000 orgs and "
+        "only inserts usage_planentitlement rows (bulk_create, batches of 1000, "
+        "conflicts ignored); existing per-organization rows are never updated or "
+        "deleted, so no long lock on a hot table. A rerun inserts nothing. Reverse "
+        "deletes exactly the grandfathered rows of the nine features. The Redis "
+        "entitlement cache clear is best effort and never fails the upgrade. "
+        "Rehearsed with 6,000 orgs: 35.8 s, 35 MB WAL, 44,500 rows."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10222#discussion_r4913063104",
+    "large_volume_rehearsal": True,
+}
+
 GRANDFATHERED_PLAN = "grandfathered"
 SECURITY_FEATURES = (
     "has_saml_sso",

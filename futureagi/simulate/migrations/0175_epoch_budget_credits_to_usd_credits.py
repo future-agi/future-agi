@@ -14,6 +14,26 @@ down comes back rounded).
 
 from django.db import migrations
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:simulate_agent_epoch_constraint",
+        "postgres:simulate_agent_fix_issue_job",
+    ],
+    "mitigation": (
+        "Walks rows whose JSON has budget_credits in primary-key pages of 500 and "
+        "bulk-updates only untagged dicts: budget divided by 100 (minimum 1) and "
+        "tagged budget_credit_unit=usd_1. Tagged rows are skipped, so a rerun writes "
+        "nothing, and readers convert untagged dicts written by older pods during a "
+        "rolling deploy. Reverse multiplies tagged budgets by 100 and drops the tag. "
+        "Rehearsed with 25,000 rows in each table: 21.8 s, 25 MB WAL; rerun 0 WAL."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10222#discussion_r4913063104",
+    "large_volume_rehearsal": True,
+}
+
 UNIT_KEY = "budget_credit_unit"
 UNIT_USD = "usd_1"
 BATCH = 500

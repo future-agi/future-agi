@@ -25,6 +25,25 @@ sibling, so forward, reverse, forward converts once each way.
 
 from django.db import migrations
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": ["postgres:usage_planentitlement"],
+    "mitigation": (
+        "Touches only epoch_monthly_spend_credits and epoch_monthly_spend_usd rows "
+        "(one per plan and per overriding org), updated and inserted in batches of "
+        "1000. A row whose epoch_monthly_spend_usd sibling exists is already in "
+        "dollars and is skipped, so a rerun or a dollar sync that ran first is never "
+        "divided again; a cap staff entered in dollars on the older key alone cannot "
+        "be told apart and is divided. Reverse multiplies marked rows by 100 and "
+        "deletes their markers. Redis cache clear is best effort. Rehearsed: 16.6 s, "
+        "2.6 MB WAL."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10222#discussion_r4913063104",
+    "large_volume_rehearsal": True,
+}
+
 FEATURE = "epoch_monthly_spend_credits"
 USD_FEATURE = "epoch_monthly_spend_usd"
 BATCH = 1000
