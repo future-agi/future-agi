@@ -166,7 +166,7 @@ class Command(BaseCommand):
 
     def _status(self, key: bytes) -> None:
         counts = status(key)
-        total = Counter()
+        total: Counter[str] = Counter()
         self.stdout.write("type " + " ".join(COLUMNS))
         for key_type in sorted(counts):
             row = counts[key_type]
