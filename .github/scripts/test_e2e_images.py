@@ -39,6 +39,22 @@ FRONTEND = {
     "output": [{"type": "docker"}],
 }
 
+# docker-bake.hcl's executor reads its base as a named context: `bake --print
+# code-executor` lists that untagged, cacheonly target too.
+EXECUTOR = {
+    "context": "futureagi/code-executor",
+    "dockerfile": "Dockerfile",
+    "args": {"CODE_EXECUTOR_BASE": "code-executor-base"},
+    "contexts": {"code-executor-base": "target:code-executor-base"},
+    "tags": ["futureagi/code-executor:e2e-ci"],
+    "output": [{"type": "docker"}],
+}
+EXECUTOR_BASE = {
+    "context": "futureagi/code-executor",
+    "dockerfile": "Dockerfile.base",
+    "output": [{"type": "cacheonly"}],
+}
+
 FAKE_DOCKER = textwrap.dedent(
     """\
     #!/usr/bin/env python3
@@ -69,7 +85,8 @@ FAKE_DOCKER = textwrap.dedent(
             done()
         state["bakes"].append(rest)
         for target, definition in plan.items():
-            state["images"][definition["tags"][0]] = os.environ["FAKE_BUILD_ID"]
+            if definition.get("tags"):  # a cacheonly context target loads nothing
+                state["images"][definition["tags"][0]] = os.environ["FAKE_BUILD_ID"]
         done()
     if args[0] == "save":
         sys.stdout.write(json.dumps({"ref": args[1], "id": state["images"][args[1]]}))
@@ -252,6 +269,28 @@ class SaveAndLoad(Harness):
         self.assertEqual(store["images"]["futureagi/future-agi:e2e-ci"], "sha256:" + "1" * 64)
         self.assertEqual(store["images"]["futureagi/frontend:e2e-ci"], "sha256:" + "2" * 64)
         self.assertEqual(store["images"]["futureagi/agentcc-gateway:e2e-ci"], "sha256:" + "3" * 64)
+
+    def test_a_named_context_target_is_built_with_its_image_not_handed_over(self):
+        # The executor's base is no image: save bakes it with the executor
+        # and hands over the executor only; a leg loads the executor alone.
+        plan = {"code-executor": EXECUTOR, "code-executor-base": EXECUTOR_BASE}
+        out = self.root / "donor"
+        done = self.run_script("save", str(out), "code-executor", plan=plan)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.store()["bakes"], [["code-executor"]])
+        outputs = dict(line.split("=", 1) for line in pathlib.Path(self.env["GITHUB_OUTPUT"]).read_text().splitlines())
+        self.assertRegex(outputs["name"], r"^e2e-image-code-executor-[0-9a-f]{16}$")
+        manifest = json.loads((pathlib.Path(outputs["path"]) / "manifest.json").read_text())
+        self.assertEqual(manifest["target"], "code-executor")
+        shutil.copytree(outputs["path"], self.artifacts / outputs["name"])
+        shutil.rmtree(out)
+        self.fresh_leg()
+        done = self.run_script("load", "code-executor", plan=plan)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        store = self.store()
+        self.assertEqual(store["images"]["futureagi/code-executor:e2e-ci"], self.env["FAKE_BUILD_ID"])
+        self.assertEqual(store["bakes"], [])
+        self.assertIn(f"Using the 1 images the E2E images job built from {SHA} in this run.", done.stdout)
 
 
 class Refusals(Harness):

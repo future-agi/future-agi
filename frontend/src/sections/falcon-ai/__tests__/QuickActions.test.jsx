@@ -39,6 +39,8 @@ describe("QuickActions", () => {
     expect(onAction).toHaveBeenCalledTimes(1);
     const sent = onAction.mock.calls[0][0];
     expect(sent).toMatch(/Build a dataset from my traces/i);
+    expect(sent).not.toMatch(/latency/i);
+    expect(sent).toMatch(/status is error/i);
     expect(sent.length).toBeGreaterThan(80);
   });
 

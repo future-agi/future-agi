@@ -260,7 +260,11 @@ def _get_credentials(model, organization_id, workspace_id=None):
     )
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+
+        raise MissingProviderKeyError(model_manager.credential_provider or "")
     if not model_manager.credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
@@ -847,7 +851,27 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id != "AgentEvaluator":
+    if eval_type_id == "DeterministicEvaluator":
+        if config is None:
+            config = {}
+        template_org = getattr(effective_template, "organization", None)
+        template_ws = getattr(effective_template, "workspace", None)
+        resolved_org = organization_id
+        if not resolved_org:
+            if template_org is not None:
+                resolved_org = template_org.id
+            else:
+                resolved_org = getattr(effective_template, "organization_id", None)
+        if organization_id is not None or workspace_id is not None:
+            resolved_ws = workspace_id
+        elif template_ws is not None:
+            resolved_ws = template_ws.id
+        else:
+            resolved_ws = getattr(effective_template, "workspace_id", None)
+        config["organization_id"] = str(resolved_org) if resolved_org else None
+        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
+        config.pop("user_id", None)
+    elif config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
