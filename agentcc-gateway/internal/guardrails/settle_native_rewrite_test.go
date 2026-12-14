@@ -34,7 +34,7 @@ func TestAsyncObserverOwnsItsInputBeforeNativeRewrite(t *testing.T) {
 		Messages: []models.Message{{Role: "user", Content: []byte(`"original"`)}},
 	}}
 	e := &Engine{asyncSem: make(chan struct{}, 1)}
-	e.runAsync(resolvedRule{guardrail: g, timeout: time.Second}, input)
+	e.runAsync(context.Background(), resolvedRule{guardrail: g, timeout: time.Second}, input)
 	input.Request.Messages[0].Content = []byte(`"replacement"`)
 	close(observe)
 	select {
