@@ -158,14 +158,15 @@ from model_hub.utils.eval_playground_call_context import (
     build_eval_playground_scenario_context,
 )
 from model_hub.utils.eval_playground_span_context import (
-    build_span_context as _build_span_context,
-)
-from model_hub.utils.eval_playground_span_context import (
+    TraceSpansUnavailable,
     read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
+)
+from model_hub.utils.eval_playground_span_context import (
+    build_span_context as _build_span_context,
 )
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
@@ -8162,10 +8163,12 @@ class EvalPlayGroundAPIView(APIView):
                     # whose run keeps no recordings, or of a trace another span
                     # of which is, are read without them and with no URL at
                     # all: a path to one of their recordings reads as not
-                    # found. The decision here comes from the spans; unlike
-                    # the span id path above (``span_for_run``), a link held
-                    # only in the trace row's own metadata is not read, and
-                    # the trace row's own fields are served as they are.
+                    # found. Each trace is decided by its spans, by every
+                    # stored row of it (superseded and deleted versions
+                    # included) and by the trace row's own metadata, as the
+                    # trace id path above decides its trace context; the
+                    # trace row's own fields are served as they are. A failed
+                    # evidence read hands nothing over.
                     with span_recordings_withheld(org):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
@@ -8174,6 +8177,14 @@ class EvalPlayGroundAPIView(APIView):
                         )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except TraceSpansUnavailable as _unavailable:
+                    logger.warning(
+                        "playground_session_mapping_recordings_unavailable",
+                        error_type=type(_unavailable).__name__,
+                    )
+                    return self._gm.bad_request(
+                        f"Session {_session_id} could not be read"
+                    )
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={

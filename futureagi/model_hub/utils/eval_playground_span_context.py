@@ -660,10 +660,17 @@ class _RunRecordingGate:
     ``span_attributes_for_run`` serves it, with no URL at all too where
     withheld.
 
-    Unlike the span id path (``span_for_run``), this gate decides from the
-    spans only: a link held only in the trace row's own metadata is not read,
-    and the trace row's own input, output and metadata are served as they
-    are.
+    A trace primed with its project is decided by every stored row of it as
+    well, superseded and deleted versions included, and by the trace row's
+    own metadata (``read_trace_context_evidence``), as the trace id path
+    decides its trace context: a link, a mark or a call id naming no call
+    held only in a row not served withholds the trace's spans, and a trace
+    served in strict mode (or holding any evidence where the organization is
+    unknown) is read with no URL at all. The evidence reads of one block
+    share one deadline (``TRACE_SPAN_EVIDENCE_WALL_MS``). A read that fails
+    raises ``TraceSpansUnavailable``, so nothing is handed over.
+
+    The trace row's own input, output and metadata are served as they are.
     """
 
     def __init__(self, organization):
@@ -672,6 +679,15 @@ class _RunRecordingGate:
         # Trace id -> the recording URLs (keys) its spans are read without,
         # for each primed trace that links a withheld call.
         self._withheld_traces: dict[str, frozenset] = {}
+        # One wall for every evidence read of the block, started lazily.
+        self._deadline: ReadDeadline | None = None
+
+    def _evidence_deadline(self):
+        from tracer.services.clickhouse.read_budget import ReadDeadline
+
+        if self._deadline is None:
+            self._deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
+        return self._deadline
 
     def prime(
         self,
@@ -679,11 +695,22 @@ class _RunRecordingGate:
         span_metadata=None,
         trace_ids=None,
         span_resources=None,
+        *,
+        trace=None,
     ) -> None:
         """Ask the links of ``span_attributes`` at once. ``span_resources``
         are the trimmed resource marks (``recording_resource_marks``) of each
-        row, in the same order, read by the gate and never served."""
-        from simulate.utils.recording_visibility import recording_urls_in
+        row, in the same order, read by the gate and never served.
+        ``trace``, the trace row the spans were read for, names the project
+        of its trace for the evidence read of every stored row of it, and
+        its metadata decides the trace too.
+
+        Raises ``TraceSpansUnavailable`` where the evidence read of a trace
+        fails, runs out of time, or finds no stored row of it."""
+        from simulate.utils.recording_visibility import (
+            EVERY_URL_KEYS,
+            recording_urls_in,
+        )
         from tracer.services.simulation_recordings import PageRecordingGate
 
         rows = list(span_attributes or ())
@@ -704,29 +731,72 @@ class _RunRecordingGate:
         for index, trace_id in enumerate(list(trace_ids or ())[: len(rows)]):
             if trace_id not in (None, ""):
                 by_trace.setdefault(str(trace_id), []).append(index)
+        trace_key_of_row = str(getattr(trace, "id", "")) if trace is not None else None
         for trace_key, indexes in by_trace.items():
             trace_rows = [rows[index] for index in indexes]
-            # Asked of the memo only: every link was asked above.
+            trace_metadata_list = [
+                metadata[index] if index < len(metadata) else None for index in indexes
+            ]
+            trace_resources = [
+                resources[index] if index < len(resources) else None
+                for index in indexes
+            ]
+            trace_row_metadata = None
+            evidence = TraceSpanEvidence()
+            if trace_key == trace_key_of_row:
+                trace_row_metadata = getattr(trace, "metadata", None)
+                evidence = read_trace_context_evidence(
+                    trace_key,
+                    getattr(trace, "project_id", None),
+                    self._organization,
+                    spans=[
+                        {
+                            "span_attributes": attributes,
+                            "metadata": span_meta,
+                            "resource_marks": marks,
+                        }
+                        for attributes, span_meta, marks in zip(
+                            trace_rows,
+                            trace_metadata_list,
+                            trace_resources,
+                            strict=True,
+                        )
+                    ],
+                    trace_metadata=trace_row_metadata,
+                    memo=self._memo,
+                    deadline=self._evidence_deadline(),
+                )
+            if evidence.strict or (self._organization is None and evidence.elements):
+                self._withheld_traces[trace_key] = frozenset(EVERY_URL_KEYS)
+                continue
+            gate_rows = list(trace_rows)
+            gate_metadata = list(trace_metadata_list)
+            gate_resources = list(trace_resources)
+            if trace_row_metadata is not None:
+                # The trace row's own metadata, as the trace detail reads it:
+                # one more row with no attributes.
+                gate_rows.append({})
+                gate_metadata.append(trace_row_metadata)
+                gate_resources.append(None)
+            # Asked of the memo only where nothing more is read: every span
+            # link was asked above.
             trace_gate = (
                 gate
                 if len(indexes) == len(rows)
+                and trace_row_metadata is None
+                and not evidence.elements
                 else PageRecordingGate(
                     self._organization,
-                    trace_rows,
-                    span_metadata=[
-                        metadata[index] if index < len(metadata) else None
-                        for index in indexes
-                    ],
-                    span_resources=[
-                        resources[index] if index < len(resources) else None
-                        for index in indexes
-                    ],
+                    gate_rows,
+                    span_metadata=gate_metadata,
+                    span_resources=gate_resources,
+                    span_evidence=evidence.elements,
                     memo=self._memo,
                 )
             )
             if not trace_gate.withholds_any:
                 continue
-            urls = set(trace_gate.call_urls())
+            urls = set(trace_gate.call_urls()) | recording_urls_in(trace_row_metadata)
             for index in indexes:
                 urls |= recording_urls_in(rows[index])
                 if index < len(metadata):
@@ -771,7 +841,9 @@ def span_recordings_withheld(organization):
     For a read path that hands the resolved values over, such as the eval
     playground's session mapping. The spans of each trace are asked at once
     (``_RunRecordingGate.prime``), and every span of a trace any of whose
-    spans links a withheld call is read without recordings. The session's
+    spans, stored rows or trace row metadata links a withheld call is read
+    without recordings; a failed evidence read raises
+    ``TraceSpansUnavailable`` out of the block. The session's
     trace list (``_session_traces_memo``) and each trace's spans
     (``_trace_span_memo``) are read once for the block, however many mapping
     paths walk them. The gate and both memos are reset when the block exits,
