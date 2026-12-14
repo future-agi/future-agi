@@ -33,6 +33,13 @@ const getSetupStatusErrorDetail = (err, isOrgNotReady) => {
   if (isOrgNotReady || err?.transportCode === "ERR_NETWORK" || !err?.statusCode) {
     return "Check your connection, then try again.";
   }
+  if (
+    err.statusCode >= 400 &&
+    err.statusCode < 500 &&
+    !RETRYABLE_CLIENT_STATUSES.includes(err.statusCode)
+  ) {
+    return "If this keeps happening, contact your admin.";
+  }
   return "This is usually temporary. Try again in a moment.";
 };
 
@@ -47,10 +54,11 @@ const GetStartedView = () => {
   });
   const [_showDemoModal, setShowDemoModal] = useState(false);
   const { user: _user } = useAuthContext();
-  const { currentOrganizationId: organizationId } = useOrganization();
+  const { currentOrganizationId: organizationId, isReady: orgContextReady } =
+    useOrganization();
   const { currentWorkspaceId: workspaceId } = useWorkspace();
   const hasOrganization = Boolean(organizationId);
-  const [orgNotReady, setOrgNotReady] = useState(false);
+  const [orgWaitExpired, setOrgWaitExpired] = useState(false);
   const [hasShownError, setHasShownError] = useState(false);
   const { contactUs: _contactUs, getStartedVideo: _getStartedVideo } =
     getStartedPage;
@@ -68,15 +76,21 @@ const GetStartedView = () => {
 
   useEffect(() => {
     if (hasOrganization) {
-      setOrgNotReady(false);
+      setOrgWaitExpired(false);
       orgNotReadyReportedRef.current = false;
       return undefined;
     }
     const timer = setTimeout(() => {
-      setOrgNotReady(true);
+      setOrgWaitExpired(true);
     }, ORG_NOT_READY_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [hasOrganization]);
+
+  // The organization context is settled but has no organization (its org-list
+  // request failed or came back empty): show the fallback card at once instead
+  // of waiting out the timeout.
+  const orgNotReady =
+    !hasOrganization && (orgWaitExpired || Boolean(orgContextReady));
 
   const {
     data,
@@ -156,7 +170,11 @@ const GetStartedView = () => {
     retryClickCountRef.current += 1;
     if (hasOrganization) {
       refetch({ cancelRefetch: false });
+      return;
     }
+    // No organization to scope the request to. A reload runs the
+    // organization context's seeding again, which is what can recover here.
+    window.location.reload();
   };
 
   const showError =

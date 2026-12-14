@@ -10,7 +10,7 @@ vi.mock("src/utils/axios", () => ({
   endpoints: { getStarted: { getTabs: "/accounts/first-checks/" } },
 }));
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ user: {} }) }));
-const orgState = { currentOrganizationId: "org-1" };
+const orgState = { currentOrganizationId: "org-1", isReady: undefined };
 const workspaceState = { currentWorkspaceId: "ws-1" };
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => orgState,
@@ -96,13 +96,31 @@ describe("GetStartedView setup steps", () => {
     trackPostHogEvent.mockReset();
     tabWrites.mockReset();
     orgState.currentOrganizationId = "org-1";
+    orgState.isReady = undefined;
     workspaceState.currentWorkspaceId = "ws-1";
     pickTab = null;
     sessionStorage.clear();
   });
 
+  const originalLocation = window.location;
+  const stubReload = () => {
+    const reload = vi.fn();
+    // jsdom cannot reload; swap in a location whose reload is a spy.
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { href: "http://localhost/", reload },
+    });
+    return reload;
+  };
+
   afterEach(() => {
     vi.useRealTimers();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: originalLocation,
+    });
   });
 
   it("renders steps, not an error, when the status is already cached", async () => {
@@ -198,8 +216,11 @@ describe("GetStartedView setup steps", () => {
       await screen.findByText("We couldn't load your setup steps"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("This is usually temporary. Try again in a moment."),
+      screen.getByText("If this keeps happening, contact your admin."),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("This is usually temporary. Try again in a moment."),
+    ).toBeNull();
     expect(
       screen.queryByText("Raw internal backend refusal details"),
     ).toBeNull();
@@ -336,5 +357,43 @@ describe("GetStartedView setup steps", () => {
         ms_since_page_load: expect.any(Number),
       }),
     );
+
+    // Retry has no organization to refetch for, so it reloads the page to
+    // seed the organization again.
+    const reload = stubReload();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(getTabs).not.toHaveBeenCalled();
+  });
+
+  it("shows ORG_NOT_READY at once when the organization context is ready without an organization", async () => {
+    vi.useFakeTimers();
+    orgState.currentOrganizationId = null;
+    orgState.isReady = true;
+    const client = makeClient();
+    getTabs.mockResolvedValue(status());
+
+    renderView(client);
+
+    expect(
+      screen.getByText("We couldn't load your setup steps"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Check your connection, then try again."),
+    ).toBeInTheDocument();
+    expect(getTabs).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(trackPostHogEvent).toHaveBeenCalledWith(
+      "get_started_setup_status_failed",
+      expect.objectContaining({
+        status_code: null,
+        transport_code: "ORG_NOT_READY",
+        attempt: 0,
+      }),
+    );
+
+    const reload = stubReload();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
