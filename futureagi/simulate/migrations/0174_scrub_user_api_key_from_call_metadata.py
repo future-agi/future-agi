@@ -54,6 +54,24 @@ def scrub_user_api_key_from_call_metadata(apps, schema_editor) -> None:
     _scrub_json_key_keyset(CallExecution, "call_metadata", db_alias)
 
 
+
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:simulate_createcallexecution",
+        "postgres:simulate_call_execution",
+    ],
+    "mitigation": (
+        "Non-atomic migration (atomic=False) walking only rows with user_api_key "
+        "via indexed primary-key keyset pagination (pk__gt) in 500-row batches; "
+        "each chunk commits in its own short transaction via .update(), holds no "
+        "table-wide lock, and is strictly idempotent on re-run."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088514",
+    "large_volume_rehearsal": True,
+}
 class Migration(migrations.Migration):
     # Non-atomic so each 500-row keyset batch commits on its own without holding
     # a table-wide lock and preserves progress if interrupted.

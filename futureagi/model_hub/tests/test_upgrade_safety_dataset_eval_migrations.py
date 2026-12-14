@@ -49,7 +49,11 @@ def test_5343_classify_legacy_error_text_never_retains_secrets():
         ),
         ("JSONDecodeError: Expecting value sk-FAKE-UPG-6", "invalid_json", None),
         ("URL body exceeds 10MB sk-FAKE-UPG-7", "response_too_large", None),
-        ('The API URL must be an http or https address with a host.', "request_invalid", None),
+        (
+            "The API URL must be an http or https address with a host.",
+            "request_invalid",
+            None,
+        ),
         (
             "The selected secret was not found.",
             "secret_unavailable",
@@ -223,9 +227,7 @@ def test_0135_scrubs_legacy_api_cells_in_500_row_batches_and_reconciles_columns(
             == 0
         )
         assert (
-            NewCell._base_manager.filter(
-                dataset_id=dataset.pk, status="error"
-            ).count()
+            NewCell._base_manager.filter(dataset_id=dataset.pk, status="error").count()
             == 561
         )
         sample_migrated = NewCell._base_manager.get(pk=cells[0].id)
@@ -243,13 +245,17 @@ def test_0135_scrubs_legacy_api_cells_in_500_row_batches_and_reconciles_columns(
         r5 = NewCell._base_manager.get(pk=r5_id)
         assert r5.status == "pass" and r5.value == "redirected-body"
 
-        assert NewColumn._base_manager.get(pk=col_partial.pk).status == "PartialCompleted"
+        assert (
+            NewColumn._base_manager.get(pk=col_partial.pk).status == "PartialCompleted"
+        )
         assert NewColumn._base_manager.get(pk=col_failed.pk).status == "Failed"
         assert NewColumn._base_manager.get(pk=col_running.pk).status == "Running"
 
         with connection.schema_editor() as editor:
             mig0135.backfill_api_column_failed_cells(state.apps, editor)
-        assert NewColumn._base_manager.get(pk=col_partial.pk).status == "PartialCompleted"
+        assert (
+            NewColumn._base_manager.get(pk=col_partial.pk).status == "PartialCompleted"
+        )
         assert NewColumn._base_manager.get(pk=col_failed.pk).status == "Failed"
         assert NewColumn._base_manager.get(pk=col_running.pk).status == "Running"
     finally:

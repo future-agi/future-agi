@@ -166,6 +166,24 @@ def backfill_api_column_failed_cells(apps, schema_editor) -> None:
                 ).update(status=new_status, updated_at=now)
 
 
+
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:model_hub_cell",
+        "postgres:model_hub_column",
+    ],
+    "mitigation": (
+        "Non-atomic migration (atomic=False) walking only matching api_call and "
+        "conditional status=pass legacy failure cells via indexed pk__gt keyset "
+        "pagination in 500-row chunks committing bulk_update per batch, then "
+        "reconciling affected Completed columns in 500-column chunks; strictly idempotent."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088524",
+    "large_volume_rehearsal": True,
+}
 class Migration(migrations.Migration):
     # Non-atomic so each 500-row keyset batch commits independently without
     # holding a table-wide lock across model_hub_cell.

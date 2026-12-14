@@ -282,9 +282,9 @@ def test_0175_chat_message_receipt_ordinal_and_deterministic_ordering():
         receipt_ordinal=1,
         latency_ms=200,
     )
-    ChatMessageModel.no_workspace_objects.filter(
-        pk__in=[m0.pk, m1.pk, m2.pk]
-    ).update(created_at=tied_ts)
+    ChatMessageModel.no_workspace_objects.filter(pk__in=[m0.pk, m1.pk, m2.pk]).update(
+        created_at=tied_ts
+    )
 
     evidence_messages = _Read(
         call=call,
@@ -343,9 +343,7 @@ def test_5706_mixed_legacy_and_flat_twilio_provider_shapes():
     assert execution_agent_provider(execution) == "twilio"
 
     annotated = dict(
-        CallExecution.no_workspace_objects.filter(
-            pk__in=[legacy_call.pk, flat_call.pk]
-        )
+        CallExecution.no_workspace_objects.filter(pk__in=[legacy_call.pk, flat_call.pk])
         .annotate(resolved_provider=call_agent_provider_expression())
         .values_list("pk", "resolved_provider")
     )

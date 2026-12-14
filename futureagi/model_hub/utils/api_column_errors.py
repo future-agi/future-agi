@@ -70,7 +70,9 @@ _API_COLUMN_ERROR_CODES = {
     INVALID_HEADER_MESSAGE: "request_invalid",
 }
 
-_LEGACY_HTTP_RE = re.compile(r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b")
+_LEGACY_HTTP_RE = re.compile(
+    r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b"
+)
 _BODY_LIMIT_RE = re.compile(r"URL body exceeds\b", re.IGNORECASE)
 _TIMEOUT_RE = re.compile(r"timed out|Timeout", re.IGNORECASE)
 _TLS_RE = re.compile(r"SSLError|CERTIFICATE_VERIFY_FAILED")
@@ -93,7 +95,9 @@ def api_column_error_cell(exc: ApiColumnError) -> ApiColumnCellError:
     """Map an ``ApiColumnError`` to a safe cell error."""
     message = str(exc).strip()
     code = _API_COLUMN_ERROR_CODES.get(message, "request_invalid")
-    return ApiColumnCellError(code=code, message=message or REQUEST_INVALID_ERROR.message)
+    return ApiColumnCellError(
+        code=code, message=message or REQUEST_INVALID_ERROR.message
+    )
 
 
 def classify_legacy_error_text(text: str | None) -> ApiColumnCellError:

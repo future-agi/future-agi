@@ -80,6 +80,21 @@ def backfill_harness_credential_cutoffs(apps, schema_editor) -> None:
             break
 
 
+
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": ["postgres:simulate_hosted_harness_job"],
+    "mitigation": (
+        "Non-atomic migration (atomic=False) adding integer NOT NULL DEFAULT 0 "
+        "(PG11+ instant metadata-only DDL), a NOT VALID check constraint, and a "
+        "monotonic trigger, then backfilling matching rows via indexed pk__gt "
+        "keyset pagination in 500-row chunks with idempotent Greatest() updates."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088520",
+    "large_volume_rehearsal": True,
+}
 class Migration(migrations.Migration):
     # Non-atomic so the DDL runs cleanly and the 500-row keyset backfill commits
     # each chunk in its own short transaction without locking the whole table.

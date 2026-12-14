@@ -120,9 +120,11 @@ def test_8099_saved_tags_guard_degrades_on_live_clickhouse_unknown_table():
 
             empty_rows: list[Any] = []
             result: list[Any] = read_saved_tags_tolerant(
-                lambda: client.query(
-                    f"SELECT tag_name FROM {database}.saved_tags"
-                ).result_rows,
+                lambda: (
+                    client.query(
+                        f"SELECT tag_name FROM {database}.saved_tags"
+                    ).result_rows
+                ),
                 default=empty_rows,
                 log_once_key=f"{database}.saved_tags",
             )
@@ -150,9 +152,11 @@ def test_8099_saved_tags_guard_degrades_on_live_clickhouse_unknown_table():
             clear_saved_tags_table_cache()
             assert saved_tags_table_exists(client, database=database) is True
             rows: list[Any] = read_saved_tags_tolerant(
-                lambda: client.query(
-                    f"SELECT tag_name FROM {database}.saved_tags ORDER BY tag_name"
-                ).result_rows,
+                lambda: (
+                    client.query(
+                        f"SELECT tag_name FROM {database}.saved_tags ORDER BY tag_name"
+                    ).result_rows
+                ),
                 default=empty_rows,
                 log_once_key=f"{database}.saved_tags",
             )
