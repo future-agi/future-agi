@@ -374,6 +374,57 @@ class TestGrantFamilyRevocationHTTPFlow:
             control_rot = await _post_refresh(http, client, control["refresh_token"])
             assert control_rot.status_code == 200, control_rot.text
 
+    @pytest.mark.parametrize(
+        "hint", ["refresh_token", None], ids=["refresh-hint", "no-hint"]
+    )
+    async def test_revoking_older_rotated_refresh_token_ends_grant(
+        self, monkeypatch, user, workspace, hint
+    ):
+        """Revoking an older refresh token that rotation already consumed still
+        ends the grant: the newer refresh token and access token stop working
+        while an unrelated grant keeps working."""
+        oauth_app = _oauth_app(monkeypatch)
+        mcp_app.get_mcp_streamable_app()
+        async with (
+            mcp_app._session_manager.run(),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=oauth_app),
+                base_url=PUBLIC_URL,
+            ) as http,
+        ):
+            client = await _register_client(http)
+            _seed_code(client["client_id"], "code-spent", user, workspace)
+            _seed_code(client["client_id"], "code-spent-other", user, workspace)
+            pair1 = await _exchange_code(http, client, "code-spent")
+            control = await _exchange_code(http, client, "code-spent-other")
+            refresh1 = pair1["refresh_token"]
+
+            rot2 = await _post_refresh(http, client, refresh1)
+            assert rot2.status_code == 200, rot2.text
+            pair2 = rot2.json()
+            access2 = pair2["access_token"]
+            refresh2 = pair2["refresh_token"]
+            assert (await _post_mcp_initialize(access2)).status_code == 200
+
+            # The consumed token cannot be replayed on /token.
+            replay = await _post_refresh(http, client, refresh1)
+            assert replay.status_code == 400
+            assert replay.json()["error"] == "invalid_grant"
+
+            revoked = await _post_revoke(http, client, refresh1, token_type_hint=hint)
+            assert revoked.status_code == 200, revoked.text
+
+            refresh_resp = await _post_refresh(http, client, refresh2)
+            assert refresh_resp.status_code == 400
+            assert refresh_resp.json()["error"] == "invalid_grant"
+            for token in (pair1["access_token"], access2):
+                _assert_unauthorized_challenge(await _post_mcp_initialize(token))
+
+            control_mcp = await _post_mcp_initialize(control["access_token"])
+            assert control_mcp.status_code == 200
+            control_rot = await _post_refresh(http, client, control["refresh_token"])
+            assert control_rot.status_code == 200, control_rot.text
+
     async def test_mcp_streamable_with_auth_direct_401_and_www_authenticate(
         self, monkeypatch, user, workspace
     ):

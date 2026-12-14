@@ -317,7 +317,13 @@ class TestExchangeRefreshToken:
         token = await provider.exchange_refresh_token(client, rt, ["read"])
 
         assert cache.get(f"{REFRESH_PREFIX}{rt.token}") is None
-        assert await provider.load_refresh_token(client, rt.token) is None
+        # The old token still loads from its spent record (so /revoke can end
+        # its grant), but it can no longer be exchanged.
+        spent = await provider.load_refresh_token(client, rt.token)
+        assert spent is not None and spent.spent
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, spent, ["read"])
+        assert refused.value.error == "invalid_grant"
         assert token.refresh_token != rt.token
 
     async def test_new_refresh_token_is_usable(self, provider, client):

@@ -53,6 +53,9 @@ ACCESS_HASH_PREFIX = "mcp_oauth_access_hash:"
 REVOKED_REFRESH_PREFIX = "mcp_oauth_revoked_refresh:"
 # Marks an entire OAuth grant family revoked across refresh rotations.
 REVOKED_GRANT_PREFIX = "mcp_oauth_revoked_grant:"
+# Records a refresh token consumed by rotation, keyed by its hash, so /revoke
+# can still find an older token of a grant and end the whole family.
+SPENT_REFRESH_PREFIX = "mcp_oauth_spent_refresh:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -307,6 +310,10 @@ def _mark_refresh_hash_revoked(token_hash: str) -> None:
     cache.set(f"{REVOKED_REFRESH_PREFIX}{token_hash}", True, REFRESH_TTL)
 
 
+def _spent_refresh_key(token: str) -> str:
+    return f"{SPENT_REFRESH_PREFIX}{_refresh_token_hash(token)}"
+
+
 def _revoked_grant_key(grant_id: str) -> str:
     return f"{REVOKED_GRANT_PREFIX}{grant_id}"
 
@@ -417,6 +424,9 @@ class FutureAGIRefreshToken(RefreshToken):
     access_expires_at: int | None = None
     # Shared identifier for the grant family across refresh rotations.
     grant_id: str | None = None
+    # Set when loaded from a spent-token record: the token was already
+    # consumed by rotation, so /revoke can end its grant but /token refuses it.
+    spent: bool = Field(default=False, exclude=True)
 
 
 def _refresh_is_revoked(refresh_token: FutureAGIRefreshToken) -> bool:
@@ -904,7 +914,12 @@ class FutureAGIOAuthProvider:
     ) -> FutureAGIRefreshToken | None:
         data = await sync_to_async(cache.get)(f"{REFRESH_PREFIX}{refresh_token}")
         if data is None:
-            return None
+            # An older token already rotated out of the grant: load it from
+            # its spent record so /revoke can still end the grant family.
+            spent = await sync_to_async(cache.get)(_spent_refresh_key(refresh_token))
+            if spent is None:
+                return None
+            data = {**spent, "token": refresh_token, "spent": True}
         # Revoked together with the access token issued with it.
         if await sync_to_async(_refresh_token_is_revoked)(refresh_token):
             return None
@@ -929,11 +944,20 @@ class FutureAGIOAuthProvider:
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
+        if refresh_token.spent:
+            logger.warning(
+                "oauth_refresh_replay_rejected",
+                client_id=refresh_token.client_id,
+                user_id=refresh_token.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token already used or revoked",
+            )
+
         # Re-check revocation markers in case /revoke ran after
         # load_refresh_token or this method received a previously loaded record.
-        if await sync_to_async(_refresh_is_revoked)(
-            refresh_token
-        ) or await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+        if await sync_to_async(_refresh_is_revoked)(refresh_token):
             logger.warning(
                 "oauth_refresh_token_revoked",
                 client_id=refresh_token.client_id,
@@ -972,9 +996,7 @@ class FutureAGIOAuthProvider:
             )
 
         # Re-check after the DB round-trip before consuming the refresh token.
-        if await sync_to_async(_refresh_is_revoked)(
-            refresh_token
-        ) or await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+        if await sync_to_async(_refresh_is_revoked)(refresh_token):
             logger.warning(
                 "oauth_refresh_token_revoked",
                 client_id=refresh_token.client_id,
@@ -999,9 +1021,7 @@ class FutureAGIOAuthProvider:
                 error="invalid_grant",
                 error_description="refresh token already used or revoked",
             )
-        if await sync_to_async(_refresh_is_revoked)(
-            refresh_token
-        ) or await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+        if await sync_to_async(_refresh_is_revoked)(refresh_token):
             logger.warning(
                 "oauth_refresh_replay_rejected",
                 client_id=refresh_token.client_id,
@@ -1014,6 +1034,14 @@ class FutureAGIOAuthProvider:
 
         effective_scopes = scopes if scopes else refresh_token.scopes
         grant_id = refresh_token.grant_id or secrets.token_urlsafe(32)
+
+        # Remember the consumed token and its grant so revoking it later still
+        # ends the grant family (tokens without a grant id join the new one).
+        spent_record = refresh_token.model_dump(mode="json", exclude={"token"})
+        spent_record["grant_id"] = grant_id
+        await sync_to_async(cache.set)(
+            _spent_refresh_key(refresh_token.token), spent_record, REFRESH_TTL
+        )
 
         # Generate new access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
