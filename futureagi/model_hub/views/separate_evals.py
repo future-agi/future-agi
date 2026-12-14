@@ -3782,7 +3782,7 @@ class EvalTemplateDetailView(APIView):
             # System evals are visible to all; user evals only to the caller's
             # organization and active workspace.
             try:
-                template = _get_accessible_eval_template_for_request(
+                template: EvalTemplate = _get_accessible_eval_template_for_request(
                     template_id, request
                 )
             except EvalTemplate.DoesNotExist:
