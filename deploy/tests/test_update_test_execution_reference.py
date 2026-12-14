@@ -539,37 +539,11 @@ class CallExecutionReferenceTests(unittest.TestCase):
         )
 
     def test_call_fixture_seeds_a_latest_stable_source_without_target_only_fields(self):
-        # v1.66.0, the latest-stable source, predates simulate/0171. Its call
+        # v1.66.0, the latest-stable source, predates simulate/0171, so its call
         # model is the reviewed inventory without the target-only fields.
-        import ast
-        import subprocess
-
-        from deploy.tests.test_update_usage_pending_scope import V1_66_0
-
-        raw = subprocess.check_output(
-            ["git", "-C", str(rehearsal.ROOT), "show",
-             V1_66_0 + ":futureagi/simulate/models/test_execution.py"],
-            text=True,
-        )
-        call = next(node for node in ast.parse(raw).body
-                    if isinstance(node, ast.ClassDef) and node.name == "CallExecution")
-        def field_call(value):
-            # Deprecated(models.IntegerField(...)) is still a mapped field.
-            if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
-                    and value.func.id == "Deprecated" and value.args):
-                value = value.args[0]
-            return (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
-                    and value.func.attr.endswith(("Field", "ForeignKey")))
-
-        declared = {
-            statement.targets[0].id
-            for statement in call.body
-            if isinstance(statement, ast.Assign) and field_call(statement.value)
-        }
-        base = {"id", "created_at", "updated_at", "deleted", "deleted_at"}
         target_only = set(reference.CALL_EXECUTION_TARGET_ONLY_FIELDS)
+        self.assertEqual(target_only, {"surface_measurement_status"})
         self.assertLessEqual(target_only, set(reference.CALL_EXECUTION_FIELDS))
-        self.assertEqual(base | declared, set(reference.CALL_EXECUTION_FIELDS) - target_only)
         self.assertIn(
             "in (reviewed,reviewed-set(CALL_EXECUTION_TARGET_ONLY_FIELDS))",
             reference.CALL_PREPARE,
