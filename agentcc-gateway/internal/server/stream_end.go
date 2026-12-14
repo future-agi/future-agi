@@ -98,7 +98,7 @@ func queuedStreamError(err error) *models.APIError {
 	if errors.As(err, &apiErr) {
 		return apiErr
 	}
-	return models.ErrUpstreamProvider(0, err.Error())
+	return models.ErrUpstreamProvider(0, common.TransportCause(err))
 }
 
 // nativeStreamError maps a provider failure to gateway-owned client fields.
