@@ -1,13 +1,14 @@
 import json
 import uuid
+from types import SimpleNamespace
 
 from django.db import transaction
 from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 from rest_framework.fields import empty
 
 from accounts.models.user import User
-from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
     SOURCE_TYPE_FK_MAP,
     AnnotationQueue,
@@ -19,21 +20,51 @@ from model_hub.models.annotation_queues import (
     QueueItemReviewComment,
     QueueItemReviewThread,
     annotation_queue_effective_roles,
+    annotation_queue_scope_users,
     normalize_annotator_roles,
     primary_annotator_role,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
+    SourceRecordingGate,
+    _coerce_range_value,
+    duration_from_seconds,
     get_fk_field_name,
     resolve_source_content,
     resolve_source_object,
     resolve_source_preview,
 )
-from tracer.serializers.filters import StrictInputSerializer, filter_list_field
+from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
+
+_TRACER_RECORDING_GATED_SOURCE_TYPES = frozenset(
+    {
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+    }
+)
+_RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset(
+    {QueueItemSourceType.CALL_EXECUTION.value}
+)
+_ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
+_COUNT_SCHEMA = serializers.IntegerField()
+
+
+class QueueItemAssignedUserSerializer(serializers.Serializer):
+    """One entry of ``QueueItemSerializer.assigned_users``."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True)
+    email = serializers.EmailField(allow_null=True)
 
 
 class QueueLabelNestedSerializer(serializers.ModelSerializer):
@@ -60,6 +91,7 @@ class QueueAnnotatorNestedSerializer(serializers.ModelSerializer):
         fields = ["id", "user_id", "name", "email", "role", "roles"]
         read_only_fields = ["id"]
 
+    @swagger_serializer_method(serializer_or_field=_ROLE_LIST_SCHEMA)
     def get_roles(self, obj):
         return obj.normalized_roles
 
@@ -98,7 +130,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     item_count = serializers.IntegerField(read_only=True, required=False)
     completed_count = serializers.IntegerField(read_only=True, required=False)
     created_by_name = serializers.CharField(
-        source="created_by.name", read_only=True, default=None
+        source="created_by.name", read_only=True, default=None, allow_null=True
     )
     viewer_roles = serializers.SerializerMethodField()
     viewer_role = serializers.SerializerMethodField()
@@ -222,12 +254,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
     def _visible_label_queryset(self, label_ids):
         organization, workspace = self._request_org_workspace()
+        if not organization:
+            return AnnotationsLabels.all_objects.none()
         queryset = AnnotationsLabels.all_objects.filter(
             id__in=label_ids,
             deleted=False,
+            organization=organization,
         )
-        if organization:
-            queryset = queryset.filter(organization=organization)
         if workspace:
             queryset = queryset.filter(
                 self._workspace_visibility_q(organization, workspace)
@@ -248,6 +281,17 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
+            if self.instance and organization:
+                attached_archived = self.instance.queue_labels.filter(
+                    deleted=False,
+                    label__deleted=True,
+                    label_id__in=label_ids,
+                    label__organization=organization,
+                )
+                visible.update(
+                    str(label_id)
+                    for label_id in attached_archived.values_list("label_id", flat=True)
+                )
             if requested - visible:
                 raise serializers.ValidationError(
                     {
@@ -258,25 +302,32 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         annotator_ids = attrs.get("annotator_ids") or []
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
-            if workspace:
+            if not organization:
+                visible = set()
+            elif getattr(self.instance, "organization_id", None):
+                # On update the queue's own workspace decides, not the
+                # workspace the request happens to be made from.
                 visible = {
                     str(user_id)
-                    for user_id in WorkspaceMembership.no_workspace_objects.filter(
-                        workspace=workspace,
-                        is_active=True,
-                        user_id__in=annotator_ids,
-                        user__is_active=True,
-                    ).values_list("user_id", flat=True)
+                    for user_id in annotation_queue_scope_users(self.instance)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
                 }
             else:
-                users = User.objects.filter(
-                    id__in=annotator_ids,
-                    is_active=True,
+                # Same scope rule as the other queue paths: an active
+                # organization member with a workspace row or global
+                # workspace access.
+                scope = SimpleNamespace(
+                    organization_id=(
+                        workspace.organization_id if workspace else organization.id
+                    ),
+                    workspace_id=workspace.id if workspace else None,
                 )
-                if organization:
-                    users = users.filter(organization=organization)
                 visible = {
-                    str(user_id) for user_id in users.values_list("id", flat=True)
+                    str(user_id)
+                    for user_id in annotation_queue_scope_users(scope)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
                 }
 
             if requested - visible:
@@ -307,6 +358,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             .first()
         )
 
+    @swagger_serializer_method(serializer_or_field=_ROLE_LIST_SCHEMA)
     def get_viewer_roles(self, obj):
         request = self.context.get("request")
         user = getattr(request, "user", None)
@@ -318,6 +370,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             membership=self._viewer_membership(obj, user),
         )
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
     def get_viewer_role(self, obj):
         roles = self.get_viewer_roles(obj)
         return primary_annotator_role(roles) if roles else None
@@ -330,7 +385,10 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
         to_remove = existing - incoming
         if to_remove:
-            queue.queue_labels.filter(label_id__in=to_remove).update(deleted=True)
+            # Archived labels are hidden in settings, not detached from the queue.
+            queue.queue_labels.filter(
+                label_id__in=to_remove, label__deleted=False
+            ).update(deleted=True)
 
         to_add = incoming - existing
         if to_add:
@@ -452,8 +510,26 @@ class QueueItemListSerializer(serializers.ListSerializer):
         # fully captured this collapses to zero reads, which is the whole point of
         # QueueItem.source_preview (TH-7211) — building the cache unconditionally
         # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
-        uncaptured = [item for item in items if not item.source_preview]
-        self.context["ch_source_cache"] = CollectorSourceCache.for_items(uncaptured)
+        # The span and trace items of the page are read whether captured or not:
+        # a preview quotes their content, so it is served as the content is, by
+        # one gate primed for the page (the evidence of each trace read once,
+        # and the runs of the page's calls asked once).
+        gated_items = [
+            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+        ]
+        needed = [
+            item
+            for item in items
+            if not item.source_preview
+            or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
+        ]
+        ch_cache = CollectorSourceCache.for_items(needed)
+        self.context["ch_source_cache"] = ch_cache
+        gate = SourceRecordingGate(
+            unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+        )
+        gate.prime(gated_items, ch_cache)
+        self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
 
 
@@ -463,14 +539,14 @@ class QueueItemSerializer(serializers.ModelSerializer):
     workflow_status = serializers.SerializerMethodField()
     workflow_status_label = serializers.SerializerMethodField()
     assigned_to_name = serializers.CharField(
-        source="assigned_to.name", read_only=True, default=None
+        source="assigned_to.name", read_only=True, default=None, allow_null=True
     )
     assigned_users = serializers.SerializerMethodField()
     reserved_by_name = serializers.CharField(
-        source="reserved_by.name", read_only=True, default=None
+        source="reserved_by.name", read_only=True, default=None, allow_null=True
     )
     reviewed_by_name = serializers.CharField(
-        source="reviewed_by.name", read_only=True, default=None
+        source="reviewed_by.name", read_only=True, default=None, allow_null=True
     )
     comment_count = serializers.SerializerMethodField()
     open_feedback_count = serializers.SerializerMethodField()
@@ -507,6 +583,9 @@ class QueueItemSerializer(serializers.ModelSerializer):
         read_only_fields = ["queue"]
         list_serializer_class = QueueItemListSerializer
 
+    @swagger_serializer_method(
+        serializer_or_field=QueueItemAssignedUserSerializer(many=True)
+    )
     def get_assigned_users(self, obj):
         assignments = getattr(obj, "active_assignments", None)
         if assignments is None:
@@ -520,14 +599,30 @@ class QueueItemSerializer(serializers.ModelSerializer):
             for a in assignments
         ]
 
+    # Open-shaped by design: the keys differ per source_type (a dataset_row
+    # preview carries dataset_id/row_order, a span preview carries span_name
+    # etc.), so there is no one object shape to declare.
+    @swagger_serializer_method(serializer_or_field=JsonValueField())
     def get_source_preview(self, obj):
         # Captured at add time for CH-backed sources, so rendering a page costs no
         # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
-        if obj.source_preview:
-            return obj.source_preview
-        return resolve_source_preview(obj, ch_cache=self.context.get("ch_source_cache"))
+        ch_cache = self.context.get("ch_source_cache")
+        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
+        if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
+            return preview
+        # A span or trace preview quotes the start of the content, and a call
+        # preview is the call's, so each is served as the content is: with no
+        # URL at all where its run keeps no recordings. The page's gate is
+        # shared; a single item gets its own.
+        gate = self.context.get("preview_recording_gate")
+        if gate is None:
+            gate = SourceRecordingGate(
+                unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+            )
+            self.context["preview_recording_gate"] = gate
+        return gate.listed_preview(obj, preview, ch_cache=ch_cache)
 
     def get_workflow_status(self, obj):
         if obj.review_status == "pending_review":
@@ -558,6 +653,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
             "skipped": "Skipped",
         }.get(status, status)
 
+    @swagger_serializer_method(serializer_or_field=_COUNT_SCHEMA)
     def get_comment_count(self, obj):
         # Annotated by QueueItemViewSet.get_queryset; the query is the fallback
         # for callers that serialize an item they fetched themselves.
@@ -570,6 +666,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
             deleted=False,
         ).count()
 
+    @swagger_serializer_method(serializer_or_field=_COUNT_SCHEMA)
     def get_open_feedback_count(self, obj):
         annotated = getattr(obj, "annotated_open_feedback_count", None)
         if annotated is not None:
@@ -663,12 +760,21 @@ class SelectionSerializer(StrictInputSerializer):
         choices=sorted(SUPPORTED_SELECTION_SOURCE_TYPES)
     )
     project_id = serializers.UUIDField()
-    filter = filter_list_field(required=False, default=list)
+    filter = skill_filter_list_field(required=False, default=list)
     # exclude_ids are compared against the resolver's string-cast IDs, so
     # accept any string (UUIDs for trace/session/call_execution, hex for
     # observation_span).
     exclude_ids = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=4096,
+        help_text=(
+            "Opaque continuation returned by a previous filter-mode add. Reuse "
+            "the same selection fields and queue when continuing."
+        ),
     )
     # Voice/simulator projects only. Mirrors the grid toolbar's
     # ``remove_simulation_calls`` toggle so the backend resolver hides
@@ -685,10 +791,30 @@ class SelectionSerializer(StrictInputSerializer):
 
 
 class AddQueueItemSerializer(StrictInputSerializer):
+    MAX_METADATA_BYTES = 64 * 1024
+
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     # Source ids are UUIDs for most source types, but observation spans use a
     # string primary key, so this stays a string and the resolver validates it.
     source_id = serializers.CharField(allow_blank=False)
+    metadata = serializers.DictField(required=False, allow_null=True, default=dict)
+
+    def validate_metadata(self, value):
+        if value is None:
+            return {}
+        import json as _json
+
+        try:
+            encoded = _json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(
+                "metadata must be JSON-serializable."
+            ) from exc
+        if len(encoded.encode("utf-8")) > self.MAX_METADATA_BYTES:
+            raise serializers.ValidationError(
+                f"metadata exceeds maximum size of {self.MAX_METADATA_BYTES} bytes."
+            )
+        return value
 
 
 class AddItemsSerializer(StrictInputSerializer):
@@ -779,6 +905,12 @@ class QueueLabelRequestSerializer(StrictInputSerializer):
     required = serializers.BooleanField(required=False, default=False)
 
 
+class QueueRemoveMemberRequestSerializer(StrictInputSerializer):
+    # The membership row id (``annotators[].id`` on the queue payload), not
+    # the user id.
+    member_id = serializers.UUIDField()
+
+
 class QueueExportColumnMappingSerializer(StrictInputSerializer):
     field = serializers.CharField(required=False, allow_blank=True)
     id = serializers.CharField(required=False, allow_blank=True)
@@ -857,6 +989,16 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
     )
     source_id = serializers.CharField(required=False, allow_blank=True)
     sources = QueueSourceListQueryParamField(required=False, allow_blank=True)
+    project_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Tracer project the trace / span was opened from. The same id can "
+            "exist in several projects; when supplied, only that project's "
+            "queue items are listed."
+        ),
+    )
 
     def validate(self, attrs):
         sources = attrs.get("sources") or []
@@ -1215,12 +1357,39 @@ class QueueRemoveLabelResponseSerializer(serializers.Serializer):
     result = QueueRemoveLabelResultSerializer()
 
 
+class QueueRemoveMemberResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+    member_id = serializers.UUIDField()
+
+
+class QueueArchiveResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    archived = serializers.BooleanField()
+    queue_id = serializers.UUIDField()
+
+
+class QueueArchiveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueArchiveResultSerializer()
+
+
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
     errors = serializers.ListField(child=serializers.CharField())
     queue_status = serializers.CharField()
     total_matching = serializers.IntegerField(required=False)
+    total_matching_is_lower_bound = serializers.BooleanField(required=False)
+    has_more = serializers.BooleanField(required=False)
+    next_cursor = serializers.CharField(required=False, allow_null=True)
+    next_cursor_fingerprint = serializers.RegexField(
+        r"^[0-9a-f]{64}$", required=False, allow_null=True
+    )
 
 
 class QueueAddItemsResponseSerializer(serializers.Serializer):
@@ -1390,6 +1559,26 @@ AUTOMATION_RULE_RULES_SCHEMA = {
 }
 
 
+# Rule field IDs whose value is a number of seconds (see FIELD_MAPPING).
+_DURATION_RULE_FIELDS = frozenset({"duration", "duration_seconds"})
+
+
+def _refuse_unusable_duration(value, op, index):
+    """Refuse a duration value the rule evaluator cannot use: text that is not
+    a number, inf/nan, or a duration too long for a timedelta."""
+    if op in ("between", "not_between"):
+        values = _coerce_range_value(value)
+    else:
+        values = (value,)
+    try:
+        for seconds in values:
+            duration_from_seconds(seconds)
+    except (ValueError, TypeError, OverflowError):
+        raise serializers.ValidationError(
+            f"rules[{index}].value must be a finite number of seconds."
+        ) from None
+
+
 class AutomationRuleRulesField(serializers.JSONField):
     class Meta:
         swagger_schema_fields = AUTOMATION_RULE_RULES_SCHEMA
@@ -1418,6 +1607,11 @@ class AutomationRuleRulesField(serializers.JSONField):
 
             cleaned_rule = {"field": field, "op": op}
             if "value" in rule:
+                if field in _DURATION_RULE_FIELDS and op not in (
+                    "is_null",
+                    "is_not_null",
+                ):
+                    _refuse_unusable_duration(rule["value"], op, index)
                 cleaned_rule["value"] = rule["value"]
             cleaned.append(cleaned_rule)
         return cleaned
@@ -1432,7 +1626,7 @@ class AutomationRuleScopeSerializer(StrictInputSerializer):
 
 class AutomationRuleConditionsSerializer(StrictInputSerializer):
     operator = serializers.ChoiceField(choices=["and"], required=False, default="and")
-    filter = filter_list_field(required=False)
+    filter = skill_filter_list_field(required=False)
     scope = AutomationRuleScopeSerializer(required=False)
     # `rules` is the deprecated ORM-field rule shape. Keep it typed for
     # existing saved rules while new UI/API writes use `filter`.
@@ -1533,6 +1727,8 @@ class ImportAnnotationEntrySerializer(StrictInputSerializer):
     label_id = serializers.UUIDField()
     value = serializers.JSONField()
     notes = serializers.CharField(required=False, allow_blank=True)
+    # Kept for existing callers. Only "imported" (or blank) is accepted; the
+    # import view rejects any other value and always stores "imported".
     score_source = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -1814,6 +2010,15 @@ class AnnotateDetailSerializer(serializers.Serializer):
         ch_cache = self.context.get("ch_source_cache")
         if ch_cache is None:
             ch_cache = CollectorSourceCache.for_items([item])
+        # Content and preview are served by one gate, so a preview of an item
+        # served without recordings holds no URL either.
+        recording_gate = self.context.get("recording_gate") or SourceRecordingGate()
+        source_content = resolve_source_content(
+            item, ch_cache=ch_cache, recording_gate=recording_gate
+        )
+        source_preview = recording_gate.preview(
+            item, resolve_source_preview(item, ch_cache=ch_cache)
+        )
 
         return {
             "item": {
@@ -1851,8 +2056,8 @@ class AnnotateDetailSerializer(serializers.Serializer):
                         "user"
                     )
                 ],
-                "source_content": resolve_source_content(item, ch_cache=ch_cache),
-                "source_preview": resolve_source_preview(item, ch_cache=ch_cache),
+                "source_content": source_content,
+                "source_preview": source_preview,
                 "review_notes": item.review_notes,
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None

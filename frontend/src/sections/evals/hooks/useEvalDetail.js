@@ -2,33 +2,60 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
 
+export const evalDetailQuery = (templateId) => ({
+  queryKey: ["evals", "detail", templateId],
+  queryFn: async () => {
+    const { data } = await axios.get(
+      endpoints.develop.eval.getEvalDetail(templateId),
+    );
+    return data?.result;
+  },
+});
+
 /**
  * Hook to fetch a single eval template's detail.
  */
 export function useEvalDetail(templateId) {
   return useQuery({
-    queryKey: ["evals", "detail", templateId],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.develop.eval.getEvalDetail(templateId),
-      );
-      return data?.result;
-    },
+    ...evalDetailQuery(templateId),
     enabled: !!templateId,
   });
 }
 
 /**
+ * A blank model means none is picked yet (deployments without Turing have no
+ * default), and code evals don't use one. The update API rejects a blank
+ * model and treats an absent one as "unchanged", so leave it out.
+ */
+export function toEvalUpdatePayload(payload) {
+  if (!payload || (payload.model && payload.eval_type !== "code")) {
+    return payload;
+  }
+  const { model: _model, ...rest } = payload;
+  return rest;
+}
+
+/**
  * Hook to update an eval template.
+ * Callers must explicitly state whether the update is a draft (`{ isDraft }`).
  * Invalidates the detail + list caches on success.
  */
-export function useUpdateEval(templateId) {
+export function useUpdateEval(templateId, options) {
+  if (typeof options?.isDraft !== "boolean") {
+    throw new TypeError(
+      "useUpdateEval requires an explicit boolean isDraft option",
+    );
+  }
+  const { isDraft } = options;
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
+      if (isDraft && payload?.publish) {
+        throw new TypeError("A draft update cannot set publish: true");
+      }
       const { data } = await axios.put(
         endpoints.develop.eval.updateEvalTemplate(templateId),
-        payload,
+        toEvalUpdatePayload({ ...payload, is_draft: isDraft }),
       );
       return data?.result;
     },
@@ -53,6 +80,7 @@ function buildCopyName(sourceName) {
 export function useDuplicateEval(templateId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (sourceName) => {
       const { data } = await axios.post(
         endpoints.develop.eval.duplicateEvalsTemplate,

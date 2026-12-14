@@ -16,6 +16,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 import TotpSetupDialog from "./TotpSetupDialog";
 
 const TotpSection = ({ totp, onStatusChange }) => {
@@ -109,7 +110,7 @@ const TotpSection = ({ totp, onStatusChange }) => {
                 }}
               >
                 <Iconify
-                  icon="mdi:check-circle"
+                  icon="solar:check-circle-bold"
                   sx={{
                     width: "16px",
                     height: "16px",
@@ -179,7 +180,8 @@ const TotpSection = ({ totp, onStatusChange }) => {
       <Dialog
         open={disableOpen}
         onClose={handleDisableClose}
-        maxWidth="xs"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 560 } }}
         fullWidth
       >
         <DialogTitle>
@@ -211,6 +213,8 @@ const TotpSection = ({ totp, onStatusChange }) => {
             fullWidth
             label="Authentication or recovery code"
             placeholder="Enter code"
+            {...replayBlockProps()}
+            inputProps={{ ...replayBlockProps() }}
             sx={{ marginTop: theme.spacing(2) }}
             value={disableCode}
             onChange={(e) => setDisableCode(e.target.value)}

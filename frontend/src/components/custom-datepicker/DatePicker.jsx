@@ -1,10 +1,22 @@
 import React, { useState, useEffect, useRef } from "react";
-import { addMonths, subMonths, format, parseISO, isValid } from "date-fns";
+import {
+  addDays,
+  addMonths,
+  subMonths,
+  format,
+  parseISO,
+  isValid,
+  startOfDay,
+  subMilliseconds,
+} from "date-fns";
 import Calendar from "./Calender.jsx";
 import { Box, Button, Divider, Popover } from "@mui/material";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "../FormTextField/FormTextFieldV2.jsx";
 import PropType from "prop-types";
+import { getMaxSelectableDate, isDateSelectable } from "./dateRangeLimits";
+
+const NO_REFUSED_INPUT = { start: false, end: false };
 
 export default function CustomDateRangePicker({
   open,
@@ -13,11 +25,20 @@ export default function CustomDateRangePicker({
   setDateFilter,
   setDateOption,
   value,
+  displayValue: calendarValue = value,
+  rangeConvention = "half-open",
+  // Days after today are blocked for historical filters. Only a caller that
+  // must pick future days sets this.
+  allowFutureDates = false,
 }) {
   const { control } = useForm();
   const [range, setRange] = useState({ start: null, end: null });
   const [currentDate1, setCurrentDate1] = useState(new Date());
   const [currentDate2, setCurrentDate2] = useState(addMonths(new Date(), 1));
+  const [refusedInput, setRefusedInput] = useState(NO_REFUSED_INPUT);
+  // Read at render and again in each handler so the cap follows the clock:
+  // reopening the picker after midnight renders with the new day.
+  const maxSelectableDate = getMaxSelectableDate(allowFutureDates);
 
   // Seed only on the open false→true transition so a caller passing a fresh
   // value array each render can't clobber an in-progress selection.
@@ -25,16 +46,37 @@ export default function CustomDateRangePicker({
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
-    if (!justOpened || !value?.[0] || !value?.[1]) return;
-    const start = new Date(value[0]);
-    const end = new Date(value[1]);
-    if (!isValid(start) || !isValid(end)) return;
-    setRange({ start, end });
+    if (!justOpened) return;
+    setRange({ start: null, end: null });
+    setRefusedInput(NO_REFUSED_INPUT);
+    if (!calendarValue?.[0] || !calendarValue?.[1]) return;
+    const start = new Date(calendarValue[0]);
+    const end = new Date(calendarValue[1]);
+    if (
+      !isValid(start) ||
+      !isValid(end) ||
+      end < start ||
+      (rangeConvention === "half-open" && +end === +start)
+    )
+      return;
+    // Preserve exact stored timestamps until the user makes a date selection.
+    // Performance alone uses inclusive local dates; Observe uses half-open bounds.
+    setRange({
+      start: startOfDay(start),
+      end: startOfDay(
+        rangeConvention === "inclusive-local" ? end : subMilliseconds(end, 1),
+      ),
+      original: value,
+    });
     setCurrentDate1(start);
     setCurrentDate2(addMonths(start, 1));
-  }, [open, value]);
+  }, [open, value, calendarValue, rangeConvention]);
 
   const handleSelectDate = (date) => {
+    const maxDate = getMaxSelectableDate(allowFutureDates);
+    if (!isDateSelectable(date, maxDate)) return;
+    setRefusedInput(NO_REFUSED_INPUT);
+
     if (!range.start || (range.start && range.end)) {
       setRange({ start: date, end: null });
     } else if (range.start && !range.end) {
@@ -48,47 +90,61 @@ export default function CustomDateRangePicker({
 
   const handleInputChange = (value, type) => {
     const parsedDate = parseISO(value);
-    if (!isValid(parsedDate)) return;
+    const isRefused =
+      isValid(parsedDate) &&
+      !isDateSelectable(parsedDate, getMaxSelectableDate(allowFutureDates));
+    setRefusedInput((prev) => ({ ...prev, [type]: isRefused }));
+    // A cleared, malformed or refused date empties its field, so Done cannot
+    // apply the previous range.
+    if (!isValid(parsedDate) || isRefused) {
+      setRange((prev) => ({ ...prev, [type]: null, original: null }));
+      return;
+    }
 
     setRange((prev) => {
       if (type === "start") {
         if (prev.end && parsedDate > prev.end) {
           return { start: prev.end, end: parsedDate };
         }
-        return { ...prev, start: parsedDate };
+        return { ...prev, start: parsedDate, original: null };
       }
 
       if (type === "end") {
         if (prev.start && parsedDate < prev.start) {
           return { start: parsedDate, end: prev.start };
         }
-        return { ...prev, end: parsedDate };
+        return { ...prev, end: parsedDate, original: null };
       }
 
       return prev;
     });
   };
 
+  const isInvalidRange = Boolean(
+    range.start && range.end && range.start > range.end,
+  );
+  const isButtonActive =
+    isValid(range.start) && isValid(range.end) && !isInvalidRange;
+
   const handleCustomDate = () => {
-    if (!range.start || !range.end) {
-      alert("Please select both start and end dates.");
-      return;
-    }
-    if (range.start > range.end) {
-      alert("Start date cannot be after end date.");
-      return;
-    }
-    setDateFilter([
-      format(range.start, "yyyy-MM-dd HH:mm:ss"),
-      format(range.end, "yyyy-MM-dd HH:mm:ss"),
-    ]);
+    if (!isButtonActive) return;
+    // Performance's backend parses local timestamps and adds the day itself.
+    // Observe uses ISO instants with a calendar-day (not 24-hour) exclusive end.
+    setDateFilter(
+      range.original ||
+        (rangeConvention === "inclusive-local"
+          ? [
+              format(range.start, "yyyy-MM-dd HH:mm:ss"),
+              format(range.end, "yyyy-MM-dd HH:mm:ss"),
+            ]
+          : [
+              startOfDay(range.start).toISOString(),
+              addDays(startOfDay(range.end), 1).toISOString(),
+            ]),
+    );
     setDateOption("Custom");
     onClose();
   };
-
-  const isInvalidRange = range.start && range.end && range.start > range.end;
-  const isButtonActive =
-    isValid(range.start) && isValid(range.end) && !isInvalidRange;
 
   return (
     <Popover
@@ -122,9 +178,13 @@ export default function CustomDateRangePicker({
               fullWidth
               value={range.start ? format(range.start, "yyyy-MM-dd") : ""}
               onChange={(e) => handleInputChange(e.target.value, "start")}
-              error={isInvalidRange}
+              error={isInvalidRange || refusedInput.start}
               helperText={
-                isInvalidRange ? "Start date must be before end date" : ""
+                refusedInput.start
+                  ? "Start date can't be after today"
+                  : isInvalidRange
+                    ? "Start date must be before end date"
+                    : ""
               }
             />
             <Calendar
@@ -139,6 +199,7 @@ export default function CustomDateRangePicker({
               }}
               range={range}
               onSelect={handleSelectDate}
+              maxDate={maxSelectableDate}
             />
           </Box>
 
@@ -160,9 +221,13 @@ export default function CustomDateRangePicker({
               fullWidth
               value={range.end ? format(range.end, "yyyy-MM-dd") : ""}
               onChange={(e) => handleInputChange(e.target.value, "end")}
-              error={isInvalidRange}
+              error={isInvalidRange || refusedInput.end}
               helperText={
-                isInvalidRange ? "End date must be after start date" : ""
+                refusedInput.end
+                  ? "End date can't be after today"
+                  : isInvalidRange
+                    ? "End date must be after start date"
+                    : ""
               }
             />
             <Calendar
@@ -177,6 +242,7 @@ export default function CustomDateRangePicker({
               }}
               range={range}
               onSelect={handleSelectDate}
+              maxDate={maxSelectableDate}
             />
           </Box>
         </Box>
@@ -214,5 +280,15 @@ CustomDateRangePicker.propTypes = {
   anchorEl: PropType.any,
   setDateFilter: PropType.func,
   setDateOption: PropType.func,
-  value: PropType.arrayOf(PropType.instanceOf(Date)),
+  rangeConvention: PropType.oneOf(["half-open", "inclusive-local"]),
+  allowFutureDates: PropType.bool,
+  value: PropType.arrayOf(
+    PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
+  ),
+  // Seeds the calendar instead of `value` when `value` holds exact wire
+  // bounds a Date cannot represent (a sub-millisecond end, say). `value` is
+  // still what Done returns while the selection is unchanged.
+  displayValue: PropType.arrayOf(
+    PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
+  ),
 };
