@@ -300,6 +300,7 @@ describe("UsageSummaryV2", () => {
     expect(feeRow).toHaveTextContent("$608.00");
     expect(feeRow).toHaveTextContent("Security Pack ($275.00)");
     expect(feeRow).toHaveTextContent("Dedicated Warm Pool ($225.00)");
+  });
 
   it("shows an em dash when plan and total are missing", async () => {
     mockUsageOverview({

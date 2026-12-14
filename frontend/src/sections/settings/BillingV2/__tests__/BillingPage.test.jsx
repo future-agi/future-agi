@@ -513,7 +513,14 @@ describe("BillingPageV2", () => {
     expect(
       await screen.findByTestId("invoice-proration-plans-inv-proration"),
     ).toHaveTextContent("Plan transition: Team → Business");
+  });
 
+  it("formats raw meter keys into readable invoice line descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
       formatInvoiceLineDescription({ description: "custom_meter_units" }),
     ).toBe("Custom Meter Units");
     expect(
