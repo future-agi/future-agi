@@ -201,16 +201,33 @@ def _trusted_self_hosted_https_fallback() -> str:
     return ""
 
 
-def _public_base_url(request, *, status_code: int = 400) -> str:
+def _public_base_url(
+    request: object = None,
+    *,
+    status_code: int | None = None,
+    error_status: int | None = None,
+    raw: str | None = None,
+) -> str:
+    """The HTTPS base URL hosted callbacks reach this server at.
+
+    ``HARNESS_PUBLIC_BASE_URL``, or ``raw`` when given; without either, on a
+    self-hosted deployment, the operator's trusted HTTPS API URL
+    (``_trusted_self_hosted_https_fallback``). Refused with ``status_code``
+    (or ``error_status``), 400 by default, when missing or not HTTPS.
+    """
+    status = status_code if status_code is not None else error_status
+    status = 400 if status is None else status
     configured = (
-        str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw
     )
-    value = configured or _trusted_self_hosted_https_fallback()
+    value = str(configured or "").strip().rstrip("/")
+    if not value and raw is None:
+        value = _trusted_self_hosted_https_fallback()
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
             _PUBLIC_BASE_URL_MISSING_MESSAGE,
-            status_code=status_code,
+            status_code=status,
             details={
                 "action": "Configure a public HTTPS callback URL for Simulate in your deployment settings.",
                 "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
@@ -220,7 +237,7 @@ def _public_base_url(request, *, status_code: int = 400) -> str:
         raise HostedHarnessError(
             "public_base_url_invalid",
             _PUBLIC_BASE_URL_INVALID_MESSAGE,
-            status_code=status_code,
+            status_code=status,
             details={
                 "action": "Update the Simulate callback URL to a valid https:// address.",
                 "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
@@ -238,7 +255,15 @@ def _hostname(url: str) -> str:
         return ""
 
 
-public_base_url = _public_base_url
+def public_base_url(
+    request: object = None,
+    *,
+    error_status: int = 500,
+    raw: str | None = None,
+) -> str:
+    """``_public_base_url`` for the callers that answer a missing URL with a
+    server error (500 by default)."""
+    return _public_base_url(request, error_status=error_status, raw=raw)
 
 
 def create_ingress_proxy_url(

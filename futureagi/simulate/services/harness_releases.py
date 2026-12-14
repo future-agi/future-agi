@@ -3440,6 +3440,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -3480,6 +3481,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             benchmark_meta = benchmark_release_metadata(environment)
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
+            public_base_url()
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=[

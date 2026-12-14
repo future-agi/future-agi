@@ -932,6 +932,11 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 
 // orgCheckBlocks reports whether a check outcome blocks the request.
 func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
+	// A content-rewriting check that errored fails closed: its edit is
+	// unknown, so the request is not served half-rewritten.
+	if remediatorFailureBlocks(c.g, cr) {
+		return true
+	}
 	action := c.action
 	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
 		action = parseAction(c.check.Action)
@@ -1013,7 +1018,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 // result. Block decisions are made by the caller.
 func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult) {
 	threshold := c.check.ConfidenceThreshold
-	if !shouldTrigger(cr, threshold) {
+	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
 
@@ -1023,6 +1028,8 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	}
 	if cr.FailureAdmitted {
 		action = ActionLog
+	} else if remediatorFailureBlocks(c.g, cr) {
+		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	result.Triggered = append(result.Triggered, TriggeredGuardrail{

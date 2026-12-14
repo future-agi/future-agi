@@ -50,6 +50,7 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -293,6 +294,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
+                    workspace=getattr(request, "workspace", None),
                     provider_name=data["provider_name"],
                     display_name=data.get("display_name", ""),
                     encrypted_credentials=encrypted,
@@ -336,7 +338,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         re-key that landed after the first read is what gets compared.
         """
         try:
-            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+            return self.get_queryset().select_for_update(of=("self",)).get(pk=scoped.pk)
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 

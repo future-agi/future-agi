@@ -913,6 +913,9 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 

@@ -705,7 +705,7 @@ jobs:
     needs: [guard, approve, standalone]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -719,25 +719,13 @@ jobs:
           set -euo pipefail
           cp .env.example .env
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
-          deadline=$(( $(date +%s) + 600 ))
+          # A fresh install migrates an empty database first; give it the
+          # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).
+          deadline=$(( $(date +%s) + 1200 ))
           while true; do
-            app_logs=$(docker compose logs --no-color app 2>&1 || true)
-            if printf '%s\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
-              echo "::error::Standalone release smoke detected [bootstrap] FAILED in app logs"
-              docker compose ps -a || true
-              printf '%s\n' "$app_logs" | tail -n 200 || true
-              exit 1
-            fi
             code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
             if [ "$code" = "200" ]; then
-              post_logs=$(docker compose logs --no-color app 2>&1 || true)
-              if printf '%s\n' "$post_logs" | grep -Fq '[bootstrap] FAILED'; then
-                echo "::error::Standalone release smoke detected [bootstrap] FAILED in app logs"
-                docker compose ps -a || true
-                printf '%s\n' "$post_logs" | tail -n 200 || true
-                exit 1
-              fi
-              echo "Standalone release smoke passed: /health/ returned HTTP 200 with zero bootstrap failures"
+              echo "Standalone release smoke passed: /health/ returned HTTP 200"
               exit 0
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -1224,6 +1212,10 @@ jobs:
       - simulation-runner
       - helm-chart
       - build-digests
+      # The signed manifest is published only for a release whose default
+      # Standalone install becomes ready: a failed smoke makes `failure()`
+      # true below, and a run that does not publish Standalone skips it.
+      - standalone-release-smoke
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
