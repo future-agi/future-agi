@@ -7,7 +7,6 @@ import ChangePasswordSection from "../ChangePasswordSection";
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   setSession: vi.fn(),
-  setRefreshToken: vi.fn(),
   enqueueSnackbar: vi.fn(),
 }));
 
@@ -20,7 +19,6 @@ vi.mock("src/utils/axios", () => ({
 
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: mocks.setSession,
-  setRefreshToken: mocks.setRefreshToken,
 }));
 
 vi.mock("notistack", () => ({
@@ -75,7 +73,6 @@ describe("ChangePasswordSection", () => {
     });
 
     expect(mocks.setSession).toHaveBeenCalledWith("new-access-token", null);
-    expect(mocks.setRefreshToken).toHaveBeenCalledWith("new-refresh-token");
     expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
       "Password changed successfully.",
       { variant: "success" },
