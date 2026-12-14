@@ -8,9 +8,14 @@ import (
 )
 
 func TestBuildRecord_NonStreamClientCancelOverrides502(t *testing.T) {
-	rc := models.NewRequestContext("req-cancel-502", "chat", "openai", "gpt-4o", false)
-	rc.Errors = append(rc.Errors, models.ErrUpstreamProvider(502, "upstream request failed: context canceled"))
-	rc.Metadata["call_end"] = "client_cancelled"
+	rc := &models.RequestContext{
+		RequestID:    "req-cancel-502",
+		EndpointType: "chat",
+		Provider:     "openai",
+		Model:        "gpt-4o",
+		Metadata:     map[string]string{"call_end": "client_cancelled"},
+		Errors:       []error{models.ErrUpstreamProvider(502, "upstream request failed: context canceled")},
+	}
 
 	rec := buildRecord(rc, config.RequestLoggingConfig{})
 	if rec.StatusCode != 499 {
