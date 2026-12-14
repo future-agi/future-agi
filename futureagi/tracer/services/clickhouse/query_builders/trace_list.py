@@ -5316,6 +5316,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             span_date_scope=True,
             root_row_metrics=bool(root_row_metrics),
             span_version_scope=bool(root_row_metrics and self.project_version_id),
+            use_display_trace_name=self._use_display_trace_name,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5510,6 +5511,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             span_date_scope=True,
             strict_trace_project_correlation=project_eval_config_ids is not None,
             trace_project_eval_config_ids=project_eval_config_ids,
+            use_display_trace_name=self._use_display_trace_name,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5759,6 +5761,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             span_date_scope=True,
             root_row_metrics=bool(root_row_metrics),
             span_version_scope=bool(root_row_metrics and self.project_version_id),
+            use_display_trace_name=self._use_display_trace_name,
         )
         extra_where, extra_params = fb.translate(self.filters)
         # Counts can be requested before a page has populated self.params.

@@ -439,7 +439,7 @@ def user_alert_monitor(db, organization, workspace, observe_project):
         critical_threshold_value=0.1,
         alert_frequency=60,
         is_mute=False,
-        slack_webhook_url="https://hooks.slack.com/test",
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/fixture",
     )
 
 

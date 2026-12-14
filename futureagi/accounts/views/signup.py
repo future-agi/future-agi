@@ -71,6 +71,7 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -335,7 +336,7 @@ def _signup_email_domain(email: str) -> str:
     return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
-def _reserve_signup_slots(request, email):
+def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
     """Count this signup against the caps on its client IP and email domain.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
@@ -349,6 +350,8 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    if recaptcha_verified and ip_limit > 0:
+        ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
     domain_limit = (
         settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
         if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
@@ -494,6 +497,9 @@ def user_signup(request):
         if not verify_recaptcha(recaptcha_token, action="signup"):
             logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
+        recaptcha_verified = bool(RECAPTCHA_ENABLED)
+        if recaptcha_verified:
+            logger.info("recaptcha verification passed")
 
         # An existing account reserves its mailbox, including a legacy spelling.
         if User.objects.using("default").filter(email__iexact=email).exists():
@@ -521,7 +527,11 @@ def user_signup(request):
         is_local = os.getenv("ENV_TYPE") == "local"
         reserved_slots = []
         if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(request, email)
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+            )
             if refused is not None:
                 return refused
         try:
@@ -1243,12 +1253,15 @@ def accept_invitation_mail(request, uidb64, token):
             status=status.HTTP_200_OK,
         )
 
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+    except (
+        binascii.Error,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+        ValidationError,
+        User.DoesNotExist,
+    ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -1297,12 +1310,15 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info("invite_email_resending", user_id=user_id)
-
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
-                # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
+                # endpoints (#2437). An invite the caller may not resend is
+                # refused here, per user, before any email goes out.
+                refresh_pending_invite_expiration(
+                    organization, user.email, actor=request.user
+                )
+
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Generate a token
                 token = invite_token_generator.make_token(user)
@@ -1331,6 +1347,8 @@ def resend_invitation_emails(request):
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
+        except InviteGrantRefused as refused:
+            responses.append({"user_id": user_id, "error": refused.message})
         except Exception as e:  # noqa: BLE001 - per-user resend boundary
             # Mail errors can repeat the address or the link, so log the
             # failure class only, without the exception text or traceback.
