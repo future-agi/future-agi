@@ -294,25 +294,39 @@ def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
     """Whether an SDK caller started this execution and so allocates its calls.
 
     An execution started before executions recorded who records their results
-    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it already
-    holds a call marked for an ALK runner and no call queued for the platform
-    to place, as an SDK run past its first page does.
+    carries no ``RESULT_SINK_KEY``. It counts as the SDK's when it has no call
+    queued for the platform to place and either:
+    - already holds a call marked for an ALK runner (an SDK run past its first
+      page), or
+    - has zero calls and still carries the pre-allocation SDK execution shape
+      (``picked_up_by_executor=True``, ``PENDING``, ``total_calls=0``, not
+      completed, and no hosted-harness metadata keys).
     """
     from simulate.models.run_test import CreateCallExecution
 
     metadata = test_execution.execution_metadata or {}
     if RESULT_SINK_KEY in metadata:
         return bool(metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK)
-    has_runner_call = CallExecution._base_manager.filter(
-        test_execution_id=test_execution.id,
+    if CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists():
+        return False
+    calls = CallExecution._base_manager.filter(test_execution_id=test_execution.id)
+    if calls.filter(
         deleted=False,
         call_metadata__contains={"external_runner": "alk"},
-    ).exists()
-    if not has_runner_call:
+    ).exists():
+        return True
+    if calls.exists():
         return False
-    return not CreateCallExecution._base_manager.filter(
-        call_execution__test_execution_id=test_execution.id
-    ).exists()
+    return bool(
+        test_execution.picked_up_by_executor
+        and test_execution.status == TestExecution.ExecutionStatus.PENDING
+        and test_execution.completed_at is None
+        and test_execution.total_calls == 0
+        and not metadata.get("environment_job_id")
+        and not metadata.get("harness_executions")
+    )
 
 
 # A call in one of these states has finished and takes no further SDK writes.
