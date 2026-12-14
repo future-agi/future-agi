@@ -32,6 +32,7 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
@@ -40,6 +41,8 @@ export default function FalconAIFab() {
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
+    if (!falconAllowed) return undefined;
+
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -50,7 +53,10 @@ export default function FalconAIFab() {
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [openFalconAI]);
+  }, [falconAllowed, openFalconAI]);
+
+  // Hide floating launcher when Ask AI is not entitled (matches nav visibility)
+  if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
   if (pathname.startsWith("/dashboard/falcon-ai")) return null;
