@@ -1160,6 +1160,8 @@ CREATE TABLE IF NOT EXISTS model_hub_row (
     id UUID,
     dataset_id UUID,
     `order` UInt32,
+    source_trace_id Nullable(UUID),
+    source_span_id Nullable(String),
     metadata String DEFAULT '{}',
     created_at DateTime64(6),
     updated_at DateTime64(6),
@@ -1985,6 +1987,13 @@ POST_DDL_ALTERS: list[str] = [
     # those as warnings (model_hub/apps.py:88-93).
     "ALTER TABLE span_metrics_hourly REMOVE TTL",
     "ALTER TABLE eval_metrics_hourly REMOVE TTL",
+    # Add trace/span lineage columns to model_hub_row for existing
+    # deployments (CREATE TABLE IF NOT EXISTS is a no-op on already-created
+    # tables, so only fresh installs see the columns without these ALTERs).
+    "ALTER TABLE model_hub_row ADD COLUMN IF NOT EXISTS "
+    "source_trace_id Nullable(UUID)",
+    "ALTER TABLE model_hub_row ADD COLUMN IF NOT EXISTS "
+    "source_span_id Nullable(String)",
 ]
 
 
