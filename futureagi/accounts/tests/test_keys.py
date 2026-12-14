@@ -35,7 +35,9 @@ def _metadata(response):
 
 def _seeded_order(response):
     """Key names from the response, restricted to the seeded fixture rows."""
-    return [row["key_name"] for row in _rows(response) if row["key_name"] in SEEDED_NAMES]
+    return [
+        row["key_name"] for row in _rows(response) if row["key_name"] in SEEDED_NAMES
+    ]
 
 
 @pytest.fixture
@@ -417,12 +419,31 @@ class TestGetSecretKeysPagination:
         self, auth_client, seeded_keys
     ):
         """The frontend sends current_page_index; the view accepts both spellings."""
-        via_alias = auth_client.get(f"{SECRET_KEYS_URL}?current_page_index=1&page_size=2")
+        via_alias = auth_client.get(
+            f"{SECRET_KEYS_URL}?current_page_index=1&page_size=2"
+        )
         via_legacy = auth_client.get(f"{SECRET_KEYS_URL}?page_number=1&page_size=2")
 
         assert via_alias.status_code == status.HTTP_200_OK
         assert _metadata(via_alias)["page_number"] == 1
         assert _rows(via_alias) == _rows(via_legacy)
+
+    @pytest.mark.parametrize("sort_order", ["asc", "desc"])
+    def test_tied_sort_values_have_stable_order_across_pages(
+        self, auth_client, seeded_keys, sort_order
+    ):
+        """Equal sort values use the key ID to determine the page boundary."""
+        expected_ids = sorted(str(key.id) for key in seeded_keys)
+        actual_ids = []
+        for page in range(2):
+            response = auth_client.get(
+                f"{SECRET_KEYS_URL}?search=-key&sort_field=type"
+                f"&sort_order={sort_order}&page_size=2&page_number={page}"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            actual_ids.extend(str(row["id"]) for row in _rows(response))
+
+        assert actual_ids == expected_ids
 
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
@@ -486,7 +507,9 @@ class TestGetSecretKeysSorting:
 
     def test_sort_by_key_name_asc(self, auth_client, seeded_keys):
         """Ascending name order is actually applied."""
-        response = auth_client.get(f"{SECRET_KEYS_URL}?sort_field=keyName&sort_order=asc")
+        response = auth_client.get(
+            f"{SECRET_KEYS_URL}?sort_field=keyName&sort_order=asc"
+        )
 
         assert response.status_code == status.HTTP_200_OK
         assert _seeded_order(response) == SEEDED_NAMES
@@ -612,6 +635,7 @@ class TestGetSecretKeysRowContent:
             "created_at",
             "enabled",
             "type",
+            "can_switch",
             "expires_at",
             "is_expired",
         }
@@ -724,6 +748,24 @@ class TestIngestKeysStayOffTheKeysPage:
         _assert_unknown_field(response, "type")
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
+
+    def test_generate_secret_key_cannot_create_a_system_key(
+        self, auth_client, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        systems = OrgApiKey.all_objects.filter(organization=organization, type="system")
+        before = systems.count()
+
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "Requested System Key", "type": "system"},
+            format="json",
+        )
+
+        _assert_unknown_field(response, "type")
+        assert systems.count() == before
+        assert not OrgApiKey.all_objects.filter(name="Requested System Key").exists()
 
     def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey

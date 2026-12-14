@@ -570,9 +570,7 @@ def test_legacy_eval_template_create_sets_workspace_and_initial_version(
 
 
 @pytest.mark.django_db
-def test_legacy_eval_template_create_rejects_system_owner(
-    auth_client, organization
-):
+def test_legacy_eval_template_create_rejects_system_owner(auth_client, organization):
     response = auth_client.post(
         "/model-hub/eval-template/create/",
         {
@@ -1688,7 +1686,12 @@ class TestTestEvaluationTemplateAPIView(EvalRunnerBaseTestCase):
             "criteria": "",
         }
 
-        prepared = prepare_user_eval_config(payload, bypass=True)
+        prepared = prepare_user_eval_config(
+            payload,
+            True,
+            organization=self.organization,
+            workspace=self.workspace,
+        )
         configuration = prepared.get("configuration", {})
         assert configuration.get("function_eval") is True
         assert configuration.get("config", {}).get("keywords") == ["hello", "world"]

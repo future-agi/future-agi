@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import cast
 
 from django.db.models import Count, Max, Min, Q
 
@@ -24,9 +25,11 @@ from tracer.models.eval_task import EvalTask
 from tracer.services.eval_tasks.sampling import stats
 from tracer.services.eval_tasks.sampling.policy import (
     InvalidSamplingPolicy,
+    NormalizedRule,
     cell_rule,
     quota_target,
     target_size,
+    validate_policy,
 )
 
 MAX_AUDIT_STRATA = 1000
@@ -52,7 +55,9 @@ def parse_stratum(label: str) -> tuple[str, list[tuple[bool, str | None]]]:
         parts = []
         for encoded in groups:
             present, value = json.loads(encoded)
-            parts.append((bool(present), str(value) if present else None))
+            parts.append(
+                (bool(present), str(value) if present and value is not None else None)
+            )
         if isinstance(name, str):
             return name, parts
     except (TypeError, ValueError):
@@ -68,7 +73,9 @@ def _rules(policy: dict) -> dict[str, dict]:
 
 def _stratum_row(policy: dict, rules: dict, cell: dict) -> dict:
     name, _groups = parse_stratum(cell["stratum"])
-    rule = cell_rule(policy, cell["stratum"], rules.get(name))
+    rule = cast(
+        NormalizedRule | None, cell_rule(policy, cell["stratum"], rules.get(name))
+    )
     population, achieved = cell["population"], cell["achieved"]
     row = {
         "stratum": cell["stratum"],
@@ -123,7 +130,7 @@ def _balance(policy: dict, strata: list[dict]) -> list[dict]:
         for row in strata:
             name, groups = parse_stratum(row["stratum"])
             if index == 0:
-                key = (True, name)
+                key: tuple[bool, str | None] = (True, name)
             else:
                 key = groups[index - 1] if index - 1 < len(groups) else (False, None)
             entry = categories.setdefault(
@@ -267,14 +274,9 @@ def audit_report(policy: dict, cells: list[dict]) -> dict:
     }
 
 
-def _current_cohort(task: EvalTask) -> EvalSamplingCohort | None:
-    from tracer.services.eval_tasks.sampling.service import task_policy
-
-    _policy, version = task_policy(task, now=datetime.now(UTC))
-    return EvalSamplingCohort.objects.filter(task=task, policy_version=version).first()
-
-
-def _frozen_population(task: EvalTask, cohort: EvalSamplingCohort) -> dict:
+def _frozen_population(
+    task: EvalTask, cohort: EvalSamplingCohort, policy: dict
+) -> dict:
     """Per-stratum (N, k) of the frozen population, read at the freeze time."""
 
     from tracer.services.eval_tasks.sampling.query import SamplingQuery, stream_query
@@ -285,10 +287,10 @@ def _frozen_population(task: EvalTask, cohort: EvalSamplingCohort) -> dict:
         row_type=context.get("row_type", task.row_type),
         run_type=task.run_type,
         filters=context.get("filters", task.filters or {}),
-        sampling_policy=cohort.policy,
+        sampling_policy=policy,
     )
     statement = SamplingQuery(
-        population_task, cohort.policy, cohort.policy_version, cohort.frozen_at
+        population_task, policy, cohort.policy_version, cohort.frozen_at
     ).preview()
     cells: dict[str, tuple[int, int]] = {}
     for block in stream_query(*statement):
@@ -304,16 +306,31 @@ def _frozen_population(task: EvalTask, cohort: EvalSamplingCohort) -> dict:
 def sampling_audit(task: EvalTask, *, cohort_id=None) -> dict:
     if task.sampling_policy is None:
         raise InvalidSamplingPolicy("This task has no sampling policy to audit.")
+    from tracer.services.eval_tasks.sampling.service import task_policy
+
+    now = datetime.now(UTC)
+    _, version = task_policy(task, now=now)
     if cohort_id is not None:
         cohort = EvalSamplingCohort.objects.filter(task=task, pk=cohort_id).first()
     else:
-        cohort = _current_cohort(task)
+        cohort = EvalSamplingCohort.objects.filter(
+            task=task, policy_version=version
+        ).first()
     if cohort is None:
         raise SamplingAuditNotFound(
             "No sampling cohort exists for this task's current policy yet. It is "
             "created when the task first runs."
         )
-    policy = cohort.policy
+    # A named cohort can predate (or postdate) the current policy. Never
+    # infer the interpretation of its stored bytes from the task's pin.
+    policy = validate_policy(
+        cohort.policy,
+        row_type=(cohort.selection_context or {}).get("row_type", task.row_type),
+        contact_attribute=task.project.sampling_contact_attribute,
+        now=now,
+    )
+    if policy is None:
+        raise InvalidSamplingPolicy("This cohort has no sampling policy to audit.")
     if policy["mode"] == "closed" and not cohort.complete:
         raise SamplingAuditIncomplete(
             "This closed cohort is still freezing. Retry after the task's first "
@@ -339,10 +356,11 @@ def sampling_audit(task: EvalTask, *, cohort_id=None) -> dict:
     cells = []
     if policy["mode"] == "closed":
         stored = {row["stratum"]: row for row in persisted}
-        frozen = _frozen_population(task, cohort)
+        frozen = _frozen_population(task, cohort, policy)
         for stratum in sorted(set(stored) | set(frozen)):
             row, current = stored.get(stratum), frozen.get(stratum)
             if row is None:
+                assert current is not None  # The stratum came from the frozen map.
                 population, selected = current
                 cells.append(
                     {

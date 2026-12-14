@@ -22,6 +22,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "display_name",
+            "allow_production_scenarios",
             "admin_names",
             "start_data",
             "last_update_date",
@@ -365,6 +366,7 @@ class UserListRequestSerializer(PaginationSerializer):
             sort_items.setdefault(index, {})[sort_key] = data.get(key)
 
         return [sort_items[index] for index in sorted(sort_items.keys())]
+
     filter_role = serializers.ListField(
         child=serializers.ChoiceField(choices=OrganizationRoles.choices),
         required=False,

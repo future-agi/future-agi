@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -117,7 +120,7 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 	slog.Info("created per-org provider",
 		"org_id", orgID,
 		"provider", providerID,
-		"base_url", orgCfg.BaseURL,
+		"base_url", models.RedactCredentials(orgCfg.BaseURL),
 		"api_format", orgCfg.APIFormat,
 	)
 
@@ -147,7 +150,21 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 		DefaultTimeout: 60 * time.Second,
 		MaxConcurrent:  100,
 		ConnPoolSize:   100,
+		// The operator's switch for this provider ID holds for every org's
+		// instance of it. It only ever makes the gateway trust less.
+		IgnoreProviderCost: ok && baseCfg.IgnoreProviderCost,
 	}, true
+}
+
+// ConfiguredAPIFormat returns the api_format GetOrCreateWithTenantConfig would
+// use for providerID and tenantCfg, without validating base_url or running DNS.
+// Empty when there is no base config to build from.
+func (c *OrgProviderCache) ConfiguredAPIFormat(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	return baseCfg.APIFormat
 }
 
 // APIFormat returns the api_format GetOrCreateWithTenantConfig would build the
@@ -170,6 +187,24 @@ func (c *OrgProviderCache) APIFormat(providerID string, tenantCfg *tenant.Provid
 	return baseCfg.APIFormat, true
 }
 
+// PriceTableName returns the PriceTableName of the provider
+// GetOrCreateWithTenantConfig would build for the org, without building it,
+// so the answer is the same before and after the org's first request. Only
+// Gemini states a name; "" for every other format, and when nothing would be
+// built.
+func (c *OrgProviderCache) PriceTableName(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	format, ok := c.APIFormat(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	switch format {
+	case "gemini", "google":
+		base, _ := c.baseConfig(providerID, tenantCfg)
+		return gemini.PriceTableNameFor(base.BaseURL)
+	}
+	return ""
+}
+
 // resolveOrgConfig clones a base provider config for one org. The upstream it
 // names (base_url, api_format, headers, TLS) stays; everything the org states
 // about itself wins over the rest, including a path prefix stated as empty.
@@ -181,6 +216,7 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSAccessKeyID = ""
 	orgCfg.AWSSecretAccessKey = ""
 	orgCfg.AWSSessionToken = ""
+	orgCfg.AllowAmbientGoogleAuth = false
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
 	if tenantCfg == nil {
@@ -238,7 +274,31 @@ type BaseURLError struct {
 	Err     error // the parse or lookup failure, if any
 }
 
+// Error explains the refusal for the operator's logs. A base_url can carry a
+// password or a key in its query, so credentials are removed from the whole
+// message. A value that does not parse is left out, and so is the parse
+// error, which quotes the value and can quote a piece of it on its own, such
+// as what follows a ':' taken for a port. A value with no "://" has nothing
+// that marks where a credential would sit; one that could hold userinfo or a
+// query is left out too.
 func (e *BaseURLError) Error() string {
+	if e.Reason == BaseURLInvalid {
+		var parseErr *url.Error
+		if errors.As(e.Err, &parseErr) {
+			var escapeErr url.EscapeError
+			if errors.As(parseErr.Err, &escapeErr) {
+				return "invalid base_url (value not shown): invalid URL escape"
+			}
+			return "invalid base_url (value not shown): it does not parse as a URL"
+		}
+		if !strings.Contains(e.BaseURL, "://") && strings.ContainsAny(e.BaseURL, "@?") {
+			return fmt.Sprintf("invalid base_url (value not shown): %v", e.Err)
+		}
+	}
+	return models.RedactCredentials(e.message())
+}
+
+func (e *BaseURLError) message() string {
 	switch e.Reason {
 	case BaseURLUnresolvable:
 		return fmt.Sprintf("cannot resolve base_url host %q: %v", e.Host, e.Err)
@@ -364,6 +424,10 @@ func inferAPIFormat(providerID string) string {
 		return "gemini"
 	case "cohere":
 		return "cohere"
+	case "deepgram":
+		return "deepgram"
+	case "cartesia":
+		return "cartesia"
 	case apiFormatTypeSafe:
 		return APIFormatSystemOne
 	default:

@@ -13,11 +13,22 @@ import re
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
 
+
+class NormalizedRule(TypedDict, total=False):
+    target_n: int
+    min_n: int
+    max_n: int
+    rare_below: int
+    rate: int | float
+
+
+ATTRIBUTE_SEMANTICS = "attribute_semantics"
+OVERFLOW_V1 = "overflow-v1"
 RATE_SCALE = 1_000_000
 RATE_DENOMINATOR = 100 * RATE_SCALE
 MAX_STRATA = 100
@@ -163,6 +174,7 @@ def validate_policy(
         value,
         {
             "version",
+            ATTRIBUTE_SEMANTICS,
             "sampling_unit",
             "unit_attribute",
             "missing_id",
@@ -183,6 +195,8 @@ def validate_policy(
     policy = deepcopy(value)
     if policy.get("version") != 1:
         raise InvalidSamplingPolicy("sampling policy version must be 1.")
+    if ATTRIBUTE_SEMANTICS in policy and policy[ATTRIBUTE_SEMANTICS] != OVERFLOW_V1:
+        raise InvalidSamplingPolicy("attribute_semantics must be overflow-v1.")
     unit = policy.get("sampling_unit")
     if unit not in UNITS or row_type == "voiceCalls":
         raise InvalidSamplingPolicy("Unsupported sampling unit or evaluation row type.")
@@ -220,8 +234,10 @@ def validate_policy(
         raise InvalidSamplingPolicy("mode must be closed or live.")
     policy["mode"] = mode
     window = policy.get("window")
+    if not isinstance(window, dict):
+        raise InvalidSamplingPolicy("Invalid or unknown window fields.")
     _keys(window, {"start", "end"}, "window")
-    start = parse_time(window.get("start"))
+    start = parse_time(cast(str, window.get("start")))
     current = now or datetime.now(UTC)
     if mode == "live":
         if window.get("end") is not None:
@@ -232,7 +248,7 @@ def validate_policy(
             raise InvalidSamplingPolicy("Live sampling cannot start in the future.")
         policy["window"] = {"start": start.isoformat(), "end": None}
     else:
-        end = parse_time(window.get("end"))
+        end = parse_time(cast(str, window.get("end")))
         if not timedelta(0) < end - start <= MAX_WINDOW:
             raise InvalidSamplingPolicy(
                 "Use a positive event-time window of at most 31 days."
@@ -290,7 +306,11 @@ def _cell_quotas(policy: dict) -> None:
                 present, value = json.loads(encoded)
                 if type(present) not in (bool, int) or present not in (0, 1):
                     raise ValueError
-                if not isinstance(value, str):
+                if not isinstance(value, str) and not (
+                    value is None
+                    and present
+                    and policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
+                ):
                     raise ValueError
         except (TypeError, ValueError):
             raise InvalidSamplingPolicy(
@@ -301,7 +321,7 @@ def _cell_quotas(policy: dict) -> None:
         policy.pop("cell_quotas")
 
 
-def cell_rule(policy: dict, stratum: str, rule: dict) -> dict:
+def cell_rule(policy: dict, stratum: str, rule: dict | None) -> dict | None:
     """An explicit target replaces all quota controls for this cell only."""
     if stratum in policy.get("cell_quotas", {}):
         return {"target_n": policy["cell_quotas"][stratum]}
@@ -421,7 +441,7 @@ def rate_units(rate: float) -> int:
     return int(value)
 
 
-def target_size(rule: dict, population: int) -> int:
+def target_size(rule: NormalizedRule, population: int) -> int:
     target = rule.get("target_n")
     if target is None:
         target = (
@@ -434,7 +454,7 @@ def target_size(rule: dict, population: int) -> int:
     )
 
 
-def quota_target(rule: dict, population: int) -> int:
+def quota_target(rule: NormalizedRule, population: int) -> int:
     """The closed quota a rule asks for in a cell of this size.
 
     Rate or target_n, raised to the floor (min_n), census below rare_below and
@@ -457,10 +477,20 @@ def population_changed(task: EvalTask, changes: dict) -> bool:
     """Changing sampling populations requires an explicit fresh execution."""
     if task.sampling_policy is None and changes.get("sampling_policy") is None:
         return False
-    return any(
-        key in changes and changes[key] != getattr(task, key)
-        for key in ("sampling_policy", "filters", "project", "row_type")
-    )
+    for key in ("sampling_policy", "filters", "project", "row_type"):
+        if key not in changes:
+            continue
+        previous, proposed = getattr(task, key), changes[key]
+        if key in ("sampling_policy", "filters"):
+            # Python dict equality conflates False with 0, and 42 with 42.0.
+            # These are distinct predicate literal lists and policy hashes.
+            if json.dumps(previous, sort_keys=True, default=str) != json.dumps(
+                proposed, sort_keys=True, default=str
+            ):
+                return True
+        elif previous != proposed:
+            return True
+    return False
 
 
 def normalize_policy_update(task: EvalTask, changes: dict) -> None:
@@ -526,7 +556,7 @@ def require_policy_time_authority(filters: dict | None) -> None:
 
 
 def validate_live_filter_sources(policy: dict | None, filters: dict | None) -> None:
-    if not policy or policy["mode"] != "live":
+    if not policy or policy.get("mode", "closed") != "live":
         return
     for item in [
         *((filters or {}).get("filters") or []),

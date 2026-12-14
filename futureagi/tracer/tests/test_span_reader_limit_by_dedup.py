@@ -49,13 +49,19 @@ def _dedup_reads():
         (
             "roots_by_trace_ids",
             lambda r: r.roots_by_trace_ids(
-                ["t1", "t2"], include_heavy=False, dedup_via_limit_by=True
+                ["t1", "t2"],
+                include_heavy=False,
+                dedup_via_limit_by=True,
+                project_id="p1",
             ),
         ),
         (
             "list_by_ids",
             lambda r: r.list_by_ids(
-                ["s1", "s2"], include_heavy=True, dedup_via_limit_by=True
+                ["s1", "s2"],
+                include_heavy=True,
+                dedup_via_limit_by=True,
+                project_id="p1",
             ),
         ),
     ]
@@ -172,9 +178,7 @@ def test_limit_by_matches_final_including_deleted_rows():
 
     table = f"th7226_probe_{uuid.uuid4().hex[:8]}"
     config = get_v2_config()
-    _require_safe_ch25_test_target(
-        host=config["host"], database=config["database"]
-    )
+    _require_safe_ch25_test_target(host=config["host"], database=config["database"])
     ch = clickhouse_connect.get_client(
         host=config["host"],
         port=config["http_port"],

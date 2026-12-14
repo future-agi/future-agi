@@ -1,6 +1,10 @@
 """A fix's check runs neither meet an organization's eval limits nor count towards them."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
+from django.db import DatabaseError
+from django.utils import timezone
 
 from ee.usage.models.usage import APICallLog, APICallType, RateLimit
 from ee.usage.utils.usage_entries import (
@@ -73,11 +77,13 @@ def test_unset_minute_limit_still_checks_hourly_window(organization, call_type):
     )
 
     assert limited is True
+    assert isinstance(config.pop("reset_at"), str)
     assert config == {
         "api_call_type": call_type.name,
         "time": "hourly",
         "title": " ".join(call_type.name.split("_")),
         "duration": "hour",
+        "window": "hour",
         "limit": 1,
     }
 
@@ -142,3 +148,111 @@ def test_a_check_run_eval_does_not_use_the_limit_up(organization, call_type):
     _logged(organization, call_type, FIX_CHECK_RUN_EVAL_SOURCE)
 
     assert _limited(organization, call_type, "simulate") is False
+
+
+def test_reset_metadata_uses_latest_blocking_window(organization, call_type):
+    RateLimit.objects.filter(api_call_type=call_type).update(
+        minute_limit=1, hour_limit=2, day_limit=100, month_limit=100
+    )
+    now = timezone.now()
+    minute_call = APICallLog.objects.create(
+        organization=organization,
+        api_call_type=call_type,
+        cost=0,
+        status=APICallStatusChoices.SUCCESS.value,
+        source="simulate",
+    )
+    hour_call = APICallLog.objects.create(
+        organization=organization,
+        api_call_type=call_type,
+        cost=0,
+        status=APICallStatusChoices.SUCCESS.value,
+        source="simulate",
+    )
+    APICallLog.objects.filter(pk=minute_call.pk).update(
+        created_at=now - timedelta(seconds=50)
+    )
+    APICallLog.objects.filter(pk=hour_call.pk).update(
+        created_at=now - timedelta(minutes=2)
+    )
+
+    limited, config = check_if_api_call_is_rate_limited(
+        organization, call_type.name, "simulate"
+    )
+
+    assert limited is True
+    assert config["window"] == "hour"
+    assert config["limit"] == 2
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(UTC)
+    assert reset_at > now + timedelta(minutes=55)
+    assert reset_at < now + timedelta(hours=1, seconds=1)
+
+
+def test_reset_lookup_failure_preserves_denial_without_guessing(
+    organization, call_type, monkeypatch
+):
+    RateLimit.objects.filter(api_call_type=call_type).update(
+        minute_limit=1, hour_limit=100, day_limit=100, month_limit=100
+    )
+    _logged(organization, call_type, "simulate")
+    original_exclude = APICallLog.objects.exclude
+
+    class ResetLookupFails:
+        def __init__(self, queryset):
+            self.queryset = queryset
+
+        def filter(self, **kwargs):
+            self.queryset = self.queryset.filter(**kwargs)
+            return self
+
+        def count(self):
+            return self.queryset.count()
+
+        def order_by(self, *args):
+            raise DatabaseError("reset timestamp unavailable")
+
+    monkeypatch.setattr(
+        APICallLog.objects,
+        "exclude",
+        lambda **kwargs: ResetLookupFails(original_exclude(**kwargs)),
+    )
+
+    limited, config = check_if_api_call_is_rate_limited(
+        organization, call_type.name, "simulate"
+    )
+
+    assert limited is True
+    assert config["window"] == "minute"
+    assert config["limit"] == 1
+    assert "reset_at" not in config
+
+
+def test_reset_metadata_accounts_for_calls_above_limit(organization, call_type):
+    RateLimit.objects.filter(api_call_type=call_type).update(
+        minute_limit=1, hour_limit=100, day_limit=100, month_limit=100
+    )
+    now = timezone.now()
+    call_rows = [
+        APICallLog.objects.create(
+            organization=organization,
+            api_call_type=call_type,
+            cost=0,
+            status=APICallStatusChoices.SUCCESS.value,
+            source="simulate",
+        )
+        for _ in (50, 40, 30)
+    ]
+    for row, seconds_ago in zip(call_rows, (50, 40, 30), strict=True):
+        APICallLog.objects.filter(pk=row.pk).update(
+            created_at=now - timedelta(seconds=seconds_ago)
+        )
+
+    limited, config = check_if_api_call_is_rate_limited(
+        organization, call_type.name, "simulate"
+    )
+
+    assert limited is True
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(UTC)
+    # The newest of the three calls must age out before a fourth call fits.
+    assert reset_at > now + timedelta(seconds=29)
+    assert reset_at < now + timedelta(seconds=32)

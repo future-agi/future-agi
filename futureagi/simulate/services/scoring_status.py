@@ -10,26 +10,83 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import structlog
 from django.db import transaction
-from django.db.models import Exists, JSONField, OuterRef, Q, QuerySet
+from django.db.models import (
+    Case,
+    CharField,
+    Exists,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
+from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.harness_run_evals import (
     EVAL_COMPLETED_KEY,
     EVAL_QUEUE_STAMP_SKEW,
     EVAL_QUEUED_KEY,
     parse_stamp,
 )
+from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
+from simulate.utils.verdicts import is_harness_result, store_eval_row
 
 logger = structlog.get_logger(__name__)
+
+
+# A summary job's longest life. Its own limit is 1800 s, but the Fix My Agent
+# job also makes the summary inline, bounded only by that job's limit
+# (OPTIMISER_RUN_TIME_LIMIT_SECONDS, 5400 s), with room for a wait in the
+# queue. A summary still running this long after its stamp lost its job.
+SUMMARY_JOB_GIVE_UP = timedelta(hours=2)
+
+
+def summary_job_alive(now: datetime | None = None) -> Q:
+    """A summary running with a job still alive: stamped within the give-up."""
+    cutoff = (now or timezone.now()) - SUMMARY_JOB_GIVE_UP
+    return Q(
+        eval_explanation_summary_status=EvalExplanationSummaryStatus.RUNNING,
+        eval_explanation_summary_last_updated__gte=cutoff,
+    )
+
+
+def summary_status_as_read(execution: TestExecution) -> str:
+    """The summary status to show: failed for a summary left running by a
+    job that is gone (killed with its worker; no stamp, or one older than the
+    give-up), else the stored status. Reading changes nothing stored."""
+    status = execution.eval_explanation_summary_status
+    if status != EvalExplanationSummaryStatus.RUNNING:
+        return status
+    stamp = execution.eval_explanation_summary_last_updated
+    if stamp is None or stamp < timezone.now() - SUMMARY_JOB_GIVE_UP:
+        return EvalExplanationSummaryStatus.FAILED
+    return status
+
+
+def summary_status_once_graded():
+    """The summary status a run gets when its grading ends: pending (nobody
+    has asked since the verdicts last changed), except a summary a person is
+    waiting for, which stays running so the page keeps polling. That job
+    sees for itself whether the grading changed while it ran. A summary left
+    running by a job that is gone is pending: nobody is making it."""
+    running = EvalExplanationSummaryStatus.RUNNING
+    return Case(
+        When(summary_job_alive(), then=Value(running)),
+        default=Value(EvalExplanationSummaryStatus.PENDING),
+        output_field=CharField(),
+    )
+
 
 # A started job that makes no progress for this long is stuck.
 SCORING_JOB_TIMEOUT = timedelta(minutes=10)
@@ -73,16 +130,33 @@ REASON_EVAL_TIMED_OUT_NOT_STARTED = (
 REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
+REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."
 )
 REASON_CSAT_EXPIRED = "CSAT did not finish."
 REASON_CSAT_NO_EVIDENCE = "Nothing to score: the call has no transcript or recording."
+REASON_CSAT_NOT_CONNECTED = "Nothing to score: the call did not connect."
 REASON_CSAT_RUN_CANCELLED = "Not scored: the run was cancelled."
+REASON_CSAT_CALL_ERRORED = "Not scored: the call errored."
+# The evaluator refuses a transcript over its first-message limit before any
+# model call; every retry would be refused the same way.
+REASON_CSAT_INPUT_TOO_LARGE = (
+    "Not scored: the transcript is too large to grade, so nothing was sent "
+    "to the model."
+)
 REASON_CSAT_FAILED = "CSAT could not be scored."
 REASON_CSAT_SKIPPED = "CSAT was not scored."
-CSAT_SKIPPED_REASONS = frozenset({REASON_CSAT_NO_EVIDENCE, REASON_CSAT_RUN_CANCELLED})
+CSAT_SKIPPED_REASONS = frozenset(
+    {
+        REASON_CSAT_NO_EVIDENCE,
+        REASON_CSAT_NOT_CONNECTED,
+        REASON_CSAT_RUN_CANCELLED,
+        REASON_CSAT_CALL_ERRORED,
+        REASON_CSAT_INPUT_TOO_LARGE,
+    }
+)
 CSAT_TIMED_OUT_REASONS = frozenset(
     {
         REASON_CSAT_TIMED_OUT_RUNNING,
@@ -100,21 +174,11 @@ CALL_SCORING_OPEN_Q = (
     | Q(call_metadata__csat_status__in=CSAT_OPEN_STATUSES)
 )
 
-# A verdict that lands on a call the sweeper already closed, on a run that has
-# completed, has the run's summary built again by a job that starts this long
-# after the first such verdict: one job then covers every late verdict of the
-# run that lands in between.
-SUMMARY_REBUILD_DELAY_SECONDS = 300
-# How long the marker "a rebuild is scheduled for this run" lives: 30 s less
-# than the delay, so a verdict that lands just before the job starts schedules
-# one more job instead of counting on a job that may already have read the
-# calls.
-SUMMARY_REBUILD_MARKER_SECONDS = SUMMARY_REBUILD_DELAY_SECONDS - 30
 
-
-def summary_rebuild_marker_key(test_execution_id: Any) -> str:
-    """Cache key of the marker that a summary rebuild is scheduled for a run."""
-    return f"simulate:summary_rebuild:{test_execution_id}"
+def call_errored(call: CallExecution) -> bool:
+    metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    outcome = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    return outcome in HARNESS_ERROR
 
 
 def locked_call_metadata_update(
@@ -432,6 +496,7 @@ SWEEP_COUNT_KEYS = (
     "timed_out",
     "skipped_cancelled",
     "closed",
+    "restored",
     "settled",
     "errors",
 )
@@ -468,6 +533,7 @@ def close_due_scoring(
     )
     meta = dict(call.call_metadata) if isinstance(call.call_metadata, dict) else {}
     outputs = dict(call.eval_outputs) if isinstance(call.eval_outputs, dict) else {}
+    restored: set[str] = set()
     for eval_id, (status, reason, _code) in due.evals.items():
         stored = outputs.get(eval_id)
         name = (
@@ -485,7 +551,10 @@ def close_due_scoring(
                 "name": name,
                 "status": "timed_out",
             }
-        outputs[eval_id] = {**entry, "timestamp": now.isoformat()}
+        # A regrade's placeholder may hold a harness result: it comes back instead of the timeout.
+        store_eval_row(outputs, eval_id, {**entry, "timestamp": now.isoformat()})
+        if is_harness_result(outputs.get(eval_id)):
+            restored.add(eval_id)
     closed = meta.get(EVAL_COMPLETED_KEY) is not True and due.eval_side
     if closed:
         meta[EVAL_COMPLETED_KEY] = True
@@ -503,14 +572,28 @@ def close_due_scoring(
     # `updated_at` too, as every other scoring write does: the calls list is
     # ordered by it.
     call.save(update_fields=["call_metadata", "eval_outputs", "updated_at"])
-    codes = {code for *_rest, code in due.evals.values()}
+    # A harness result put back is neither a timeout nor a skip: it is logged and counted on its own.
+    closed_evals = {
+        eval_id: due.evals[eval_id] for eval_id in due.evals if eval_id not in restored
+    }
+    codes = {code for *_rest, code in closed_evals.values()}
     if due.csat:
         codes.add(due.csat[2])
-    _log_closed(call, due)
+    _log_closed(call, replace(due, evals=closed_evals))
+    if restored:
+        logger.info(
+            "simulate_scoring_harness_result_restored",
+            component="evals",
+            eval_count=len(restored),
+            call_execution_id=str(call.id),
+            test_execution_id=str(call.test_execution_id),
+        )
     if "run_cancelled" in codes:
         return "skipped_cancelled"
     if codes & {"job_timeout", "start_timeout"}:
         return "timed_out"
+    if restored:
+        return "restored"
     return "closed"
 
 
@@ -604,35 +687,42 @@ def scoring_input_from_values(row: Mapping[str, Any]) -> ScoringInput:
     )
 
 
-def _column(name: str) -> str:
-    return f'"{CallExecution._meta.db_table}"."{name}"'
+def scoring_sql(alias: str | None = None) -> tuple[str, str, str]:
+    """The meta, outputs and CSAT projections, over ``alias`` or the calls table."""
+    table = alias or f'"{CallExecution._meta.db_table}"'
+
+    def column(name: str) -> str:
+        return f'{table}."{name}"'
+
+    meta_pairs = ", ".join(
+        f"'{key}', {column('call_metadata')} -> '{key}'"
+        for key in SCORING_META_KEYS
+        if key != EVAL_DISPATCH_FAILED_KEY
+    )
+    # The dispatch failure is projected as a flag so its exception text never
+    # leaves the database.
+    meta = (
+        f"jsonb_strip_nulls(jsonb_build_object({meta_pairs}, "
+        f"'{EVAL_DISPATCH_FAILED_KEY}', CASE WHEN {column('call_metadata')} ? "
+        f"'{EVAL_DISPATCH_FAILED_KEY}' THEN 'true'::jsonb END))"
+    )
+    # Each entry reduced to the four keys the derivation reads. A non-object
+    # column or entry is skipped here rather than failing every read.
+    outputs = (
+        f"CASE WHEN jsonb_typeof({column('eval_outputs')}) = 'object' THEN ("
+        "SELECT COALESCE(jsonb_object_agg(entry.key, jsonb_strip_nulls("
+        "jsonb_build_object('status', entry.value -> 'status', "
+        "'source', entry.value -> 'source', 'error', entry.value -> 'error', "
+        "'skipped', entry.value -> 'skipped'))), '{}'::jsonb) "
+        f"FROM jsonb_each({column('eval_outputs')}) AS entry "
+        "WHERE jsonb_typeof(entry.value) = 'object'"
+        ") ELSE '{}'::jsonb END"
+    )
+    csat = f"{column('conversation_metrics_data')} -> 'csat_score'"
+    return meta, outputs, csat
 
 
-_META_PAIRS = ", ".join(
-    f"'{key}', {_column('call_metadata')} -> '{key}'"
-    for key in SCORING_META_KEYS
-    if key != EVAL_DISPATCH_FAILED_KEY
-)
-# The dispatch failure is projected as a flag so its exception text never
-# leaves the database.
-_SCORING_META_SQL = (
-    f"jsonb_strip_nulls(jsonb_build_object({_META_PAIRS}, "
-    f"'{EVAL_DISPATCH_FAILED_KEY}', CASE WHEN {_column('call_metadata')} ? "
-    f"'{EVAL_DISPATCH_FAILED_KEY}' THEN 'true'::jsonb END))"
-)
-# Each entry reduced to the four keys the derivation reads. A non-object
-# column or entry is skipped here rather than failing every read.
-_SCORING_OUTPUTS_SQL = (
-    f"CASE WHEN jsonb_typeof({_column('eval_outputs')}) = 'object' THEN ("
-    "SELECT COALESCE(jsonb_object_agg(entry.key, jsonb_strip_nulls("
-    "jsonb_build_object('status', entry.value -> 'status', "
-    "'source', entry.value -> 'source', 'error', entry.value -> 'error', "
-    "'skipped', entry.value -> 'skipped'))), '{}'::jsonb) "
-    f"FROM jsonb_each({_column('eval_outputs')}) AS entry "
-    "WHERE jsonb_typeof(entry.value) = 'object'"
-    ") ELSE '{}'::jsonb END"
-)
-_SCORING_CSAT_SQL = f"{_column('conversation_metrics_data')} -> 'csat_score'"
+_SCORING_META_SQL, _SCORING_OUTPUTS_SQL, _SCORING_CSAT_SQL = scoring_sql()
 
 
 # What ``scoring_values`` adds to each row besides ``id``: the fields
@@ -755,6 +845,27 @@ def derive_call_scoring(
     }
     status = next((part for part in _PRECEDENCE if part in parts), "not_applicable")
     return CallScoring(status, evals, missing, csat_status, csat_reason)
+
+
+def scoring_settled(inp: ScoringInput, scoring: CallScoring) -> bool:
+    """Whether ``scoring`` holds at any ``now``: none of it read a clock.
+
+    Only a pending eval or an open CSAT reaches the clocks, and a call still in
+    transport or ``analyzing`` reads none.
+    """
+    if inp.call_status in GRADING_STATUSES:
+        return True
+    return not (
+        scoring.missing
+        or any(
+            normalize_eval_entry(entry) == "pending"
+            for entry in inp.eval_entries.values()
+        )
+        or (
+            inp.metadata.get("csat_status") in CSAT_OPEN_STATUSES
+            and not inp.csat_scored
+        )
+    )
 
 
 def _derive_csat(

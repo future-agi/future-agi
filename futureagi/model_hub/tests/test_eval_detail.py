@@ -3,9 +3,11 @@ Tests for Phase 4: Eval Detail & Update API.
 """
 
 import copy
+import logging
 from unittest.mock import patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -292,6 +294,93 @@ class TestEvalTemplateUpdateAPI:
             format="json",
         )
         assert response.status_code == 400
+
+    # --- Name rules shared with create-v2 ---
+
+    @pytest.mark.parametrize(
+        "name, message",
+        [
+            (
+                "-my_eval",
+                "Name cannot start or end with hyphens (-) or underscores (_).",
+            ),
+            (
+                "my-eval_",
+                "Name cannot start or end with hyphens (-) or underscores (_).",
+            ),
+            ("my_-eval", "Name cannot contain consecutive separators (_- or -_)."),
+            ("my-_eval", "Name cannot contain consecutive separators (_- or -_)."),
+        ],
+    )
+    def test_update_name_separator_rules_return_create_v2_message(
+        self, auth_client, user_template, name, message
+    ):
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"name": name},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert response.data["result"] == message
+        user_template.refresh_from_db()
+        assert user_template.name == "detail-test-eval"
+
+    def test_update_invalid_name_logs_no_error(
+        self, auth_client, user_template, caplog
+    ):
+        """A bad name is a user error: no ERROR log, no generic message."""
+        with capture_logs() as logs, caplog.at_level(logging.ERROR):
+            response = auth_client.put(
+                self._url(user_template.id),
+                {"name": "-my_eval"},
+                format="json",
+            )
+        assert response.status_code == 400
+        assert "could not be updated" not in str(response.data["result"])
+        assert not [e for e in logs if e["log_level"] in {"error", "critical"}]
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    def test_update_name_matching_system_eval_rejected(
+        self, auth_client, user_template, system_template
+    ):
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"name": system_template.name},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert response.data["result"] == "An evaluation with this name already exists."
+
+    def test_update_duplicate_name_returns_create_v2_message(
+        self, auth_client, user_template, organization, workspace
+    ):
+        EvalTemplate.no_workspace_objects.create(
+            name="taken-name",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=True,
+        )
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"name": "taken-name"},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert response.data["result"] == "An evaluation with this name already exists."
+
+    def test_update_unchanged_name_succeeds(self, auth_client, user_template):
+        """Sending the template's own name is not a duplicate."""
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"name": "detail-test-eval", "description": "same name"},
+            format="json",
+        )
+        assert response.status_code == 200
+        user_template.refresh_from_db()
+        assert user_template.name == "detail-test-eval"
+        assert user_template.description == "same name"
 
     def test_update_instructions_updates_rule_prompt(self, auth_client, user_template):
         """Updating instructions should also update config.rule_prompt for backward compat."""

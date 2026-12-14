@@ -206,6 +206,9 @@ def _worker_kwargs(client, plan: _QueuePlan, interceptor) -> dict:
     from temporalio.worker import PollerBehaviorSimpleMaximum, UnsandboxedWorkflowRunner
 
     from tfc.management.commands.start_temporal_worker import _workflow_cache_kwargs
+    from tfc.temporal.common.media_tool_interceptor import (
+        MediaToolActivityInterceptor,
+    )
 
     # More pollers than slots cannot take more work; the exact queue has one.
     polls = env_int("TEMPORAL_MAX_CONCURRENT_TASK_POLLS", 2)
@@ -220,7 +223,8 @@ def _worker_kwargs(client, plan: _QueuePlan, interceptor) -> dict:
         # No workflow_task_executor: each Worker builds its own pool sized to
         # its workflow-task slots. A smaller shared pool makes activations
         # queue, and queueing counts toward the SDK's 2 s deadlock timeout.
-        "interceptors": [interceptor],
+        # A missing ffmpeg fails the activity once instead of on every retry.
+        "interceptors": [MediaToolActivityInterceptor(), interceptor],
         "graceful_shutdown_timeout": timedelta(
             seconds=env_int("TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT", 30)
         ),
@@ -633,3 +637,27 @@ def get_embedded_worker() -> EmbeddedTemporalWorker | None:
     if _instance is None:
         _instance = EmbeddedTemporalWorker()
     return _instance
+
+
+def run_standalone_worker() -> None:
+    """Run the standalone multi-queue Temporal worker in its own process."""
+    import django
+    from django.apps import apps
+
+    if not apps.ready:
+        django.setup()
+    from tfc.temporal.common.registry import get_all_activities, get_all_workflows
+
+    get_all_workflows()
+    get_all_activities()
+
+    worker = EmbeddedTemporalWorker()
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        worker.request_stop()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    worker._thread_main()
+    if worker._fatal:
+        raise SystemExit(1)

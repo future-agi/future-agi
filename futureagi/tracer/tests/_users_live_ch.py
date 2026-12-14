@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from conftest import _ch_test_native_client
+from tfc.settings.xdist_isolation import BASE_CH_DATABASE_VARIABLE
 
 
 def lane_database() -> str:
@@ -27,9 +28,11 @@ def lane_database() -> str:
     # the deployed schema and runs one test at a time. Locally test_tfc is shared
     # with other runs, and these modules write to and stop merges on spans, so a
     # local run needs its own database provisioned with provision-lane-ch-db.sh.
-    if database == "test_tfc" and os.environ.get("GITHUB_ACTIONS") == "true":
+    # An xdist worker's database is judged by the base name it was made from.
+    base = os.environ.get(BASE_CH_DATABASE_VARIABLE, database)
+    if base == "test_tfc" and os.environ.get("GITHUB_ACTIONS") == "true":
         return database
-    if database == "test_tfc" or not database.startswith("test_"):
+    if base == "test_tfc" or not base.startswith("test_"):
         pytest.skip(
             f"not writing to {database!r}: point CH25_DATABASE at a database "
             "provisioned with provision-lane-ch-db.sh"

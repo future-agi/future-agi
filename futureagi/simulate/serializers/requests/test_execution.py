@@ -2,7 +2,8 @@ import re
 
 from rest_framework import serializers
 
-from simulate.serializers.harness_job import RUNNER_RESERVED_ENVIRONMENT
+from simulate.credential_validation import RUNNER_RESERVED_ENVIRONMENT
+from simulate.models.run_policy import MAX_RUN_CREDITS
 
 
 class TestExecutionCancelSerializer(serializers.Serializer):
@@ -39,6 +40,13 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             "Resume an interrupted run: re-run only the calls that did not finish, as a "
             "new attempt of the same run. Takes no call ids and no select_all."
         ),
+    )
+    # Raise this run's credit limit before resuming; allowed only with unfinished_only.
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+        required=False,
+        allow_null=True,
     )
 
     environment_values = serializers.DictField(
@@ -96,6 +104,12 @@ class CallExecutionRerunSerializer(serializers.Serializer):
                     "'unfinished_only' resumes inside the same run, which takes no environment_values"
                 )
             return data
+        if not data.get("unfinished_only") and data.get("max_credits") is not None:
+            raise serializers.ValidationError(
+                {
+                    "max_credits": "'max_credits' can only be provided with 'unfinished_only'"
+                }
+            )
         if not data.get("select_all") and not data.get("call_execution_ids"):
             raise serializers.ValidationError(
                 "Either 'select_all' must be True or 'call_execution_ids' must be provided"

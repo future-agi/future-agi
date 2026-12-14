@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from math import ceil
@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from tfc.routers import primary_required
 from tracer.models.eval_task import RowType, RunType
+from tracer.services.clickhouse.query_builders.session_list import ResolvedSpanSource
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
@@ -181,7 +182,7 @@ def _annotation_label_ids_for_filters(
 
 def _eval_config_ids_for_filters(
     project_id: str,
-    ui_filters: list[dict[str, Any]],
+    ui_filters: list[Any],
 ) -> tuple[str, ...] | None:
     """Resolve one authoritative project config set for eval membership.
 
@@ -192,14 +193,32 @@ def _eval_config_ids_for_filters(
     empty project set and preserves positive-false/negative-true semantics.
     """
 
-    needs_eval_membership = any(
-        (item.get("column_id") or item.get("columnId")) == "has_eval"
-        for item in ui_filters
-        if isinstance(item, dict)
-    )
-    if not needs_eval_membership:
-        return None
+    for item in ui_filters:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("column_id") or item.get("columnId")) != "has_eval":
+            continue
+        config = item.get("filter_config") or item.get("filterConfig")
+        if not isinstance(config, dict) or not config:
+            continue
+        # Explicit sources take precedence over native column names in translate().
+        col_type = config.get("col_type") or config.get("colType")
+        if col_type in {
+            "SPAN_ATTRIBUTE",
+            "EVAL_METRIC",
+            "ANNOTATION",
+            "SKILL",
+            "METRIC_FIELD",
+            "metric",
+        } or str(item.get("property_id") or "").startswith("metric_field:"):
+            continue
+        return project_eval_config_ids(project_id)
+    return None
 
+
+def project_eval_config_ids(
+    project_id: str, *, include_retired: bool = False
+) -> tuple[str, ...]:
     from django.db import DatabaseError
 
     from tracer.models.custom_eval_config import CustomEvalConfig
@@ -207,12 +226,16 @@ def _eval_config_ids_for_filters(
     try:
         # Primary: a config created or deleted moments ago changes the fence,
         # and the reconcile pass that consumes it advances the task cursor.
+        # A retired config still owns its result deletions, but cannot
+        # satisfy an active membership predicate.
+        configs = (
+            CustomEvalConfig.all_objects
+            if include_retired
+            else CustomEvalConfig.objects
+        )
         return tuple(
             str(config_id)
-            for config_id in CustomEvalConfig.objects.filter(
-                project_id=project_id,
-                deleted=False,
-            )
+            for config_id in configs.filter(project_id=project_id)
             .using("default")
             .values_list("id", flat=True)
         )
@@ -292,7 +315,9 @@ class ResolvedRowSet:
     continuous passes are deltas, where only C may be removed/requeued.
     ``covered_through`` is the exclusive arrival ceiling actually proven by a
     continuous delta. It may precede the requested wall-clock ceiling when a
-    stale cursor is caught up through bounded subwindows.
+    stale cursor is caught up through bounded subwindows. ``window_floor`` is
+    the inclusive arrival floor a continuous pass read from; it is reported in
+    the per-pass log only.
     """
 
     candidate_ids: tuple[str, ...]
@@ -300,6 +325,8 @@ class ResolvedRowSet:
     full_state: bool
     trace_filter_witnesses: tuple[TraceFilterWitness, ...] = ()
     covered_through: datetime | None = None
+    # Diagnostic only: two proofs of the same rows compare equal regardless.
+    window_floor: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -322,9 +349,9 @@ def _trace_any_span_filter_descriptors(
         if not isinstance(item, dict):
             continue
         column_id = item.get("column_id") or item.get("columnId")
-        if column_id in {"created_at", "start_time"}:
-            continue
         try:
+            # The compiler itself skips native windows. A raw attribute with
+            # the same name still occupies a classifier witness ordinal.
             plans = compile_trace_filter_plans([item])
         except (TypeError, ValueError):
             continue
@@ -846,7 +873,7 @@ def _resolve_continuous_rows(
         # This is a global predicate proof, not merely an empty arrival delta.
         # Mark it FULL so reconciliation can remove every pending stale row
         # without issuing any ClickHouse query.
-        return ResolvedRowSet((), (), True)
+        return ResolvedRowSet((), (), True, window_floor=floor)
     analytics = V2AnalyticsQueryService()
     try:
         discover = partial(
@@ -883,6 +910,7 @@ def _resolve_continuous_rows(
                 (),
                 full_state,
                 covered_through=candidates.covered_through,
+                window_floor=floor,
             )
 
         query_type, key_field = _BUILDER_BY_ROW_TYPE[task.row_type]
@@ -1046,6 +1074,7 @@ def _resolve_continuous_rows(
             full_state,
             witnesses,
             covered_through=candidates.covered_through,
+            window_floor=floor,
         )
     except EvalTaskReadBudgetExceeded:
         raise
@@ -1683,6 +1712,8 @@ def _build_sample_query(
     created_at_floor: datetime | None = None,
     created_at_ceiling: datetime | None = None,
     source_table: str | None = None,
+    resolved_source: ResolvedSpanSource | None = None,
+    trace_scoped_span_ids: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Sampled-row-ids SQL for the row_type: take the UI list builder's filtered
     id set and wrap it with deterministic hash sampling, a stable order, and the
@@ -1754,24 +1785,55 @@ def _build_sample_query(
     # Continuous bounds are passed directly to ``build_id_query`` so they bind
     # on arrival time (``created_at``). Injecting the floor into ``ui_filters``
     # would make ``parse_time_range`` apply it to historical ``start_time``.
-    builder = get_v2_class(query_type)(project_id=str(project_id), filters=ui_filters)
+    source_kwargs = {}
+    if resolved_source is not None:
+        if (
+            resolved_source is not ResolvedSpanSource.SAMPLING
+            or source_table is not None
+        ):
+            raise ValueError("Unsupported resolved sampling source")
+        source_table = resolved_source.value
+        if row_type == RowType.SESSIONS:
+            source_kwargs["resolved_source"] = resolved_source
+    builder = get_v2_class(query_type)(
+        project_id=str(project_id), filters=ui_filters, **source_kwargs
+    )
     if source_table is not None:
         if source_table != "sampling_source":
             raise ValueError("Unsupported internal sampling source")
         builder.TABLE = source_table
+    ot = f.get("observation_type")
+    observation_types = (
+        tuple(str(o) for o in (ot if isinstance(ot, list | tuple | set) else [ot]))
+        if ot
+        else ()
+    )
+    id_kwargs = {}
+    if trace_scoped_span_ids:
+        if row_type != RowType.SPANS or resolved_source is None:
+            raise ValueError("Trace-scoped span keys require a resolved span source")
+        # Keep root-role lookups on the same winners as the outer filter. A
+        # dependency span in another trace must not supply the observation type.
+        id_kwargs = {
+            "resolved_candidate_spans_table": resolved_source.value,
+            "observation_types": observation_types,
+        }
+    if resolved_source is not None and row_type != RowType.VOICE_CALLS:
+        config_ids = _eval_config_ids_for_filters(project_id, ui_filters)
+        if config_ids is not None:
+            id_kwargs["project_eval_config_ids"] = config_ids
     inner_sql, params = builder.build_id_query(
-        created_at_floor=created_at_floor, created_at_ceiling=created_at_ceiling
+        created_at_floor=created_at_floor,
+        created_at_ceiling=created_at_ceiling,
+        **id_kwargs,
     )
     params = {**params, "salt": str(salt), "rate": float(sampling_rate)}
 
     # observation_type is a legacy top-level key, not a filter-builder column;
     # constrain the id set against spans directly.
     ot_pred = ""
-    ot = f.get("observation_type")
-    if ot:
-        params["otypes"] = tuple(
-            str(o) for o in (ot if isinstance(ot, list | tuple | set) else [ot])
-        )
+    if observation_types and not trace_scoped_span_ids:
+        params["otypes"] = observation_types
         params["ot_project_id"] = str(project_id)
         src = "toString(trace_session_id)" if row_type == "sessions" else id_col
         # For traces, the trace list derives observation_type from the ROOT span
@@ -1798,10 +1860,11 @@ def _build_sample_query(
 
     # modulo() not `%` — clickhouse-connect treats a literal `%` as a
     # parameter-format marker. Order by the id for a stable limit prefix.
+    output_columns = "trace_id, id" if trace_scoped_span_ids else id_col
     sql = (
-        f"SELECT {id_col} FROM ({inner_sql}) "
+        f"SELECT {output_columns} FROM ({inner_sql}) "
         f"WHERE modulo(cityHash64(%(salt)s, toString({id_col})), 100) < %(rate)s "
         f"{ot_pred} "
-        f"ORDER BY {id_col} {limit_sql}"
+        f"ORDER BY {output_columns} {limit_sql}"
     )
     return sql, params

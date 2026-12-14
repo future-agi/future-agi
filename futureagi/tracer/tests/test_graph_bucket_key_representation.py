@@ -81,7 +81,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24),
         "day",
         timedelta(days=2),
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
+        "2026-09-23T00:00:00+00:00",
         id="naive-day-control",
     ),
     pytest.param(
@@ -89,7 +90,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24),
         "day",
         timedelta(days=2),
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
+        "2026-09-23T00:00:00+00:00",
         id="utc-aware-day",
     ),
     pytest.param(
@@ -97,7 +99,8 @@ _SESSION_CASES = [
         datetime(2026, 9, 24, 13),
         "hour",
         timedelta(days=2),
-        "2026-09-24T13:00:00",
+        "2026-09-24T13:00:00+00:00",
+        "2026-09-24T12:00:00+00:00",
         id="utc-aware-hour",
     ),
     # Past DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS the graph buckets on toMonday.
@@ -106,15 +109,16 @@ _SESSION_CASES = [
         date(2026, 9, 21),
         "day",
         timedelta(days=365),
-        "2026-09-21T00:00:00",
+        "2026-09-21T00:00:00+00:00",
+        "2026-09-14T00:00:00+00:00",
         id="date-week-long-window",
     ),
 ]
 
 
-@pytest.mark.parametrize("spec,bucket,interval,span,expected", _SESSION_CASES)
+@pytest.mark.parametrize("spec,bucket,interval,span,expected,empty", _SESSION_CASES)
 def test_session_graph_publishes_the_bucket_its_statement_returned(
-    monkeypatch, spec, bucket, interval, span, expected
+    monkeypatch, spec, bucket, interval, span, expected, empty
 ):
     from tracer.services.clickhouse import exact_graph_reads as reads
 
@@ -147,11 +151,7 @@ def test_session_graph_publishes_the_bucket_its_statement_returned(
     assert _populated(result["data"]) == [
         {"timestamp": expected, "value": 2.0, "primary_traffic": 2}
     ]
-    # The published timestamp contract is unchanged: naive UTC isoformat.
-    assert all(
-        datetime.fromisoformat(point["timestamp"]).tzinfo is None
-        for point in result["data"]
-    )
+    assert {"timestamp": empty, "value": 0.0, "primary_traffic": 0} in result["data"]
 
 
 _EVAL_CASES = [
@@ -159,21 +159,21 @@ _EVAL_CASES = [
         "DateTime",
         datetime(2026, 9, 24),
         "day",
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
         id="naive-day-control",
     ),
     pytest.param(
         "DateTime('UTC')",
         datetime(2026, 9, 24),
         "day",
-        "2026-09-24T00:00:00",
+        "2026-09-24T00:00:00+00:00",
         id="utc-aware-day",
     ),
     pytest.param(
         "Date",
         date(2026, 9, 21),
         "week",
-        "2026-09-21T00:00:00",
+        "2026-09-21T00:00:00+00:00",
         id="date-week",
     ),
 ]
@@ -210,6 +210,35 @@ def test_eval_graph_primary_traffic_follows_the_bucket_its_statement_returned(
 
     assert _populated(series["data"]) == [
         {"timestamp": expected, "value": 50.0, "primary_traffic": 3}
+    ]
+
+
+def test_pass_fail_null_bucket_keeps_its_gap_under_the_utc_offset():
+    from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
+        EvalMetricsQueryBuilderV2,
+    )
+
+    builder = EvalMetricsQueryBuilderV2(
+        custom_eval_config_id=EVAL_CONFIG_ID,
+        project_id=PROJECT_ID,
+        start_date=datetime(2026, 9, 24),
+        end_date=datetime(2026, 9, 24, 1),
+        interval="hour",
+        eval_output_type="PASS_FAIL",
+        eval_name="verdict",
+    )
+    rows = [
+        {
+            "time_bucket": _driver_value("DateTime('UTC')", datetime(2026, 9, 24)),
+            "value": None,
+        }
+    ]
+
+    series = builder.format_result(rows, ["time_bucket", "value"])
+
+    assert series["data"] == [
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": None},
+        {"timestamp": "2026-09-24T01:00:00+00:00", "value": 0},
     ]
 
 
@@ -303,8 +332,73 @@ def test_bounded_session_graph_buckets_a_utc_aware_start_time():
     )
 
     assert _populated(result["data"]) == [
-        {"timestamp": "2026-09-24T00:00:00", "value": 1.0, "primary_traffic": 1}
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": 1.0, "primary_traffic": 1}
     ]
+
+
+def test_date_only_average_traces_per_session_uses_the_exact_bucket_format(
+    monkeypatch,
+):
+    from tracer.services.clickhouse import exact_graph_reads as reads
+    from tracer.services.clickhouse import session_graph
+
+    end = datetime(2026, 9, 25)
+    start = end - timedelta(days=2)
+    filters = _window_filters(start, end)
+    start_time = _driver_value("DateTime64(6, 'UTC')", datetime(2026, 9, 24, 13, 45))
+    sample = _sample(
+        [{"trace_session_id": "s", "trace_id": "t", "start_time": start_time}],
+        start=start,
+        end=end,
+    )
+    # A date-only request takes the bounded candidate reader; any other filter
+    # moves the same metric to the exact statement below.
+    monkeypatch.setattr(session_graph, "read_graph_candidates", lambda **_: sample)
+    monkeypatch.setattr(
+        reads, "_session_aggregate_source_sql", lambda **_: ("SELECT 1", {})
+    )
+    monkeypatch.setattr(
+        reads,
+        "_execute_direct_exact_graph_query",
+        lambda **_: SimpleNamespace(
+            data=[
+                {
+                    "time_bucket": _driver_value(
+                        "DateTime('UTC')", datetime(2026, 9, 24)
+                    ),
+                    "value": 1,
+                    "primary_traffic": 1,
+                }
+            ],
+            columns=["time_bucket", "value", "primary_traffic"],
+        ),
+    )
+
+    bounded = session_graph.fetch_session_graph_ch(
+        analytics=SimpleNamespace(
+            execute_ch_query=lambda *_args, **_kwargs: SimpleNamespace(data=[])
+        ),
+        project_id=PROJECT_ID,
+        filters=filters,
+        interval="day",
+        req_data_config={"type": "SYSTEM_METRIC", "id": "avg_traces_per_session"},
+    )
+    exact = reads.read_exact_session_system_graph(
+        analytics=object(),
+        project_id=PROJECT_ID,
+        filters=filters,
+        interval="day",
+        metric_id="avg_traces_per_session",
+    )
+
+    expected = [
+        {"timestamp": "2026-09-23T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": 1.0, "primary_traffic": 1},
+        {"timestamp": "2026-09-25T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
+    ]
+    assert bounded["query_provenance"] == "bounded_candidates"
+    assert bounded["data"] == expected
+    assert exact["data"] == expected
 
 
 def test_bounded_eval_graph_buckets_a_utc_aware_created_at():

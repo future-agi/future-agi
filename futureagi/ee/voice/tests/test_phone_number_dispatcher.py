@@ -697,6 +697,104 @@ class TestPhoneNumberDispatcherFailurePaths:
         assert dispatcher._state.active_phone_numbers["call-1"].phone_id == "phone-1"
         assert dispatcher._state.active_phone_numbers["call-2"].phone_id == "phone-2"
 
+    @pytest.mark.asyncio
+    async def test_release_during_batch_frees_acquired_phone(self, mock_workflow):
+        """A call released while its grant is in flight must not leak its phone."""
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._state.pending_queue = [make_request(call_id="call-1")]
+        dispatcher._state.pending_count = 1
+
+        async def fake_execute_activity(name, *args, **kwargs):
+            if name == "acquire_and_signal_phone_numbers_batch":
+                await dispatcher.release_phone_number_signal(
+                    PhoneNumberReleaseSignal(call_id="call-1")
+                )
+                return AcquireAndSignalPhoneNumbersBatchOutput(
+                    success_count=1,
+                    failed_count=0,
+                    failed_call_ids=[],
+                    successful_grants={"call-1": "phone-1"},
+                )
+            return None
+
+        temporalio.workflow.execute_activity.side_effect = fake_execute_activity
+
+        dispatcher._process_pending_requests()
+        await dispatcher._signal_grants_batch()
+
+        release_calls = [
+            call
+            for call in temporalio.workflow.execute_activity.call_args_list
+            if call.args[0] == "release_phone_number"
+        ]
+        assert len(release_calls) == 1
+        assert release_calls[0].args[1].phone_id == "phone-1"
+        assert "call-1" not in dispatcher._state.active_phone_numbers
+        assert len(dispatcher._pending_grants) == 0
+
+    @pytest.mark.asyncio
+    async def test_batch_does_not_release_phone_of_active_call(self, mock_workflow):
+        import temporalio.workflow
+
+        temporalio.workflow.execute_activity.return_value = (
+            AcquireAndSignalPhoneNumbersBatchOutput(
+                success_count=1,
+                failed_count=0,
+                failed_call_ids=[],
+                successful_grants={"call-1": "phone-1"},
+            )
+        )
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [{"workflow_id": "wf-1", "call_id": "call-1"}]
+        dispatcher._state.active_phone_numbers["call-1"] = make_active(call_id="call-1")
+
+        await dispatcher._signal_grants_batch()
+
+        assert temporalio.workflow.execute_activity.call_count == 1
+
+
+@pytest.mark.unit
+class TestPhoneNumberDispatcherReload:
+    """Tests for reload deferral while a grant batch is in flight."""
+
+    @pytest.mark.asyncio
+    async def test_reload_defers_checkpoint_to_main_loop(self, mock_workflow):
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [
+            {"workflow_id": "wf-1", "call_id": "call-1", "org_id": "org-1"}
+        ]
+        dispatcher._state.active_phone_numbers["call-1"] = make_active(call_id="call-1")
+
+        await dispatcher.reload()
+
+        temporalio.workflow.continue_as_new.assert_not_called()
+        assert dispatcher._reload_requested is True
+        assert dispatcher._new_signal is True
+
+    @pytest.mark.asyncio
+    async def test_run_loop_checkpoints_on_reload_with_empty_grants(
+        self, mock_workflow
+    ):
+        import temporalio.workflow
+
+        dispatcher = make_dispatcher(mock_workflow, app_limit=10)
+        dispatcher._pending_grants = [
+            {"workflow_id": "wf-1", "call_id": "call-1", "org_id": "org-1"}
+        ]
+        await dispatcher.reload()
+        # Batch finishes before the loop reaches its next iteration.
+        dispatcher._pending_grants.clear()
+
+        await dispatcher.run()
+
+        temporalio.workflow.continue_as_new.assert_called_once()
+        passed_state = temporalio.workflow.continue_as_new.call_args[0][0]
+        assert not passed_state.pending_grants
+
 
 # =============================================================================
 # sync_available_phone_numbers Activity
@@ -728,7 +826,9 @@ class TestSyncAvailablePhoneNumbers:
                 mock_model,
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import sync_available_phone_numbers
+            from ee.voice.temporal.activities.voice_small import (
+                sync_available_phone_numbers,
+            )
 
             count = await sync_available_phone_numbers()
 
@@ -757,7 +857,9 @@ class TestSyncAvailablePhoneNumbers:
                 mock_model,
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import sync_available_phone_numbers
+            from ee.voice.temporal.activities.voice_small import (
+                sync_available_phone_numbers,
+            )
 
             count = await sync_available_phone_numbers()
 
@@ -825,9 +927,9 @@ class TestAcquireAndSignalBatchNoRelease:
             # Verify NO signal was sent to the dispatcher
             for call_args in mock_client.get_workflow_handle.call_args_list:
                 handle_id = call_args[0][0] if call_args[0] else ""
-                assert (
-                    handle_id != "phone-number-dispatcher-singleton"
-                ), "Batch activity should NOT signal the dispatcher for failed grants"
+                assert handle_id != "phone-number-dispatcher-singleton", (
+                    "Batch activity should NOT signal the dispatcher for failed grants"
+                )
 
     @pytest.mark.asyncio
     async def test_releases_phone_from_db_when_signal_fails(self):
@@ -1006,7 +1108,9 @@ class TestReleasePhoneNumberSlotActivity:
                 new=AsyncMock(return_value=mock_client),
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import release_phone_number_slot
+            from ee.voice.temporal.activities.voice_small import (
+                release_phone_number_slot,
+            )
 
             await release_phone_number_slot(input_data)
 
@@ -1027,7 +1131,9 @@ class TestReleasePhoneNumberSlotActivity:
                 new=AsyncMock(side_effect=Exception("Connection failed")),
             ),
         ):
-            from ee.voice.temporal.activities.voice_small import release_phone_number_slot
+            from ee.voice.temporal.activities.voice_small import (
+                release_phone_number_slot,
+            )
 
             with pytest.raises(Exception, match="Connection failed"):
                 await release_phone_number_slot(input_data)

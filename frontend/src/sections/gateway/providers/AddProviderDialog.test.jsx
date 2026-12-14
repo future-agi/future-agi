@@ -23,7 +23,9 @@ import {
   RESPONSES_ONLY_TAG,
   SYSTEM_ONE_MODELS_HELP,
 } from "./modelCompatibility";
+import { providerDisplayName } from "./providerDisplayName";
 import AddProviderDialog from "./AddProviderDialog";
+import ProviderConfigView from "./ProviderConfigView";
 
 const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
   vi.hoisted(() => ({
@@ -38,6 +40,8 @@ const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
 
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => refreshState.failed,
+  // ProviderConfigView, which one test renders, also takes the remove hook.
+  useRemoveProvider: () => ({ isPending: false, mutate: () => {} }),
   useUpdateProvider: () => ({
     mutate: updateMutate,
     isPending: false,
@@ -152,6 +156,49 @@ describe("AddProviderDialog validation", () => {
     expect(payload.config).not.toHaveProperty("api_key");
   });
 
+  it.each([
+    [
+      "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/demo-project/locations/eu",
+      "eu",
+    ],
+    [
+      "https://aiplatform.us.rep.googleapis.com/v1beta1/projects/demo-project/locations/us",
+      "us",
+    ],
+    [
+      "https://aiplatform.googleapis.com/v1beta1/projects/demo-project/locations/global",
+      "global",
+    ],
+    [
+      "https://europe-west3-aiplatform.googleapis.com/v1beta1/projects/demo-project/locations/europe-west3",
+      "europe-west3",
+    ],
+  ])(
+    "reads the Vertex project and location back from %s",
+    async (baseUrl, location) => {
+      renderEditDialogFor("vertex", {
+        base_url: baseUrl,
+        api_format: "gemini",
+        models: ["vertex_ai/gemini-3.7-flash"],
+      });
+
+      expect(screen.getByLabelText(/^Google Cloud project ID/).value).toBe(
+        "demo-project",
+      );
+      expect(screen.getByLabelText(/^Vertex AI location/).value).toBe(location);
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+      expect(fetchMutate).not.toHaveBeenCalled();
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        gcp_project: "demo-project",
+        gcp_location: location,
+      });
+    },
+  );
+
   it("saves an edited provider whose stored timeout came back as a number", async () => {
     // A numeric default_timeout used to throw "trim is not a function".
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
@@ -160,6 +207,309 @@ describe("AddProviderDialog validation", () => {
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].config.default_timeout).toBe(30);
+  });
+
+  // A provider saved while a timeout of 0 or less was still accepted. Its
+  // pool size has no input in the dialog.
+  const legacyProvider = (savedTimeout) => ({
+    default_timeout: savedTimeout,
+    conn_pool_size: 16,
+    models: ["gpt-4o"],
+  });
+  const LEGACY_TIMEOUTS = [0, -1];
+  const TIMEOUT_REFUSED = /whole number of seconds/;
+
+  // An edit of it sends no pool size; it asks to keep the stored one.
+  const legacySaved = {
+    default_timeout: -1,
+    models: ["gpt-4o"],
+    keep_conn_pool_size: true,
+  };
+
+  it.each(LEGACY_TIMEOUTS)(
+    "keeps a saved timeout of %i and pool size on a model-only edit",
+    async (savedTimeout) => {
+      renderEditDialog(legacyProvider(savedTimeout));
+      await userEvent.type(
+        await screen.findByPlaceholderText(/Select models/i),
+        "new-model",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(screen.queryAllByText(TIMEOUT_REFUSED)).toEqual([]);
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config).toMatchObject({
+        ...legacySaved,
+        default_timeout: savedTimeout,
+        models: [...legacySaved.models, "new-model"],
+      });
+      expect(config).not.toHaveProperty("conn_pool_size");
+    },
+  );
+
+  it("sends no display name, so a model-only edit keeps the saved one", async () => {
+    // The config read shows a blank display name as the provider name;
+    // sending that back would save it over the blank.
+    renderEditDialog({ ...legacyProvider(-1), display_name: "openai" });
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Select models/i),
+      "new-model",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const sent = updateMutate.mock.calls[0][0].config;
+    expect(sent.models).toEqual(["gpt-4o", "new-model"]);
+    expect(sent).not.toHaveProperty("display_name");
+  });
+
+  it("saves a positive timeout typed over a legacy one", async () => {
+    renderEditDialog(legacyProvider(-1));
+    const timeoutField = screen.getByLabelText("Timeout");
+    fireEvent.change(timeoutField, { target: { value: "30" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      ...legacySaved,
+      default_timeout: 30,
+    });
+  });
+
+  it("refuses a new timeout of 0 or less, yet saves the stored one typed back", async () => {
+    renderEditDialog(legacyProvider(-1));
+    const timeoutField = screen.getByLabelText("Timeout");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+
+    fireEvent.change(timeoutField, { target: { value: "-2" } });
+    await userEvent.click(save);
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/whole number of seconds.*got "-2"/),
+    ).not.toHaveLength(0);
+
+    fireEvent.change(timeoutField, { target: { value: "-1" } });
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacySaved);
+  });
+
+  it.each([
+    [-1, 0],
+    [0, 0],
+    [7, 7],
+  ])(
+    "preserves the effective stored concurrency %i on a model-only edit",
+    async (stored, expected) => {
+      renderEditDialog({
+        models: ["old-model"],
+        default_timeout: 60,
+        max_concurrent: stored,
+      });
+      await userEvent.type(
+        await screen.findByPlaceholderText(/Select models/i),
+        "new-model",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        models: ["old-model", "new-model"],
+        max_concurrent: expected,
+        default_timeout: 60,
+      });
+    },
+  );
+
+  it("does not normalize a newly entered negative concurrency on submit", async () => {
+    renderEditDialog({
+      models: ["existing"],
+      default_timeout: 60,
+      max_concurrent: 9,
+    });
+    fireEvent.change(screen.getByLabelText("Max Concurrent"), {
+      target: { value: "-5" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config.max_concurrent).toBe(-5);
+  });
+
+  // update-provider replaces the saved config whole. An edit asks the server
+  // to keep the weight the provider stores when the save lands: a weight in
+  // the config the dialog opened with may be stale.
+  it.each([2.5, 0, "2.5"])(
+    "asks to keep the stored weight on an edit, never sending %s",
+    async (weight) => {
+      renderEditDialog({ default_timeout: 30, models: ["gpt-4o"], weight });
+
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/weight/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_weight).toBe(true);
+      expect(config).not.toHaveProperty("weight");
+    },
+  );
+
+  it("asks to keep the weight on an edit of a provider read without one", async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.keep_weight).toBe(true);
+    expect(config).not.toHaveProperty("weight");
+  });
+
+  // Likewise the pool size, which has no input: one saved elsewhere after the
+  // dialog opened is kept, not replaced by the one it opened with.
+  it.each([8, 0, -1])(
+    "asks to keep the stored pool size on an edit, never sending %s",
+    async (pool) => {
+      renderEditDialog({
+        default_timeout: 30,
+        models: ["gpt-4o"],
+        conn_pool_size: pool,
+      });
+
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/pool/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_conn_pool_size).toBe(true);
+      expect(config).not.toHaveProperty("conn_pool_size");
+    },
+  );
+
+  // A 400 from update-provider that refuses one field.
+  const fieldRefusal = (field, message) => ({
+    statusCode: 400,
+    attr: field,
+    details: { [field]: [message] },
+    result: `${field}: ${message}`,
+  });
+  // The refusal of a stored weight the gateway push cannot send. Its message
+  // names the range the weight has to be in.
+  const WEIGHT_RANGE =
+    "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
+  const weightRangeRefusal = fieldRefusal("weight", WEIGHT_RANGE);
+
+  it("drops a weight refusal that lands after its editor closed and another provider's opened", async () => {
+    const providers = {
+      openai: { default_timeout: 30, models: ["gpt-4o"] },
+      anthropic: {
+        api_format: "anthropic",
+        default_timeout: 30,
+        models: ["claude"],
+      },
+    };
+    render(
+      withClient(
+        <ProviderConfigView gatewayId="gw-1" config={{ providers }} />,
+      ),
+    );
+    const [editOpenai, editAnthropic] = screen.getAllByTitle("Edit provider");
+
+    await userEvent.click(editOpenai);
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const [openaiSave, openaiHandlers] = updateMutate.mock.calls[0];
+    expect(openaiSave.name).toBe("openai");
+
+    // The openai editor closes before its save is answered.
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await userEvent.click(cancel);
+    await userEvent.click(editAnthropic);
+    await act(async () => openaiHandlers.onError(weightRangeRefusal));
+
+    expect(screen.queryByLabelText(/^Weight/)).toBeNull();
+    expect(screen.queryByText(WEIGHT_RANGE)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate).toHaveBeenCalledTimes(2);
+    const anthropicSave = updateMutate.mock.calls[1][0];
+    expect(anthropicSave.name).toBe("anthropic");
+    expect(anthropicSave.config).toMatchObject({ keep_weight: true });
+    expect(anthropicSave.config).not.toHaveProperty("weight");
+  });
+
+  // Saves an edit and answers that save with the weight refusal. Returns the
+  // Weight field the refusal opens.
+  const refuseStoredWeight = async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    const [, saveHandlers] = updateMutate.mock.calls[0];
+    await act(async () => saveHandlers.onError(weightRangeRefusal));
+    return screen.getByRole("spinbutton", { name: "Weight" });
+  };
+
+  it.each([
+    { typed: "0", sent: 0 },
+    { typed: "9007199254740993", sent: "9007199254740993" },
+  ])(
+    "opens a Weight field with the refused range and sends $typed as typed",
+    async ({ typed, sent }) => {
+      const weightField = await refuseStoredWeight();
+      const save = screen.getByRole("button", { name: "Save Changes" });
+      expect(weightField).toHaveAttribute("aria-invalid", "true");
+      expect(weightField).toHaveAccessibleDescription(WEIGHT_RANGE);
+
+      // Left blank, the field holds the save back.
+      await userEvent.click(save);
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(weightField, { target: { value: typed } });
+      // Typing clears the error; the range stays as the field's hint.
+      expect(weightField).not.toHaveAttribute("aria-invalid", "true");
+      expect(weightField).toHaveAccessibleDescription(WEIGHT_RANGE);
+
+      await userEvent.click(save);
+      expect(updateMutate).toHaveBeenCalledTimes(2);
+      const resent = updateMutate.mock.calls[1][0].config;
+      expect(resent.weight).toBe(sent);
+      expect(resent).not.toHaveProperty("keep_weight");
+    },
+  );
+
+  it("sends no weight or pool size for a new provider", async () => {
+    renderCreateDialog();
+
+    expect(screen.queryByLabelText(/weight/i)).toBeNull();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Select models/i),
+      "gpt-4o{enter}",
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add Provider" }).disabled,
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_weight",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "conn_pool_size",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_conn_pool_size",
+    );
   });
 
   const saveEditedProvider = async () => {
@@ -250,6 +600,142 @@ describe("AddProviderDialog validation", () => {
     expect(await screen.findByText("Fix 2 issues before saving")).toBeTruthy();
   });
 
+  it("asks for the key again before moving a provider to a new base URL", async () => {
+    // The stored key only goes to the URL it was saved for.
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://proxy.example.test/v1" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-moved" },
+    });
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "Save Changes" }).disabled,
+        ).toBe(false),
+      { timeout: 3000 },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://proxy.example.test/v1",
+      api_key: "sk-synthetic-moved",
+    });
+  });
+
+  it("keeps the stored key when the base URL differs only by case or a trailing slash", async () => {
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "HTTPS://API.OpenAI.com/v1/" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("api_key");
+  });
+
+  it("asks for the key again before moving a provider to a new path prefix", async () => {
+    // The gateway calls base URL + prefix + path, so a new prefix is a new
+    // address for the stored key.
+    renderEditDialog({
+      base_url: "https://api.openai.com",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "/openai/v1" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-moved" },
+    });
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "Save Changes" }).disabled,
+        ).toBe(false),
+      { timeout: 3000 },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_path_prefix: "/openai/v1",
+      api_key: "sk-synthetic-moved",
+    });
+  });
+
+  it("keeps the stored key of a format that ignores a saved path prefix", async () => {
+    // The gateway never applies a prefix to the anthropic format, and the
+    // dialog shows no prefix field for it: Save sends the saved one back and
+    // asks for no key.
+    renderEditDialogFor("anthropic", {
+      base_url: "https://api.anthropic.com",
+      api_format: "anthropic",
+      api_path_prefix: "/api",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    expect(screen.queryByLabelText("API Path Prefix")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.api_path_prefix).toBe("/api");
+    expect(config).not.toHaveProperty("api_key");
+  });
+
+  it("keeps the stored key when the path prefix differs only by slashes", async () => {
+    // A provider saved before the field existed reads back as the default.
+    renderEditDialog({
+      base_url: "https://api.openai.com",
+      api_format: "openai",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
+    // The same address, so the stored key lists it again before Save opens.
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("api_key");
+  });
+
   it("holds Save while the provider's models are still loading", () => {
     // Saving mid-fetch validates against an empty model list and rejects a
     // valid API key, so the action stays disabled until the request settles.
@@ -259,6 +745,56 @@ describe("AddProviderDialog validation", () => {
     const save = screen.getByRole("button", { name: "Loading models..." });
     expect(save.disabled).toBe(true);
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("can save a manually entered model while discovery is pending", async () => {
+    // A hand-typed model needs no listing, so a slow lookup must not hold it.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      models: ["gpt-4o"],
+    });
+
+    const loading = screen.getByRole("button", { name: "Loading models..." });
+    expect(loading.disabled).toBe(true);
+
+    const input = screen.getByPlaceholderText("Fetching models...");
+    await userEvent.type(input, "custom-model{enter}");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "custom-model",
+    ]);
+  });
+
+  it("adds a provider with a typed key and a manual model while the lookup is pending", async () => {
+    // The typed key goes out with the save; only its listing is not waited on.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Fetching models..."),
+      "my-model{enter}",
+    );
+    const add = screen.getByRole("button", { name: "Add Provider" });
+    expect(add.disabled).toBe(false);
+    await userEvent.click(add);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-slow",
+      models: ["my-model"],
+    });
   });
 
   it("blames the API key when the provider returns no models", async () => {
@@ -288,40 +824,59 @@ describe("AddProviderDialog validation", () => {
     );
   });
 
-  it("blocks Save when the stored key can no longer list models", async () => {
-    // Models already saved, so that gate passes — but the key on file no
-    // longer works, and saving would just keep it.
-    fetchMutate.mockImplementation(
-      deferred((_vars, opts) =>
+  it.each([
+    [
+      "comes back empty",
+      (opts) =>
         opts?.onSuccess?.({
           models: [],
           error: "Failed to fetch models from provider",
         }),
-      ),
-    );
-    renderEditDialog({
-      default_timeout: 30,
-      models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
-    });
+      "Failed to fetch models from provider",
+    ],
+    [
+      "is rejected by the provider",
+      (opts) =>
+        opts?.onError?.({
+          code: "provider_auth_rejected",
+          message: "Provider denied model lookup.",
+        }),
+      "Provider denied model lookup.",
+    ],
+  ])(
+    "blocks Save when the stored key's lookup %s",
+    async (_, answer, reason) => {
+      // Models already saved, so that gate passes — but the key on file no
+      // longer works, and saving would just keep it.
+      fetchMutate.mockImplementation(deferred((_vars, opts) => answer(opts)));
+      // A typed key is only listed against a stated base URL.
+      renderEditDialog({
+        base_url: "https://api.openai.com/v1",
+        default_timeout: 30,
+        models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
+      });
 
-    const save = await screen.findByRole("button", { name: "Save Changes" });
-    expect(save.disabled).toBe(true);
-    expect(
-      screen.getByText(/Enter a new API key, or add model IDs manually/i),
-    ).toBeTruthy();
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(
+        screen.getByText(/Enter a new API key, or add model IDs manually/i),
+      ).toBeTruthy();
 
-    // A replacement key is the way out, but it has to prove itself.
-    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
-    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+      // A replacement key is the way out, but it has to prove itself.
+      await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
+      await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
 
-    expect(
-      await screen.findByText(/check that it is valid for this provider/i),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
-      true,
-    );
-    expect(updateMutate).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText(/check that it is valid for this provider/i),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
     // Edit mode skipped the auto-fetch, so a key typed here went unchecked.
@@ -427,6 +982,39 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("does not blame a typed key when the lookup times out", async () => {
+    // A timeout is no verdict on the key; only a rejection may hold Save.
+    const timedOut =
+      "Model lookup timed out. Check the provider's base URL and try " +
+      "again, or enter model IDs manually.";
+    fetchMutate.mockImplementation(
+      deferred((vars, opts) =>
+        vars?.providerName
+          ? opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini"] })
+          : opts?.onError?.({ code: "provider_timeout", message: timedOut }),
+      ),
+    );
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+
+    // The reason shows under Models, not against the key.
+    expect(await screen.findByText(timedOut)).toBeTruthy();
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.api_key).toBe("sk-new");
+  });
+
   it("restores the stored key's verdict when a typed key is cleared", async () => {
     // The typed key's empty listing used to stay behind as the stored key's.
     fetchMutate.mockImplementation(
@@ -526,6 +1114,33 @@ describe("AddProviderDialog validation", () => {
     ).toBeNull();
   });
 
+  it("ignores a lookup that lands after the form was reset", async () => {
+    // Cancel, or a save made mid-lookup, resets the form. The request still
+    // in flight must not then blame a key nobody typed in the new one.
+    const pending = [];
+    fetchMutate.mockImplementation((_vars, opts) => pending.push(opts));
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    await waitFor(() => expect(pending.length).toBe(1));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await userEvent.click(cancel);
+    expect(screen.getByLabelText(/API Key/i).value).toBe("");
+
+    // The abandoned request finally answers.
+    await act(async () =>
+      pending[0].onError({
+        code: "provider_auth_rejected",
+        message: "Provider denied model lookup.",
+      }),
+    );
+
+    expect(screen.queryByText("Provider denied model lookup.")).toBeNull();
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+  });
+
   it("re-arms the gate when the hand-entered model is removed", async () => {
     // The override has to follow the chips: a scratch ID typed and then deleted
     // must not leave the block lifted for a key the provider went on to reject.
@@ -614,6 +1229,280 @@ describe("AddProviderDialog validation", () => {
     const save = await screen.findByRole("button", { name: "Save Changes" });
     expect(save.disabled).toBe(false);
   });
+
+  it("asks for the AWS keys again before moving Bedrock to another region", async () => {
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+      api_format: "anthropic",
+      default_timeout: 30,
+      models: ["anthropic.claude-v2"],
+    });
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /^AWS Region/ }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: /eu-west-1/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the AWS keys/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+      target: { value: "synthetic-access-id" },
+    });
+    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+      target: { value: "synthetic-secret" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      aws_access_key_id: "synthetic-access-id",
+      aws_secret_access_key: "synthetic-secret",
+      aws_region: "eu-west-1",
+    });
+  });
+
+  it("keeps a saved Bedrock region when only the models change", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      api_format: "bedrock",
+      default_timeout: 30,
+      models: ["model-a"],
+    });
+
+    expect(
+      screen.getByRole("combobox", { name: /^AWS Region/ }).textContent,
+    ).toContain("eu-west-1");
+    await userEvent.type(
+      screen.getByPlaceholderText(/model IDs/i),
+      "model-b{enter}",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(
+      expect.arrayContaining(["model-a", "model-b"]),
+    );
+    expect(config.base_url).toBe(
+      "https://bedrock-runtime.eu-west-1.amazonaws.com",
+    );
+    // No region is sent, so the saved one is kept; never the dialog's
+    // initial us-east-1.
+    expect(config).not.toHaveProperty("aws_region");
+  });
+
+  const renderSavedBedrock = () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      api_format: "bedrock",
+      default_timeout: 30,
+      models: ["model-a"],
+    });
+  };
+
+  const typeAwsField = (label, value) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it("sends a newly typed AWS key pair without the unchanged region", async () => {
+    // update-provider keeps the saved region beside the new pair.
+    renderSavedBedrock();
+    typeAwsField(/^AWS Access Key ID/, "synthetic-access-id");
+    typeAwsField(/^AWS Secret Access Key/, "synthetic-secret");
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config).toMatchObject({
+      aws_access_key_id: "synthetic-access-id",
+      aws_secret_access_key: "synthetic-secret",
+    });
+    expect(config).not.toHaveProperty("aws_region");
+  });
+
+  it("asks for the secret when a new AWS access key ID is typed", async () => {
+    // A new access key ID never pairs with the saved secret.
+    renderSavedBedrock();
+    typeAwsField(/^AWS Access Key ID/, "synthetic-access-id");
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/A new access key ID needs its secret access key/)
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [/^AWS Secret Access Key/, "aws_secret_access_key"],
+    [/^AWS Session Token/, "aws_session_token"],
+  ])(
+    "sends only the AWS field typed when it is %s",
+    async (label, field) => {
+      // The saved access key ID (and secret) are kept beside it.
+      renderSavedBedrock();
+      typeAwsField(label, "synthetic-value");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config[field]).toBe("synthetic-value");
+      for (const other of [
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+        "aws_region",
+      ]) {
+        if (other !== field) expect(config).not.toHaveProperty(other);
+      }
+    },
+  );
+
+  it("asks for the service-account JSON again before moving Vertex", async () => {
+    renderEditDialogFor("vertex", {
+      base_url:
+        "https://us-central1-aiplatform.googleapis.com/v1beta1/" +
+        "projects/demo-project/locations/us-central1",
+      api_format: "gemini",
+      default_timeout: 30,
+      models: ["vertex_ai/gemini-3.7-flash"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Vertex AI location/), {
+      target: { value: "europe-west4" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Paste the service-account JSON again/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^Service-account JSON/), {
+      target: {
+        value: JSON.stringify({
+          type: "service_account",
+          project_id: "demo-project",
+          client_email: "demo@example.iam.gserviceaccount.com",
+          private_key: "test-key",
+          token_uri: "https://oauth2.googleapis.com/token",
+        }),
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.gcp_location).toBe("europe-west4");
+    expect(config.service_account_json).toContain('"type":"service_account"');
+  });
+
+  it.each(["Add", "Edit"])(
+    "%s commits typed text on blur instead of a hovered model",
+    async (mode) => {
+      if (mode === "Add") {
+        renderCreateDialog();
+        await userEvent.type(screen.getByLabelText(/API Key/i), "sk-good");
+      } else {
+        renderEditDialog({ models: ["gpt-4o-mini"] });
+      }
+      const input = await screen.findByPlaceholderText(/Select models/i);
+      await userEvent.type(input, "gpt");
+      await userEvent.hover(screen.getByRole("option", { name: "gpt-4o" }));
+      await userEvent.click(screen.getByLabelText(/Timeout/));
+
+      expect(input).toHaveValue("");
+      expect(screen.getByText("gpt")).toBeTruthy();
+      expect(screen.queryByText("gpt-4o")).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: mode === "Add" ? "Add Provider" : "Save Changes",
+        }),
+      );
+      expect(updateMutate.mock.calls[0][0].config.models).toEqual(
+        mode === "Add" ? ["gpt"] : ["gpt-4o-mini", "gpt"],
+      );
+    },
+  );
+
+  it("keeps an already-selected model when hovered before blur", async () => {
+    renderEditDialog({ models: ["gpt-4o", "gpt-4o-mini"] });
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.click(input);
+    await userEvent.hover(screen.getByRole("option", { name: "gpt-4o" }));
+    await userEvent.click(screen.getByLabelText(/Timeout/));
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "gpt-4o-mini",
+    ]);
+  });
+
+  it("trims typed model IDs and does not duplicate a selected model on blur", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.type(input, "  local-model  ");
+    await userEvent.click(screen.getByLabelText(/Timeout/));
+    await userEvent.type(input, "gpt-4o");
+    await userEvent.click(screen.getByLabelText(/Timeout/));
+    await userEvent.type(input, "   ");
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(input).toHaveValue("");
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "local-model",
+    ]);
+  });
+
+  it("includes a typed custom model when clicking Save directly", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.type(input, "local-model");
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "local-model",
+    ]);
+  });
+
+  it("does not select a merely-hovered option when the field loses focus", async () => {
+    // `autoSelect` resolves blur against whichever option the mouse last
+    // passed over, not what was checked — so scrolling/hovering past a third
+    // row before tabbing away silently added it as a pick nobody clicked.
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({
+          models: ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
+        }),
+      ),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-good");
+
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.click(input);
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o" }));
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o-mini" }));
+
+    // Hover the third, unclicked option, then move focus elsewhere without
+    // clicking it.
+    await userEvent.hover(screen.getByRole("option", { name: "gpt-4-turbo" }));
+    await userEvent.click(screen.getByLabelText(/Timeout/));
+
+    expect(screen.getAllByText("gpt-4o").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("gpt-4o-mini").length).toBeGreaterThan(0);
+    expect(screen.queryByText("gpt-4-turbo")).toBeNull();
+  });
 });
 
 describe("getApiPathPrefix", () => {
@@ -675,9 +1564,8 @@ describe("AddProviderDialog model discovery", () => {
     });
   });
 
-  it("lists again when the prefix is edited, with the stored key untouched", async () => {
-    // The debounced key effect returns early on a blank key in edit mode, so
-    // without its own effect this change would never reach the provider.
+  it("does not list a new prefix with the stored key, only with a typed one", async () => {
+    // The stored key is only listed at the prefix it was saved with.
     renderEditDialogFor("perplexity", {
       base_url: "https://api.perplexity.ai",
       api_format: "openai",
@@ -688,16 +1576,151 @@ describe("AddProviderDialog model discovery", () => {
 
     const prefix = screen.getByLabelText("API Path Prefix");
     await userEvent.clear(prefix);
+    await new Promise((r) => setTimeout(r, 900));
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-typed" },
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    const typed = fetchMutate.mock.calls[1][0];
+    expect(typed).toMatchObject({
+      apiKey: "sk-synthetic-typed",
+      apiPathPrefix: "",
+    });
+    expect(typed.providerName).toBeUndefined();
+  });
+
+  it("lists again with the stored key when the prefix differs only by slashes", async () => {
+    // The debounced key effect returns early on a blank key in edit mode, so
+    // without its own effect this change would never reach the provider.
+    renderEditDialogFor("perplexity", {
+      base_url: "https://api.perplexity.ai",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
 
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
       timeout: 3000,
     });
     expect(fetchMutate.mock.calls[1][0]).toMatchObject({
       providerName: "perplexity",
-      apiPathPrefix: "",
+      apiPathPrefix: "v1/",
     });
     // A blank key still means "keep the stored one", so none is sent.
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+  });
+
+  it("holds Save through the prefix refetch debounce, then saves the new prefix", async () => {
+    // Save used to stay enabled through the debounce and disable only when the
+    // refetch went out, so a click begun in the debounce could land on a
+    // disabled button and the edit was never sent.
+    let answerRefetch = null;
+    fetchMutate.mockImplementation((vars, opts) => {
+      // Pending from the call to the answer, as the real mutation is.
+      fetchState.isPending = true;
+      const answer = () => {
+        fetchState.isPending = false;
+        opts?.onSuccess?.({
+          models:
+            vars?.apiPathPrefix === "v1/" ? ["sonar", "sonar-pro"] : ["sonar"],
+        });
+      };
+      // The refetch is answered only when the test says, so the hold can be
+      // seen passing from the debounce to the request.
+      if (vars?.apiPathPrefix === "v1/") answerRefetch = answer;
+      else setTimeout(answer, 0);
+    });
+    renderEditDialogFor("perplexity", {
+      base_url: "https://api.perplexity.ai",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    // The stored listing has landed, so nothing is holding Save yet.
+    await screen.findByText("(1 available)");
+    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
+      false,
+    );
+
+    // The same address spelled differently, so the stored key lists it again.
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
+
+    // Still inside the debounce: held, saying why, and a click goes nowhere.
+    const held = screen.getByRole("button", { name: "Loading models..." });
+    expect(held.disabled).toBe(true);
+    fireEvent.click(held);
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    // A base URL edit that keeps the address reruns the key effect, which
+    // drops the hold on a blank key; the refetch is still due, so it is held.
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://api.perplexity.ai/" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    // Past the debounce the refetch is out with the new prefix and the stored
+    // key, and Save stays held until it answers.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(fetchMutate).toHaveBeenCalledTimes(2);
+    expect(fetchMutate.mock.calls[1][0]).toMatchObject({
+      providerName: "perplexity",
+      apiPathPrefix: "v1/",
+    });
+    expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+    const pending = screen.getByRole("button", { name: "Loading models..." });
+    expect(pending.disabled).toBe(true);
+    fireEvent.click(pending);
+    expect(updateMutate).not.toHaveBeenCalled();
+
+    await act(async () => answerRefetch());
+    expect(fetchMutate).toHaveBeenCalledTimes(2);
+    await screen.findByText("(2 available)");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.api_path_prefix).toBe("v1/");
+    expect(config).not.toHaveProperty("api_key");
+  });
+
+  it("does not list with the stored key after a prefix edit and a new format", async () => {
+    // A by-name fetch lists at the saved format, so it would show that
+    // format's models under the new one, where the key is needed again anyway.
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "/v2" },
+    });
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /^API Format/ }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "anthropic" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
   });
 
   it("does not list again when the dialog merely hydrates the prefix", async () => {
@@ -874,6 +1897,7 @@ describe("AddProviderDialog System One presets", () => {
           api_format: "systemone",
           api_key: "key-123",
           models,
+          create_only: true,
         },
       });
     },
@@ -969,6 +1993,7 @@ describe("AddProviderDialog System One presets", () => {
           base_url: "https://decider.example.com",
           api_format: "systemone",
           models: ["strands-decider"],
+          create_only: true,
         },
       });
       expect(fetchMutate).not.toHaveBeenCalled();
@@ -1103,10 +2128,8 @@ describe("AddProviderDialog System One presets", () => {
 
   it("does not offer System One for a chat preset", async () => {
     renderCreateDialog();
-    await userEvent.click(apiFormatField());
-
-    const formats = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(formats).toEqual(["openai", "anthropic"]);
+    expect(apiFormatField()).toHaveTextContent("openai");
+    expect(apiFormatField()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("opens a saved TypeSafe provider without listing models", async () => {
@@ -1130,6 +2153,8 @@ describe("AddProviderDialog System One presets", () => {
       base_url: "https://api.typesafe.ai",
       api_format: "systemone",
       models: ["jev-1.13.0", "jev-latest"],
+      keep_conn_pool_size: true,
+      keep_weight: true,
     });
   });
 
@@ -1156,8 +2181,66 @@ describe("AddProviderDialog System One presets", () => {
     });
 
     expect(apiFormatField().textContent).toBe("System One (decision models)");
+    // The key was saved for the chat format, so the repair takes it again.
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(updateMutate.mock.calls[0][0].config.api_format).toBe("systemone");
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    await userEvent.type(screen.getByLabelText(/^API Key/), "key-repaired");
+    await pastDebounce();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_format: "systemone",
+      api_key: "key-repaired",
+    });
+    expect(fetchMutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved key and prefix of a System One provider saved unchanged", async () => {
+    // The gateway applies the prefix to System One, but the dialog has no
+    // field for it. Save sends the saved one back, so nothing moves and no
+    // empty key clears the saved one.
+    renderEditDialogFor("custom-systemone", {
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      api_path_prefix: "/api",
+      models: ["strands-decider"],
+    });
+    expect(screen.queryByText(/A saved key is not kept/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toEqual({
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      api_path_prefix: "/api",
+      models: ["strands-decider"],
+      keep_conn_pool_size: true,
+      keep_weight: true,
+    });
+  });
+
+  it("clears the saved key when a keyless endpoint moves without one", async () => {
+    // The dialog cannot tell whether a key was saved; an empty key makes the
+    // backend drop it rather than send it to the new endpoint.
+    renderEditDialogFor("custom-systemone", {
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      models: ["strands-decider"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://decider.next.example.com" },
+    });
+    expect(screen.getByText(/A saved key is not kept/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://decider.next.example.com",
+      api_key: "",
+    });
     expect(fetchMutate).not.toHaveBeenCalled();
   });
 
@@ -1379,6 +2462,7 @@ describe("AddProviderDialog provider names", () => {
   it.each([
     ["custom", /A provider named "custom" already exists/],
     ["openai", /"openai" is a built-in provider/],
+    ["openrouter", /"openrouter" is a built-in provider/],
     ["Perplexity Sonar", /Use lowercase letters, digits, - and _/],
     ["", /Name is required/],
   ])("refuses the name %j", async (customName, message) => {
@@ -1409,5 +2493,170 @@ describe("AddProviderDialog provider names", () => {
     expect(payload.name).toBe("perplexity");
     expect(payload.config.base_url).toBe("https://api.perplexity.ai/v1");
     expect(payload.config.api_path_prefix).toBe("/v1");
+  });
+
+  it("offers API Route on its OpenAI-compatible endpoint with one /v1 prefix", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "API Route" }));
+
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+    expect(screen.getByLabelText(/Base URL/).value).toBe(
+      "https://global.api-route.com/v1",
+    );
+    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe("/v1");
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const payload = updateMutate.mock.calls[0][0];
+    expect(payload.name).toBe("api-route");
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe("https://global.api-route.com/v1");
+    expect(payload.config.api_path_prefix).toBe("/v1");
+  });
+
+  // The gateway's own presets for these, each listed and saved at the base URL
+  // and path prefix the gateway calls: DeepInfra's OpenAI-compatible API is
+  // under /v1/openai, and Telnyx's under /openai.
+  it.each([
+    ["Cerebras", "cerebras", "https://api.cerebras.ai/v1", "/v1"],
+    ["DeepInfra", "deepinfra", "https://api.deepinfra.com", "/v1/openai"],
+    ["Hugging Face", "huggingface", "https://router.huggingface.co/v1", "/v1"],
+    ["Anyscale", "anyscale", "https://api.endpoints.anyscale.com/v1", "/v1"],
+    ["xAI", "xai", "https://api.x.ai/v1", "/v1"],
+    ["OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "/v1"],
+    ["Telnyx", "telnyx", "https://api.telnyx.com/v2/ai/openai", "/openai"],
+  ])("offers %s on the gateway's preset endpoint", async (label, id, url, prefix) => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: label }));
+
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+    expect(screen.getByLabelText(/Base URL/).value).toBe(url);
+    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe(prefix);
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    // What discovery lists against, and what the gateway is saved to call.
+    expect(fetchMutate.mock.calls.at(-1)[0]).toEqual({
+      baseUrl: url,
+      apiKey: "synthetic-key",
+      apiFormat: "openai",
+      apiPathPrefix: prefix,
+    });
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const payload = updateMutate.mock.calls[0][0];
+    expect(payload.name).toBe(id);
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe(url);
+    expect(payload.config.api_path_prefix).toBe(prefix);
+  });
+
+  // The gateway's preset IDs (KnownProviders in
+  // agentcc-gateway/internal/config/provider_presets.go), stated here rather
+  // than read from the menu. Replicate is left out on purpose: its API is not
+  // OpenAI-compatible (see PROVIDER_PRESETS).
+  const GATEWAY_PRESET_IDS = [
+    "groq",
+    "mistral",
+    "together",
+    "fireworks",
+    "deepinfra",
+    "perplexity",
+    "cerebras",
+    "xai",
+    "huggingface",
+    "anyscale",
+    "openrouter",
+    "telnyx",
+    "api-route",
+    "azure",
+  ];
+
+  it("offers every provider the gateway presets", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    const offered = screen
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("data-value"));
+
+    expect(offered).toEqual(expect.arrayContaining(GATEWAY_PRESET_IDS));
+  });
+
+  it("refuses to add a preset under an ID that is already a provider", async () => {
+    // A custom provider may already be saved as "openrouter"; adding the
+    // preset would replace it and its key.
+    renderWithNames(["openrouter"]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenRouter" }));
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(
+      (
+        await screen.findAllByText(
+          /A provider named "openrouter" already exists\. Edit that provider/,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("neither lists nor saves with a preset's base URL cleared", async () => {
+    // A blank URL would list the typed key against a default host, not the
+    // preset's provider.
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "Hugging Face" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(fetchMutate.mock.calls[0][0].baseUrl).toBe(
+      "https://router.huggingface.co/v1",
+    );
+
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "" },
+    });
+    // Longer than the dialog's 600ms model-fetch debounce.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getByLabelText(/^Base URL/).getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(screen.getByLabelText(/^Base URL/).required).toBe(true);
+  });
+
+  it("labels each built-in provider as the gateway pages name it", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    const named = screen
+      .getAllByRole("option")
+      .filter(
+        (option) => !option.getAttribute("data-value").startsWith("custom"),
+      );
+
+    expect(named.map((option) => option.textContent)).toEqual(
+      expect.arrayContaining(["Cerebras", "OpenRouter"]),
+    );
+    named.forEach((option) => {
+      expect(
+        providerDisplayName({ name: option.getAttribute("data-value") }),
+      ).toBe(option.textContent);
+    });
   });
 });

@@ -279,7 +279,7 @@ func TestLicenseAuthRejectsExplicitlyListedNonManagedModel(t *testing.T) {
 func TestLicenseAuthPassesInternalAPIKeyToNextMiddleware(t *testing.T) {
 	_, publicPEM := testRSAKeyPair(t)
 	called := false
-	handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := LicenseAuth(config.LicenseAuthConfig{Enabled: true, PublicKey: publicPEM}, nil, true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		if IsLicenseAuthorized(r.Context()) {
 			t.Fatal("internal API key must not be marked license-authorized")

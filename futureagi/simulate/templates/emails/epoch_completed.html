@@ -1,0 +1,42 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}{{ subject_title }}{% endblock %}
+{% block preheader %}{{ preheader }}{% endblock %}
+{% block txid %}◦ EPOCH / COMPLETE{% endblock %}
+{% block content %}
+  <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#c7c7cc; background:rgba(255,255,255,0.03); border:1px solid #3f3f46; padding:5px 10px; border-radius:999px; margin-bottom:20px;">
+    <span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:{{ status_dot_color }}; margin-right:8px; vertical-align:middle;"></span>{{ status_label }}
+  </span>
+
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    {{ heading }}
+  </h1>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#d4d4d8; margin:0 0 22px 0;">
+    {{ summary }}
+  </p>
+
+  <div class="log" style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:10px; padding:18px 20px; margin:20px 0; font-family:'Inter',sans-serif; color:#c7c7cc;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        <td style="padding:6px 0; font-family:'Inter',sans-serif; font-size:13px; color:#a1a1aa;">Environment</td>
+        <td style="padding:6px 0; text-align:right; font-family:'Inter',sans-serif; font-size:13px; color:#fafafa; font-weight:500;">{{ environment_name }}</td>
+      </tr>
+      {% if agent_name %}
+      <tr>
+        <td style="padding:6px 0; font-family:'Inter',sans-serif; font-size:13px; color:#a1a1aa; border-top:1px solid #1a1a1d;">Agent</td>
+        <td style="padding:6px 0; text-align:right; font-family:'Inter',sans-serif; font-size:13px; color:#fafafa; font-weight:500; border-top:1px solid #1a1a1d;">{{ agent_name }}</td>
+      </tr>
+      {% endif %}
+      <tr>
+        <td style="padding:6px 0; font-family:'Inter',sans-serif; font-size:13px; color:#a1a1aa; border-top:1px solid #1a1a1d;">Outcome</td>
+        <td style="padding:6px 0; text-align:right; font-family:'Inter',sans-serif; font-size:13px; color:#fafafa; font-weight:500; border-top:1px solid #1a1a1d;">{{ status_label }}</td>
+      </tr>
+    </table>
+  </div>
+
+  {% if cta_url %}
+  <div style="margin: 26px 0 10px 0;">
+    {% include "billing/_button.html" with url=cta_url text=cta_label variant="primary" %}
+  </div>
+  {% endif %}
+{% endblock %}

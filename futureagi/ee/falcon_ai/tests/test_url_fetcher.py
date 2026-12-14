@@ -5,6 +5,7 @@ import io
 import ipaddress
 from types import SimpleNamespace
 
+import certifi
 import httpx
 import pytest
 import urllib3
@@ -230,6 +231,52 @@ def test_public_request_pins_ip_preserves_tls_name_and_timeout(url_network, time
     assert pool.timeout.read_timeout == timeout
 
 
+def _fetched_pool(url_network):
+    url = "https://public.example/page"
+
+    assert "Fetched page text" in fetch_url_content(url)
+    assert len(url_network.pools) == 1
+    pool = url_network.pools[0]
+    # Certificate and host name checks stay on whatever the trust source is.
+    assert pool.cert_reqs == "CERT_REQUIRED"
+    assert pool.assert_hostname == "public.example"
+    assert pool.conn_kw["server_hostname"] == "public.example"
+    return pool
+
+
+def test_https_fetch_trusts_configured_ca_file(url_network, monkeypatch, tmp_path):
+    ca_file = str(tmp_path / "ca.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", ca_file)
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "certs"))
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (ca_file, None)
+
+
+def test_https_fetch_trusts_configured_ca_dir(url_network, monkeypatch, tmp_path):
+    ca_dir = str(tmp_path / "certs")
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", ca_dir)
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (None, ca_dir)
+
+
+@pytest.mark.parametrize("unset", ["missing", "empty"])
+def test_https_fetch_defaults_to_certifi_bundle(url_network, monkeypatch, unset):
+    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        if unset == "empty":
+            monkeypatch.setenv(variable, "")
+        else:
+            monkeypatch.delenv(variable, raising=False)
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (certifi.where(), None)
+
+
 def test_oversized_response_is_rejected_before_extraction(url_network):
     url_network.routes["/large"] = (
         200,
@@ -291,3 +338,34 @@ def test_compressed_body_is_decoded_once_and_size_cap_applies(url_network, size)
         assert result == "[URL: https://public.example/gzip]\n" + "x" * 10
     else:
         assert "URL body exceeds 1048576 byte limit" in result
+
+
+def test_fetch_failure_log_omits_query_userinfo_and_raw_exception(monkeypatch):
+    """Failure logs retain scheme/host/path and error_type without query strings or userinfo."""
+    captured = []
+
+    def fake_warning(event, **kwargs):
+        captured.append((event, kwargs))
+
+    signed_url = "https://user:pass-val@files.example.com/assets/report.pdf?X-Amz-Signature=sig987&token=tok654#frag"
+
+    def fail_fetch(*args, **kwargs):
+        raise RuntimeError(f"failed fetching {signed_url}")
+
+    monkeypatch.setattr("ee.falcon_ai.url_fetcher.safe_fetch", fail_fetch)
+    monkeypatch.setattr("ee.falcon_ai.url_fetcher.logger.warning", fake_warning)
+
+    fetch_url_content(signed_url)
+
+    assert len(captured) == 1
+    event, kwargs = captured[0]
+    assert event == "url_fetch_failed"
+    assert kwargs == {
+        "url": "https://files.example.com/assets/report.pdf",
+        "error_type": "RuntimeError",
+    }
+    serialized = str(kwargs)
+    assert "sig987" not in serialized
+    assert "tok654" not in serialized
+    assert "pass-val" not in serialized
+    assert "#frag" not in serialized

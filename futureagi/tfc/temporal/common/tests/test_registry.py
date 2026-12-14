@@ -62,6 +62,7 @@ def test_agent_change_detection_runs_on_the_default_queue():
 def test_nudge_activities_run_on_the_default_queue():
     from simulate.tasks.harness_nudges import (
         check_harness_nudges,
+        check_harness_readiness_fix,
         finish_harness_nudge_turn,
         raise_harness_environment_nudge,
         reconcile_harness_environment_nudges,
@@ -80,6 +81,7 @@ def test_nudge_activities_run_on_the_default_queue():
         reconcile_harness_environment_nudges,
         tick_harness_nudges,
         check_harness_nudges,
+        check_harness_readiness_fix,
         finish_harness_nudge_turn,
         stop_harness_nudge_sandbox,
     ):
@@ -248,3 +250,18 @@ def test_scoring_sweeper_schedule_registered():
     assert "simulate.tasks.chat_sim" in registry.TEMPORAL_ACTIVITY_MODULES
     activities = registry.get_activities_for_queue("tasks_s")
     assert _ACTIVITY_WRAPPERS["sweep_stuck_scoring"] in activities
+
+
+def test_the_ask_engine_jobs_are_registered_with_the_worker():
+    """The ask's job and its later settle reach the worker through the registry's
+    own list, not through some other import of the module (a URLconf)."""
+    from simulate.services.ask_engine import run_ask, settle_ask_later
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+
+    assert "simulate.services.ask_engine" in registry.TEMPORAL_ACTIVITY_MODULES
+    # The worker's wrappers are built when a queue's activities are first
+    # asked for, so ask before looking them up.
+    long_queue = registry.get_activities_for_queue("tasks_l")
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    assert _ACTIVITY_WRAPPERS[run_ask._activity_name] in long_queue
+    assert _ACTIVITY_WRAPPERS[settle_ask_later._activity_name] in short_queue

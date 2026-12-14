@@ -8,10 +8,17 @@ Required sink config keys:
 
 Optional sink config keys:
     - output_key: str — which output port value to store (defaults to first output key)
+
+Required context:
+    - OutputSinkContext.graph_execution_id: the run's GraphExecution. The dataset,
+      column and row must belong to that run's organization; otherwise store()
+      raises ValueError. Callers without it (e.g. execute_node_standalone_activity)
+      are rejected.
 """
 
 import json
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -29,6 +36,36 @@ _STATUS_MAP = {
     "FAILED": "error",
     "SKIPPED": "error",
 }
+
+
+def _check_target_in_run_org(
+    graph_execution_id: UUID | None, dataset_id: Any, column_id: Any, row_id: Any
+) -> None:
+    """Raise ValueError unless dataset, column and row belong to the run's org."""
+    # Import here to avoid circular imports at module load time
+    from agent_playground.models import GraphExecution
+    from model_hub.models.develop_dataset import Column, Dataset, Row
+
+    organization_id = (
+        GraphExecution.no_workspace_objects.filter(id=graph_execution_id)
+        .values_list("graph_version__graph__organization_id", flat=True)
+        .first()
+        if graph_execution_id
+        else None
+    )
+    if (
+        organization_id is None
+        or not Dataset.no_workspace_objects.filter(
+            id=dataset_id, organization_id=organization_id
+        ).exists()
+        or not Column.no_workspace_objects.filter(
+            id=column_id, dataset__organization_id=organization_id
+        ).exists()
+        or not Row.no_workspace_objects.filter(
+            id=row_id, dataset__organization_id=organization_id
+        ).exists()
+    ):
+        raise ValueError("CellOutputSink target is outside the run's organization")
 
 
 class CellOutputSink(BaseOutputSink):
@@ -57,6 +94,10 @@ class CellOutputSink(BaseOutputSink):
         column_id = context.config["column_id"]
         row_id = context.config["row_id"]
         output_key = context.config.get("output_key")
+
+        _check_target_in_run_org(
+            context.graph_execution_id, dataset_id, column_id, row_id
+        )
 
         # Guard: don't overwrite cleanup state if experiment was cancelled
         # while the graph execution activity's thread was in-flight.

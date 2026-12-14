@@ -99,16 +99,32 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The provider forwards the typed request, not this inspection projection.
+	var inspectable bool
+	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
+	if !inspectable {
+		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
+	}
+	rc.GuardrailOutputUnsupported = "embedding output is a vector, not inspectable text"
+	rc.UserID = req.User
+
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		resp, err := ep.CreateEmbedding(ctx, rc.EmbeddingRequest)
 		if err != nil {
 			return err
 		}
+		// The cost plugin reads both from the instance that served: the
+		// model it sent upstream, and its price table (see pinPriceTable).
+		rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, rc.EmbeddingRequest.Model)
+		if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+			rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
+		}
+		pinPriceTable(rc, provider)
 		rc.EmbeddingResponse = resp
 		return nil
 	}
 
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
+	if err := h.processInputInspection(ctx, rc, "embeddings.create", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}

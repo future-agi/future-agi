@@ -10,6 +10,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -42,31 +43,48 @@ func NewBudgetStore(client *Client, prefix string) *BudgetStore {
 
 // budgetKey encodes the period start into the key so period resets happen
 // naturally when the date changes. Old keys auto-expire via TTL.
+//
+// Monthly and total keys end in the bare start date: once the name is
+// canonical, only monthly starts on an unsuffixed 1st of the month and only
+// total starts on 0001-01-01. Daily and weekly keys append the period name, so
+// they never share a counter with monthly on the 1st or with each other on a
+// Monday.
 func (s *BudgetStore) budgetKey(org, level, key, period string) string {
+	budgetpkg.NoteUnknownPeriod(period, level)
+	period = budgetpkg.CanonicalPeriod(period)
 	now := time.Now().UTC()
 	if !s.at.IsZero() {
 		now = s.at.UTC()
 	}
 	start := budgetpkg.PeriodStart(period, now)
 	startStr := start.Format("2006-01-02")
+	var k string
 	if key == "" {
-		return fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+		k = fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+	} else {
+		k = fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
 	}
-	return fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
+	if period == "daily" || period == "weekly" {
+		k += ":" + period
+	}
+	return k
 }
 
 // budgetTTL returns the TTL for a budget key, generously exceeding the period
-// so stale keys self-expire without a cron job.
+// so stale keys self-expire without a cron job. "" and unrecognised names get
+// the monthly TTL, matching the monthly key they are stored under.
 func budgetTTL(period string) time.Duration {
-	switch period {
+	switch budgetpkg.CanonicalPeriod(period) {
 	case "daily":
 		return 48 * time.Hour
 	case "weekly":
 		return 8 * 24 * time.Hour
 	case "monthly":
 		return 35 * 24 * time.Hour
-	default: // "total"
+	case "total":
 		return 0 // no expiry
+	default:
+		return 35 * 24 * time.Hour
 	}
 }
 
@@ -92,17 +110,18 @@ func microsToUSD(micros int64) float64 {
 // the current total without applying its delta again.
 var recordSpendScript = redis.NewScript(`
 local key = KEYS[1]
-local cost = tonumber(ARGV[1])
 local model_field = ARGV[2]
 local ttl = tonumber(ARGV[3])
 local receipt_ttl = tonumber(ARGV[4] or '0')
 if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
-    return tonumber(redis.call('HGET', key, 'total') or '0')
+    return redis.call('HGET', key, 'total') or '0'
 end
 
-local new_total = redis.call('HINCRBY', key, 'total', cost)
+-- ARGV[1] is passed as sent: tonumber() makes it a double, and MaxInt64 (a
+-- saturated cost) would come back as 2^63, which HINCRBY refuses.
+redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
-    redis.call('HINCRBY', key, model_field, cost)
+    redis.call('HINCRBY', key, model_field, ARGV[1])
 end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
@@ -116,7 +135,8 @@ if receipt_ttl > 0 then
         redis.call('EXPIRE', KEYS[2], receipt_ttl)
     end
 end
-return new_total
+-- The stored integer as a string: a Lua number above 2^53 is not exact.
+return redis.call('HGET', key, 'total')
 `)
 
 // checkAndRecordScript atomically checks budget limit and records spend.
@@ -144,7 +164,7 @@ if #KEYS > 2 and redis.call('GET', KEYS[3]) ~= ARGV[7] then
     return redis.error_reply('reservation fence lost')
 end
 if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
-    return tonumber(redis.call('HGET', key, 'total') or '0')
+    return redis.call('HGET', key, 'total') or '0'
 end
 
 local spent = tonumber(redis.call('HGET', key, 'total') or "0")
@@ -159,9 +179,11 @@ if model_field ~= '' and model_limit > 0 then
     end
 end
 
-local new_total = redis.call('HINCRBY', key, 'total', cost)
+-- ARGV[1] is passed as sent: tonumber() makes it a double, and MaxInt64 (a
+-- saturated cost) would come back as 2^63, which HINCRBY refuses.
+redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
-    redis.call('HINCRBY', key, model_field, cost)
+    redis.call('HINCRBY', key, model_field, ARGV[1])
 end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
@@ -175,7 +197,8 @@ if receipt_ttl > 0 then
         redis.call('EXPIRE', KEYS[2], receipt_ttl)
     end
 end
-return new_total
+-- The stored integer as a string: a Lua number above 2^53 is not exact.
+return redis.call('HGET', key, 'total')
 `)
 
 // RecordSpend records cost to a budget counter in Redis.
@@ -186,7 +209,7 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	}
 
 	redisKey := s.budgetKey(org, level, key, period)
-	costMicros := usdToMicros(cost)
+	costMicros := models.SpendMicros(cost)
 	modelField := ""
 	if model != "" {
 		modelField = "model:" + model
@@ -259,6 +282,14 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	}
 
 	return totalSpend, modelSpend, true
+}
+
+// SeedSpendAt pins the Redis key to the window checked by the caller, even
+// if the clock rolls over between snapshot validation and the Redis write.
+func (s *BudgetStore) SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool {
+	pinned := *s
+	pinned.at = at
+	return pinned.SeedSpend(org, level, key, period, totalSpend, modelSpend)
 }
 
 // SeedSpend sets initial spend values. Used at startup to seed from PostgreSQL.
@@ -334,7 +365,7 @@ func (s *BudgetStore) CheckAndRecordSpend(org, level, key, period, model string,
 	}
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		var err error
-		result, err = checkAndRecordScript.Run(ctx, rdb, keys, usdToMicros(cost), usdToMicros(limit), modelField, usdToMicros(modelLimit), int64(budgetTTL(period).Seconds()), receiptSec, s.guardToken).Int64()
+		result, err = checkAndRecordScript.Run(ctx, rdb, keys, models.SpendMicros(cost), usdToMicros(limit), modelField, usdToMicros(modelLimit), int64(budgetTTL(period).Seconds()), receiptSec, s.guardToken).Int64()
 		return err
 	})
 	if err != nil {
