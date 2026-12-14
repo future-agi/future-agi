@@ -645,7 +645,9 @@ describe("The list of change explanations", () => {
       await within(menu).findByRole("menuitem", { name: "All changes (1)" }),
     ).toBeInTheDocument();
     expect(
-      within(menu).getAllByRole("menuitem").map((item) => item.textContent),
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
     ).toEqual(["All changes (1)", "Explain a number"]);
   });
 
@@ -902,29 +904,34 @@ describe("What changed this week", () => {
     ["2026-11-25T00:00:00+00:00", 48],
     // Late on Nov 24: from Nov 25 too.
     ["2026-11-24T20:00:00+00:00", 48],
-  ])("marks a change at %s on the step into the new level", async (t, hours) => {
-    listed([ROWS[0]]);
-    server.details = {
-      a: snapshot(ROWS[0], {
-        series: MOVED_SERIES([2, 2, 7, 7]),
-        change: { ...moved(2, 5), onset: { t, delta: 5, direction: "up" } },
-        sources: [],
-      }),
-    };
-    renderPage();
-    const marker = await screen.findByTestId("why-card-onset");
-    const x = Number(marker.getAttribute("x1"));
-    expect(x).toBeCloseTo((hours / 96) * 300);
-    // The coloured stretch starts on the mark, where the day before ends at
-    // the old level, then steps up there: the step is in the change's
-    // colour.
-    const path = screen.getByTestId("why-card-spark-change").getAttribute("d");
-    const [first, second] = [...path.matchAll(/[ML]([\d.]+),([\d.]+)/g)];
-    expect(Number(first[1])).toBeCloseTo(x, 0);
-    expect(Number(second[1])).toBeCloseTo(x, 0);
-    // Higher is further up the box: the new level is above the old.
-    expect(Number(second[2])).toBeLessThan(Number(first[2]));
-  });
+  ])(
+    "marks a change at %s on the step into the new level",
+    async (t, hours) => {
+      listed([ROWS[0]]);
+      server.details = {
+        a: snapshot(ROWS[0], {
+          series: MOVED_SERIES([2, 2, 7, 7]),
+          change: { ...moved(2, 5), onset: { t, delta: 5, direction: "up" } },
+          sources: [],
+        }),
+      };
+      renderPage();
+      const marker = await screen.findByTestId("why-card-onset");
+      const x = Number(marker.getAttribute("x1"));
+      expect(x).toBeCloseTo((hours / 96) * 300);
+      // The coloured stretch starts on the mark, where the day before ends at
+      // the old level, then steps up there: the step is in the change's
+      // colour.
+      const path = screen
+        .getByTestId("why-card-spark-change")
+        .getAttribute("d");
+      const [first, second] = [...path.matchAll(/[ML]([\d.]+),([\d.]+)/g)];
+      expect(Number(first[1])).toBeCloseTo(x, 0);
+      expect(Number(second[1])).toBeCloseTo(x, 0);
+      // Higher is further up the box: the new level is above the old.
+      expect(Number(second[2])).toBeLessThan(Number(first[2]));
+    },
+  );
 
   it("shows the change from where the run's after days start, as Compare names them", async () => {
     // A comparison around a release early on Nov 25: the run leaves that

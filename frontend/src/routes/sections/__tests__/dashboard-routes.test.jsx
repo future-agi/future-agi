@@ -19,14 +19,7 @@ import {
   createMemoryRouter,
   matchRoutes,
 } from "react-router-dom";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { paths } from "../../paths";
 
 import CapabilityGate from "src/components/capability-gate";
@@ -155,7 +148,10 @@ describe("Insights hub routes", () => {
   );
 
   it.each([
-    ["/dashboard/insights/p1/ask", ["dashboard", "insights", ":observeId", "ask"]],
+    [
+      "/dashboard/insights/p1/ask",
+      ["dashboard", "insights", ":observeId", "ask"],
+    ],
     [
       "/dashboard/insights/p1/reports",
       ["dashboard", "insights", ":observeId", "reports"],
