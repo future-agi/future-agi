@@ -501,6 +501,9 @@ class CustomTokenRefreshView(APIView):
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     auth_origin=refresh_token_obj.auth_origin,
+                    refresh_family=(
+                        refresh_token_obj.refresh_family or refresh_token_obj.id
+                    ),
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
