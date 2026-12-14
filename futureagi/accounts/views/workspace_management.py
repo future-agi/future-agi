@@ -80,6 +80,7 @@ from accounts.services.workspace_membership import (
 )
 from accounts.utils import (
     generate_password,
+    lock_account_and_membership,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -2840,14 +2841,18 @@ class ManageTeamView(APIView):
                     )
             else:
                 # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
+                # inside one transaction, locking the account before its
+                # memberships so concurrent changes cannot interleave.
+                with transaction.atomic():
+                    lock_account_and_membership(organization, member)
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=member, workspace__organization=organization
+                    ).update(is_active=False)
 
-                # Clear Redis cache for immediate logout before deleting user
-                clear_user_redis_cache(member.id)
+                    # Clear Redis cache for immediate logout before deleting user
+                    clear_user_redis_cache(member.id)
 
-                member.delete()
+                    member.delete()
                 return self._gm.success_response(
                     {
                         "message": "Member removed from all workspaces and organization successfully.",
@@ -2858,7 +2863,7 @@ class ManageTeamView(APIView):
         elif member.invited_organizations.filter(id=organization.id).exists():
             # Invited member - remove from organization membership
             try:
-                membership = OrganizationMembership.objects.get(
+                OrganizationMembership.objects.get(
                     user=member, organization=organization, is_active=True
                 )
 
@@ -2884,10 +2889,20 @@ class ManageTeamView(APIView):
                         )
                 else:
                     # Remove from all workspaces and organization invitation
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=member, workspace__organization=organization
-                    ).update(is_active=False)
-                    membership.delete()
+                    # inside one transaction, locking the account before its
+                    # memberships so concurrent changes cannot interleave.
+                    with transaction.atomic():
+                        locked_membership = lock_account_and_membership(
+                            organization, member
+                        )
+                        if locked_membership is None or not locked_membership.is_active:
+                            return self._gm.bad_request(
+                                "Member not found in organization"
+                            )
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=member, workspace__organization=organization
+                        ).update(is_active=False)
+                        locked_membership.delete()
                     return self._gm.success_response(
                         {
                             "message": "Invited member removed from all workspaces and organization successfully.",

@@ -268,9 +268,19 @@ class MemberRemoveSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
 
 
+class OrgSharedGatewayKeySummarySerializer(serializers.Serializer):
+    """Non-secret identifier for an org-shared gateway key created by a removed member."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class MemberUserMutationResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_id = serializers.UUIDField()
+    org_shared_gateway_keys = OrgSharedGatewayKeySummarySerializer(
+        many=True, required=False
+    )
 
 
 class MemberUserMutationResponseSerializer(serializers.Serializer):

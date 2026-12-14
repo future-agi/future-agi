@@ -1554,10 +1554,27 @@ class MemberRemoveAPIView(APIView):
             },
         )
 
+        # List active org-shared gateway keys created by the removed member
+        # (names and ids only, never key values) so an Admin can rotate them.
+        from agentcc.models.api_key import AgentccAPIKey
+
+        created_gateway_keys = [
+            {"id": str(key_id), "name": key_name}
+            for key_id, key_name in AgentccAPIKey._base_manager.filter(
+                organization=organization,
+                user_id=user_id,
+                status=AgentccAPIKey.ACTIVE,
+                deleted=False,
+            )
+            .order_by("created_at", "id")
+            .values_list("id", "name")
+        ]
+
         return gm.success_response(
             {
                 "message": "Member removed from organization.",
                 "user_id": str(user_id),
+                "org_shared_gateway_keys": created_gateway_keys,
             }
         )
 
@@ -1605,7 +1622,7 @@ class MemberRemoveAPIView(APIView):
             # Lock the actor's and target's workspace memberships in this org
             # in pk order, then re-read the actor's managed workspaces under lock.
             list(
-                WorkspaceMembership._base_manager.select_for_update()
+                WorkspaceMembership._base_manager.select_for_update(of=("self",))
                 .filter(
                     user_id__in=[actor.pk, user_id],
                     workspace__organization=organization,
@@ -2160,7 +2177,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
                 return gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
             list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
                     user_id__in=[request.user.pk, user_id],
                     workspace__organization=organization,

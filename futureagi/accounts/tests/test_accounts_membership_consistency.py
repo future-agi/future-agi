@@ -308,3 +308,99 @@ class TestWorkspaceRoleChangeDoesNotRestoreRevokedInviteGrant:
         )
         assert kept_row.is_active is False
         assert kept_row.level == Level.WORKSPACE_MEMBER
+
+
+@pytest.mark.django_db
+class TestManageTeamRemovalLocksAndGatewayKeyVisibility:
+    def test_manage_team_full_removal_takes_locks_atomically(self, organization):
+        set_workspace_context(organization=organization)
+        ws, _ = Workspace.objects.get_or_create(
+            organization=organization,
+            is_default=True,
+            defaults={"name": "Default Workspace"},
+        )
+        owner, owner_org_mem = _make_member(
+            organization, "team-owner@example.com", org_level=Level.OWNER
+        )
+        _add_ws(owner, owner_org_mem, ws, ws_level=Level.WORKSPACE_ADMIN)
+
+        target, target_org_mem = _make_member(
+            organization, "team-target@example.com", org_level=Level.MEMBER
+        )
+        _add_ws(target, target_org_mem, ws, ws_level=Level.WORKSPACE_MEMBER)
+
+        client = _client_for(owner, organization, ws)
+        lock_calls = []
+
+        def _spy_lock(org, target_user, **kwargs):
+            lock_calls.append(target_user.pk)
+            return real_lock(org, target_user, **kwargs)
+
+        with patch(
+            "accounts.views.workspace_management.lock_account_and_membership",
+            side_effect=_spy_lock,
+        ):
+            resp = client.delete(f"/accounts/team/users/{target.id}/")
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert lock_calls == [target.pk]
+
+    def test_member_removal_returns_created_org_shared_gateway_keys_without_values(
+        self, organization
+    ):
+        from agentcc.models.api_key import AgentccAPIKey
+
+        set_workspace_context(organization=organization)
+        ws, _ = Workspace.objects.get_or_create(
+            organization=organization,
+            is_default=True,
+            defaults={"name": "Default Workspace"},
+        )
+        owner, owner_org_mem = _make_member(
+            organization, "gw-owner@example.com", org_level=Level.OWNER
+        )
+        _add_ws(owner, owner_org_mem, ws, ws_level=Level.WORKSPACE_ADMIN)
+
+        member, member_org_mem = _make_member(
+            organization, "gw-creator@example.com", org_level=Level.MEMBER
+        )
+        _add_ws(member, member_org_mem, ws, ws_level=Level.WORKSPACE_MEMBER)
+
+        active_key = AgentccAPIKey.objects.create(
+            organization=organization,
+            workspace=ws,
+            user=member,
+            gateway_key_id="gw_secret_id_active_1",
+            key_prefix="fagi_live_",
+            key_hash="a" * 64,
+            name="Production Gateway Key",
+            status=AgentccAPIKey.ACTIVE,
+        )
+        AgentccAPIKey.objects.create(
+            organization=organization,
+            workspace=ws,
+            user=member,
+            gateway_key_id="gw_secret_id_revoked_1",
+            key_prefix="fagi_old_",
+            key_hash="b" * 64,
+            name="Revoked Gateway Key",
+            status=AgentccAPIKey.REVOKED,
+        )
+
+        client = _client_for(owner, organization, ws)
+        resp = client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(member.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        body = resp.json()
+        result = body["result"]
+        assert result["org_shared_gateway_keys"] == [
+            {"id": str(active_key.id), "name": "Production Gateway Key"}
+        ]
+        serialized = str(body)
+        assert "gw_secret_id_active_1" not in serialized
+        assert "fagi_live_" not in serialized
+        assert ("a" * 64) not in serialized
