@@ -1064,6 +1064,7 @@ class QueueItemListQuerySerializer(StrictInputSerializer):
         choices=["created_at", "-created_at"],
         required=False,
     )
+    page_size = serializers.IntegerField(required=False, min_value=1)
 
 
 class QueueItemNextQuerySerializer(StrictInputSerializer):
@@ -1378,10 +1379,17 @@ class QueueRemoveMemberResponseSerializer(serializers.Serializer):
     result = QueueRemoveMemberResultSerializer()
 
 
+class QueueAddItemsErrorSerializer(serializers.Serializer):
+    error = serializers.CharField()
+    source_type = serializers.CharField(required=False)
+    source_id = serializers.CharField(required=False)
+    code = serializers.CharField(required=False)
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
-    errors = serializers.ListField(child=serializers.CharField())
+    errors = QueueAddItemsErrorSerializer(many=True)  # type: ignore[assignment]
     queue_status = serializers.CharField()
     total_matching = serializers.IntegerField(required=False)
     total_matching_is_lower_bound = serializers.BooleanField(required=False)
