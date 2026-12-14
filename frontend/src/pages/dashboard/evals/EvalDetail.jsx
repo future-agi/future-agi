@@ -1,9 +1,12 @@
 import React from "react";
 import { Box } from "@mui/material";
 import { Helmet } from "react-helmet-async";
+import { useParams } from "react-router";
 import EvalDetailPage from "src/sections/evals/components/EvalDetailPage";
 
 const EvalDetail = () => {
+  const { evalId } = useParams();
+
   return (
     <>
       <Helmet>
@@ -18,7 +21,7 @@ const EvalDetail = () => {
           flexDirection: "column",
         }}
       >
-        <EvalDetailPage />
+        <EvalDetailPage key={evalId} />
       </Box>
     </>
   );

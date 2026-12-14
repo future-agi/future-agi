@@ -227,8 +227,9 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                 )
         # If scenario workspace is None, skip scenario workspace validation
 
-        # Determine call direction from call_metadata
-        call_metadata = call.call_metadata or {}
+        # Determine call direction from call_metadata (strip any legacy plaintext provider key)
+        call_metadata = dict(call.call_metadata or {})
+        call_metadata.pop("user_api_key", None)
         is_outbound = call_metadata.get("call_direction") == "outbound"
 
         # Ensure agent_definition_id is in metadata (required by create_phone_call for scenario_flow)
@@ -381,6 +382,28 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                     input.call_id,
                     ", ".join(_missing_creds),
                 )
+            import asyncio
+
+            from simulate.services.livekit_url_policy import (
+                LiveKitUrlRefused,
+                validate_livekit_call_url,
+            )
+
+            try:
+                await asyncio.to_thread(
+                    validate_livekit_call_url,
+                    call_metadata["customer_livekit_url"],
+                )
+            except LiveKitUrlRefused as exc:
+                activity.logger.warning(
+                    "LiveKit bridge URL refused for call %s: %s",
+                    input.call_id,
+                    exc.message,
+                )
+                return PrepareCallOutput(
+                    is_outbound=is_outbound,
+                    error=exc.message,
+                )
             # Use livekit_agent_name as the assistant_id
             client_assistant_id = (
                 snapshot.get("livekit_agent_name") or client_assistant_id
@@ -417,13 +440,15 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
 
         # Fail fast on SIP outbound to a customer provider we can't drive. Under a
         # VAPI system simulator the customer's account is the data plane for the
-        # dial trigger, status poll and result fetch, and only VAPI and Bland have
-        # that wiring. Erroring here aborts before phone acquisition (the workflow
-        # fail-fasts on prepare_result.error), so we never burn a phone slot — or,
-        # worse, dial and bill the customer for a call we couldn't observe.
+        # dial trigger, status poll and result fetch, and only VAPI, Bland and
+        # Retell have that wiring. Erroring here aborts before phone acquisition
+        # (the workflow fail-fasts on prepare_result.error), so we never burn a
+        # phone slot — or, worse, dial and bill the customer for a call we
+        # couldn't observe.
         outbound_sip_providers = {
             ProviderChoices.VAPI.value,
             ProviderChoices.BLAND.value,
+            ProviderChoices.RETELL.value,
         }
         if (
             is_outbound
@@ -455,6 +480,34 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                 )
                 activity.logger.error(error_msg)
                 return PrepareCallOutput(is_outbound=is_outbound, error=error_msg)
+
+        # Enforce platform dial destination policy on phone/SIP calls before
+        # acquiring a phone slot or initiating a call (covers LiveKit SIP & Vapi).
+        if connection_type is None:
+            dial_target = to_number or client_phone_number
+            if dial_target:
+                from simulate.services.phone_telephony import dial_destination_error
+
+                cleaned = str(dial_target).strip()
+                digits = "".join(ch for ch in cleaned if ch.isdigit())
+                if not digits:
+                    normalized_target = cleaned
+                elif cleaned.startswith("+"):
+                    normalized_target = f"+{digits}"
+                elif len(digits) == 10:
+                    normalized_target = f"+1{digits}"
+                else:
+                    normalized_target = f"+{digits}"
+                if destination_error := dial_destination_error(normalized_target):
+                    activity.logger.error(
+                        "Refusing call %s to disallowed destination: %s",
+                        input.call_id,
+                        destination_error,
+                    )
+                    return PrepareCallOutput(
+                        is_outbound=is_outbound,
+                        error=destination_error,
+                    )
 
         activity.logger.info(
             f"Prepared call {input.call_id}: is_outbound={is_outbound}, "

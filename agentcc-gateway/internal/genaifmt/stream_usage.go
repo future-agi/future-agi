@@ -25,15 +25,15 @@ func (s *StreamUsageScanner) Write(chunk []byte) {
 
 // Usage returns the last counts reported — Gemini revises usageMetadata upward
 // as it goes, so the final reading is the billable one.
-func (s *StreamUsageScanner) Usage() (promptTokens, completionTokens int, ok bool) {
+func (s *StreamUsageScanner) Usage() (promptTokens, completionTokens, cachedTokens int, ok bool) {
 	lines := sseDataLines(s.tail)
 	for i := len(lines) - 1; i >= 0; i-- {
-		p, c, _ := ExtractUsageMetadata(lines[i])
+		p, c, _, cached := ExtractUsageMetadata(lines[i])
 		if p > 0 || c > 0 {
-			return p, c, true
+			return p, c, cached, true
 		}
 	}
-	return 0, 0, false
+	return 0, 0, 0, false
 }
 
 // Model returns the model named by the most recent chunk, if any.

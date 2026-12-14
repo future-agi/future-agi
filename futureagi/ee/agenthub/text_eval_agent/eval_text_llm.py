@@ -51,27 +51,33 @@ class EvalTextLLM:
         fewshots=None,
         is_audio=False,
         knowledge_base_id=None,
+        organization_id=None,
+        workspace_id=None,
     ):
         if fewshots is None:
             fewshots = []
         if llm:
-            self.llm = llm
+            self.llm = llm.as_judge() if isinstance(llm, LLM) else llm
         else:
             self.llm = LLM(
+                is_judge=True,
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 provider=provider,
             )
         # Add audio model
-        self.audio_provider = ModelConfigs.VERTEX_GEMINI_2_5_PRO.provider
-        self.audio_model = ModelConfigs.VERTEX_GEMINI_2_5_PRO.model_name
+        self.audio_provider = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider
+        self.audio_model = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
         self.fewshots = fewshots
         self.check_internet = False
         self.is_audio = is_audio
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         if self.check_internet:
             self.online_llm = LLM(
+                is_judge=True,
                 model_name=ModelConfigs.INTERNET_SEARCH.model_name,
                 temperature=ModelConfigs.INTERNET_SEARCH.temperature,
                 max_tokens=ModelConfigs.INTERNET_SEARCH.max_tokens,
@@ -195,9 +201,23 @@ class EvalTextLLM:
         # Jinja2 handles all variable substitution - no need for .format()
         prompt = template.render(**params)
         if self.knowledge_base_id:
+            from tfc.utils.storage import resolve_owned_kb_id
+
+            owned_kb_id = resolve_owned_kb_id(
+                self.knowledge_base_id,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
+            )
+        else:
+            owned_kb_id = None
+        if owned_kb_id is not None:
             try:
                 extra_knowledge = []
-                urls = get_file_from_s3(str(self.knowledge_base_id))
+                urls = get_file_from_s3(
+                    str(owned_kb_id),
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                )
                 if urls:
                     extra_knowledge.append(
                         {
@@ -233,7 +253,7 @@ class EvalTextLLM:
                             text_inputs.append(value)
                 try:
                     metadata = indexer.get_data_subset_kb_id(
-                        text_inputs, self.knowledge_base_id
+                        text_inputs, str(owned_kb_id)
                     )
                     if metadata:
                         # Handle both single metadata item and list of metadata items

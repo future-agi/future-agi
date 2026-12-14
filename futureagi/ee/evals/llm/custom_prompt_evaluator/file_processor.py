@@ -13,6 +13,8 @@ from typing import Optional
 from urllib.request import urlopen
 from urllib.error import URLError
 
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
 logger = structlog.get_logger(__name__)
 
 
@@ -23,9 +25,15 @@ def classify_url(url: str) -> str:
 
     url_lower = url.lower().split("?")[0]  # Remove query params
 
-    if any(url_lower.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")):
+    if any(
+        url_lower.endswith(ext)
+        for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
+    ):
         return "image"
-    if any(url_lower.endswith(ext) for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")):
+    if any(
+        url_lower.endswith(ext)
+        for ext in (".mp3", ".wav", ".ogg", ".m4a", ".webm", ".flac", ".aac")
+    ):
         return "audio"
     if url_lower.endswith(".pdf"):
         return "pdf"
@@ -69,10 +77,12 @@ def process_file_urls(file_urls: list[str]) -> dict:
         file_type = classify_url(url)
 
         if file_type == "image":
-            image_blocks.append({
-                "type": "image_url",
-                "image_url": {"url": url},
-            })
+            image_blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": url},
+                }
+            )
 
         elif file_type == "audio":
             # For audio: note in context that audio URL is available
@@ -114,12 +124,14 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
     """Extract text from a PDF URL."""
     try:
         import io
+
         response = urlopen(url, timeout=15)
         pdf_bytes = response.read()
 
         # Try PyPDF2/pypdf
         try:
             from pypdf import PdfReader
+
             reader = PdfReader(io.BytesIO(pdf_bytes))
             text = ""
             for page in reader.pages[:20]:  # Max 20 pages
@@ -133,16 +145,21 @@ def _extract_pdf_text(url: str, max_chars: int = 10000) -> Optional[str]:
         # Fallback: try pdfminer
         try:
             from pdfminer.high_level import extract_text as pdfminer_extract
+
             text = pdfminer_extract(io.BytesIO(pdf_bytes), maxpages=20)
             return text[:max_chars] if text.strip() else None
         except ImportError:
             pass
 
-        logger.warning("pdf_extraction_no_library", url=url)
+        logger.warning("pdf_extraction_no_library", url=redact_media_url(url))
         return None
 
     except Exception as e:
-        logger.warning("pdf_extraction_failed", url=url, error=str(e))
+        logger.warning(
+            "pdf_extraction_failed",
+            url=redact_media_url(url),
+            error=redact_media_error(e, raw_url=url),
+        )
         return None
 
 
@@ -153,5 +170,9 @@ def _fetch_text_content(url: str, max_chars: int = 10000) -> Optional[str]:
         content = response.read().decode("utf-8", errors="ignore")
         return content[:max_chars] if content.strip() else None
     except Exception as e:
-        logger.warning("text_fetch_failed", url=url, error=str(e))
+        logger.warning(
+            "text_fetch_failed",
+            url=redact_media_url(url),
+            error=redact_media_error(e, raw_url=url),
+        )
         return None

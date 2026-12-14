@@ -10,10 +10,12 @@ Internal/Temporal code should continue to import from
 """
 
 import uuid
+from typing import Any
 
 from rest_framework import serializers
 
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
+from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.requests.run_test_evals import EvalConfigDefinitionSerializer
 from tracer.serializers.filters import StrictInputSerializer
 from tracer.utils.workspace_scope import get_request_organization
@@ -26,14 +28,46 @@ class RunTestFilterSerializer(StrictInputSerializer):
 
     search = serializers.CharField(required=False, allow_blank=True, default="")
     simulation_type = serializers.ChoiceField(
-        choices=RunTest.SourceTypes.choices,
+        choices=[("", ""), *RunTest.SourceTypes.choices],
         required=False,
         allow_blank=True,
         default="",
     )
+    agent_type = serializers.ChoiceField(
+        choices=AgentDefinition.AgentTypeChoices.choices,
+        required=False,
+        help_text="Filter by agent type. Text includes prompt simulations.",
+    )
     prompt_template_id = serializers.UUIDField(required=False, allow_null=True)
-    page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = serializers.IntegerField(required=False, min_value=1)
+    page = serializers.IntegerField(
+        required=False, default=1, min_value=1, max_value=100
+    )
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
+    summary = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Return the bounded list-card representation instead of the full "
+            "nested run-test detail payload."
+        ),
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if self.initial_data.get("agent_type") == "":
+            raise serializers.ValidationError({"agent_type": "Choose voice or text."})
+        return attrs
+
+
+class PromptSimulationListQuerySerializer(StrictInputSerializer):
+    """Validates GET prompt-template simulation list query parameters."""
+
+    version_id = serializers.UUIDField(required=False)
+    page = serializers.IntegerField(
+        required=False, default=1, min_value=1, max_value=100
+    )
+    limit = serializers.IntegerField(
+        required=False, default=10, min_value=1, max_value=100
+    )
 
 
 class CreateRunTestSerializer(StrictInputSerializer):
@@ -158,6 +192,13 @@ class ExecuteRunTestSerializer(StrictInputSerializer):
     )
     simulator_id = serializers.UUIDField(required=False, allow_null=True)
     select_all = serializers.BooleanField(required=False, default=False)
+    # Per-run credit limit at list rates; defaults to the workspace maximum when omitted.
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+        required=False,
+        allow_null=True,
+    )
 
 
 class PromptSimulationCreateFieldsSerializer(StrictInputSerializer):

@@ -343,6 +343,50 @@ func TestProcessRequest_PerKeyOverridesGlobal(t *testing.T) {
 	assertMetadata(t, rc, "ratelimit_limit", strconv.Itoa(perKeyRPM))
 }
 
+func TestProcessRequest_SharedOrgRPM(t *testing.T) {
+	ks, keyID := newKeyStoreWithKey("batch", "sk-agentcc-test-batch", 5)
+	p := New(config.RateLimitConfig{Enabled: true, GlobalRPM: 1}, ks, nil)
+	t.Cleanup(p.limiter.Stop)
+
+	for i, step := range []struct {
+		org, key, perKeyRPM string
+		action              pipeline.Action
+		limit, remaining    string
+	}{
+		// The per-key default stops this key without charging the org twice.
+		{"org-a", "key-a", "1", pipeline.Continue, "1", "0"},
+		{"org-a", "key-a", "1", pipeline.ShortCircuit, "1", "0"},
+		// A key with its own higher limit still shares the org's three RPM.
+		{"org-a", keyID, "1", pipeline.Continue, "3", "1"},
+		{"org-a", keyID, "1", pipeline.Continue, "3", "0"},
+		{"org-a", keyID, "1", pipeline.ShortCircuit, "3", "0"},
+		// An org with only an org limit starts fresh, not at the gateway default.
+		{"org-b", "key-b", "", pipeline.Continue, "3", "2"},
+		{"org-b", "key-b", "", pipeline.Continue, "3", "1"},
+		{"org-b", "key-c", "", pipeline.Continue, "3", "0"},
+		{"org-b", "key-b", "", pipeline.ShortCircuit, "3", "0"},
+		// Keys named after the exhausted org or its counter still have their own RPM.
+		{"org-c", "org-b", "1", pipeline.Continue, "1", "0"},
+		{"org-c", "org:org-b", "1", pipeline.Continue, "1", "0"},
+	} {
+		rc := newRCWithKey(step.key)
+		rc.Metadata["org_id"] = step.org
+		rc.Metadata["org_rate_limit_rpm"] = "3"
+		rc.Metadata["org_rate_limit_per_key_rpm"] = step.perKeyRPM
+		res := p.ProcessRequest(context.Background(), rc)
+		if res.Action != step.action {
+			t.Fatalf("request %d (%s/%s): action = %v, want %v", i+1, step.org, step.key, res.Action, step.action)
+		}
+		if step.action == pipeline.ShortCircuit {
+			if res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+				t.Fatalf("request %d: expected a 429, got %v", i+1, res.Error)
+			}
+		}
+		assertMetadata(t, rc, "ratelimit_limit", step.limit)
+		assertMetadata(t, rc, "ratelimit_remaining", step.remaining)
+	}
+}
+
 func TestProcessRequest_NoKeyStore(t *testing.T) {
 	// keyStore is nil but auth_key_id is present in metadata.
 	// Should fall back to global limit.
