@@ -127,7 +127,7 @@ describe("Sentry callback URL configuration", () => {
       request: {
         url: "https://app.invalid/skills?search=",
         headers: {
-          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]",
+          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/auth-secret-redacted",
         },
       },
     });
@@ -146,7 +146,7 @@ describe("Sentry callback URL configuration", () => {
         data: { "http.query": "?search=Jane" },
       }),
     ).toEqual({
-      description: "GET https://api.invalid/tracer/shared/[redacted]/",
+      description: "GET https://api.invalid/tracer/shared/auth-secret-redacted/",
       data: { "http.query": "?search=" },
     });
   });
@@ -160,7 +160,7 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.interaction.click",
-      data: { transaction: "/shared/[redacted]" },
+      data: { transaction: "/shared/auth-secret-redacted" },
     });
     expect(
       options.beforeSendSpan({
@@ -207,10 +207,10 @@ describe("Sentry callback URL configuration", () => {
   });
 
   it.each([
-    ["/shared/example", "/shared/[redacted]"],
+    ["/shared/example", "/shared/auth-secret-redacted"],
     [
       "/auth/jwt/invitation/accept/id/example",
-      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+      "/auth/jwt/invitation/accept/[redacted]/auth-secret-redacted",
     ],
   ])(
     "leaves the page code out of a slow import's extra.path %s",
