@@ -95,19 +95,92 @@ func TestSupportsMultiChoice(t *testing.T) {
 			"custom-anth":     {APIFormat: "anthropic", Enabled: true},
 			"openrouter":      {APIFormat: "openai", Enabled: true},
 			"custom-vertexai": {APIFormat: "gemini", Enabled: true},
+			"custom-blank":    {Enabled: true},
 		},
 	}
-	if !providerSupportsMultiChoice("custom-vllm", orgCfg) {
-		t.Fatal("custom org provider with api_format=openai must support n > 1")
+	cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"openai-prod":   {APIFormat: "openai"},
+		"claude-prod":   {APIFormat: "anthropic"},
+		"vllm-internal": {APIFormat: "openai"},
+	}, false)
+	for _, tc := range []struct {
+		name  string
+		cache *providers.OrgProviderCache
+		want  bool
+	}{
+		{"custom-vllm", cache, true},
+		{"custom-vertexai", cache, true},
+		{"custom-anth", cache, false},
+		{"openrouter", cache, false},
+		{"custom-blank", cache, true}, // managed org provider: format inferred as openai
+		{"openai-prod", cache, true},  // config.yaml provider, no org entry
+		{"vllm-internal", cache, true},
+		{"claude-prod", cache, false},
+		{"unknown", cache, false},
+		{"custom-vllm", nil, true},
+		{"custom-anth", nil, false},
+	} {
+		if got := providerSupportsMultiChoice(tc.name, orgCfg, tc.cache); got != tc.want {
+			t.Errorf("providerSupportsMultiChoice(%q, cache=%v) = %v, want %v", tc.name, tc.cache != nil, got, tc.want)
+		}
 	}
-	if !providerSupportsMultiChoice("custom-vertexai", orgCfg) {
-		t.Fatal("custom org provider with api_format=gemini must support n > 1")
+}
+
+// n > 1 is decided by the resolved provider's api_format, not its configured
+// name: an OpenAI-format provider named openai-prod keeps n, an
+// Anthropic-format one is refused with 400 unsupported_parameter.
+func TestChatCompletionMultiChoiceFollowsProviderAPIFormat(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"vllm-model","choices":[` +
+			`{"index":0,"message":{"role":"assistant","content":"a"},"finish_reason":"stop"},` +
+			`{"index":1,"message":{"role":"assistant","content":"b"},"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`))
+	}))
+	defer upstream.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Providers["openai-prod"] = config.ProviderConfig{
+		APIFormat: "openai",
+		APIKey:    "sk-test",
+		BaseURL:   upstream.URL + "/v1",
+		Models:    []string{"vllm-model"},
 	}
-	if providerSupportsMultiChoice("custom-anth", orgCfg) {
-		t.Fatal("custom org provider with api_format=anthropic must reject n > 1")
+	cfg.Providers["claude-prod"] = config.ProviderConfig{
+		APIFormat: "anthropic",
+		APIKey:    "sk-test",
+		BaseURL:   upstream.URL,
+		Models:    []string{"claude-model"},
 	}
-	if providerSupportsMultiChoice("openrouter", orgCfg) {
-		t.Fatal("openrouter must still reject n > 1 even when api_format=openai")
+	reg, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "", reg, pipeline.NewEngine(), nil, nil, nil, nil, nil, nil, nil)
+
+	send := func(model string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}],"n":2}`, model)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	if rr := send("vllm-model"); rr.Code != http.StatusOK {
+		t.Fatalf("openai-format provider openai-prod with n=2: status %d, body %s", rr.Code, rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), `"index":1`) {
+		t.Fatalf("openai-format provider openai-prod with n=2 lost the second choice: %s", rr.Body.String())
+	}
+
+	rr := send("claude-model")
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "unsupported_parameter") {
+		t.Fatalf("anthropic-format provider with n=2: status %d, body %s; want 400 unsupported_parameter", rr.Code, rr.Body.String())
 	}
 }
 

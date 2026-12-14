@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -82,25 +83,36 @@ func supportsMultiChoice(providerName string) bool {
 	}
 }
 
-// providerSupportsMultiChoice reports whether the resolved provider supports n > 1
-// chat completions, allowing custom org providers whose api_format supports it
-// while still rejecting known single-choice providers like openrouter/anthropic.
-func providerSupportsMultiChoice(providerName string, orgCfg *tenant.OrgConfig) bool {
+// providerSupportsMultiChoice reports whether the resolved provider supports
+// n > 1 chat completions. It goes by the api_format the gateway builds the
+// provider with (the org's own entry when the org configures this provider,
+// else config.yaml's), so an OpenAI-format provider under any name keeps n.
+// Providers known to return a single choice whatever their format, such as
+// openrouter, are refused by name.
+func providerSupportsMultiChoice(providerName string, orgCfg *tenant.OrgConfig, cache *providers.OrgProviderCache) bool {
 	normalized := strings.ToLower(strings.TrimSpace(providerName))
-	if supportsMultiChoice(normalized) {
-		return true
-	}
 	switch normalized {
 	case "openrouter", "anthropic", "bedrock", "aws_bedrock":
 		return false
 	}
+	if supportsMultiChoice(normalized) {
+		return true
+	}
+	var provCfg *tenant.ProviderConfig
 	if orgCfg != nil {
-		if provCfg, ok := orgCfg.Providers[providerName]; ok && provCfg != nil {
-			return supportsMultiChoice(provCfg.APIFormat)
+		if pc, ok := orgCfg.Providers[providerName]; ok && pc != nil && pc.Enabled {
+			provCfg = pc
+		} else if pc, ok := orgCfg.Providers[normalized]; ok && pc != nil && pc.Enabled {
+			provCfg = pc
 		}
-		if provCfg, ok := orgCfg.Providers[normalized]; ok && provCfg != nil {
-			return supportsMultiChoice(provCfg.APIFormat)
+	}
+	if cache != nil {
+		if format := cache.ConfiguredAPIFormat(providerName, provCfg); format != "" {
+			return supportsMultiChoice(format)
 		}
+	}
+	if provCfg != nil {
+		return supportsMultiChoice(provCfg.APIFormat)
 	}
 	return false
 }

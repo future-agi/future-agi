@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   useAuthContext: vi.fn(() => ({ role: "Owner" })),
   updateMutate: vi.fn(),
   updateMutateAsync: vi.fn(),
+  publishNewMutateAsync: vi.fn(),
+  axiosPut: vi.fn(),
   useFeatureLocked: vi.fn(() => ({ locked: false, isLoading: false })),
 }));
 
@@ -61,6 +63,7 @@ vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mocks.axiosGet(...args),
     post: mocks.axiosPost,
+    put: mocks.axiosPut,
   },
   endpoints: {
     develop: {
@@ -81,6 +84,10 @@ vi.mock("../../hooks/useEvalDetail", () => ({
     isLoading: false,
     mutate: mocks.updateMutate,
     mutateAsync: mocks.updateMutateAsync,
+  }),
+  usePublishEvalById: () => ({
+    isLoading: false,
+    mutateAsync: mocks.publishNewMutateAsync,
   }),
 }));
 
@@ -465,5 +472,50 @@ describe("Unit: EvalCreatePage custom tags", () => {
         expect.objectContaining({ tags: ["client-demo"], publish: true }),
       );
     });
+  });
+});
+
+describe("Unit: EvalCreatePage save before the draft exists", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({});
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "new-1" } } });
+    mocks.publishNewMutateAsync.mockReset().mockResolvedValue({});
+  });
+
+  it("publishes a code eval saved before the 800 ms draft autosave through the eval update hook", async () => {
+    const user = userEvent.setup();
+    render(<EvalCreatePage />);
+
+    await user.type(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      "quicksave",
+    );
+    await user.click(screen.getByRole("tab", { name: "Code" }));
+    await user.click(screen.getByRole("button", { name: "Save Evaluation" }));
+
+    await waitFor(() =>
+      expect(mocks.publishNewMutateAsync).toHaveBeenCalledWith({
+        templateId: "new-1",
+        payload: expect.objectContaining({
+          name: "quicksave",
+          eval_type: "code",
+          publish: true,
+        }),
+      }),
+    );
+    // The save created the draft itself; no autosave ran first.
+    expect(mocks.axiosPost).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled();
+    // No raw PUT bypasses the hook's payload clean-up and cache invalidation.
+    expect(mocks.axiosPut).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/evaluations/new-1",
+      ),
+    );
   });
 });

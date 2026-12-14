@@ -600,6 +600,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			"re_enqueued", capacity,
 			"dropped", len(records)-capacity,
 		)
+		f.dropped.Add(int64(len(records) - capacity))
 		records = records[:capacity]
 	}
 	f.buffer = append(f.buffer, records...)

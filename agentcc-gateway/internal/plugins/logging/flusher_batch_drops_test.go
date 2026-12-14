@@ -88,3 +88,18 @@ func TestLogFlusherMarks499AsNonError(t *testing.T) {
 		t.Fatalf("499 log entry must have IsError=false, got %+v", payload.Logs)
 	}
 }
+
+func TestLogFlusherPartialReEnqueueCountsShortfallAsDropped(t *testing.T) {
+	flusher := NewLogFlusher("http://127.0.0.1:9", "", time.Hour, 4)
+	flusher.buffer = []TraceRecord{{RequestID: "a"}, {RequestID: "b"}, {RequestID: "c"}}
+
+	// One slot left; a failed send hands back three records, so two are lost.
+	flusher.reEnqueue([]TraceRecord{{RequestID: "x"}, {RequestID: "y"}, {RequestID: "z"}})
+
+	if got := len(flusher.buffer); got != 4 {
+		t.Fatalf("buffer len = %d, want 4", got)
+	}
+	if got := flusher.Dropped(); got != 2 {
+		t.Fatalf("Dropped() = %d, want 2", got)
+	}
+}

@@ -43,7 +43,7 @@ import {
 } from "../utils/jevMapping";
 
 import { useCreateEval } from "../hooks/useCreateEval";
-import { useUpdateEval } from "../hooks/useEvalDetail";
+import { usePublishEvalById, useUpdateEval } from "../hooks/useEvalDetail";
 import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
@@ -354,6 +354,7 @@ function EvalCreateForm() {
   // Hooks for updating vs publishing the draft template
   const updateDraft = useUpdateEval(draftId, { isDraft: true });
   const publishDraft = useUpdateEval(draftId, { isDraft: false });
+  const publishNewDraft = usePublishEvalById();
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -726,9 +727,9 @@ function EvalCreateForm() {
           });
           return;
         }
-        await axios.put(endpoints.develop.eval.updateEvalTemplate(targetId), {
-          ...publishPayload,
-          is_draft: false,
+        await publishNewDraft.mutateAsync({
+          templateId: targetId,
+          payload: publishPayload,
         });
       } else {
         // Publish the draft: set name, mark visible
@@ -753,6 +754,7 @@ function EvalCreateForm() {
     customTagInput,
     buildUpdatePayload,
     publishDraft,
+    publishNewDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -879,7 +881,8 @@ function EvalCreateForm() {
     createEval.isLoading ||
     createComposite.isLoading ||
     updateDraft.isLoading ||
-    publishDraft.isLoading;
+    publishDraft.isLoading ||
+    publishNewDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
