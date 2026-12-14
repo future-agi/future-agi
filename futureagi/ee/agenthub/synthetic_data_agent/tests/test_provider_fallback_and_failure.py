@@ -168,7 +168,6 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
     fake_dataset.id = ds_id
     fake_dataset.workspace_id = None
     fake_dataset.dataset_config = {}
-    fake_dataset.status = StatusType.RUNNING.value
 
     ds_qs = MagicMock()
     ds_qs.first.return_value = fake_dataset
@@ -217,7 +216,6 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
                 request_uuid=req_id,
             )
 
-    assert fake_dataset.status == StatusType.FAILED.value
     assert fake_dataset.dataset_config["synthetic_generation_status"] == "failed"
     assert (
         fake_dataset.dataset_config["synthetic_generation_error"]

@@ -679,7 +679,6 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
         )
         dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
         if dataset is not None:
-            dataset.status = StatusType.FAILED.value
             config = (
                 dict(dataset.dataset_config)
                 if isinstance(dataset.dataset_config, dict)
@@ -688,7 +687,7 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
             config["synthetic_generation_status"] = "failed"
             config["synthetic_generation_error"] = reason[:1000]
             dataset.dataset_config = config
-            dataset.save(update_fields=["status", "dataset_config", "updated_at"])
+            dataset.save(update_fields=["dataset_config", "updated_at"])
     except Exception:
         logger.exception(
             "synthetic_dataset_failure_state_update_failed",
