@@ -84,7 +84,8 @@ func main() {
 
 	// Resolve provider API keys from secret managers (if any use secret URIs).
 	if err := secretspkg.ResolveProviderSecrets(cfg); err != nil {
-		slog.Error("failed to resolve secrets", "error", err)
+		models.AddConfigSecrets(cfg.ProviderCredentials()...)
+		slog.Error("failed to resolve secrets", "error", models.RedactSecrets(err.Error()))
 		os.Exit(1)
 	}
 	// Configured provider credentials are removed from every error text the
