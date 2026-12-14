@@ -1,6 +1,8 @@
 name: Dev postsubmit guardian
 
 on:
+  push:
+    branches: [dev]
   workflow_run:
     workflows: ["Backend CI", "E2E CI"]
     types: [completed]
@@ -8,11 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       workflow_name:
-        description: Workflow name to inspect (Backend CI or E2E CI)
+        description: Workflow to inspect (all, Backend CI, or E2E CI)
         required: true
-        default: Backend CI
+        default: all
         type: choice
         options:
+          - all
           - Backend CI
           - E2E CI
 
@@ -22,7 +25,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: dev-postsubmit-guardian-${{ github.event.workflow_run.name || inputs.workflow_name || 'manual' }}
+  group: dev-postsubmit-guardian-${{ github.event.workflow_run.name || inputs.workflow_name || 'push-dev' }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +35,9 @@ jobs:
     timeout-minutes: 5
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' &&
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'dev' &&
        (github.event.workflow_run.conclusion == 'failure' ||
         github.event.workflow_run.conclusion == 'timed_out' ||
@@ -41,14 +46,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       EVENT_NAME: ${{ github.event_name }}
-      WF_NAME: ${{ github.event.workflow_run.name || inputs.workflow_name || '' }}
+      INPUT_WF: ${{ inputs.workflow_name || 'all' }}
+      WF_NAME: ${{ github.event.workflow_run.name || '' }}
       WF_ID: ${{ github.event.workflow_run.workflow_id || '' }}
       RUN_ID: ${{ github.event.workflow_run.id || '' }}
       RUN_URL: ${{ github.event.workflow_run.html_url || '' }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
     steps:
-      - name: Update postsubmit health alert
+      - name: Update postsubmit health alerts
         run: |
           python3 - <<'PY'
           import json
@@ -60,13 +66,14 @@ jobs:
 
           TOKEN = os.environ["GH_TOKEN"]
           REPO = os.environ["REPO"]
-          WF_NAME = os.environ.get("WF_NAME", "").strip()
-          WF_ID = os.environ.get("WF_ID", "").strip()
-          RUN_ID = os.environ.get("RUN_ID", "").strip()
-          RUN_URL = os.environ.get("RUN_URL", "").strip()
-          CONCLUSION = os.environ.get("CONCLUSION", "").strip()
-          HEAD_SHA = os.environ.get("HEAD_SHA", "").strip()
+          EVENT_NAME = os.environ.get("EVENT_NAME", "").strip()
+          INPUT_WF = os.environ.get("INPUT_WF", "all").strip()
           LABEL = "dev-postsubmit-alert"
+
+          WORKFLOW_FILES = {
+              "Backend CI": "backend-ci.yml",
+              "E2E CI": "e2e-ci.yml",
+          }
 
           HEADERS = {
               "Authorization": f"Bearer {TOKEN}",
@@ -86,10 +93,6 @@ jobs:
               except urllib.error.HTTPError as e:
                   return e.code, e.read().decode("utf-8", errors="replace")
 
-          if not WF_NAME:
-              print("No workflow name provided; exiting.")
-              sys.exit(0)
-
           # Ensure alert label exists (idempotent; ignore 422 if already present)
           api("POST", f"/repos/{REPO}/labels", {
               "name": LABEL,
@@ -97,94 +100,143 @@ jobs:
               "description": "Automated dev postsubmit CI failure tracking",
           })
 
-          issue_title = f"[postsubmit] {WF_NAME} failing on dev"
-          st_i, issues = api("GET", f"/repos/{REPO}/issues?state=open&labels={urllib.parse.quote(LABEL)}&per_page=50")
-          existing = None
-          if st_i == 200 and isinstance(issues, list):
-              for iss in issues:
-                  if iss.get("title") == issue_title and "pull_request" not in iss:
-                      existing = iss
-                      break
+          st_i, open_issues = api("GET", f"/repos/{REPO}/issues?state=open&labels={urllib.parse.quote(LABEL)}&per_page=50")
+          issues_by_title = {}
+          if st_i == 200 and isinstance(open_issues, list):
+              for iss in open_issues:
+                  if "pull_request" not in iss:
+                      issues_by_title[iss.get("title")] = iss
 
-          # Recovery path: close open alert when dev postsubmit returns green
-          if CONCLUSION == "success":
-              if existing:
-                  num = existing["number"]
-                  api("POST", f"/repos/{REPO}/issues/{num}/comments", {
-                      "body": f"Recovered on `dev` commit `{HEAD_SHA[:10]}`: {RUN_URL} (`{CONCLUSION}`). Auto-closing.",
-                  })
-                  api("PATCH", f"/repos/{REPO}/issues/{num}", {"state": "closed"})
-                  print(f"Closed recovered alert issue #{num} on {HEAD_SHA[:10]}.")
-              else:
-                  print(f"{WF_NAME} succeeded on {HEAD_SHA[:10]}; no open alert.")
-              sys.exit(0)
+          def reconcile_workflow(wf_name, wf_ref, run_id, run_url, conclusion, head_sha):
+              issue_title = f"[postsubmit] {wf_name} failing on dev"
+              existing = issues_by_title.get(issue_title)
 
-          if CONCLUSION not in ("failure", "timed_out"):
-              print(f"Ignoring conclusion={CONCLUSION!r}.")
-              sys.exit(0)
+              if conclusion == "success":
+                  if existing:
+                      num = existing["number"]
+                      api("POST", f"/repos/{REPO}/issues/{num}/comments", {
+                          "body": f"Recovered on `dev` commit `{head_sha[:10]}`: {run_url} (`{conclusion}`). Auto-closing.",
+                      })
+                      api("PATCH", f"/repos/{REPO}/issues/{num}", {"state": "closed"})
+                      print(f"[{wf_name}] Closed recovered alert issue #{num} on {head_sha[:10]}.")
+                  else:
+                      print(f"[{wf_name}] Green on {head_sha[:10]}; no open alert.")
+                  return
 
-          # 1. Find most recent prior green push run on dev for this workflow
-          last_green_sha = ""
-          if WF_ID:
-              st_r, runs_data = api("GET", f"/repos/{REPO}/actions/workflows/{WF_ID}/runs?branch=dev&event=push&status=success&per_page=5")
+              if conclusion not in ("failure", "timed_out"):
+                  print(f"[{wf_name}] Ignoring conclusion={conclusion!r}.")
+                  return
+
+              # Deduplicate if existing issue already tracks this exact failing run_id
+              run_marker = f"<!-- postsubmit-run:{run_id} -->"
+              if existing and run_marker in (existing.get("body") or ""):
+                  print(f"[{wf_name}] Alert issue #{existing['number']} already tracks run {run_id}; skipping duplicate update.")
+                  return
+
+              # 1. Find most recent prior green push run on dev for this workflow
+              last_green_sha = ""
+              st_r, runs_data = api("GET", f"/repos/{REPO}/actions/workflows/{wf_ref}/runs?branch=dev&event=push&status=success&per_page=5")
               if st_r == 200 and isinstance(runs_data, dict):
                   for r in runs_data.get("workflow_runs") or []:
                       sha = r.get("head_sha") or ""
-                      if sha and sha != HEAD_SHA:
+                      if sha and sha != head_sha:
                           last_green_sha = sha
                           break
 
-          # 2. Compute suspect commits in LAST_GREEN..HEAD_SHA
-          suspects = []
-          if last_green_sha and HEAD_SHA:
-              st_c, cmp_data = api("GET", f"/repos/{REPO}/compare/{last_green_sha}...{HEAD_SHA}")
-              if st_c == 200 and isinstance(cmp_data, dict):
-                  for c in (cmp_data.get("commits") or [])[:40]:
-                      csha = (c.get("sha") or "")[:10]
-                      msg = ((c.get("commit") or {}).get("message") or "").splitlines()[0][:100]
-                      author = ((c.get("author") or {}).get("login") or ((c.get("commit") or {}).get("author") or {}).get("name") or "unknown")
-                      suspects.append(f"- `{csha}` (@{author}): {msg}")
+              # 2. Compute suspect commits in LAST_GREEN..HEAD_SHA
+              suspects = []
+              if last_green_sha and head_sha:
+                  st_c, cmp_data = api("GET", f"/repos/{REPO}/compare/{last_green_sha}...{head_sha}")
+                  if st_c == 200 and isinstance(cmp_data, dict):
+                      for c in (cmp_data.get("commits") or [])[:40]:
+                          csha = (c.get("sha") or "")[:10]
+                          msg = ((c.get("commit") or {}).get("message") or "").splitlines()[0][:100]
+                          author = ((c.get("author") or {}).get("login") or ((c.get("commit") or {}).get("author") or {}).get("name") or "unknown")
+                          suspects.append(f"- `{csha}` (@{author}): {msg}")
 
-          # 3. Collect failed job names + links
-          failed_jobs = []
-          if RUN_ID:
-              st_j, jobs_data = api("GET", f"/repos/{REPO}/actions/runs/{RUN_ID}/jobs?per_page=100")
-              if st_j == 200 and isinstance(jobs_data, dict):
-                  for j in jobs_data.get("jobs") or []:
-                      if j.get("conclusion") in ("failure", "timed_out"):
-                          failed_jobs.append(f"- [{j.get('name')}]({j.get('html_url')}) (`{j.get('conclusion')}`)")
+              # 3. Collect failed job names + links
+              failed_jobs = []
+              if run_id:
+                  st_j, jobs_data = api("GET", f"/repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+                  if st_j == 200 and isinstance(jobs_data, dict):
+                      for j in jobs_data.get("jobs") or []:
+                          if j.get("conclusion") in ("failure", "timed_out"):
+                              failed_jobs.append(f"- [{j.get('name')}]({j.get('html_url')}) (`{j.get('conclusion')}`)")
 
-          suspect_block = "\n".join(suspects) if suspects else "- _(Unable to compute compare range; inspect recent commits on `dev`.)_"
-          jobs_block = "\n".join(failed_jobs[:30]) if failed_jobs else "- _(No failed job details returned.)_"
-          bisect_cmd = (
-              f"git bisect start {HEAD_SHA[:10]} {last_green_sha[:10]}"
-              if last_green_sha
-              else f"git log --oneline -n 20 {HEAD_SHA[:10]}"
+              suspect_block = "\n".join(suspects) if suspects else "- _(Unable to compute compare range; inspect recent commits on `dev`.)_"
+              jobs_block = "\n".join(failed_jobs[:30]) if failed_jobs else "- _(No failed job details returned.)_"
+              bisect_cmd = (
+                  f"git bisect start {head_sha[:10]} {last_green_sha[:10]}"
+                  if last_green_sha
+                  else f"git log --oneline -n 20 {head_sha[:10]}"
+              )
+
+              body = (
+                  f"{run_marker}\n"
+                  f"## Postsubmit Failure on `dev` ({wf_name})\n\n"
+                  f"- **Failing Run:** {run_url} (`{conclusion}`)\n"
+                  f"- **Failing SHA:** `{head_sha}`\n"
+                  f"- **Last Green SHA:** `{last_green_sha or 'unknown'}`\n\n"
+                  f"### Failed Jobs ({len(failed_jobs)})\n{jobs_block}\n\n"
+                  f"### Suspect Commits (`{(last_green_sha[:10] if last_green_sha else '?')}..{head_sha[:10]}`)\n{suspect_block}\n\n"
+                  f"### Triage Commands\n"
+                  f"```bash\n{bisect_cmd}\n# Revert offending commit/PR once identified:\ngit revert -m 1 <bad-sha>\n```\n"
+              )
+
+              if existing:
+                  num = existing["number"]
+                  api("PATCH", f"/repos/{REPO}/issues/{num}", {"body": body})
+                  api("POST", f"/repos/{REPO}/issues/{num}/comments", {
+                      "body": f"Still failing on `{head_sha[:10]}` ({run_url}, `{len(failed_jobs)}` failed jobs).",
+                  })
+                  print(f"[{wf_name}] Updated existing alert issue #{num} for run {run_id}.")
+              else:
+                  st_n, created = api("POST", f"/repos/{REPO}/issues", {
+                      "title": issue_title,
+                      "body": body,
+                      "labels": [LABEL],
+                  })
+                  print(f"[{wf_name}] Created alert issue status={st_n} num={created.get('number') if isinstance(created, dict) else created}.")
+
+          if EVENT_NAME == "workflow_run":
+              wf_name = os.environ.get("WF_NAME", "").strip()
+              wf_ref = os.environ.get("WF_ID", "").strip() or WORKFLOW_FILES.get(wf_name, "")
+              if wf_name and wf_ref:
+                  reconcile_workflow(
+                      wf_name,
+                      wf_ref,
+                      os.environ.get("RUN_ID", "").strip(),
+                      os.environ.get("RUN_URL", "").strip(),
+                      os.environ.get("CONCLUSION", "").strip(),
+                      os.environ.get("HEAD_SHA", "").strip(),
+                  )
+              sys.exit(0)
+
+          # push: dev or workflow_dispatch: inspect latest completed push: dev run for each target workflow
+          targets = (
+              list(WORKFLOW_FILES.items())
+              if INPUT_WF == "all" or EVENT_NAME == "push"
+              else [(INPUT_WF, WORKFLOW_FILES[INPUT_WF])]
           )
-
-          body = (
-              f"## Postsubmit Failure on `dev` ({WF_NAME})\n\n"
-              f"- **Failing Run:** {RUN_URL} (`{CONCLUSION}`)\n"
-              f"- **Failing SHA:** `{HEAD_SHA}`\n"
-              f"- **Last Green SHA:** `{last_green_sha or 'unknown'}`\n\n"
-              f"### Failed Jobs ({len(failed_jobs)})\n{jobs_block}\n\n"
-              f"### Suspect Commits (`{(last_green_sha[:10] if last_green_sha else '?')}..{HEAD_SHA[:10]}`)\n{suspect_block}\n\n"
-              f"### Triage Commands\n"
-              f"```bash\n{bisect_cmd}\n# Revert offending commit/PR once identified:\ngit revert -m 1 <bad-sha>\n```\n"
-          )
-
-          if existing:
-              num = existing["number"]
-              api("PATCH", f"/repos/{REPO}/issues/{num}", {"body": body})
-              api("POST", f"/repos/{REPO}/issues/{num}/comments", {
-                  "body": f"Still failing on `{HEAD_SHA[:10]}` ({RUN_URL}, `{len(failed_jobs)}` failed jobs).",
-              })
-              print(f"Updated existing alert issue #{num}.")
-          else:
-              st_n, created = api("POST", f"/repos/{REPO}/issues", {
-                  "title": issue_title,
-                  "body": body,
-                  "labels": [LABEL],
-              })
-              print(f"Created alert issue status={st_n} num={created.get('number') if isinstance(created, dict) else created}.")
+          for wf_name, wf_file in targets:
+              st_r, runs_data = api("GET", f"/repos/{REPO}/actions/workflows/{wf_file}/runs?branch=dev&event=push&status=completed&per_page=5")
+              if st_r != 200 or not isinstance(runs_data, dict):
+                  print(f"[{wf_name}] Failed to list completed runs: status={st_r}")
+                  continue
+              latest = None
+              for r in runs_data.get("workflow_runs") or []:
+                  if r.get("conclusion") in ("success", "failure", "timed_out"):
+                      latest = r
+                      break
+              if not latest:
+                  print(f"[{wf_name}] No completed success/failure/timed_out push run on dev yet.")
+                  continue
+              reconcile_workflow(
+                  wf_name,
+                  wf_file,
+                  str(latest.get("id") or ""),
+                  latest.get("html_url") or "",
+                  latest.get("conclusion") or "",
+                  latest.get("head_sha") or "",
+              )
           PY
