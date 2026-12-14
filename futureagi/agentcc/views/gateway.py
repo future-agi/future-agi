@@ -693,12 +693,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        permissions = list(super().get_permissions())
         if self.action == "test_playground":
             # The playground mints a gateway key for the user, so a session
             # support started for the user may not run it, as with key create.
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _current_org(self, request):
         return getattr(request, "organization", None)
