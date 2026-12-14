@@ -437,7 +437,7 @@ def sdk_protect_post(auth_client, protect_template, gateway):
                 return_value=None,
             ),
             patch(
-                "sdk.views.evaluations.turing_oss_gate_response",
+                "tfc.ee_gates.turing_oss_gate_response",
                 return_value=None,
             ),
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),

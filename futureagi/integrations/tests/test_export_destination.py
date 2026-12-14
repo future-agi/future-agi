@@ -302,9 +302,8 @@ class TestEditTheDestination:
             auth_client, connection, {"host_url": "https://eu.i.posthog.com"}, service
         )
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST, response.json()
-        assert (
-            "Reconnect this integration to change its host URL."
-            in json.dumps(response.json())
+        assert "Reconnect this integration to change its host URL." in json.dumps(
+            response.json()
         )
         service.validate_credentials.assert_not_called()
         connection.refresh_from_db()
@@ -326,9 +325,8 @@ class TestEditTheDestination:
             service,
         )
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert (
-            "Reconnect this integration to change its host URL."
-            in json.dumps(response.json())
+        assert "Reconnect this integration to change its host URL." in json.dumps(
+            response.json()
         )
         connection.refresh_from_db()
         assert (connection.host_url, connection.display_name) == (
