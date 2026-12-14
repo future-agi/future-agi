@@ -1110,7 +1110,7 @@ def delete_project(observe_project, monkeypatch):
     from tracer.services import project_deletion
 
     monkeypatch.setattr(
-        project_deletion, "publish_project_invalidation", lambda _: None
+        project_deletion, "publish_project_invalidation", lambda *_, **__: None
     )
     monkeypatch.setattr(
         project_deletion, "invalidate_pii_cache_on_commit", lambda _: None

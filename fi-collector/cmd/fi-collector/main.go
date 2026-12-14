@@ -727,7 +727,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission, usage)
+	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

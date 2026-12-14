@@ -946,8 +946,19 @@ def test_trace_explorer_keeps_the_marker_and_both_callers_refuse(
 ):
     from ai_tools.base import ToolContext
     from ai_tools.tools.web import trace_explorer
+    from model_hub.tests.test_eval_playground_call_recording_gate import (
+        evidence_execute_for,
+    )
     from tracer.models.project import Project
+    from tracer.services import simulation_recordings
 
+    # The explorer reads every stored row of the span's trace for recording
+    # evidence: one plain span that links no simulation call.
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for({TRACE_ID: [({}, {})]}),
+    )
     project = Project.objects.create(
         name=f"explorer-{uuid.uuid4()}",
         organization=organization,

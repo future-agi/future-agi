@@ -241,6 +241,10 @@
           ],
           "description": "[FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data)."
         },
+        "hostedSandboxMaxConcurrent": {
+          "type": "integer",
+          "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
+        },
         "email": {
           "type": "object",
           "additionalProperties": false,

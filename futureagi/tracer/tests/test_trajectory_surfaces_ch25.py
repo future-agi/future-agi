@@ -252,7 +252,9 @@ class _Analytics:
         self.native = native
         self.statements: list[str] = []
 
-    def execute_ch_query(self, sql, params=None, timeout_ms=None, settings=None):
+    def execute_ch_query(
+        self, sql, params=None, timeout_ms=None, settings=None, **_server_caps
+    ):
         self.statements.append(sql)
         rows, columns = self.native.execute(sql, params or None, with_column_types=True)
         names = [name for name, _type in columns]

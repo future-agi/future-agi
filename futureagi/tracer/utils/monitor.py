@@ -20,6 +20,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -226,7 +227,10 @@ def _send_slack_notification(
 
     try:
         # The path carries a Slack token; keep it out of HTTP spans and errors.
-        with suppress_http_instrumentation():
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
             post_webhook(
                 url,
                 json={"blocks": blocks},

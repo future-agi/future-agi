@@ -11,6 +11,8 @@ from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
+from simulate.services.harness_agent_versions import environment_owned
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.utils.session_comparison import (
     merge_span_attrs,
     parse_voice_span_transcripts,
@@ -269,8 +271,17 @@ def _update_agent_definition(
     voice_config: dict | None = None,
 ) -> None:
     """Update agent definition fields if any have changed.
-    Creates a new version only when something actually changed.
+    Creates a new version only when something actually changed. An agent an
+    environment manages is refused with 409 managed_by_environment.
     """
+    # An environment made this agent and decides its versions; a change from here
+    # would rewrite it outside that environment.
+    if environment_owned(agent_def.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     desired = {
         "agent_name": agent_name,
         "description": agent_description,

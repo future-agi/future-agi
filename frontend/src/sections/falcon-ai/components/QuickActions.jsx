@@ -22,7 +22,7 @@ const QUICK_ACTIONS = [
     icon: "solar:database-linear",
     label: "Build a dataset",
     prompt:
-      "Build a dataset from my traces in [time range — e.g. last 7 days, this month]. Filter to traces where [filter criteria — e.g. user input mentions a keyword, latency exceeds X, evaluation score below Y]. Pull [which fields to extract — e.g. user message, retrieved context, tool calls, final response] into separate columns. I want to use it for [purpose — e.g. regression testing, fine-tuning, eval baseline].",
+      "Build a dataset from my traces in [time range — e.g. last 7 days, this month]. Filter to traces where [filter criteria — e.g. status is error, user input mentions a keyword, evaluation score below Y]. Pull [which fields to extract — e.g. user message, retrieved context, tool calls, final response] into separate columns. I want to use it for [purpose — e.g. regression testing, fine-tuning, eval baseline].",
   },
   {
     icon: "solar:checklist-minimalistic-linear",

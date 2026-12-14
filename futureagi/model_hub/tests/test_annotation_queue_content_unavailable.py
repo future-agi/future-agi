@@ -351,7 +351,7 @@ class TestItemsNotVisibleIsNotADeletedSource:
         assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
         assert resp["Retry-After"] == "5"
 
-    def test_other_clickhouse_errors_keep_exporting_the_items_as_deleted(
+    def test_other_clickhouse_errors_fail_the_export_as_unavailable(
         self, auth_client, organization, workspace, user
     ):
         project = _project(organization, workspace)
@@ -360,8 +360,9 @@ class TestItemsNotVisibleIsNotADeletedSource:
         for span in spans:
             _span_item(organization, workspace, queue, span, project)
 
-        # Only a trajectory read error fails an export; a ClickHouse outage
-        # keeps the fail-open read it had before.
+        # A ClickHouse outage fails the export too (the strict export read
+        # cannot establish its sources), never exports the items as deleted.
+        # It is the export's own 503, not the trajectory store's.
         with mock.patch(
             CH_READER_PATH, return_value=_SpanReadsFailReaderCM(list(spans))
         ):
@@ -369,10 +370,11 @@ class TestItemsNotVisibleIsNotADeletedSource:
                 f"{QUEUE_URL}{queue.id}/export/", {"export_format": "json"}
             )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        rows = _result(resp)
-        assert len(rows) == len(spans)
-        assert all(row["source"].get("deleted") is True for row in rows)
+        assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
+        assert "Retry-After" not in resp
+        assert (
+            resp.data["message"] == "Export is temporarily unavailable. Please retry."
+        )
 
 
 @pytest.mark.django_db

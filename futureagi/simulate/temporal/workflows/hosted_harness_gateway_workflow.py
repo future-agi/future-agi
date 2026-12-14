@@ -178,16 +178,27 @@ class HostedHarnessGatewayWorkflow:
                     )
                 turns += 1
                 if self.cancel_requested:
-                    outcome = await workflow.execute_activity(
-                        "cancel_hosted_harness_attempt",
-                        attempt_input,
-                        task_queue=QUEUE_RUNNER,
-                        # Fits the guest's 120 s shutdown window and the delete; see
-                        # the budget above _CANCEL_SEAL_CAP_SECONDS.
-                        start_to_close_timeout=timedelta(minutes=6),
-                        retry_policy=RetryPolicy(maximum_attempts=3),
-                        result_type=HostedHarnessPollOutput,
-                    )
+                    try:
+                        outcome = await workflow.execute_activity(
+                            "cancel_hosted_harness_attempt",
+                            attempt_input,
+                            task_queue=QUEUE_RUNNER,
+                            # Fits the guest's 120 s shutdown window and the delete; see
+                            # the budget above _CANCEL_SEAL_CAP_SECONDS.
+                            start_to_close_timeout=timedelta(minutes=6),
+                            retry_policy=RetryPolicy(maximum_attempts=3),
+                            result_type=HostedHarnessPollOutput,
+                        )
+                    except ActivityError as exc:
+                        if isinstance(exc.cause, CancelledError):
+                            raise
+                        workflow.logger.warning(
+                            "Hosted harness cancel temporarily unavailable for attempt %s: %s",
+                            attempt_id,
+                            exc,
+                        )
+                        await workflow.sleep(timedelta(seconds=15))
+                        continue
                     if outcome.done:
                         return HostedHarnessGatewayOutput(
                             job_id=input.job_id, state=outcome.state

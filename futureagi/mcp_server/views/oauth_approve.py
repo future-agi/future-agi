@@ -242,7 +242,9 @@ class MCPOAuthApproveView(APIView):
             str(existing_connection.id) if existing_connection is not None else None
         )
         connection_generation = (
-            ensure_connection_generation(existing_connection.id)
+            ensure_connection_generation(
+                existing_connection.id, connection=existing_connection
+            )
             if existing_connection is not None
             else None
         )
