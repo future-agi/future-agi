@@ -694,3 +694,64 @@ class TestApiKeyCreatedFromFalcon:
         )
         assert len(follow_up_requests) == 1
         assert values_in(follow_up_requests[0]) == []
+
+    @pytest.mark.asyncio
+    async def test_refuses_globally_registered_tool_outside_mode_tool_list(
+        self, falcon_context, conversation
+    ):
+        from ai_tools.registry import registry as global_registry
+
+        # Ensure revoke_api_key is in the global registry, while the mode only
+        # exposes an empty/narrow tool list.
+        assert global_registry.get("revoke_api_key") is not None
+
+        agent = AgentLoop(falcon_context, conversation)
+        turn = 0
+
+        async def mock_stream(messages, tools=None):
+            nonlocal turn
+            turn += 1
+            if turn == 1:
+                yield {
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_out_of_mode",
+                                        "function": {
+                                            "name": "revoke_api_key",
+                                            "arguments": '{"api_key_id": "00000000-0000-0000-0000-000000000000"}',
+                                        },
+                                    }
+                                ]
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "model": "test-model",
+                }
+            else:
+                yield {
+                    "choices": [
+                        {
+                            "delta": {"content": "Cannot run that tool."},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "model": "test-model",
+                }
+
+        agent.llm_client.stream_completion = mock_stream
+        with (
+            patch("ee.falcon_ai.agent.load_tools_for_mode", return_value=[]),
+            patch.object(agent, "_load_mcp_tools", AsyncMock(return_value=[])),
+            patch.object(global_registry.get("revoke_api_key"), "run") as mock_run,
+        ):
+            result = await agent.run(
+                "Explain this trace", [], AsyncMock(), context_page="tracing"
+            )
+
+        mock_run.assert_not_called()
+        assert result["content"] == "Cannot run that tool."
