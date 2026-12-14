@@ -153,6 +153,7 @@ const EditEvaluation = ({
           {}),
       },
       mapping: evalConfig.mapping || evalConfig.config?.mapping || {},
+      params: evalConfig.params || evalConfig.config?.params || {},
       outputType: evalConfig.output_type || evalConfig.outputType,
       userEvalId: evalConfig.id,
     };
@@ -181,6 +182,7 @@ const EditEvaluation = ({
         mapping: cfg.mapping || {},
         config: cfg.config || {},
         description: cfg.description ?? "",
+        ...(cfg.params && Object.keys(cfg.params).length ? { params: cfg.params } : {}),
         ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
       },
       // Experiment evals have source_id=experiment.id, not dataset_id.

@@ -1351,7 +1351,6 @@ def accept_invitation_mail(request, uidb64, token):
 
             # Accept the invite before activating the account so accept() sees
             # whether the account has ever been active before this link.
-            was_active = user.is_active
             try:
                 invite.accept(user)
             except ValueError:
@@ -1362,9 +1361,10 @@ def accept_invitation_mail(request, uidb64, token):
 
             # accept() stored the invited workspace in config with its own
             # UPDATE; re-read so the save below does not put the old config back.
+            # An account that is already active (the signed-in invitee) keeps
+            # its password; only a first activation sets it.
             user.refresh_from_db()
-            # An account that was already active keeps its password.
-            if not was_active:
+            if not user.is_active:
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token

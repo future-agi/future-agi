@@ -8037,10 +8037,21 @@ export interface AddItemsApi {
   project_id?: string;
 }
 
+export interface QueueAddItemsErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  source_type?: string;
+  /** @minLength 1 */
+  source_id?: string;
+  /** @minLength 1 */
+  code?: string;
+}
+
 export interface QueueAddItemsResultApi {
   added: number;
   duplicates: number;
-  errors: string[];
+  errors: QueueAddItemsErrorApi[];
   /** @minLength 1 */
   queue_status: string;
   total_matching?: number;
@@ -65255,6 +65266,10 @@ export type ModelHubAnnotationQueuesItemsListParams = {
   assigned_to?: string;
   review_status?: string;
   ordering?: ModelHubAnnotationQueuesItemsListOrdering;
+  /**
+   * @minimum 1
+   */
+  page_size?: number;
 };
 
 export type ModelHubAnnotationQueuesItemsListOrdering =

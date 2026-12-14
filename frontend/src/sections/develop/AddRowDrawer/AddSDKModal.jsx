@@ -164,7 +164,7 @@ const AddSDKModal = ({ open, onClose, datasetId, closeDrawer }) => {
             </IconButton>
           </Box>
           <Box sx={{}}>
-            <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+            <HelperText text="Datasets can be used for evals, prompt experimentation, or fine-tuning." />
           </Box>
         </Box>
         {isFetching ? (

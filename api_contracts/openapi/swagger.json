@@ -20635,6 +20635,13 @@
                             "created_at",
                             "-created_at"
                         ]
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -146511,6 +146518,34 @@
                 }
             }
         },
+        "QueueAddItemsError": {
+            "required": [
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "QueueAddItemsResult": {
             "required": [
                 "added",
@@ -146531,8 +146566,7 @@
                 "errors": {
                     "type": "array",
                     "items": {
-                        "type": "string",
-                        "minLength": 1
+                        "$ref": "#/definitions/QueueAddItemsError"
                     }
                 },
                 "queue_status": {

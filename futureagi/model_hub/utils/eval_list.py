@@ -311,6 +311,7 @@ def build_user_eval_list_items(
     user_evals: Iterable, *, is_experiment_scope: bool = False
 ) -> list[dict]:
     """Build the canonical user-eval item shape used by get_evals_list."""
+    from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
     from model_hub.utils.evals import NOT_UI_EVALS
 
@@ -330,7 +331,9 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or template.name in NOT_UI_EVALS:
+        if not template or (
+            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
+        ):
             continue
 
         run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}
@@ -353,7 +356,12 @@ def build_user_eval_list_items(
             "status": (
                 column_status_map.get(str(user_eval.id)) or user_eval.status
                 if is_experiment_scope
-                else user_eval.status
+                else (
+                    column_status_map.get(str(user_eval.id))
+                    if column_status_map.get(str(user_eval.id))
+                    in (StatusType.FAILED.value, StatusType.PARTIAL_COMPLETED.value)
+                    else user_eval.status
+                )
             ),
             "eval_type": template.eval_type or "agent",
             "template_type": template.template_type or "single",

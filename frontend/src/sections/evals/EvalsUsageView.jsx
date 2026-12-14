@@ -10,6 +10,7 @@ import { preventHeaderSelection } from "src/utils/utils";
 import axios, { endpoints } from "src/utils/axios";
 import { Box, Button, Typography, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -269,13 +270,7 @@ const EvalsUsageView = () => {
   return (
     <EvalsWrapper currentTab="usage">
       <ShowComponent condition={hasData}>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
+        <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
           <FormSearchField
             size="small"
             placeholder="Search"
@@ -285,6 +280,7 @@ const EvalsUsageView = () => {
             searchQuery={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
+          <Box sx={{ flex: 1 }} />
           <Box>
             <Button
               variant="contained"
@@ -297,7 +293,7 @@ const EvalsUsageView = () => {
               Create Evaluation
             </Button>
           </Box>
-        </Box>
+        </ListToolbar>
         <Box
           className="ag-theme-quartz"
           style={{ height: "calc(100% - 40px)", paddingTop: "12px" }}
