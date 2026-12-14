@@ -48,6 +48,14 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.step_up import (
+    StepUpPasskeyOptionsView,
+    StepUpPasskeyVerifyView,
+    StepUpPasswordView,
+    StepUpSSOCallbackView,
+    StepUpSSOStartView,
+    StepUpStatusView,
+)
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -339,6 +347,24 @@ config_urls = [
 
 # 2FA Management
 two_factor_urls = [
+    path("step-up/status/", StepUpStatusView.as_view(), name="step_up_status"),
+    path("step-up/password/", StepUpPasswordView.as_view(), name="step_up_password"),
+    path(
+        "step-up/passkey/options/",
+        StepUpPasskeyOptionsView.as_view(),
+        name="step_up_passkey_options",
+    ),
+    path(
+        "step-up/passkey/verify/",
+        StepUpPasskeyVerifyView.as_view(),
+        name="step_up_passkey_verify",
+    ),
+    path("step-up/sso/start/", StepUpSSOStartView.as_view(), name="step_up_sso_start"),
+    path(
+        "step-up/sso/callback/",
+        StepUpSSOCallbackView.as_view(),
+        name="step_up_sso_callback",
+    ),
     path("2fa/status/", TwoFactorStatusView.as_view(), name="2fa_status"),
     path("2fa/totp/setup/", TOTPSetupView.as_view(), name="2fa_totp_setup"),
     path("2fa/totp/confirm/", TOTPConfirmView.as_view(), name="2fa_totp_confirm"),
