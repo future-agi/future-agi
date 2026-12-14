@@ -255,7 +255,7 @@ func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
 		want  bool
 	}{
 		{[]*bool{&strict}, true}, {[]*bool{&loose}, false}, {[]*bool{nil}, false},
-		{[]*bool{&strict, &strict}, true}, {[]*bool{&strict, &loose}, false},
+		{[]*bool{&strict, &strict}, true},
 	} {
 		req := &models.ChatCompletionRequest{Model: "command-r-plus", Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}}}
 		for i, flag := range tc.flags {

@@ -557,3 +557,137 @@ func TestToolChoice_ExplicitFunctionWithoutNameIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// Cohere v2 exposes strict_tools only at request scope. Any active declaration
+// set that mixes strict and non-strict functions is refused with 400 before
+// contacting upstream rather than silently dropping strictness.
+func TestToolPolicy_MixedStrictToolsRefused(t *testing.T) {
+	const (
+		mixedTrueFalse  = `[{"type":"function","function":{"name":"strict_tool","parameters":{"type":"object"},"strict":true}},{"type":"function","function":{"name":"loose_tool","parameters":{"type":"object"},"strict":false}}]`
+		mixedTrueNil    = `[{"type":"function","function":{"name":"strict_tool","parameters":{"type":"object"},"strict":true}},{"type":"function","function":{"name":"loose_tool","parameters":{"type":"object"}}}]`
+		mixedLooseFirst = `[{"type":"function","function":{"name":"loose_tool","parameters":{"type":"object"},"strict":false}},{"type":"function","function":{"name":"strict_tool","parameters":{"type":"object"},"strict":true}}]`
+		mixedTypeless   = `[{"function":{"name":"strict_tool","parameters":{"type":"object"},"strict":true}},{"function":{"name":"loose_tool","parameters":{"type":"object"}}}]`
+	)
+	cases := []struct {
+		name   string
+		model  string
+		tools  string
+		choice string
+	}{
+		{"true+false absent", toolChoiceSupportedModel, mixedTrueFalse, ``},
+		{"true+false null", toolChoiceSupportedModel, mixedTrueFalse, `null`},
+		{"true+false auto", toolChoiceSupportedModel, mixedTrueFalse, `"auto"`},
+		{"true+false native auto", toolChoiceSupportedModel, mixedTrueFalse, `{"type":"auto"}`},
+		{"true+false required", toolChoiceSupportedModel, mixedTrueFalse, `"required"`},
+		{"true+false native any", toolChoiceSupportedModel, mixedTrueFalse, `{"type":"any"}`},
+		{"true+false allowed_tools auto both", toolChoiceSupportedModel, mixedTrueFalse, `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"strict_tool"}},{"type":"function","function":{"name":"loose_tool"}}]}}`},
+		{"true+false allowed_tools required both", toolChoiceSupportedModel, mixedTrueFalse, `{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"strict_tool"}},{"type":"function","function":{"name":"loose_tool"}}]}}`},
+		{"true+nil absent", toolChoiceSupportedModel, mixedTrueNil, ``},
+		{"true+nil auto", toolChoiceSupportedModel, mixedTrueNil, `"auto"`},
+		{"loose-first absent", toolChoiceSupportedModel, mixedLooseFirst, ``},
+		{"typeless auto", toolChoiceSupportedModel, mixedTypeless, `"auto"`},
+		{"non-choice model absent", "command-r-plus", mixedTrueFalse, ``},
+		{"non-choice model auto", "command-r-plus", mixedTrueFalse, `"auto"`},
+	}
+	for _, tc := range cases {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			} else {
+				name += "/non-stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, _ := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequestFor(t, tc.model, tc.tools, tc.choice, ``)
+				err := sendToolChoice(p, req, stream)
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want *models.APIError", err)
+				}
+				if apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" || !apiErr.IsToolRefusal() || !routing.IsGatewayToolRefusal(err) {
+					t.Fatalf("got status %d code %q refusal=%v routing=%v, want marked 400 unsupported_tool_policy", apiErr.Status, apiErr.Code, apiErr.IsToolRefusal(), routing.IsGatewayToolRefusal(err))
+				}
+				if strings.Contains(apiErr.Message, "strict_tool") || strings.Contains(apiErr.Message, "loose_tool") {
+					t.Errorf("error message echoes tool names: %q", apiErr.Message)
+				}
+				if calls.Load() != 0 {
+					t.Fatalf("refused request reached upstream %d time(s)", calls.Load())
+				}
+			})
+		}
+	}
+}
+
+// When tool_choice prohibits any call (none) or narrows declarations to a
+// uniform strictness subset (named or allowed_tools selecting one tool), a
+// mixed tool list can be represented faithfully upstream and succeeds.
+func TestToolPolicy_MixedStrictToolsAllowedWhenUniformOrNone(t *testing.T) {
+	const mixed = `[{"type":"function","function":{"name":"strict_tool","parameters":{"type":"object"},"strict":true}},{"type":"function","function":{"name":"loose_tool","parameters":{"type":"object"},"strict":false}}]`
+	cases := []struct {
+		name       string
+		model      string
+		choice     string
+		wantStrict bool
+		wantChoice string
+		wantTools  []string
+	}{
+		{"none", toolChoiceSupportedModel, `"none"`, false, "NONE", []string{"strict_tool", "loose_tool"}},
+		{"native none", toolChoiceSupportedModel, `{"type":"none"}`, false, "NONE", []string{"strict_tool", "loose_tool"}},
+		{"none non-choice model", "command-r-plus", `"none"`, false, "", nil},
+		{"named strict tool", toolChoiceSupportedModel, `{"type":"function","function":{"name":"strict_tool"}}`, true, "REQUIRED", []string{"strict_tool"}},
+		{"named loose tool", toolChoiceSupportedModel, `{"type":"function","function":{"name":"loose_tool"}}`, false, "REQUIRED", []string{"loose_tool"}},
+		{"allowed_tools auto strict only", toolChoiceSupportedModel, `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"strict_tool"}}]}}`, true, "", []string{"strict_tool"}},
+		{"allowed_tools required loose only", toolChoiceSupportedModel, `{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"loose_tool"}}]}}`, false, "REQUIRED", []string{"loose_tool"}},
+	}
+	for _, tc := range cases {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			} else {
+				name += "/non-stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, body := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequestFor(t, tc.model, mixed, tc.choice, ``)
+				if err := sendToolChoice(p, req, stream); err != nil {
+					t.Fatalf("request failed: %v", err)
+				}
+				if calls.Load() != 1 {
+					t.Fatalf("upstream calls = %d, want 1", calls.Load())
+				}
+				var wire struct {
+					StrictTools bool    `json:"strict_tools"`
+					ToolChoice  *string `json:"tool_choice"`
+					Tools       []struct {
+						Function struct {
+							Name string `json:"name"`
+						} `json:"function"`
+					} `json:"tools"`
+				}
+				if err := json.Unmarshal([]byte(body.Load().(string)), &wire); err != nil {
+					t.Fatalf("decoding upstream body: %v", err)
+				}
+				if wire.StrictTools != tc.wantStrict {
+					t.Errorf("strict_tools = %v, want %v (body=%s)", wire.StrictTools, tc.wantStrict, body.Load())
+				}
+				switch {
+				case tc.wantChoice == "" && wire.ToolChoice != nil:
+					t.Errorf("tool_choice = %q, want absent", *wire.ToolChoice)
+				case tc.wantChoice != "" && (wire.ToolChoice == nil || *wire.ToolChoice != tc.wantChoice):
+					t.Errorf("tool_choice = %v, want %q", wire.ToolChoice, tc.wantChoice)
+				}
+				var got []string
+				for _, tool := range wire.Tools {
+					got = append(got, tool.Function.Name)
+				}
+				if strings.Join(got, ",") != strings.Join(tc.wantTools, ",") {
+					t.Errorf("tools = %v, want %v", got, tc.wantTools)
+				}
+			})
+		}
+	}
+}
