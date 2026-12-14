@@ -1,4 +1,5 @@
 import binascii
+import hashlib
 import ipaddress
 import os
 from datetime import timedelta
@@ -813,6 +814,59 @@ def _signs_in_with_sso(user) -> bool:
     ).exists()
 
 
+PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS = 60
+PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS = 86400
+PASSWORD_RESET_ACCOUNT_DAILY_LIMIT = 5
+
+
+def _password_reset_email_hash(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+
+
+def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None, str]:
+    """Enforce address-independent per-account cooldown and daily cap for
+    password-reset emails. Returns ``(reason, email_hash)`` where ``reason`` is
+    ``None`` when allowed, or one of ``'cooldown'``, ``'daily_limit'``, or
+    ``'cache_unavailable'`` when suppressed."""
+    email_hash = _password_reset_email_hash(email)
+    cooldown_seconds = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS",
+            PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS,
+        )
+    )
+    daily_limit = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_DAILY_LIMIT",
+            PASSWORD_RESET_ACCOUNT_DAILY_LIMIT,
+        )
+    )
+    cooldown_key = f"pw_reset:cooldown:{email_hash}"
+    daily_key = f"pw_reset:daily:{email_hash}"
+    try:
+        if cooldown_seconds > 0 and not cache.add(cooldown_key, 1, cooldown_seconds):
+            return "cooldown", email_hash
+        if daily_limit > 0:
+            cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+            try:
+                count = cache.incr(daily_key)
+            except ValueError:
+                cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+                count = cache.incr(daily_key)
+            if count > daily_limit:
+                return "daily_limit", email_hash
+    except Exception as exc:
+        logger.exception(
+            "password_reset_rate_limit_cache_unavailable",
+            email_hash=email_hash,
+            error_type=type(exc).__name__,
+        )
+        return "cache_unavailable", email_hash
+    return None, email_hash
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
@@ -863,6 +917,34 @@ def initiate_password_reset(request):
                         {"message": oss_reset_unavailable_message()}
                     )
 
+                # Enforce an address-independent per-account cooldown and daily
+                # cap before issuing a token or sending mail. When suppressed,
+                # return the identical generic response so account status is
+                # never disclosed.
+                if not (is_oss() and oss_reset_link_in_response()):
+                    limit_reason, email_hash = (
+                        _check_and_record_password_reset_rate_limit(email)
+                    )
+                    if limit_reason is not None:
+                        logger.warning(
+                            "password_reset_account_rate_limited",
+                            reason=limit_reason,
+                            email_hash=email_hash,
+                        )
+                        return _gm.success_response(
+                            {
+                                "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
+                            }
+                        )
+
+                # Revoke any prior active password-reset tokens for this account
+                # so repeated requests do not accumulate live reset tokens.
+                AuthToken.objects.filter(
+                    user=user,
+                    auth_origin=PASSWORD_RESET_ORIGIN,
+                    is_active=True,
+                ).update(is_active=False)
+
                 # Send reset password email
                 # Generate a token
                 access_token = AuthToken.objects.create(
@@ -900,17 +982,25 @@ def initiate_password_reset(request):
                         }
                     )
 
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+                try:
+                    email_helper(
+                        "Reset Password",
+                        "reset_password.html",
+                        {
+                            "uid": str(uidb64),
+                            "token": token,
+                            "app_url": settings.APP_URL,
+                            "ssl": ssl,
+                        },
+                        [user.email],
+                    )
+                except Exception as exc:  # noqa: BLE001 — keep response uniform across addresses
+                    logger.warning(
+                        "password_reset_email_send_failed",
+                        user_id=str(user.id),
+                        reset_token_id=str(access_token.id),
+                        error_type=type(exc).__name__,
+                    )
 
                 return _gm.success_response(
                     {

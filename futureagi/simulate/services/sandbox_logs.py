@@ -2523,6 +2523,39 @@ def _format_tool_counts(counts: Mapping[str, Any], *, max_items: int = 10) -> st
     return ", ".join(shown)
 
 
+def _readiness_check_line(
+    check: Mapping[str, Any], report: Mapping[str, Any]
+) -> tuple[str, str]:
+    """One log line (message, level) for a stored readiness check.
+
+    Stored checks carry ``id``/``label``/``status`` (passed, failed or skipped)
+    and closed-set reason codes, never free-text details. A failed check gets
+    the same secret-safe reason the version check shows, so the row says what
+    failed and what to do; a skipped check is not an error.
+    """
+    from simulate.services.agent_version_steps import preflight_failure_message
+
+    legacy_message = str(check.get("message") or "").strip()
+    status = str(check.get("status") or "")
+    passed = check.get("ok") is True or status == "passed"
+    if legacy_message:
+        return legacy_message, "info" if passed or status == "skipped" else "error"
+    label = (
+        str(check.get("label") or check.get("name") or "").strip()
+        or str(check.get("id") or "").replace("_", " ").strip().capitalize()
+        or "Readiness check"
+    )
+    if passed:
+        return f"Check passed: {label}", "info"
+    if status == "skipped":
+        return f"Check skipped: {label}", "info"
+    # Report-wide ``error``/``missing`` describe the whole run, not this check:
+    # drop them so the reason names this check's own problem.
+    scoped = {k: v for k, v in report.items() if k not in ("error", "missing")}
+    reason = preflight_failure_message(scoped, failed_check=check)
+    return f"Check failed: {label}. {reason}", "error"
+
+
 def _reading_diagnostic_entries(
     reading: Mapping[str, Any],
     *,
@@ -3140,13 +3173,12 @@ def build_version_preflight_sandbox_logs(
                 for c_idx, chk in enumerate(checks):
                     if not isinstance(chk, Mapping):
                         continue
-                    c_ok = chk.get("ok") is True or chk.get("status") == "passed"
-                    c_msg = str(chk.get("message") or chk.get("name") or "Check")
+                    c_msg, c_level = _readiness_check_line(chk, report)
                     read_entries.append(
                         _make_entry(
                             entry_id=f"pf-check-{c_idx + 1}",
                             message=c_msg,
-                            level="info" if c_ok else "error",
+                            level=c_level,
                             source="system",
                             ts=ts,
                             ts_ms=ts_ms,

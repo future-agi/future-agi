@@ -434,8 +434,8 @@ def _livekit_room_request(
     api_secret: str,
     method: str,
     body: Mapping[str, Any],
+    customer_url: bool = False,
 ) -> dict[str, Any]:
-    target_url = f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}"
     headers = {
         "Authorization": (
             "Bearer "
@@ -447,6 +447,22 @@ def _livekit_room_request(
         ),
         "Content-Type": "application/json",
     }
+    if customer_url:
+        # A customer's own LiveKit server: the same guard as the credential check.
+        # Only a public https origin is accepted, its address is checked as the
+        # connection is made, no proxy is used and a redirect is refused, never
+        # followed. ``url`` must already be the origin from ``_livekit_base_url``.
+        from simulate.services.harness_credential_probes import _livekit_call
+
+        return _livekit_call(
+            url,
+            headers,
+            "RoomService",
+            method,
+            body,
+            time.perf_counter() + _LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+        )
+    target_url = f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}"
     if requests.post is not _REAL_REQUESTS_POST:
         response = requests.post(
             target_url,
@@ -486,9 +502,32 @@ def _livekit_room_request(
     return payload if isinstance(payload, dict) else {}
 
 
+def _listed_rooms(response: Mapping[str, Any]) -> list[Any]:
+    # A customer server may answer anything; a non-list never crashes cleanup.
+    rooms = response.get("rooms")
+    return rooms if isinstance(rooms, list) else []
+
+
 def cleanup_livekit_rooms(
-    *, room_prefixes: tuple[str, ...], url: str, api_key: str, api_secret: str
+    *,
+    room_prefixes: tuple[str, ...],
+    url: str,
+    api_key: str,
+    api_secret: str,
+    customer_url: bool = False,
 ) -> HostedPhoneRoomCleanup:
+    """Delete the rooms that start with ``room_prefixes`` and verify none remain.
+
+    ``customer_url`` marks a URL the customer supplied (a LiveKit target's own
+    server). It must be a public https/wss server; a private, loopback or
+    metadata address, or a redirect, raises ``SsrfBlocked`` / ``HTTPError``
+    before any room call is answered. The platform URL is operator-set and keeps
+    the plain path.
+    """
+    if customer_url:
+        from simulate.services.harness_credential_probes import _livekit_base_url
+
+        url = _livekit_base_url(url)
     matched: list[str] = []
     deleted: list[str] = []
     deletion_errors: dict[str, Exception] = {}
@@ -496,12 +535,13 @@ def cleanup_livekit_rooms(
         url=url,
         api_key=api_key,
         api_secret=api_secret,
+        customer_url=customer_url,
         method="ListRooms",
         body={},
     )
     matched = sorted(
         str(room.get("name") or "")
-        for room in response.get("rooms", [])
+        for room in _listed_rooms(response)
         if isinstance(room, Mapping)
         and str(room.get("name") or "").startswith(room_prefixes)
     )
@@ -511,6 +551,7 @@ def cleanup_livekit_rooms(
                 url=url,
                 api_key=api_key,
                 api_secret=api_secret,
+                customer_url=customer_url,
                 method="DeleteRoom",
                 body={"room": room_name},
             )
@@ -522,12 +563,13 @@ def cleanup_livekit_rooms(
         url=url,
         api_key=api_key,
         api_secret=api_secret,
+        customer_url=customer_url,
         method="ListRooms",
         body={},
     )
     remaining = sorted(
         str(room.get("name") or "")
-        for room in verification.get("rooms", [])
+        for room in _listed_rooms(verification)
         if isinstance(room, Mapping)
         and str(room.get("name") or "").startswith(room_prefixes)
     )

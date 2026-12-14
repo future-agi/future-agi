@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from time import time
+from time import monotonic, time
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -28,6 +28,10 @@ from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RESPONSE_HEADERS_TO_SKIP,
+    RelayDeadlineExceededError,
+    RelayResponseTooLargeError,
+    read_bounded_response,
+    relay_deadline_guard,
     sandbox_preview,
     target_url,
 )
@@ -37,6 +41,8 @@ logger = logging.getLogger("simulate.hosted_harness_ingress")
 _TOKEN_SALT = "futureagi.hosted-harness-ingress.v1"
 _TOKEN_MAX_AGE_SECONDS = 86400
 _RELAY_TIMEOUT = (10.0, 30.0)
+_RELAY_DEADLINE_SECONDS = 60.0
+_DEFAULT_REQUESTS_REQUEST = requests.request
 _CLOSED_STATES = frozenset(
     {
         HostedHarnessAttempt.State.CLEANING_UP,
@@ -202,24 +208,79 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
     if len(body) > MAX_REQUEST_BYTES:
         return HttpResponse("request body is too large", status=413)
 
+    upstream = None
     try:
         preview = sandbox_preview(
             str(attempt.provider_ref),
             grant.port,
             expires_in_seconds=max(60, int(grant.expires_at - time())),
         )
-        upstream = requests.request(
-            request.method,
-            target_url(
-                preview.url,
-                target_path,
-                request.META.get("QUERY_STRING", ""),
-            ),
-            headers=_request_headers(request, preview.headers),
-            data=body,
-            timeout=_RELAY_TIMEOUT,
-            allow_redirects=False,
+        deadline = monotonic() + _RELAY_DEADLINE_SECONDS
+        dest_url = target_url(
+            preview.url,
+            target_path,
+            request.META.get("QUERY_STRING", ""),
         )
+        headers = _request_headers(request, preview.headers)
+        if requests.request is _DEFAULT_REQUESTS_REQUEST:
+            with (
+                requests.Session() as http,
+                relay_deadline_guard(http, deadline, clock=monotonic) as aborted,
+            ):
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise RelayDeadlineExceededError("upstream response timed out")
+                connect_to = min(_RELAY_TIMEOUT[0], remaining)
+                read_to = min(_RELAY_TIMEOUT[1], remaining)
+                try:
+                    upstream = http.request(
+                        request.method,
+                        dest_url,
+                        headers=headers,
+                        data=body,
+                        timeout=(connect_to, read_to),
+                        allow_redirects=False,
+                        stream=True,
+                    )
+                except (requests.RequestException, OSError) as exc:
+                    if aborted.is_set() or monotonic() >= deadline:
+                        raise RelayDeadlineExceededError(
+                            "upstream response timed out"
+                        ) from exc
+                    raise
+                content = read_bounded_response(
+                    upstream,
+                    method=request.method,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    deadline=deadline,
+                    aborted=aborted,
+                    clock=monotonic,
+                )
+                status_code = upstream.status_code
+                upstream_headers = upstream.headers
+        else:
+            upstream = requests.request(
+                request.method,
+                dest_url,
+                headers=headers,
+                data=body,
+                timeout=_RELAY_TIMEOUT,
+                allow_redirects=False,
+                stream=True,
+            )
+            content = read_bounded_response(
+                upstream,
+                method=request.method,
+                max_bytes=MAX_RESPONSE_BYTES,
+                deadline=deadline,
+                clock=monotonic,
+            )
+            status_code = upstream.status_code
+            upstream_headers = upstream.headers
+    except RelayResponseTooLargeError:
+        return HttpResponse("upstream response is too large", status=502)
+    except RelayDeadlineExceededError:
+        return HttpResponse("upstream response timed out", status=504)
     except HostedHarnessError:
         raise
     except requests.RequestException as exc:
@@ -249,11 +310,12 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             status_code=502,
             retryable=True,
         ) from exc
+    finally:
+        if upstream is not None and callable(getattr(upstream, "close", None)):
+            upstream.close()
 
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        return HttpResponse("upstream response is too large", status=502)
-    response = HttpResponse(upstream.content, status=upstream.status_code)
-    for name, value in upstream.headers.items():
+    response = HttpResponse(content, status=status_code)
+    for name, value in upstream_headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value
     return response
