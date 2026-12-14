@@ -30182,7 +30182,6 @@ export const HarnessAgentApiConnector = {
   retell: "retell",
   retell_chat: "retell_chat",
   phone: "phone",
-  http: "http",
   auto: "auto",
   hosted_agent: "hosted_agent",
   mcp_client: "mcp_client",

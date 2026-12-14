@@ -20,6 +20,7 @@ from agentcc.services.outbound_settings import (
     SENSITIVE_KEYS,
     guardrail_env_reference_error,
     guardrail_settings_error,
+    is_plaintext_guardrail_secret,
 )
 from integrations.services.credentials import CredentialManager
 
@@ -48,24 +49,14 @@ def _extract_secrets(checks):
         if not name:
             continue
         check_secrets = {}
-        cfg = check.get("config")
-        if isinstance(cfg, dict):
-            for key in list(cfg.keys()):
-                if (
-                    key in SENSITIVE_KEYS
-                    and cfg[key]
-                    and cfg[key] != ENCRYPTED_SENTINEL
-                ):
-                    check_secrets[key] = cfg[key]
-                    cfg[key] = ENCRYPTED_SENTINEL
-        for key in list(check.keys()):
-            if (
-                key in SENSITIVE_KEYS
-                and check[key]
-                and check[key] != ENCRYPTED_SENTINEL
-            ):
-                check_secrets[key] = check[key]
-                check[key] = ENCRYPTED_SENTINEL
+        places = [check]
+        if isinstance(check.get("config"), dict):
+            places.append(check["config"])
+        for place in places:
+            for key in list(place.keys()):
+                if is_plaintext_guardrail_secret(key, place[key]):
+                    check_secrets[key] = place[key]
+                    place[key] = ENCRYPTED_SENTINEL
         if check_secrets:
             secrets[name] = check_secrets
     return sanitized, secrets
@@ -549,20 +540,36 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             ambiguous = ambiguous_check_names(instance.checks)
             ambiguous |= ambiguous_check_names(checks)
             saved = {
-                check.get("name"): check.get("config")
+                check.get("name"): check
                 for check in (instance.checks or [])
                 if isinstance(check, dict) and check.get("name")
             }
+            # A value saved before its key became sensitive is still plain
+            # text in the stored check; a placeholder sent back keeps it.
+            legacy = {}  # {check_name: {key: plain text}}
             for check in checks:
                 name = check.get("name")
+                saved_check = saved.get(name)
+                if not name or name in ambiguous or not isinstance(saved_check, dict):
+                    continue
+                # Top-level fields and config fields are kept on the same
+                # terms a push fills them (services/config_push.py).
+                if not same_destination(check, saved_check):
+                    continue
                 cfg = check.get("config")
-                if not name or not isinstance(cfg, dict) or name in ambiguous:
-                    continue
-                if not same_destination(cfg, saved.get(name)):
-                    continue
-                for key, value in cfg.items():
-                    if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
-                        preserve.setdefault(name, set()).add(key)
+                saved_cfg = saved_check.get("config")
+                places = [(check, saved_check)]
+                if isinstance(cfg, dict):
+                    if not same_destination(cfg, saved_cfg):
+                        continue
+                    places.append((cfg, saved_cfg))
+                for place, saved_place in places:
+                    for key, value in place.items():
+                        if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
+                            preserve.setdefault(name, set()).add(key)
+                            old = saved_place.get(key)
+                            if is_plaintext_guardrail_secret(key, old):
+                                legacy.setdefault(name, {})[key] = old
 
             sanitized, new_secrets = _extract_secrets(checks)
 
@@ -572,6 +579,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                         new_secrets.setdefault(name, {})[key] = existing_secrets[name][
                             key
                         ]
+                    elif key in legacy.get(name, {}):
+                        new_secrets.setdefault(name, {})[key] = legacy[name][key]
 
             validated_data["checks"] = sanitized
             instance.encrypted_check_configs = (

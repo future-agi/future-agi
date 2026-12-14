@@ -112,6 +112,22 @@ SENSITIVE_KEYS = frozenset(
 ENCRYPTED_SENTINEL = "__encrypted__"
 
 
+def is_plaintext_guardrail_secret(key, value):
+    """Whether a guardrail check field holds a credential stored in plain text.
+
+    The one rule for which check fields are encrypted on save, masked on read
+    and moved out of stored rows: a non-empty string under a SENSITIVE_KEYS
+    name, at a check's top level or in its ``config``. Check names and other
+    fields are never credentials, whatever they are called.
+    """
+    return (
+        key in SENSITIVE_KEYS
+        and isinstance(value, str)
+        and bool(value.strip())
+        and value != ENCRYPTED_SENTINEL
+    )
+
+
 def _has_unsafe_characters(value):
     return any(char.isspace() or ord(char) < 32 or char == "\\" for char in value)
 
