@@ -23,6 +23,9 @@ const closestWithButton = (element) => {
   }
   return node;
 };
+const cardFor = (label) => closestWithButton(screen.getByText(label));
+const editCard = (label) =>
+  fireEvent.click(within(cardFor(label)).getAllByRole("button")[0]);
 
 describe("GuardrailConfigTab", () => {
   it.each([true, false])(
@@ -313,5 +316,148 @@ describe("GuardrailConfigTab, a check stored without an action or a threshold", 
     );
 
     expect(shownOnCard()).toEqual(["Action: block", "Threshold: 0.80"]);
+  });
+});
+
+describe("GuardrailConfigTab contract-clean check payloads", () => {
+  it("omits top-level provider when toggling or configuring model/partner/tool checks", async () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: {
+            "lakera-guard": {
+              enabled: false,
+              action: "block",
+              confidence_threshold: 0.8,
+              provider: "lakera",
+              config: { api_key: "existing-key" },
+            },
+          },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    // Toggle legacy Lakera check -> strips legacy top-level provider
+    fireEvent.click(within(cardFor("Lakera Guard")).getByRole("checkbox"));
+    const afterLakeraToggle = onChange.mock.calls.at(-1)[0];
+    expect(afterLakeraToggle.checks["lakera-guard"]).not.toHaveProperty(
+      "provider",
+    );
+    expect(afterLakeraToggle.checks["lakera-guard"].enabled).toBe(true);
+
+    // Configure Tool permissions via modal -> no top-level provider field
+    editCard("Tool permissions");
+    const dialog = await screen.findByRole("dialog");
+    const toolsInput = within(dialog).getByLabelText(/Tool patterns/i);
+    fireEvent.change(toolsInput, { target: { value: "file_*, db_write" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const afterModalSave = onChange.mock.calls.at(-1)[0];
+    expect(afterModalSave.checks["tool-permissions"]).toEqual({
+      enabled: true,
+      action: "block",
+      confidence_threshold: 0.8,
+      config: {
+        mode: "denylist",
+        tools: "file_*, db_write",
+      },
+    });
+    expect(afterModalSave.checks["tool-permissions"]).not.toHaveProperty(
+      "provider",
+    );
+  });
+
+  it("shows provider summary for saved config.provider without top-level provider", () => {
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: {
+            "tool-permissions": {
+              enabled: true,
+              action: "block",
+              confidence_threshold: 0.8,
+              config: { mode: "denylist", tools: "file_*" },
+            },
+          },
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(
+      within(cardFor("Tool permissions").parentElement).getByText(
+        "tool_permission",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+// OME-2646: the gateway contract refuses a top-level `provider` on a check
+// ("Extra inputs are not permitted"), so nothing the tab builds may carry one.
+describe("GuardrailConfigTab checks carry no top-level provider", () => {
+  const lastChecks = (onChange) => onChange.mock.lastCall[0].checks;
+
+  it.each(["PII detection", "Content moderation", "Prompt injection"])(
+    "turns %s on without a provider key",
+    (label) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+      );
+
+      fireEvent.click(within(cardFor(label)).getByRole("checkbox"));
+
+      const [check] = Object.values(lastChecks(onChange));
+      expect(check).toEqual({
+        action: "block",
+        confidence_threshold: 0.8,
+        enabled: true,
+      });
+    },
+  );
+
+  it("saves a configured partner check without a provider key", async () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    editCard("Lakera Guard");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/API key/), {
+      target: { value: "test-key" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const check = lastChecks(onChange)["lakera-guard"];
+    expect(check).not.toHaveProperty("provider");
+    expect(check.enabled).toBe(true);
+    expect(check.config.api_key).toBe("test-key");
+  });
+
+  it("drops a provider key an older draft saved when the check is toggled", () => {
+    const onChange = vi.fn();
+    const stored = {
+      enabled: true,
+      action: "warn",
+      confidence_threshold: 0.7,
+      provider: "mcp_security",
+    };
+    render(
+      <GuardrailConfigTab
+        guardrails={{ checks: { "mcp-security": stored } }}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(within(cardFor("MCP security")).getByRole("checkbox"));
+
+    expect(lastChecks(onChange)["mcp-security"]).toEqual({
+      enabled: false,
+      action: "warn",
+      confidence_threshold: 0.7,
+    });
   });
 });

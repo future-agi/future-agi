@@ -1515,6 +1515,8 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlAccessErrorApi,
+  RlAccessResponseApi,
   RlEvaluationApi,
   RlEvaluationRequestApi,
   RlRunApi,
@@ -105692,6 +105694,57 @@ export const simulateApiPersonasDuplicate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(personaDuplicateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlAccessReadResponse200 = {
+  data: RlAccessResponseApi;
+  status: 200;
+};
+
+export type simulateApiRlAccessReadResponse404 = {
+  data: RlAccessErrorApi;
+  status: 404;
+};
+
+export type simulateApiRlAccessReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiRlAccessReadResponseSuccess =
+  simulateApiRlAccessReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlAccessReadResponseError = (
+  | simulateApiRlAccessReadResponse404
+  | simulateApiRlAccessReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlAccessReadResponse =
+  | simulateApiRlAccessReadResponseSuccess
+  | simulateApiRlAccessReadResponseError;
+
+export const getSimulateApiRlAccessReadUrl = (environmentId: string) => {
+  return `/simulate/api/rl-access/${environmentId}/`;
+};
+
+/**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const simulateApiRlAccessRead = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlAccessReadResponse> => {
+  return apiMutator<simulateApiRlAccessReadResponse>(
+    getSimulateApiRlAccessReadUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

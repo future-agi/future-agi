@@ -819,14 +819,18 @@ export const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
+  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const provider = cfg.provider || check.provider || meta.provider;
+  const categories = cfg.categories ?? check.categories;
+  const endpoint = cfg.endpoint ?? check.endpoint;
   const parts = [];
-  if (check.provider) parts.push(check.provider);
-  if (check.categories?.length) parts.push(check.categories.join(", "));
-  if (check.endpoint) {
+  if (provider) parts.push(provider);
+  if (categories?.length) parts.push(categories.join(", "));
+  if (endpoint) {
     try {
-      parts.push(new URL(check.endpoint).hostname);
+      parts.push(new URL(endpoint).hostname);
     } catch {
-      parts.push(check.endpoint);
+      parts.push(endpoint);
     }
   }
   return parts.length > 0 ? parts.join(" \u2022 ") : null;
@@ -859,10 +863,20 @@ function checksArrayToObject(checks) {
     const originalName = check.name;
     if (!originalName) continue;
     const catalogName = RULE_TO_CATALOG[originalName] || originalName;
+    const { provider: _legacyProvider, ...cleanCheck } = check;
     // As the Guardrails page reads it (rule-model normalizeGuardrails), so a
     // whole-section save sends an untouched entry back exactly as stored
-    // (useConfigPatch guardrailsForSave).
-    normalized[catalogName] = listEntryAsCheck(check);
+    // (useConfigPatch guardrailsForSave), without legacy top-level provider.
+    const entry = listEntryAsCheck(cleanCheck);
+    if (
+      _legacyProvider &&
+      entry.config &&
+      typeof entry.config === "object" &&
+      !entry.config.provider
+    ) {
+      entry.config = { ...entry.config, provider: _legacyProvider };
+    }
+    normalized[catalogName] = entry;
   }
 
   return normalized;
@@ -977,11 +991,13 @@ const GuardrailConfigTab = ({
   // The dialog gives the whole check: a saved check as stored apart from the
   // fields the admin changed, or a new one.
   const handleSaveCheck = (checkName, data) => {
+    const { provider: _legacyProvider, ...cleanData } = data;
+
     onChange({
       ...config,
       checks: {
         ...checks,
-        [checkName]: data,
+        [checkName]: cleanData,
       },
     });
   };
@@ -997,15 +1013,13 @@ const GuardrailConfigTab = ({
       action: "block",
       confidence_threshold: 0.8,
     };
-    // For model-based checks, preserve provider field on toggle
-    const providerField = meta?.provider ? { provider: meta.provider } : {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
-          ...providerField,
+          ...cleanExisting,
           enabled,
         },
       },

@@ -1805,37 +1805,42 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 			return result.Provider, model, nil
 		}
-		if rc.Request != nil {
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
-				if h.keyModelAllowed(rc, fbModel) != nil {
-					continue
+		if allowsResolutionFallback(rc) || (rc != nil && rc.EndpointType == "") {
+			if fbChain := h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)); len(fbChain) > 0 {
+				if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+					return nil, "", refusal
 				}
-				fbExcluded := make(map[string]bool)
-				for ctx.Err() == nil {
-					p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, fbExcluded)
-					if !ok || fbExcluded[id] {
-						break
-					}
-					refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
-					if stop {
-						return nil, "", refusal
-					}
-					if refusal != nil || !h.keyProviderAllowed(rc, id) {
-						fbExcluded[id] = true
+				for _, fbModel := range fbChain {
+					if h.keyModelAllowed(rc, fbModel) != nil {
 						continue
 					}
-					rc.Provider = id
-					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
-					rc.Flags.FallbackAccessGroupModel = fbModel
-					rc.FallbackModel = fbModel
-					rc.FallbackRefusal = err
-					rc.Flags.FallbackUsed = true
-					rc.Metadata["original_model"] = model
-					rc.Metadata["fallback_model"] = upstream
-					if rc.Request != nil {
-						rc.Request.Model = upstream
+					fbExcluded := make(map[string]bool)
+					for ctx.Err() == nil {
+						p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, fbExcluded)
+						if !ok || fbExcluded[id] {
+							break
+						}
+						refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
+						if stop {
+							return nil, "", refusal
+						}
+						if refusal != nil || !h.keyProviderAllowed(rc, id) {
+							fbExcluded[id] = true
+							continue
+						}
+						rc.Provider = id
+						rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
+						rc.Flags.FallbackAccessGroupModel = fbModel
+						rc.FallbackModel = fbModel
+						rc.FallbackRefusal = err
+						rc.Flags.FallbackUsed = true
+						rc.Metadata["original_model"] = model
+						rc.Metadata["fallback_model"] = upstream
+						if rc.Request != nil {
+							rc.Request.Model = upstream
+						}
+						return p, upstream, nil
 					}
-					return p, upstream, nil
 				}
 			}
 		}

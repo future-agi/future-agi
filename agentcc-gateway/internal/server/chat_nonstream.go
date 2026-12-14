@@ -100,8 +100,14 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			return nil
 		}
 
+		if rejected := routing.DispatchRejection(err); rejected != nil {
+			return rejected
+		}
 		if len(modelChain) == 0 || !shouldTryModelFallback(effectiveFailover, rc, orgCfg, err) {
 			return err
+		}
+		if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+			return refusal
 		}
 
 		lastErr, skipsBefore := err, rc.SkippedHopCount()
@@ -113,7 +119,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					break
 				}
 				if isScheduledReplay(ctx) {
-					refusal, stop := scheduledCandidateRefusal(ctx, fbModel, resolvedModel, fbProviderID, h.scheduledGroupsFor(fbModel))
+					refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, resolvedModel, fbProviderID)
 					if stop {
 						return refusal
 					}
@@ -351,6 +357,8 @@ func clearDispatchedWithoutUsage(rc *models.RequestContext) {
 // fo's router knows the request by.
 func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string) (providers.Provider, error) {
 	originalModel := rc.Request.Model
+	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	orgID := rc.Metadata["org_id"]
 	var servingProvider providers.Provider
 
@@ -387,6 +395,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 				if model != originalModel {
 					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: model}
 					rc.Flags.FallbackAccessGroupModel = ""
+				} else {
+					rc.Flags.UpstreamOverride = originalOverride
+					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 			}
 
@@ -444,6 +455,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			return err
 		}
 		if err != nil {
+			if rejected := routing.DispatchRejection(err); rejected != nil {
+				return rejected
+			}
 			if isGatewayToolRequestError(err) {
 				return err
 			}
@@ -455,6 +469,12 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			// rc.Request.Model, which the failover has rewritten to a target's
 			// model_override.
 			modelChain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+			if len(modelChain) == 0 {
+				return err
+			}
+			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+				return refusal
+			}
 
 			lastErr, skipsBefore := err, rc.SkippedHopCount()
 			for _, fbModel := range modelChain {
@@ -467,7 +487,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						break
 					}
 					if isScheduledReplay(ctx) {
-						refusal, stop := scheduledCandidateRefusal(ctx, fbModel, resolvedModel, fbProviderID, h.scheduledGroupsFor(fbModel))
+						refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, resolvedModel, fbProviderID)
 						if stop {
 							return refusal
 						}

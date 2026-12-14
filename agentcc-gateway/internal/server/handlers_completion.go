@@ -669,6 +669,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// A server-side timeout counts against the provider; a client that
 	// left does not (recordProviderOutcome).
 	endCut := func() {
+		markClientCancelled(ctx, rc)
 		lease.Complete(ctx, ctx.Err())
 		h.recordProviderOutcome(ctx, provider, firstChunkLatency, ctx.Err())
 		cutErr := streamDeadlineError(ctx, ctx, rc)
@@ -694,6 +695,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				select {
 				case err := <-errCh:
 					if err != nil {
+						markClientCancelled(ctx, rc)
 						failUpstream(err)
 						return
 					}
@@ -782,6 +784,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 		case <-ctx.Done():
 			if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil && outcome.err != ctx.Err() {
+				markClientCancelled(ctx, rc)
 				failUpstream(outcome.err)
 				return
 			}

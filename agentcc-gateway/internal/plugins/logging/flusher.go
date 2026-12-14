@@ -805,7 +805,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		StatusCode:         rec.StatusCode,
 		LatencyMs:          rec.LatencyMs,
 		IsStream:           rec.IsStream,
-		IsError:            rec.StatusCode >= 400,
+		IsError:            rec.StatusCode >= 400 && rec.StatusCode != 499,
 		ErrorMessage:       rec.ErrorMessage,
 		ErrorCode:          errorCode,
 		ErrorCategory:      rec.ErrorCategory,

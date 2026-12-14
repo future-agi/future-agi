@@ -63,6 +63,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		// The attempt startAttempt just recorded, the request's latest.
 		attemptID := latestStreamAttempt(rc)
+		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
+			finish(nil, nil, refusal)
+			return routing.RejectDispatch(refusal)
+		}
 		h.rewriteUpstreamRouting(rc, callProvider, rc.Request)
 		attemptCtx, attemptCancel := streamAttemptContext(ctx, rc) // I3: the deadline cuts a stream that started
 		// Preserve the admitted credential without inheriting the short-lived
@@ -86,6 +90,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// request's context: a failed start here, a started stream's end by
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
+		markScheduledDispatch(callCtx)
 		candidateChunks, candidateErrCh := dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
 		if candidateChunks == nil {
 			attemptCancel()
@@ -154,10 +159,15 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		ctx, release := withRequestDeadline(ctx, rc) // I3: a retry backoff ends at the request deadline
 		defer release()
 		originalModel := rc.Request.Model
+		originalOverride := rc.Flags.UpstreamOverride
+		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		orgID := rc.Metadata["org_id"]
 		h.planHedge(rc, orgCfg)
 
 		tryModelFallbacks := func(firstErr error) error {
+			if rejected := routing.DispatchRejection(firstErr); rejected != nil {
+				return rejected
+			}
 			if !shouldTryModelFallback(effectiveFailover, rc, orgCfg, firstErr) {
 				return firstErr
 			}
@@ -167,6 +177,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			// rc.Request.Model, which a provider failover has rewritten to a
 			// target's model_override.
 			modelChain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+			if len(modelChain) == 0 {
+				return firstErr
+			}
+			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+				return refusal
+			}
 
 			lastErr, skipsBefore := firstErr, rc.SkippedHopCount()
 			for _, fbModel := range modelChain {
@@ -176,6 +192,18 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					fbProvider, fbProviderID, resolvedModel, ok := h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fallbackModel, excluded)
 					if !ok || excluded[fbProviderID] {
 						break
+					}
+					if isScheduledReplay(ctx) {
+						refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fallbackModel, resolvedModel, fbProviderID)
+						if stop {
+							return refusal
+						}
+						if refusal != nil {
+							excluded[fbProviderID] = true
+							continue
+						}
+						rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fallbackModel, Upstream: resolvedModel}
+						rc.Flags.FallbackAccessGroupModel = fallbackModel
 					}
 
 					rc.Provider = fbProviderID
@@ -231,6 +259,15 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					return hops.lastErr
 				}
 				rc.Request.Model = model
+				if isScheduledReplay(callCtx) {
+					if model != originalModel {
+						rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: model}
+						rc.Flags.FallbackAccessGroupModel = ""
+					} else {
+						rc.Flags.UpstreamOverride = originalOverride
+						rc.Flags.FallbackAccessGroupModel = originalGroupModel
+					}
+				}
 				var started time.Time
 				if of != nil {
 					started = time.Now()

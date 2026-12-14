@@ -134,6 +134,7 @@ export function useSyncApiKeys() {
       });
       return data.result;
     },
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },

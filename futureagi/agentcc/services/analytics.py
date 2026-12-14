@@ -51,6 +51,11 @@ TRUNC_MAP = {
     "month": TruncMonth,
 }
 
+# HTTP 499 (client_cancelled) is never counted as a gateway/provider error.
+_ERROR_FILTER = Q(is_error=True) & ~Q(status_code=499)
+_ANALYTICS_ERROR_Q = _ERROR_FILTER
+
+
 GRANULARITY_DELTA = {
     "minute": timedelta(minutes=1),
     "hour": timedelta(hours=1),

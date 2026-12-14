@@ -838,6 +838,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if cut != nil {
 				rc.AddError(cut)
 			}
+			markClientCancelled(ctx, rc)
 			finalize(false)
 			if cut != nil {
 				endCutAnthropicStream(w, flusher, held, rc, cut)
@@ -883,6 +884,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				// Client gone, tokens still spent — detach from its context.
+				markClientCancelled(ctx, rc)
 				finalize(true)
 				return
 			}
@@ -919,6 +921,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if cut != nil {
 				rc.AddError(cut)
 			}
+			markClientCancelled(ctx, rc)
 			finalize(true)
 			if cut != nil {
 				endCutAnthropicStream(w, flusher, held, rc, cut)
@@ -1372,6 +1375,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			// A server-side timeout counts against the provider; a client that
 			// left does not (recordProviderOutcome).
 			upstreamErr = ctx.Err()
+			markClientCancelled(ctx, rc)
 			// A deadline that cut the stream ends it with the gateway
 			// timeout's error event, as chat ends it (streamCutError). The
 			// request's deadline ends ctx before its cancellation reaches

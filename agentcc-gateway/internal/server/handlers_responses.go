@@ -853,6 +853,9 @@ relay:
 	held.beforeChecks(rc, answer.complete())
 	// Keep post-plugin settlement alive after a client leaves, including when
 	// this answer is not held. Held answers also finish their blocking checks.
+	if !ended {
+		markClientCancelled(ctx, rc)
+	}
 	if ctx.Err() != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
