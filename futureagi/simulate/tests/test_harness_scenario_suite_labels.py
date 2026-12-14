@@ -10,6 +10,7 @@ from django.db.migrations.executor import MigrationExecutor
 from model_hub.models.ai_model import AIModel
 from simulate.models import HarnessScenarioLabel
 from simulate.tests.test_harness_environment_detail_fields import _environment
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -99,9 +100,10 @@ def test_cases_from_before_batches_read_as_read_and_new_ones_as_unread(
     )
     executor = MigrationExecutor(connection)
     original_targets = executor.loader.graph.leaf_nodes()
+    state = None
     try:
-        executor.migrate([PREVIOUS])
-        old = executor.loader.project_state([PREVIOUS]).apps
+        state = unapply_app_from(executor, CURRENT)
+        old = state.apps
         made = old.get_model("simulate", "EvidenceImport").objects.create(
             organization_id=organization.id,
             workspace_id=workspace.id,
@@ -114,10 +116,9 @@ def test_cases_from_before_batches_read_as_read_and_new_ones_as_unread(
         )
 
         executor.loader.build_graph()
-        executor.migrate([CURRENT])
-        migrated_case = executor.loader.project_state([CURRENT]).apps.get_model(
-            "simulate", "EvidenceImportCase"
-        )
+        step_state, state = state, None
+        state = migrate_from_state(executor, [CURRENT], step_state)
+        migrated_case = state.apps.get_model("simulate", "EvidenceImportCase")
 
         assert migrated_case.objects.get(id=existing.id).parts == {}
         new = migrated_case.objects.create(
@@ -126,4 +127,4 @@ def test_cases_from_before_batches_read_as_read_and_new_ones_as_unread(
         assert migrated_case.objects.get(id=new.id).parts is None
     finally:
         executor.loader.build_graph()
-        executor.migrate(original_targets)
+        migrate_from_state(executor, original_targets, state)

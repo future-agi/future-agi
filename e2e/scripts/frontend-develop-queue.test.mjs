@@ -545,10 +545,20 @@ test("the suite runs once, in shards, with coverage only off pull requests and m
     step.uses?.startsWith("actions/download-artifact@"),
   );
   assert.equal(download.with.pattern, "vitest-inventory-*");
+  const named = (name) => count.steps.find((step) => step.name === name);
   assert.match(
-    count.steps.at(-1).run,
+    named("Every discovered test file ran in exactly one shard").run,
     /ci-vitest-shards\.mjs check "\$RUNNER_TEMP"\/vitest\/vitest-inventory-\*/,
   );
+  // The file times the shards split by, refreshed from this artifact.
+  assert.match(
+    named("Record each test file's time").run,
+    /ci-vitest-shards\.mjs durations "\$RUNNER_TEMP\/vitest-durations\.json" "\$RUNNER_TEMP"\/vitest\/vitest-inventory-\*/,
+  );
+  const durations = count.steps.at(-1);
+  assert.match(durations.uses, /^actions\/upload-artifact@[0-9a-f]{40}$/);
+  assert.equal(durations.with.name, "vitest-durations");
+  assert.equal(durations.with.path, "${{ runner.temp }}/vitest-durations.json");
 });
 
 test("only a push to dev saves the yarn cache; every other job restores it without saving", () => {

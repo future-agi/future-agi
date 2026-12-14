@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { emptyRequestBody } from "src/auth/passkey-requests";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -37,7 +38,10 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
   // Fetch setup data when dialog opens
   const { mutate: fetchSetup, isPending: isSettingUp } = useMutation({
     mutationFn: async () => {
-      const response = await axios.post(endpoints.twoFactor.totp.setup);
+      const response = await axios.post(
+        endpoints.twoFactor.totp.setup,
+        emptyRequestBody(),
+      );
       return response.data;
     },
     onSuccess: (data) => {

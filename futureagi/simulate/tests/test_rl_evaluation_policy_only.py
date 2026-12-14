@@ -23,10 +23,12 @@ from simulate.models import (
 from simulate.services import rl_evaluations, rl_sessions, rl_test_trials
 from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
 from simulate.tests.test_rl_front_door import provider as _provider_fixture
+from simulate.tests.test_rl_ready_releases import ready as _ready_fixture
 
 pytestmark = pytest.mark.django_db
 
 provider = _provider_fixture
+ready = _ready_fixture
 
 KEY = "sk-checkpoint-SENTINEL-po11"
 POLICY = {
@@ -1046,6 +1048,279 @@ def test_a_checkpoint_that_answers_the_check_is_played_and_checked_only_until_a_
     assert evaluation.trial_rows.filter(state="graded").exists()
 
 
+def _isolation_outage_after(monkeypatch, served: int) -> list:
+    """Boot the first ``served`` sessions as usual, then let A1's real /health check
+    report ``isolation: unavailable`` so ``boot()`` records ``sandbox_isolation_unavailable``
+    and ``session_of`` raises the real 410 refusal."""
+    asked = []
+    real_ensure = rl_test_trials.rl_sessions.ensure_booting
+    orig_handle = FakeSandbox.handle
+
+    def ensure_booting(session):
+        if session.id not in asked:
+            asked.append(session.id)
+        return real_ensure(session)
+
+    def custom_health(self, method, url, headers, body):
+        if url.removeprefix(FakeSandbox.URL + "/").partition("?")[0] == "health":
+            if len(asked) > served:
+                return _Response(200, {"status": "ok", "isolation": "unavailable"})
+            return _Response(200, {"status": "ok", "isolation": "per_user"})
+        return orig_handle(self, method, url, headers, body)
+
+    monkeypatch.setattr(rl_test_trials.rl_sessions, "ensure_booting", ensure_booting)
+    monkeypatch.setattr(FakeSandbox, "handle", custom_health)
+    return asked
+
+
+def test_an_isolation_outage_stops_the_evaluation_and_gives_its_place_back(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    asked = _isolation_outage_after(monkeypatch, served=0)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert (
+        len(asked) == 1
+    )  # one sandbox for the outage, no retry, no other trial booted
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert set(evaluation.trial_rows.values_list("state", "ungraded_code")) == {
+        ("ungraded", "sandbox_isolation_unavailable")
+    }
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_an_isolation_outage_mid_evaluation_keeps_the_graded_trials_and_shows_no_rate(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    asked = _isolation_outage_after(monkeypatch, served=3)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert len(asked) == 4
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    graded = evaluation.trial_rows.filter(state="graded")
+    assert graded.count() == 3
+    assert all(reward is not None for reward in graded.values_list("reward", flat=True))
+    assert set(
+        evaluation.trial_rows.exclude(state="graded").values_list(
+            "state", "ungraded_code"
+        )
+    ) == {("ungraded", "sandbox_isolation_unavailable")}
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert (body["graded"], body["pass_rate"], body["pass_rate_wilson_95"]) == (
+        3,
+        None,
+        None,
+    )
+
+
+def test_isolation_outage_with_graded_trials_returns_daily_and_target_cap_slots(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    _isolation_outage_after(monkeypatch, served=2)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert evaluation.graded == 2
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+    # Both the daily and per-target cap slots are returned, so a retry can start.
+    retry = _start(trainer)
+    assert retry.status_code == 202
+
+
+def test_an_isolation_outage_above_the_coverage_floor_gives_the_place_back(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    _isolation_outage_after(monkeypatch, served=4)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert evaluation.graded == 4
+    assert evaluation.graded >= evaluation.total * 0.5
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_an_isolation_outage_with_trainer_codes_keeps_the_place(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    _isolation_outage_after(monkeypatch, served=2)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        ungraded_by={
+            "checkpoint_unreachable": 1,
+            "sandbox_isolation_unavailable": 1,
+        }
+    )
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert evaluation.graded == 2
+    assert evaluation.graded < evaluation.total * 0.5
+    assert rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_playable_stops_when_ready_world_becomes_withheld(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    response = _start(
+        trainer,
+        {"env_name": f"{ready.environment.name}@{ready.name}"},
+    )
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [f"{ready.environment.name}@{ready.name}"]
+    with pytest.raises(rl_test_trials._Stop, match="release_removed"):
+        rl_test_trials._playable(evaluation)
+
+
+def test_advance_stops_running_evaluation_when_ready_world_becomes_withheld(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    response = _start(
+        trainer,
+        {"env_name": f"{ready.environment.name}@{ready.name}"},
+    )
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [f"{ready.environment.name}@{ready.name}"]
+    rl_test_trials.advance(evaluation)
+    evaluation.refresh_from_db()
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        RlEvaluation.State.CANCELED,
+        "release_removed",
+    )
+
+
+def test_release_removed_canceled_evaluation_returns_cap_slot(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    env_name = f"{ready.environment.name}@{ready.name}"
+    response = _start(trainer, {"env_name": env_name})
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [env_name]
+    rl_test_trials._begin_stop(evaluation, "release_removed")
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == (
+        RlEvaluation.State.CANCELED,
+        "release_removed",
+    )
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+    # Restoring the release allows a new evaluation without losing the cap slot.
+    settings.RL_READY_WITHHELD = []
+    retry = _start(trainer, {"env_name": env_name})
+    assert retry.status_code == 202
+
+
+def test_release_removed_above_the_coverage_floor_gives_the_place_back(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    env_name = f"{ready.environment.name}@{ready.name}"
+    evaluation = _evaluation(_start(trainer, {"env_name": env_name}))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+        graded=4,
+        total=6,
+    )
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_release_removed_with_trainer_codes_keeps_the_place(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    env_name = f"{ready.environment.name}@{ready.name}"
+    evaluation = _evaluation(_start(trainer, {"env_name": env_name}))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+        graded=1,
+        total=6,
+        ungraded_by={"checkpoint_unreachable": 1},
+    )
+    assert rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
 def test_running_policy_only_hides_passed_failed_and_omits_episode_id_header(
     trainer, lock, provider, checkpoint, kicked
 ):
@@ -1878,3 +2153,123 @@ def test_read_bounded_fails_closed_without_accessing_response_content():
 
     assert exc.value.code == "checkpoint_unreadable"
     assert content_accessed is False
+
+
+def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypatch):
+    monkeypatch.setattr(rl_test_trials, "_kick", lambda eid: None)
+    resp = trainer.post(
+        f"{BASE}/evaluations",
+        {
+            "env_name": ENV,
+            "checkpoint_id": "ckpt-per-task-po",
+            "mode": "policy_only",
+            "policy": POLICY,
+            "trials": 3,
+        },
+        format="json",
+    )
+    assert resp.status_code == 202, resp.content
+    evaluation = RlEvaluation.no_workspace_objects.get(id=resp.json()["evaluation_id"])
+
+    by_task: dict[str, list[RlEvaluationTrial]] = {}
+    for trial in evaluation.trial_rows.order_by("task", "trial_index"):
+        by_task.setdefault(trial.task, []).append(trial)
+    task_keys = sorted(by_task)
+    assert len(task_keys) >= 3
+    train_keys = set(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock, split="train"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    assert set(task_keys).isdisjoint(train_keys)
+
+    # Task 0: 2 passed, 1 failed
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][1].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][2].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=0.0
+    )
+    # Task 1: 1 passed, 1 failed, 1 ungraded (checkpoint_timeout)
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][1].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=0.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][2].id).update(
+        state=RlEvaluationTrial.State.UNGRADED, ungraded_code="checkpoint_timeout"
+    )
+    # Task 2: 1 passed, 1 ungraded while trial 2 stays pending (for live check)
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[2]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[2]][1].id).update(
+        state=RlEvaluationTrial.State.UNGRADED, ungraded_code="checkpoint_timeout"
+    )
+
+    live_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert live_body["passed"] is None
+    assert live_body["failed"] is None
+    assert live_body["graded"] == 6
+    assert live_body["per_task"] == []
+
+    # Finish remaining trials as graded failures/passes and finalize.
+    RlEvaluationTrial.objects.filter(
+        evaluation=evaluation, state=RlEvaluationTrial.State.PENDING
+    ).update(state=RlEvaluationTrial.State.GRADED, reward=0.0)
+    counts = rl_test_trials.counts(evaluation)
+    rl_evaluations.finalize_finished(evaluation, counts)
+
+    final_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert final_body["state"] == RlEvaluation.State.COMPLETED
+    assert final_body["graded"] == evaluation.total - 2
+    assert final_body["passed"] == 4
+    assert final_body["failed"] == evaluation.total - 6
+    assert final_body["ungraded"] == 2
+    assert final_body["ungraded_by"] == {"checkpoint_timeout": 2}
+    per_task_text = json.dumps(final_body["per_task"])
+    for key in [*task_keys, *train_keys]:
+        assert key not in per_task_text
+    assert [row["task_id"] for row in final_body["per_task"]] == sorted(
+        row["task_id"] for row in final_body["per_task"]
+    )
+    assert all(
+        row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
+        for row in final_body["per_task"]
+    )
+    assert sum(row["trials"] for row in final_body["per_task"]) == final_body["total"]
+    assert sum(row["passed"] for row in final_body["per_task"]) == final_body["passed"]
+    assert sum(row["failed"] for row in final_body["per_task"]) == final_body["failed"]
+    assert (
+        sum(row["ungraded"] for row in final_body["per_task"]) == final_body["ungraded"]
+    )
+    by_id = {row["task_id"]: row for row in final_body["per_task"]}
+
+    def id_of(key):
+        return rl_evaluations._opaque_task_id(evaluation, key)
+
+    assert by_id[id_of(task_keys[0])] == {
+        "task_id": id_of(task_keys[0]),
+        "trials": 3,
+        "passed": 2,
+        "failed": 1,
+        "ungraded": 0,
+    }
+    assert by_id[id_of(task_keys[1])] == {
+        "task_id": id_of(task_keys[1]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }
+    assert by_id[id_of(task_keys[2])] == {
+        "task_id": id_of(task_keys[2]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }

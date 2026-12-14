@@ -1,7 +1,16 @@
 import PropTypes from "prop-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  AlertTitle,
+  Box,
+  Button,
+  Collapse,
+  Link,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
@@ -27,6 +36,7 @@ import {
   blockerOf,
   costLimitOf,
   countsLine,
+  excludedWithoutSubGoalNote,
   heldBackNote,
   initialAllowedModels,
   isTraced,
@@ -385,6 +395,9 @@ export function LaunchFixSetup({
     </Row>
   ) : null;
   const sourceRun = options.source_run;
+  const excludedNote = excludedWithoutSubGoalNote(
+    options.excluded_without_sub_goal_count,
+  );
   const lockNote = heldBackNote(options);
   const mustPassLine = mustPassSummaryLine(
     options.must_pass_summary,
@@ -419,6 +432,8 @@ export function LaunchFixSetup({
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
+        // On by default; the epoch's own header turns it off.
+        notify_me: true,
       });
       onClose();
       go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
@@ -531,6 +546,14 @@ export function LaunchFixSetup({
               {mustPassLine}
             </Typography>
           ) : null}
+          {excludedNote ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-excluded-without-subgoal-note"
+            >
+              {excludedNote}
+            </Typography>
+          ) : null}
           {heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
@@ -556,11 +579,18 @@ export function LaunchFixSetup({
             </Typography>
           ) : null}
           {variations && (
-            <Typography
-              sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
+            <Alert
+              severity="warning"
+              data-testid="epoch-variations-warning"
+              sx={{ mt: 1 }}
             >
-              {variations}
-            </Typography>
+              <AlertTitle>
+                {`Writes variations first (below ${limits.cases_min} failing scenarios)`}
+              </AlertTitle>
+              <Typography sx={{ typography: "s2", color: "inherit" }}>
+                {variations}
+              </Typography>
+            </Alert>
           )}
           {picking && (
             <Box id={casesId}>

@@ -1,5 +1,5 @@
 import { Box, Drawer, IconButton, Typography } from "@mui/material";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
@@ -251,6 +251,14 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
   };
 
   const editId = openExecuteCode?.editId;
+  const isOpen = Boolean(openExecuteCode);
+  // Mount the form, and its Monaco editor, only after the drawer is first
+  // opened. The drawer is variant="persistent", so without this the editor
+  // and the Monaco runtime load on every dataset page open even though the
+  // drawer is closed. Once mounted it stays mounted, so a draft survives
+  // close and reopen as before.
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  if (isOpen && !hasOpened) setHasOpened(true);
 
   const { data: columnConfig, isLoading: isLoadingColumnConfig } = useQuery({
     queryKey: ["dynamic-column-config", editId],
@@ -283,19 +291,23 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
         },
       }}
     >
-      {isLoadingColumnConfig && (
-        <Box sx={{ minWidth: "510px", height: "100%" }}>
-          <DynamicColumnSkeleton />
-        </Box>
+      {hasOpened && (
+        <>
+          {isLoadingColumnConfig && (
+            <Box sx={{ minWidth: "510px", height: "100%" }}>
+              <DynamicColumnSkeleton />
+            </Box>
+          )}
+          <ShowComponent condition={!isLoadingColumnConfig}>
+            <ExecuteCodeChild
+              initialData={columnConfig ?? initialData}
+              onFormSubmit={onFormSubmit}
+              onClose={onClose}
+              editId={editId}
+            />
+          </ShowComponent>
+        </>
       )}
-      <ShowComponent condition={!isLoadingColumnConfig}>
-        <ExecuteCodeChild
-          initialData={columnConfig ?? initialData}
-          onFormSubmit={onFormSubmit}
-          onClose={onClose}
-          editId={editId}
-        />
-      </ShowComponent>
     </Drawer>
   );
 };

@@ -274,7 +274,11 @@ def _assert_copy(payload, expected):
     assert "foreign" not in str(payload)
 
 
+# The next three tests render a trace item's content, which also reads the
+# recording verdict of its trace (the gate). The copy each renders is the only
+# thing they pin, so the evidence store holds rows that name no call.
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_single_item_reads_render_the_items_copy(items):
     """``QueueItemSerializer(item)`` (next-item / skip / complete / review
     navigation) and the uncached content / preview read one item at a time."""
@@ -287,6 +291,7 @@ def test_single_item_reads_render_the_items_copy(items):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_page_cache_renders_each_items_copy(items):
     """The batched page read (items list, exports, annotate-detail)."""
     for cases in items.values():
@@ -300,6 +305,7 @@ def test_page_cache_renders_each_items_copy(items):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_endpoints_render_the_callers_copy(auth_client, items):
     for queue_id, cases in items.items():
         listed = auth_client.get(f"{QUEUE_URL}{queue_id}/items/", {"limit": 50})

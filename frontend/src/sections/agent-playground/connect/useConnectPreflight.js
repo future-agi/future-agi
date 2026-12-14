@@ -3,42 +3,7 @@ import { enqueueSnackbar } from "notistack";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
-
-const KEY_CHECKS = new Set([
-  "credentials_present",
-  "credentials_valid",
-  "connected_agent_keys",
-]);
-
-const isKeyProbe = (probe) => {
-  const provider = String(probe?.provider || "");
-  return !provider.endsWith("_target") && provider !== "livekit_routing";
-};
-
-export const uncheckedKeys = (result) => {
-  if (!result || result.ready_to_submit === true) return null;
-  const failed = (result.checks || []).filter(
-    (item) => item.status === "failed",
-  );
-  if (!failed.length || !failed.every((item) => KEY_CHECKS.has(item.id))) {
-    return null;
-  }
-  const probed = (result.credentials?.probe || [])
-    .filter((probe) => !probe.ok && isKeyProbe(probe))
-    .flatMap((probe) => probe.aliases || []);
-  return [
-    ...new Set([...failed.flatMap((item) => item.missing || []), ...probed]),
-  ];
-};
-
-export const hasRejectedKeys = (result) =>
-  Boolean(
-    result &&
-      result.ready_to_submit !== true &&
-      (result.credentials?.probe || []).some(
-        (probe) => !probe.ok && isKeyProbe(probe) && probe.retryable === false,
-      ),
-  );
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 
 export default function useConnectPreflight() {
   const preflight = useRuntimePreflight();
@@ -86,20 +51,14 @@ export default function useConnectPreflight() {
           : "idle";
 
   const ready = preflight.data?.ready_to_submit === true;
-  const keysUnchecked =
-    status === "done" ? uncheckedKeys(preflight.data) : null;
-  const keysRejected =
-    status === "done" &&
-    Boolean(keysUnchecked) &&
-    hasRejectedKeys(preflight.data);
+  const keys = status === "done" ? keyGate(preflight.data) : null;
 
   return {
     status,
     result: preflight.data,
     error: preflight.error,
     ready,
-    keysUnchecked,
-    keysRejected,
+    keys,
     run,
     reset,
   };

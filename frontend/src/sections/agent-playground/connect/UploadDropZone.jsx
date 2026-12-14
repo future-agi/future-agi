@@ -21,15 +21,25 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
-import { fData } from "src/utils/format-number";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  FOLDER_KIND,
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "./uploadKind";
 
 /**
- * Drop or browse a folder right on the New agent page. The folder is uploaded
+ * Drop or browse a folder or ZIP right on the New agent page. It is uploaded
  * and read for agents here, then the caller opens the drawer on the agents it
  * found, so picking the folder is no longer a drawer screen of its own.
  */
-export default function UploadDropZone({ onScanned, disabled = false }) {
+export default function UploadDropZone({
+  onScanned,
+  disabled = false,
+  unavailableNote = null,
+}) {
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
@@ -43,7 +53,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
   // A scan that came back after the user moved on waits here for Open.
   const [ready, setReady] = useState(null);
   // An open drawer only takes the folder picker away; the zone stays as is.
-  const inert = !canConnect;
+  const inert = !canConnect || Boolean(unavailableNote);
   /* A scan can finish after the user has moved on: left the page, or opened
      another way (the zone is then disabled). It never replaces the form
      they're on or pulls them back here: off the page it's dropped, and on
@@ -70,6 +80,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
       return;
     }
     const summary = {
+      kind: zip ? ZIP_KIND : FOLDER_KIND,
       name: prepared.name,
       files: prepared.files?.length,
       bytes: prepared.totalBytes,
@@ -101,7 +112,11 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
           if (!mounted.current) return;
           setStage("idle");
           setFolder(null);
-          const result = { folder: stored, scanId: data.id };
+          const result = {
+            folder: stored,
+            scanId: data.id,
+            kind: stored.kind,
+          };
           if (movedOn.current) {
             setReady(result);
             return;
@@ -166,10 +181,6 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
     if (inert || disabled || busy) return;
     zipRef.current?.click();
   };
-  const folderDetails = (item) =>
-    item?.files == null
-      ? fData(item?.bytes)
-      : `${item.files} file${item.files === 1 ? "" : "s"} · ${fData(item.bytes)}`;
 
   return (
     <Stack spacing={1} sx={{ m: 1 }}>
@@ -197,7 +208,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
           <Stack spacing={1.25} data-testid="connect-upload-progress">
             <Stack direction="row" alignItems="center" spacing={1.25}>
               <Iconify
-                icon="solar:folder-with-files-linear"
+                icon={uploadIconOf(folder)}
                 width={20}
                 sx={{ color: "text.secondary" }}
               />
@@ -206,7 +217,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
                   {folder?.name}
                 </Typography>
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {folderDetails(folder)}
+                  {uploadDetailsOf(folder)}
                 </Typography>
               </Box>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -228,7 +239,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
             data-testid="connect-upload-ready"
           >
             <Iconify
-              icon="solar:folder-with-files-linear"
+              icon={uploadIconOf(ready.folder)}
               width={20}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
@@ -237,7 +248,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
                 {ready.folder.name}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {`Uploaded and read · ${folderDetails(ready.folder)}`}
+                {`Uploaded and read · ${uploadDetailsOf(ready.folder)}`}
               </Typography>
             </Box>
             <Button
@@ -252,7 +263,11 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
             </Button>
             <IconButton
               size="small"
-              aria-label="Discard this folder"
+              aria-label={
+                kindOf(ready.folder) === ZIP_KIND
+                  ? "Discard this ZIP"
+                  : "Discard this folder"
+              }
               onClick={dismissReady}
             >
               <Iconify icon="solar:close-linear" width={16} />
@@ -270,7 +285,8 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
                 Choose a folder or drag &amp; drop it here
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Up to 200 MB · secrets and dependencies are left out
+                {unavailableNote ||
+                  "Up to 200 MB · secrets and dependencies are left out"}
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
@@ -329,4 +345,5 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
 UploadDropZone.propTypes = {
   onScanned: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  unavailableNote: PropTypes.string,
 };

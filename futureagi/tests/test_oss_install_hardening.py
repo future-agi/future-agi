@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import pty
@@ -8,7 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import termios
+import uuid
 from pathlib import Path
 
 import pytest
@@ -40,7 +43,7 @@ def _installer_text(installer: Path) -> str:
     return "\n".join(_read(path) for path in _installer_files(installer))
 
 
-def _compose_config() -> dict[str, object]:
+def _compose_config(*overlays: Path, **variables: str) -> dict[str, object]:
     if shutil.which("docker") is None:
         pytest.skip("docker CLI is unavailable")
     environment = {
@@ -67,12 +70,14 @@ def _compose_config() -> dict[str, object]:
             os.devnull,
             "-f",
             str(COMPOSE_FILE),
+            *(arg for path in overlays for arg in ("-f", str(path))),
             "config",
+            "--no-env-resolution",
             "--format",
             "json",
         ],
         cwd=ROOT,
-        env=environment,
+        env={**environment, **variables},
         check=False,
         capture_output=True,
         text=True,
@@ -234,10 +239,52 @@ def test_shell_installer_parses(script: Path) -> None:
 def test_dev_api_proxy_re_resolves_recreated_compose_services() -> None:
     proxy = _read(ROOT / "deploy/dev-api-proxy/default.conf.template")
     assert "resolver 127.0.0.11" in proxy
-    assert "server backend:80 resolve;" in proxy
+    assert "server ${DEV_API_PROXY_BACKEND_HOST}:80 resolve;" in proxy
+    assert "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;" in proxy
     assert "server fi-collector:4318 resolve;" in proxy
     assert "proxy_pass http://dev_backend;" in proxy
     assert "proxy_pass http://dev_fi_collector;" in proxy
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {},
+        {
+            "DEV_API_PROXY_SUBNET": "10.239.0.0/24",
+            "DEV_API_PROXY_IP_RANGE": "10.239.0.128/25",
+            "DEV_API_PROXY_IP_ADDRESS": "10.239.0.10",
+        },
+        {"AUTH_TRUSTED_PROXY_CIDRS": "10.238.0.10/32,192.0.2.10/32"},
+    ],
+    ids=["default", "relocated", "explicit-trust"],
+)
+def test_distributed_dev_backend_trusts_its_proxy(variables: dict[str, str]) -> None:
+    config = _compose_config(ROOT / "docker-compose.distributed.dev.yml", **variables)
+    services = config["services"]
+    backend = services["backend"]
+    proxy = services["dev-api-proxy"]
+    network = "dev_api_proxy"
+    assert {
+        name for name, service in services.items() if network in service["networks"]
+    } == {"backend", "dev-api-proxy"}
+    assert {"default", "executor"} <= set(backend["networks"])
+    assert "default" in proxy["networks"]
+    assert not config["networks"]["default"].get("ipam")
+
+    # The alias exists only on the API path, so nginx connects from its fixed IP.
+    assert proxy["environment"]["DEV_API_PROXY_BACKEND_HOST"] == "dev-backend"
+    assert backend["networks"][network]["aliases"] == ["dev-backend"]
+    address = variables.get("DEV_API_PROXY_IP_ADDRESS", "10.238.0.10")
+    assert proxy["networks"][network]["ipv4_address"] == address
+    assert config["networks"][network]["ipam"]["config"] == [
+        {
+            "subnet": variables.get("DEV_API_PROXY_SUBNET", "10.238.0.0/24"),
+            "ip_range": variables.get("DEV_API_PROXY_IP_RANGE", "10.238.0.128/25"),
+        }
+    ]
+    expected = variables.get("AUTH_TRUSTED_PROXY_CIDRS", f"{address}/32")
+    assert backend["environment"]["AUTH_TRUSTED_PROXY_CIDRS"] == expected
 
 
 def test_retired_lifecycle_management_commands_are_not_discoverable() -> None:
@@ -343,11 +390,29 @@ for arg in "$@"; do last_arg="$arg"; done
 # As in Compose: COMPOSE_FILE from the environment, even empty, wins over .env.
 compose_file=${COMPOSE_FILE-$(env_value COMPOSE_FILE)}
 
+# The project's containers: $state/inventory when a test wrote one.
+inventory_file() {
+  if [ -f "$state/inventory" ]; then printf '%s' "$state/inventory"; return 0; fi
+  return 0
+}
+
 if [ "$1" = "compose" ]; then
   shift
   case "$1" in
     version) printf '2.31.0\n'; exit 0 ;;
     config)
+      # The configuration as JSON: $state/render.<COMPOSE_FILE>.json when
+      # COMPOSE_FILE, as Compose takes it, is not empty and a test wrote that
+      # file; else $state/render.json when a test wrote one.
+      if [ "$2 $3" = "--format json" ]; then
+        [ -f "$state/render.fail" ] && exit 1
+        if [ -n "$compose_file" ] && [ -f "$state/render.$compose_file.json" ]; then
+          cat "$state/render.$compose_file.json"
+        elif [ -f "$state/render.json" ]; then
+          cat "$state/render.json"
+        fi
+        exit 0
+      fi
       # The resolved config for the stack COMPOSE_FILE selects, as `docker
       # compose config` prints it: services at two spaces, their keys at four.
       version=$(env_value FUTURE_AGI_VERSION)
@@ -455,10 +520,22 @@ fi
 
 case "$1" in
   inspect)
-    # The environment of the project's clickhouse container, a line an entry.
-    case " $* " in *".Config.Env"*)
-      for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\n' "$entry"; done
-      exit 0 ;;
+    # Env records, the template's empty terminator, then Docker's own newline.
+    case "$3" in
+      *com.docker.compose.service*)
+        # The installers' telemetry template: one line per container.
+        file=$(inventory_file)
+        if [ -n "$file" ]; then cat "$file"; fi
+        exit 0 ;;
+      '{{range .Config.Env}}{{printf "%s\x00" .}}{{end}}{{printf "\x00"}}')
+        IFS=' '; set -f
+        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\0' "$entry"; done
+        printf '\0\n'
+        exit 0 ;;
+      '{{range .Config.Env}}{{println .}}{{end}}')
+        IFS=' '; set -f
+        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\n' "$entry"; done
+        exit 0 ;;
     esac
     case "${last_arg#cid-}" in
       property-catalog-kafka)
@@ -502,6 +579,19 @@ case "$1" in
         [ -n "$FAGI_STUB_APP_CONTAINER" ] && printf 'app\n' ;;
       *"service=clickhouse"*)
         [ -n "$FAGI_STUB_CLICKHOUSE_ENV" ] && printf 'cid-clickhouse\n' ;;
+      *" -aq --filter label=com.docker.compose.project="*)
+        # The ids in $state/inventory.ids when a test wrote it, so the ids
+        # and the inspected lines can differ in number; else one id per line
+        # of the project's inventory.
+        if [ -f "$state/inventory.ids" ]; then
+          cat "$state/inventory.ids"
+        else
+          file=$(inventory_file)
+          if [ -n "$file" ]; then
+            n=0
+            while IFS= read -r line; do n=$((n + 1)); printf 'cid-inv-%s\n' "$n"; done < "$file"
+          fi
+        fi ;;
     esac
     exit 0 ;;
   manifest)
@@ -1626,6 +1716,13 @@ CLICKHOUSE_BEFORE_CH_PASSWORD = (
 RUNNING_PASSWORD = "ch-running-4f2a"
 DOT_ENV_PASSWORD = "ch-dot-env-9b1c"
 SHELL_PASSWORD = "ch-shell-7d3e"
+# Compose reads `$$`, and \$ in double quotes, as `$` in .env.
+DOLLAR_PASSWORD = "ch-dollar$5e8a"
+TWO_DOLLAR_PASSWORD = "ch-dollar$$5e8a"
+# Compose reads "ch-octal-\0101-2e7c" in .env as this: \0101 is A.
+OCTAL_PASSWORD = "ch-octal-A-2e7c"
+# Names a variable: the installers do not resolve it, so they do not compare.
+UNRESOLVED_CH_PASSWORD = "ch-${HOME}-0c4d"
 
 
 def _clickhouse_running(password: str) -> str:
@@ -1679,23 +1776,111 @@ CLICKHOUSE_PASSWORD_CASES = [
         True,
         id="shell-differs",
     ),
+    # Exported but empty, it still wins over .env.
+    pytest.param(
+        _clickhouse_running(DOT_ENV_PASSWORD),
+        DOT_ENV_PASSWORD,
+        "",
+        True,
+        id="shell-empty",
+    ),
     # No container to tell by (after `docker compose down`).
     pytest.param("", DOT_ENV_PASSWORD, None, False, id="no-container"),
+    # Compared as Compose hands it to the container.
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        TWO_DOLLAR_PASSWORD,
+        None,
+        False,
+        id="dollar-pair",
+    ),
+    pytest.param(
+        _clickhouse_running(TWO_DOLLAR_PASSWORD),
+        TWO_DOLLAR_PASSWORD,
+        None,
+        True,
+        id="dollar-pair-read-as-one",
+    ),
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        '"ch-dollar\\$5e8a"',
+        None,
+        False,
+        id="escaped-dollar-in-double-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(TWO_DOLLAR_PASSWORD),
+        '"ch-dollar\\$\\$5e8a"',
+        None,
+        False,
+        id="escaped-dollars-in-double-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(DOLLAR_PASSWORD),
+        f"'{TWO_DOLLAR_PASSWORD}'",
+        None,
+        True,
+        id="dollar-pair-in-single-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(OCTAL_PASSWORD),
+        '"ch-octal-\\0101-2e7c"',
+        None,
+        False,
+        id="octal-escape-in-double-quotes",
+    ),
+    pytest.param(
+        _clickhouse_running(DOT_ENV_PASSWORD),
+        UNRESOLVED_CH_PASSWORD,
+        None,
+        False,
+        id="names-a-variable",
+    ),
 ]
 CLICKHOUSE_PASSWORD_REFUSAL = (
     "Set CH_PASSWORD back to the password ClickHouse runs with"
 )
+CLICKHOUSE_PASSWORD_UNCHECKED = (
+    "so it was not checked against the password this install's ClickHouse"
+)
 
 
-def _no_password_in(output: str) -> None:
-    for password in (RUNNING_PASSWORD, DOT_ENV_PASSWORD, SHELL_PASSWORD):
-        assert password not in output
-        assert password.upper() not in output
+def _no_password_in(output: str, *also: str) -> None:
+    for password in (
+        RUNNING_PASSWORD,
+        DOT_ENV_PASSWORD,
+        SHELL_PASSWORD,
+        DOLLAR_PASSWORD,
+        TWO_DOLLAR_PASSWORD,
+        OCTAL_PASSWORD,
+        UNRESOLVED_CH_PASSWORD,
+        *also,
+    ):
+        # An empty one cannot be looked for.
+        if password:
+            assert password not in output
+            assert password.upper() not in output
 
 
 @pytest.mark.parametrize(
     ("container_env", "dot_env_password", "shell_password", "refused"),
-    CLICKHOUSE_PASSWORD_CASES,
+    [
+        *CLICKHOUSE_PASSWORD_CASES,
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD),
+            f'"{RUNNING_PASSWORD}\\0012"',
+            None,
+            True,
+            id="configured-adds-octal-lf",
+        ),
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "\n"),
+            RUNNING_PASSWORD,
+            None,
+            True,
+            id="configured-drops-running-lf",
+        ),
+    ],
 )
 def test_a_clickhouse_password_never_changes_an_existing_install_silently(
     tmp_path: Path,
@@ -1721,7 +1906,9 @@ def test_a_clickhouse_password_never_changes_an_existing_install_silently(
 
     assert code == (1 if refused else 0), stderr
     assert (CLICKHOUSE_PASSWORD_REFUSAL in stderr) == refused
-    _no_password_in(stdout + stderr)
+    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
+    assert (CLICKHOUSE_PASSWORD_UNCHECKED in stderr) == unchecked
+    _no_password_in(stdout + stderr, dot_env_password)
     assert _env_values(repo)["CH_PASSWORD"] == dot_env_password
     if refused:
         code, _, stderr = _run_installer(script, environment, "--force", "--no-up")
@@ -1742,7 +1929,9 @@ def _power_shell_write_secrets(
             f"$containerEnv = '{container_env}'",
             "function docker {",
             "  if ($args[0] -eq 'ps' -and $containerEnv) { 'cid-clickhouse' }",
-            "  elseif ($args[0] -eq 'inspect') { $containerEnv -split ' ' }",
+            "  elseif ($args[0] -eq 'inspect' -and $args[2] -eq '{{json .Config.Env}}') {",
+            "    ConvertTo-Json -InputObject @($containerEnv -split ' ') -Compress",
+            "  } elseif ($args[0] -eq 'inspect') { $containerEnv -split '[ \\n]' }",
             "}",
             f"Write-Secrets ${str(fresh).lower()} $false 'futureagi'",
         ]
@@ -1790,7 +1979,23 @@ def test_power_shell_installer_writes_the_same_secrets(
 
 @pytest.mark.parametrize(
     ("container_env", "dot_env_password", "shell_password", "refused"),
-    CLICKHOUSE_PASSWORD_CASES,
+    [
+        *CLICKHOUSE_PASSWORD_CASES,
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "é"),
+            f'"{RUNNING_PASSWORD}\\0351"',
+            None,
+            True,
+            id="octal-accent-differs-from-decomposed",
+        ),
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "\n"),
+            f'"{RUNNING_PASSWORD}\\0012"',
+            None,
+            False,
+            id="running-lf-matches-octal-lf",
+        ),
+    ],
 )
 def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
     tmp_path: Path,
@@ -1810,7 +2015,9 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
     assert result.returncode == 0, result.stderr
     assert ("PREFLIGHT CH_PASSWORD differs" in result.stdout) == refused
     assert (CLICKHOUSE_PASSWORD_REFUSAL in result.stdout) == refused
-    _no_password_in(result.stdout + result.stderr)
+    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
+    assert (CLICKHOUSE_PASSWORD_UNCHECKED in result.stdout) == unchecked
+    _no_password_in(result.stdout + result.stderr, dot_env_password)
     assert _env_values(tmp_path)["CH_PASSWORD"] == dot_env_password
 
 
@@ -2098,6 +2305,60 @@ def test_power_shell_installer_takes_the_project_name_exported_in_the_shell(
         "custom_app-data",
         "custom_postgres-data",
     ]
+
+
+def test_power_shell_installer_refuses_a_project_name_exported_empty_over_dotenv(
+    tmp_path: Path,
+) -> None:
+    """As bin/update and bin/uninstall: exported but empty, COMPOSE_PROJECT_NAME
+    makes Compose fall back to another project than the futureagi-2 .env
+    records, whose volumes -WipeVolumes would delete. Refused before any
+    docker call."""
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    stub = tmp_path / "docker"
+    stub.write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$*" >> "$FAGI_STUB_STATE/calls"\nexit 0\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "COMPOSE_PROJECT_NAME=futureagi-2\n", encoding="utf-8"
+    )
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{INSTALL_LIB / 'secrets.ps1'}'",
+            "function Invoke-Probe { param($Command) & $Command }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$WipeVolumes = $true",
+            _power_shell_section(_read(INSTALL_PS1), "this project's existing state"),
+            "Write-Output 'not refused'",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAGI_STUB_STATE": str(tmp_path),
+            "COMPOSE_PROJECT_NAME": "",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "COMPOSE_PROJECT_NAME is set but empty in your shell" in result.stdout
+    assert ".env's COMPOSE_PROJECT_NAME=futureagi-2" in result.stdout
+    assert "run 'Remove-Item Env:COMPOSE_PROJECT_NAME'" in result.stdout
+    assert "non-empty, as COMPOSE_PROJECT_NAME in .env" in result.stdout
+    assert "not refused" not in result.stdout
+    assert _lines(tmp_path / "calls") == []
 
 
 def test_a_new_instance_next_to_existing_volumes_gets_fresh_secrets(
@@ -2776,6 +3037,57 @@ def test_uninstall_purges_its_own_project_in_either_stack(
     assert not (repo / ".env").exists()
 
 
+def test_uninstall_refuses_a_project_name_exported_empty_over_dotenv(
+    tmp_path: Path,
+) -> None:
+    """Exported but empty, COMPOSE_PROJECT_NAME still wins over .env's, and
+    Compose falls back to the compose files' name, futureagi: another install
+    than the futureagi-2 .env records. As bin/update does, uninstall refuses
+    it before any docker call, even under -y with --wipe-data."""
+    repo = tmp_path / "repo"
+    (repo / "bin").mkdir(parents=True)
+    script = repo / "bin" / "uninstall"
+    script.write_bytes(UNINSTALL_SH.read_bytes())
+    shutil.copytree(INSTALL_LIB, repo / "bin" / "lib")
+    (repo / ".env").write_text("COMPOSE_PROJECT_NAME=futureagi-2\n", encoding="utf-8")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "docker").write_text(STUB_UNINSTALL_DOCKER, encoding="utf-8")
+    (stubs / "docker").chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+
+    result = subprocess.run(
+        ["bash", str(script), "--wipe-data", "-y"],
+        cwd=repo,
+        env={
+            "PATH": f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(state),
+            "FAGI_STUB_STATE": str(state),
+            "FAGI_STUB_TAG": "latest",
+            "COMPOSE_PROJECT_NAME": "",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "COMPOSE_PROJECT_NAME is set but empty in your shell" in result.stderr
+    assert ".env's COMPOSE_PROJECT_NAME=futureagi-2" in result.stderr
+    assert "run 'unset COMPOSE_PROJECT_NAME'" in result.stderr
+    assert "non-empty, as COMPOSE_PROJECT_NAME in .env" in result.stderr
+    calls = _lines(state / "calls")
+    assert not [call for call in calls if "down" in call.split()]
+    assert not [call for call in calls if call.startswith("volume rm")]
+    # Refused before compose detection: docker is never run at all.
+    assert calls == []
+    assert (repo / ".env").exists()
+
+
 def test_startup_guard_admits_create_user_and_still_blocks_unlisted_commands() -> None:
     guarded_management_command = _guarded_management_command()
 
@@ -3397,3 +3709,2072 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
             assert _lines(state / "compose_calls.log") == ["build", "up"]
         if from_source:
             assert _env_values(repo)["FI_COLLECTOR_VERSION"] == "local"
+
+
+# .env as Docker Compose reads it: env_value (bin/lib/env.sh) and Get-EnvValue
+# (bin/lib/env.ps1) against one table, then the writers' round trip.
+NBSP = chr(0xA0)
+
+# (id, the .env file's bytes or None for no .env, the value of KEY)
+DOTENV_READ_CASES = [
+    ("no-env-file", None, ""),
+    ("space-hash-comment", b"KEY=a # c\n", "a"),
+    ("hash-without-space", b"KEY=a#b\n", "a#b"),
+    ("tab-before-hash", b"KEY=a\t# c\n", "a\t# c"),
+    ("padded", b"KEY=   padded   \n", "padded"),
+    (
+        "unicode-space-padded",
+        f"KEY={NBSP}x y{NBSP}{chr(0x2003)}{chr(0x3000)}{chr(0x85)}\n".encode(),
+        "x y",
+    ),
+    # Before a value Compose skips only tab, VT, FF, CR, space, U+0085 and
+    # U+00A0: another Unicode space starts it, so a quote after one is kept.
+    (
+        "leading-ideographic-space",
+        f"KEY={chr(0x3000)}x\n".encode(),
+        f"{chr(0x3000)}x",
+    ),
+    (
+        "em-space-before-quotes",
+        f"KEY={chr(0x2003)}'x'\n".encode(),
+        f"{chr(0x2003)}'x'",
+    ),
+    (
+        "ideographic-space-before-quotes",
+        f"KEY={chr(0x3000)}'1'\n".encode(),
+        f"{chr(0x3000)}'1'",
+    ),
+    ("double-quoted", b'KEY="double"\n', "double"),
+    ("single-quoted", b"KEY='single'\n", "single"),
+    ("hash-in-double-quotes", b'KEY="a # b"\n', "a # b"),
+    ("hash-in-single-quotes", b"KEY='a # b' # comment\n", "a # b"),
+    ("empty-double-quotes", b'KEY=""\n', ""),
+    ("escaped-double-quote", b'KEY="say \\"hi\\""\n', 'say "hi"'),
+    ("double-quote-escapes", b'KEY="a\\\\b\\$c\\td\\qe"\n', "a\\b$c\td\\qe"),
+    # As compose-go's expandEscapes: \0 and three octal digits up to 0377 give
+    # that code point; with fewer digits, or above 0377, the 0 is dropped.
+    ("octal-escape", b'KEY="a\\0101"\n', "aA"),
+    ("octal-escape-above-ascii", b'KEY="\\0351"\n', "\u00e9"),
+    ("short-octal-escape", b'KEY="a\\012"\n', "a\\12"),
+    ("octal-escape-above-0377", b'KEY="a\\04001"\n', "a\\4001"),
+    ("single-quotes-literal", b"KEY='back\\slash $HOME'\n", "back\\slash $HOME"),
+    # A backslash keeps a quote of either kind from ending the value.
+    ("escaped-single-quote", b"KEY='it\\'s'\n", "it's"),
+    ("double-backslash-in-single-quotes", b"KEY='a\\\\b'\n", "a\\\\b"),
+    # Compose interpolates this; the installers return it as written.
+    ("dollar-as-written", b"KEY=$HOME/x\n", "$HOME/x"),
+    ("export", b"export KEY=exported\n", "exported"),
+    ("leading-blanks", b"  \tKEY=indented\n", "indented"),
+    ("blanks-around-equals", b"KEY \t=  spaced\n", "spaced"),
+    ("crlf", b"KEY=crlf\r\nOTHER=x\r\n", "crlf"),
+    ("crlf-quoted", b'KEY="quoted"\r\n', "quoted"),
+    ("bom-on-line-one", b"\xef\xbb\xbfKEY=bom\nOTHER=x\n", "bom"),
+    ("last-line-wins", b"KEY=first\nOTHER=x\nKEY=second\n", "second"),
+    ("export-line-wins", b"KEY=first\nexport KEY=second\n", "second"),
+    ("no-final-newline", b"OTHER=x\nKEY=last", "last"),
+    (
+        "non-matches",
+        b"KEYS=a\nkey=b\n#KEY=c\n# KEY=d\nOTHER_KEY=e\nKEY_2=f\n",
+        "",
+    ),
+]
+
+# Values set_env_var and Set-EnvValue get, each with the line they write.
+DOTENV_WRITE_CASES = [
+    ("plain", "KEY=plain"),
+    ("has # hash", "KEY='has # hash'"),
+    (" padded ", "KEY=' padded '"),
+    ("it's", 'KEY="it\'s"'),
+    ('say "hi"', "KEY='say \"hi\"'"),
+    ("back\\slash", "KEY='back\\slash'"),
+    ("dollar$sign", "KEY='dollar$sign'"),
+    (f"{NBSP}nbsp{NBSP}", f"KEY='{NBSP}nbsp{NBSP}'"),
+    ("#leading", "KEY='#leading'"),
+    ("ends in \\", 'KEY="ends in \\\\"'),
+    ('it\'s $5 "each"', 'KEY="it\'s \\$5 \\"each\\""'),
+    ("", "KEY="),
+]
+DOTENV_BEFORE_WRITE = b"OTHER=1\nKEY=a\n  KEY=b\nexport KEY=c\nLAST=2\n"
+
+# KEY's value in each directory given, NUL-terminated.
+DOTENV_BASH_READ = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+shift
+for dir in "$@"; do
+  cd "$dir"
+  env_value KEY
+  printf '\0'
+done
+"""
+
+# Sets KEY to $FAGI_VALUE_<n> in the n-th directory, then reads it back.
+DOTENV_BASH_WRITE = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+shift
+i=0
+for dir in "$@"; do
+  name="FAGI_VALUE_$i"
+  cd "$dir"
+  set_env_var KEY "${!name}"
+  env_value KEY
+  printf '\0'
+  i=$((i + 1))
+done
+"""
+
+# Each key's value in the current directory, NUL-terminated.
+DOTENV_BASH_KEYS = r"""set -Eeuo pipefail
+source "$1"
+shift
+for key in "$@"; do
+  env_value "$key"
+  printf '\0'
+done
+"""
+
+# The process directory stays at $HOME, which holds DOTENV_DECOY, as in a
+# session that started outside the repository and then changed into it.
+DOTENV_DECOY = b"KEY=decoy\nDECOY=1\n"
+
+DOTENV_POWER_SHELL_READ = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  [string](Get-EnvValue 'KEY')",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+DOTENV_POWER_SHELL_WRITE = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
+        "$i = 0",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  Set-EnvValue 'KEY' ([Environment]::GetEnvironmentVariable(\"FAGI_VALUE_$i\"))",
+        "  [string](Get-EnvValue 'KEY')",
+        "  $i++",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+
+def _dotenv_harness(
+    shell: str,
+    script: str,
+    directories: list[Path],
+    values: dict[str, str] | None = None,
+    locale: str = "C",
+) -> list[str]:
+    """Run a DOTENV_* script over DIRECTORIES; what it printed for each one."""
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(directories[0].parent),
+        **(values or {}),
+    }
+    if shell == "bash":
+        environment["LC_ALL"] = locale
+        command = ["bash", "-c", script, "-", str(INSTALL_LIB / "env.sh")]
+        command += [str(directory) for directory in directories]
+        result = subprocess.run(
+            command,
+            env=environment,
+            check=False,
+            capture_output=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        return [item.decode("utf-8") for item in result.stdout.split(b"\0")[:-1]]
+    environment["FAGI_DIRS"] = "\n".join(str(directory) for directory in directories)
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _bash_env_values(directory: Path, *keys: str) -> list[str]:
+    """env_value of each key, read from DIRECTORY's .env."""
+    command = ["bash", "-c", DOTENV_BASH_KEYS, "-", str(INSTALL_LIB / "env.sh")]
+    result = subprocess.run(
+        [*command, *keys],
+        cwd=directory,
+        env={"PATH": os.environ["PATH"], "LC_ALL": "C"},
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return [item.decode("utf-8") for item in result.stdout.split(b"\0")[:-1]]
+
+
+@pytest.mark.parametrize(
+    ("shell", "locale"),
+    [("bash", "C"), ("bash", "C.UTF-8"), ("pwsh", "")],
+    ids=["bash-C", "bash-C.UTF-8", "pwsh"],
+)
+def test_installers_read_dotenv_values_as_compose_does(
+    tmp_path: Path, shell: str, locale: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
+    directories = []
+    for case_id, content, _ in DOTENV_READ_CASES:
+        directory = tmp_path / case_id
+        directory.mkdir()
+        if content is not None:
+            (directory / ".env").write_bytes(content)
+        directories.append(directory)
+    script = DOTENV_BASH_READ if shell == "bash" else DOTENV_POWER_SHELL_READ
+
+    values = _dotenv_harness(shell, script, directories, locale=locale)
+
+    expected = {case_id: value for case_id, _, value in DOTENV_READ_CASES}
+    assert dict(zip(expected, values, strict=True)) == expected
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_installers_write_one_dotenv_line_that_reads_back_as_the_value(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
+    directories = []
+    for index in range(len(DOTENV_WRITE_CASES)):
+        directory = tmp_path / f"value-{index}"
+        directory.mkdir()
+        # Compose would read KEY from the last of these three lines.
+        (directory / ".env").write_bytes(DOTENV_BEFORE_WRITE)
+        directories.append(directory)
+    values = {
+        f"FAGI_VALUE_{index}": value
+        for index, (value, _) in enumerate(DOTENV_WRITE_CASES)
+    }
+    script = DOTENV_BASH_WRITE if shell == "bash" else DOTENV_POWER_SHELL_WRITE
+
+    read_back = _dotenv_harness(shell, script, directories, values)
+
+    assert read_back == [value for value, _ in DOTENV_WRITE_CASES]
+    for directory, (_, line) in zip(directories, DOTENV_WRITE_CASES, strict=True):
+        written = (directory / ".env").read_text(encoding="utf-8").split("\n")
+        assert written == ["OTHER=1", line, "LAST=2", ""]
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
+
+
+# compose_env_value KEY fallback, then compose_env_interpolated KEY, for EMPTY
+# (exported but empty) and UNEXPORTED (set but not exported), read in the one
+# directory given, NUL-terminated.
+DOTENV_BASH_EXPORTED = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+cd "$2"
+UNEXPORTED=from-shell
+for key in EMPTY UNEXPORTED; do
+  compose_env_value "$key" fallback
+  printf '\0'
+  compose_env_interpolated "$key"
+  printf '%s\0' "$_ENV_RESOLVED"
+done
+"""
+
+DOTENV_POWER_SHELL_EXPORTED = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "Set-Location -LiteralPath $env:FAGI_DIRS",
+        "$value = Get-ComposeEnvValue 'EMPTY' 'fallback'",
+        "$interpolated = Get-ComposeEnvInterpolated 'EMPTY'",
+        "ConvertTo-Json -InputObject @($value, $interpolated) -Compress",
+    ]
+)
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_variable_exported_empty_overrides_dotenv_as_in_compose(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    directory = tmp_path / "repo"
+    directory.mkdir()
+    (directory / ".env").write_text(
+        "EMPTY=from-dotenv\nUNEXPORTED=from-dotenv\n", encoding="utf-8"
+    )
+    script = DOTENV_BASH_EXPORTED if shell == "bash" else DOTENV_POWER_SHELL_EXPORTED
+
+    values = _dotenv_harness(shell, script, [directory], {"EMPTY": ""})
+
+    # Compose resolves ${EMPTY:-fallback} to fallback and ${EMPTY} to "".
+    expected = ["fallback", ""]
+    if shell == "bash":
+        # A shell variable that is not exported never reaches Compose.
+        expected += ["from-dotenv", "from-dotenv"]
+    assert values == expected
+
+
+# MINIO_ROOT_PASSWORD as .env holds it, and the value Compose resolves it to,
+# which S3_SECRET_KEY gets in single quotes that keep it literal. None: it
+# names a variable, so S3_SECRET_KEY is left as it was.
+MINIO_PASSWORD_CASES = [
+    pytest.param("'pa ss # x\"y'", 'pa ss # x"y', id="spaces-quotes-hash"),
+    pytest.param("'p$HOME x'", "p$HOME x", id="single-quoted-dollar"),
+    pytest.param("p$$x", "p$x", id="dollar-pair"),
+    pytest.param('"p\\$x"', "p$x", id="escaped-dollar-in-double-quotes"),
+    pytest.param('"p$$x"', "p$x", id="dollar-pair-in-double-quotes"),
+    pytest.param("p$HOME", None, id="names-a-variable"),
+]
+S3_PLACEHOLDER = "CHANGEME-set-by-bin-install"
+MINIO_PASSWORD_UNRESOLVED = "so S3_SECRET_KEY was left as it is"
+
+
+def _minio_dotenv(password: str) -> str:
+    return f"MINIO_ROOT_PASSWORD={password}\nS3_SECRET_KEY={S3_PLACEHOLDER}\n"
+
+
+def _assert_s3_secret_key_copied(
+    directory: Path, password: str, resolved: str | None, output: str
+) -> None:
+    """DIRECTORY's .env and the installer's OUTPUT after the copy."""
+    lines = (directory / ".env").read_text(encoding="utf-8").split("\n")
+    assert f"MINIO_ROOT_PASSWORD={password}" in lines
+    s3_secret_key = S3_PLACEHOLDER if resolved is None else f"'{resolved}'"
+    written = [line for line in lines if line.startswith("S3_SECRET_KEY=")]
+    assert written == [f"S3_SECRET_KEY={s3_secret_key}"]
+    aligned = "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in output
+    assert aligned == (resolved is not None)
+    assert (MINIO_PASSWORD_UNRESOLVED in output) == (resolved is None)
+    for secret in (password, resolved):
+        if secret:
+            assert secret not in output
+
+
+@pytest.mark.parametrize(("password", "resolved"), MINIO_PASSWORD_CASES)
+def test_s3_secret_key_takes_the_minio_password_compose_resolves(
+    tmp_path: Path, password: str, resolved: str | None
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + _minio_dotenv(password), encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    _assert_s3_secret_key_copied(repo, password, resolved, stdout + stderr)
+
+
+@pytest.mark.parametrize(("password", "resolved"), MINIO_PASSWORD_CASES)
+def test_power_shell_installer_aligns_the_same_minio_password(
+    tmp_path: Path, password: str, resolved: str | None
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(_minio_dotenv(password), encoding="utf-8")
+
+    result = _power_shell_write_secrets(tmp_path, True, "")
+
+    assert result.returncode == 0, result.stderr
+    _assert_s3_secret_key_copied(
+        tmp_path, password, resolved, result.stdout + result.stderr
+    )
+
+
+# Keys .env already holds the way Compose reads them, which the example must
+# not add again further down.
+MERGE_EXAMPLE = (
+    "BACKEND_PORT=8000\n"
+    "SECRET_KEY=CHANGEME-example\n"
+    "PG_PASSWORD=CHANGEME-example\n"
+    "NEW_KEY=added\n"
+)
+MERGE_DOTENV_LINES = [
+    "BACKEND_PORT=8000",
+    "export SECRET_KEY=kept-secret",
+    "  PG_PASSWORD = 'kept # pg'",
+]
+
+
+def test_the_example_merge_never_adds_a_key_dotenv_sets_another_way(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + MERGE_EXAMPLE, encoding="utf-8"
+    )
+    # A BOM before the first key, as some Windows editors save it.
+    dotenv = SANDBOX_ENV_EXAMPLE + "\n".join(MERGE_DOTENV_LINES[1:]) + "\n"
+    (repo / ".env").write_bytes(b"\xef\xbb\xbf" + dotenv.encode())
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    lines = (repo / ".env").read_text(encoding="utf-8").split("\n")
+    assert "NEW_KEY=added" in lines
+    backend_port_lines = [line for line in lines if "BACKEND_PORT" in line]
+    assert backend_port_lines == [chr(0xFEFF) + "BACKEND_PORT=8000"]
+    assert not [line for line in lines if line.startswith(("SECRET_KEY", "PG_PASS"))]
+    assert _bash_env_values(repo, "SECRET_KEY", "PG_PASSWORD") == [
+        "kept-secret",
+        "kept # pg",
+    ]
+    assert (
+        "Existing install: MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY "
+        "AGENTCC_ADMIN_TOKEN CH_PASSWORD still use the defaults"
+    ) in stderr
+
+
+def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text(MERGE_EXAMPLE, encoding="utf-8")
+    (repo / ".env").write_bytes(
+        b"\xef\xbb\xbf" + ("\n".join(MERGE_DOTENV_LINES) + "\n").encode()
+    )
+    # The process directory stays outside the repository, as in a session
+    # that started elsewhere: its files must not be read or written.
+    decoy_example = b"DECOY_KEY=elsewhere\n"
+    (tmp_path / ".env.example").write_bytes(decoy_example)
+    (tmp_path / ".env").write_bytes(DOTENV_DECOY)
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            f"Set-Location -LiteralPath '{repo}'",
+            _power_shell_section(_read(INSTALL_PS1), ".env"),
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "added 1 new key(s)" in result.stdout
+    # Rewritten without the BOM, as every .env install.ps1 writes.
+    assert (repo / ".env").read_text(encoding="utf-8").split("\n") == [
+        *MERGE_DOTENV_LINES,
+        "NEW_KEY=added",
+        "",
+    ]
+    assert (tmp_path / ".env.example").read_bytes() == decoy_example
+    assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
+
+
+# ---------------------------------------------------------------------------
+# Telemetry from the configuration Docker Compose will use and from the
+# project's containers: bin/lib/compose_state.sh and its twin
+# bin/lib/compose_state.ps1, which return the same records and states.
+
+COMPOSE_STATE_SH = INSTALL_LIB / "compose_state.sh"
+COMPOSE_STATE_PS1 = INSTALL_LIB / "compose_state.ps1"
+# Never written to .env: the .env readers trace its lines under set -x.
+SENTINEL = "fagi-sentinel-5c1e7d0b"
+APP_IMAGE = "futureagi/standalone:latest"
+BACKEND_IMAGE = "futureagi/future-agi:latest"
+OFF = {"FUTURE_AGI_TELEMETRY_DISABLED": "true"}
+
+# For each directory given, its render (FAGI_MODE=inventory: the containers
+# of project FAGI_PROJECT, else futureagi): the records, the state, then ---.
+# FAGI_SETTING, when set, is the setting the render is given.
+COMPOSE_STATE_BASH = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+shift
+DC="docker compose"
+COMPOSE_RENDERS=1
+if [ -n "${FAGI_TRACE:-}" ]; then set -x; fi
+for dir in "$@"; do
+  cd "$dir"
+  export FAGI_STUB_STATE="$dir"
+  records="" cause="" ok=0
+  if [ "${FAGI_MODE:-render}" = inventory ]; then
+    if compose_state_inventory "${FAGI_PROJECT:-futureagi}"; then
+      records="$COMPOSE_INVENTORY" ok=1
+    else
+      cause="$COMPOSE_INVENTORY_CAUSE"
+    fi
+  elif compose_state_render "${FAGI_SETTING:-}"; then
+    records="$COMPOSE_RENDER" ok=1
+  else
+    cause="$COMPOSE_RENDER_CAUSE"
+  fi
+  if [ "$ok" = 1 ]; then
+    compose_state_classify "$records"
+    if [ -n "$records" ]; then printf '%s\n' "$records"; fi
+    printf 'state=%s\non=%s\nunresolved=%s\nkeys=%s\nnot_checked=%s\n' \
+      "$COMPOSE_STATE" "$COMPOSE_STATE_ON" "$COMPOSE_STATE_UNRESOLVED" "$COMPOSE_STATE_OFF_KEYS" \
+      "$COMPOSE_STATE_NOT_CHECKED"
+    printf 'not_checked_containers=%s\ncontainers=%s\ncause=%s\n' \
+      "$COMPOSE_STATE_NOT_CHECKED_CONTAINERS" "$COMPOSE_STATE_CONTAINERS" "$COMPOSE_STATE_CAUSE"
+  else
+    printf 'state=unknown\ncause=%s\n' "$cause"
+  fi
+  printf -- '---\n'
+done
+"""
+
+# The same through bin/lib/compose_state.ps1. FAGI_NO_HELPER: Add-Type fails,
+# as where compiling code is not allowed. FAGI_TRACE: Set-PSDebug -Trace 2.
+COMPOSE_STATE_POWER_SHELL = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        "if ($env:FAGI_TRACE) { Set-PSDebug -Trace 2 }",
+        f". '{INSTALL_LIB / 'env.ps1'}'; . '{COMPOSE_STATE_PS1}'",
+        "function Invoke-Probe { param($Command) & $Command }",
+        "if ($env:FAGI_NO_HELPER) { function Add-Type { throw 'cannot compile here' } }",
+        "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
+        "$ComposeRenders = $true",
+        "$project = 'futureagi'",
+        "if ($env:FAGI_PROJECT) { $project = $env:FAGI_PROJECT }",
+        'foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  $env:FAGI_STUB_STATE = $dir",
+        "  Set-Location -LiteralPath $dir",
+        "  if ($env:FAGI_MODE -eq 'inventory') { $got = Get-ComposeInventory $project }",
+        "  else { $got = Get-ComposeRender $env:FAGI_SETTING }",
+        "  if ($null -ne $got.Records) {",
+        "    $state = Get-ComposeTelemetryState $got.Records",
+        "    foreach ($record in $got.Records) { Write-Output $record }",
+        "    Write-Output ('state=' + $state.State)",
+        "    Write-Output ('on=' + ($state.On -join ' '))",
+        "    Write-Output ('unresolved=' + ($state.Unresolved -join ' '))",
+        "    Write-Output ('keys=' + ($state.OffKeys -join ' '))",
+        "    Write-Output ('not_checked=' + ($state.NotChecked -join ' '))",
+        "    Write-Output ('not_checked_containers=' + ($state.NotCheckedContainers -join ' '))",
+        "    Write-Output ('containers=' + ($state.Containers -join ' '))",
+        "    Write-Output ('cause=' + $state.Cause)",
+        "  } else {",
+        "    Write-Output 'state=unknown'",
+        "    Write-Output ('cause=' + $got.Cause)",
+        "  }",
+        "  Write-Output '---'",
+        "}",
+    ]
+)
+
+
+def _runner_environment() -> str:
+    return os.environ.get("RUNNER_ENVIRONMENT", "").strip()
+
+
+def _missing_prerequisite(reason: str) -> None:
+    """Fails on a GitHub-hosted runner, whose image has pwsh, Docker Compose and
+    a Docker daemon, so a skip there would hide a path that never ran. Skips
+    elsewhere, naming the prerequisite and the runner environment."""
+    environment = _runner_environment()
+    if environment == "github-hosted":
+        pytest.fail(f"{reason} on a GitHub-hosted runner")
+    pytest.skip(f"{reason} (runner environment: {environment or 'not set'})")
+
+
+def _require_pwsh() -> None:
+    if shutil.which("pwsh") is None:
+        _missing_prerequisite("pwsh is unavailable")
+
+
+def _require_shell(shell: str) -> None:
+    """bash, or pwsh with ("pwsh") or without ("pwsh-without-helper") its
+    compiled helper."""
+    if shell != "bash":
+        _require_pwsh()
+
+
+def _shell_environment(shell: str, **extra: str) -> dict[str, str]:
+    """EXTRA, with FAGI_NO_HELPER for the PowerShell run without its helper."""
+    if shell == "pwsh-without-helper":
+        return {**extra, "FAGI_NO_HELPER": "1"}
+    return dict(extra)
+
+
+def _require_docker_compose() -> None:
+    if (
+        shutil.which("docker") is None
+        or subprocess.run(
+            ["docker", "compose", "version"],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        ).returncode
+        != 0
+    ):
+        _missing_prerequisite("docker compose is unavailable")
+
+
+def _require_docker_daemon() -> None:
+    if (
+        shutil.which("docker") is None
+        or subprocess.run(
+            ["docker", "info"], capture_output=True, check=False, timeout=60
+        ).returncode
+        != 0
+    ):
+        _missing_prerequisite("no Docker daemon")
+
+
+def _stub_environment(tmp_path: Path, **extra: str) -> dict[str, str]:
+    """PATH with the installer tests' stub docker first."""
+    stubs = tmp_path / "compose-stubs"
+    stubs.mkdir(exist_ok=True)
+    stub = stubs / "docker"
+    stub.write_text(STUB_SCRIPTS["docker"], encoding="utf-8")
+    stub.chmod(0o755)
+    return {
+        "PATH": f"{stubs}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        **extra,
+    }
+
+
+def _real_docker_environment(**extra: str) -> dict[str, str]:
+    """This process's environment without Compose, telemetry or stub settings."""
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("COMPOSE_", "FUTURE_AGI_", "DO_NOT_TRACK", "FAGI_"))
+    }
+    environment.update(extra)
+    return environment
+
+
+def _run_compose_state(
+    shell: str, directories: list[Path], environment: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    if shell == "bash":
+        command = ["bash", "-c", COMPOSE_STATE_BASH, "-", str(COMPOSE_STATE_SH)]
+        command += [str(directory) for directory in directories]
+    else:
+        environment = {
+            **environment,
+            "FAGI_DIRS": "\n".join(str(directory) for directory in directories),
+        }
+        command = ["pwsh", "-NoProfile", "-Command", COMPOSE_STATE_POWER_SHELL]
+    return subprocess.run(
+        command,
+        cwd=directories[0].parent,
+        env=environment,
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+
+
+def _compose_state(
+    shell: str, directories: list[Path], environment: dict[str, str]
+) -> list[dict[str, object]]:
+    """Each directory's records and state, as the harness above printed them."""
+    result = _run_compose_state(shell, directories, environment)
+    assert result.returncode == 0, result.stdout + result.stderr
+    blocks: list[dict[str, object]] = []
+    for block in result.stdout.split("---\n")[:-1]:
+        records: list[str] = []
+        state: dict[str, object] = {}
+        for line in block.splitlines():
+            if line.startswith(("N ", "S ")):
+                records.append(line)
+            elif "=" in line:
+                key, value = line.split("=", 1)
+                state[key] = value
+        blocks.append({"records": records, **state})
+    assert len(blocks) == len(directories), result.stdout + result.stderr
+    return blocks
+
+
+def _state_directories(
+    tmp_path: Path, cases: list[tuple[str, object, dict[str, object]]], name: str
+) -> list[Path]:
+    """One directory per case holding its NAME file (None: a failing render;
+    a tuple: (file name, text) pairs, written as they are)."""
+    directories = []
+    for case_id, content, _ in cases:
+        directory = tmp_path / case_id
+        directory.mkdir()
+        if content is None:
+            (directory / "render.fail").write_text("", encoding="utf-8")
+        elif isinstance(content, tuple):
+            for file_name, text in content:
+                (directory / file_name).write_text(text, encoding="utf-8")
+        elif isinstance(content, str):
+            (directory / name).write_text(content, encoding="utf-8")
+        else:
+            text = json.dumps(content, indent=2, ensure_ascii=False)
+            (directory / name).write_text(text + "\n", encoding="utf-8")
+        directories.append(directory)
+    return directories
+
+
+def _assert_states(
+    cases: list[tuple[str, object, dict[str, object]]],
+    results: list[dict[str, object]],
+) -> None:
+    for (case_id, _, expected), got in zip(cases, results, strict=True):
+        for key, value in expected.items():
+            assert got.get(key, "") == value, (case_id, key, got)
+
+
+def _render(services: dict[str, object], name: str = "futureagi") -> dict[str, object]:
+    """`docker compose config --format json` as Compose v2 prints it."""
+    return {
+        "name": name,
+        "services": services,
+        "networks": {"default": {"name": f"{name}_default"}},
+    }
+
+
+def _service(
+    image: str | None = APP_IMAGE, **environment: str | None
+) -> dict[str, object]:
+    service: dict[str, object] = {
+        "command": ["run"],
+        "environment": {"SECRET_KEY": "not-a-telemetry-key", **environment},
+    }
+    if image is not None:
+        service["image"] = image
+    return service
+
+
+POSTGRES = {"image": "postgres:16", "environment": {"POSTGRES_DB": "futureagi"}}
+
+
+def _render_with_number(number: str) -> str:
+    """An opted-out app's render with NUMBER, as printed, in a field the
+    readers otherwise pass over."""
+    return (
+        '{"name": "futureagi", "services": {"app": {"image": "futureagi/standalone:latest",'
+        ' "environment": {"FUTURE_AGI_TELEMETRY_DISABLED": "true"}, "stop_grace_period_ms": '
+        + number
+        + "}}}\n"
+    )
+
+
+# Numbers JSON's grammar refuses. Beside an opted-out app, a reader that took
+# one would report off for a render it cannot read.
+MALFORMED_NUMBERS = {
+    "exponent-without-digits": "1e",
+    "signed-exponent-without-digits": "1e+",
+    "upper-exponent-without-digits": "2E-",
+    "dot-without-digits": "1.",
+    "dot-before-an-exponent": "1.e5",
+    "leading-zero": "01",
+    "two-exponents": "1e5e5",
+    "minus-inside": "1-2",
+    "minus-alone": "-",
+    "plus-sign": "+1",
+}
+# Numbers it accepts, which must read as before.
+VALID_NUMBERS = {
+    "zero": "0",
+    "negative-zero": "-0",
+    "integer": "10",
+    "fraction": "-0.5",
+    "exponent": "1E+3",
+    "fraction-and-exponent": "12.25e-2",
+}
+
+# (id, render (raw text, or None for a failing `config`), expected state)
+RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
+    (
+        "standalone-off",
+        _render({"app": _service(**OFF), "postgres": POSTGRES}),
+        {
+            "state": "off",
+            "keys": "FUTURE_AGI_TELEMETRY_DISABLED",
+            "records": [
+                "N futureagi",
+                f"S app {APP_IMAGE} 0 0 absent absent off -",
+                "S postgres postgres:16 0 0 absent absent absent -",
+            ],
+        },
+    ),
+    (
+        "standalone-on",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="false")}),
+        {
+            "state": "on",
+            "on": "app",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+        },
+    ),
+    # A known sender with no key sends.
+    (
+        "keyless-worker-beside-an-off-backend",
+        _render(
+            {
+                "backend": _service(BACKEND_IMAGE, **OFF),
+                "worker": {"image": BACKEND_IMAGE},
+            }
+        ),
+        {"state": "on", "on": "worker"},
+    ),
+    # A known non-sender is excluded whatever keys it carries.
+    (
+        "keyed-database-beside-off-senders",
+        _render(
+            {
+                "app": _service(**OFF),
+                "postgres": {
+                    "image": "postgres:16",
+                    "environment": {"DO_NOT_TRACK": "0"},
+                },
+            }
+        ),
+        {"state": "off"},
+    ),
+    (
+        "unknown-service-on-another-image-with-a-key",
+        _render(
+            {
+                "app": _service(**OFF),
+                "custom-api": _service(
+                    "mycorp/fa:1", FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
+            }
+        ),
+        {"state": "on", "on": "custom-api"},
+    ),
+    # The model server is an app of its own that sends no telemetry: it is
+    # left out by its shipped name and by its image under any other name.
+    (
+        "the-model-server-as-shipped",
+        _render(
+            {
+                "app": _service(**OFF),
+                "serving": {
+                    "image": "futureagi/serving:latest",
+                    "environment": {"OTEL_ENABLED": "false"},
+                },
+            }
+        ),
+        {"state": "off", "on": "", "unresolved": "", "not_checked": ""},
+    ),
+    (
+        "the-model-server-with-a-key",
+        _render(
+            {
+                "app": _service(**OFF),
+                "serving": _service(
+                    "futureagi/serving:latest", FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
+            }
+        ),
+        {"state": "off", "on": ""},
+    ),
+    (
+        "the-model-server-image-under-another-name",
+        _render(
+            {
+                "app": _service(**OFF),
+                "embeddings": _service(
+                    "registry.example.com:5000/futureagi/serving:1.2",
+                    FUTURE_AGI_TELEMETRY_DISABLED="false",
+                ),
+            }
+        ),
+        {"state": "off", "on": "", "not_checked": ""},
+    ),
+    # Only the shipped names are left out by name: a custom service whose name
+    # merely starts like a shipped one is judged by its image and keys.
+    (
+        "custom-services-named-like-shipped-ones",
+        _render(
+            {
+                "app": _service(**OFF),
+                "temporal-backfill": _service(
+                    "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
+                ),
+                "peerdb-sync": _service(
+                    "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
+                ),
+                "property-catalog-api": _service(
+                    "mycorp/backend:1", FUTURE_AGI_ANALYTICS="true"
+                ),
+            }
+        ),
+        {"state": "on", "on": "temporal-backfill peerdb-sync property-catalog-api"},
+    ),
+    (
+        "custom-service-named-like-a-shipped-one-built-here",
+        _render(
+            {
+                "app": _service(**OFF),
+                "temporal-jobs": {
+                    "build": {"context": "./futureagi"},
+                    "environment": {"FUTURE_AGI_ANALYTICS": "true"},
+                },
+            }
+        ),
+        {
+            "state": "unknown",
+            "unresolved": "temporal-jobs",
+            "records": [
+                "N futureagi",
+                f"S app {APP_IMAGE} 0 0 absent absent off -",
+                "S temporal-jobs - 1 0 absent set absent -",
+            ],
+        },
+    ),
+    (
+        "backend-image-job",
+        _render(
+            {
+                "backend": _service(BACKEND_IMAGE, **OFF),
+                "postgres-schema-bootstrap": _service(
+                    BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
+            }
+        ),
+        {"state": "on", "on": "postgres-schema-bootstrap"},
+    ),
+    # One unreadable value never hides a sender that is on.
+    (
+        "known-on-beside-an-unreadable-value",
+        _render(
+            {
+                "backend": _service(
+                    BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"
+                ),
+                "worker": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="trué"),
+            }
+        ),
+        {"state": "on", "on": "backend", "unresolved": "worker"},
+    ),
+    (
+        "off-senders-beside-an-unreadable-value",
+        _render(
+            {
+                "backend": _service(BACKEND_IMAGE, **OFF),
+                "worker": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="trué"),
+            }
+        ),
+        {
+            "state": "unknown",
+            "unresolved": "worker",
+            "cause": "worker not confirmed off",
+        },
+    ),
+    # Values are trimmed as Python's str.strip() trims them.
+    (
+        "nbsp-padded-do-not-track",
+        _render({"app": _service(DO_NOT_TRACK=" 1 ")}),
+        {"state": "off", "keys": "DO_NOT_TRACK"},
+    ),
+    (
+        "unicode-padded-zero",
+        _render({"app": _service(DO_NOT_TRACK=" 0　")}),
+        {"state": "on"},
+    ),
+    (
+        "unicode-padded-analytics-on",
+        _render({"app": _service(FUTURE_AGI_ANALYTICS=" On ")}),
+        {"state": "on"},
+    ),
+    (
+        "unit-separator-and-ideographic-space",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="\u001fTRUE　")}),
+        {"state": "off", "keys": "FUTURE_AGI_TELEMETRY_DISABLED"},
+    ),
+    (
+        "form-feed-escape-is-unreadable",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="true\f")}),
+        {"state": "unknown", "unresolved": "app"},
+    ),
+    (
+        "newline-inside-a-value",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="true\nx")}),
+        {"state": "on"},
+    ),
+    (
+        "env-file-not-read-into-the-environment",
+        _render(
+            {
+                "app": {
+                    **_service(FUTURE_AGI_TELEMETRY_DISABLED="false"),
+                    "env_file": [{"path": ".env", "required": False}],
+                }
+            }
+        ),
+        {
+            "state": "unknown",
+            "unresolved": "app",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 1 absent absent set -"],
+        },
+    ),
+    (
+        "env-file-listed-but-off",
+        _render({"app": {**_service(**OFF), "env_file": [".env"]}}),
+        {"state": "off"},
+    ),
+    (
+        "unknown-service-built-here",
+        _render({"app": _service(**OFF), "custom": {"build": {"context": "."}}}),
+        {
+            "state": "unknown",
+            "unresolved": "custom",
+            "records": [
+                "N futureagi",
+                f"S app {APP_IMAGE} 0 0 absent absent off -",
+                "S custom - 1 0 absent absent absent -",
+            ],
+        },
+    ),
+    (
+        "unknown-image-without-a-key",
+        _render({"app": _service(**OFF), "nginx": {"image": "nginx:1.27"}}),
+        {"state": "off", "not_checked": "nginx"},
+    ),
+    (
+        "listed-non-sender-on-the-app-image",
+        _render({"app": _service(**OFF), "frontend": {"image": BACKEND_IMAGE}}),
+        {"state": "on", "on": "frontend"},
+    ),
+    (
+        "app-image-from-a-registry-by-digest",
+        _render(
+            {
+                "app": _service(**OFF),
+                "api": {
+                    "image": "registry.example.com:5000/futureagi/future-agi@sha256:"
+                    + "a" * 64
+                },
+            }
+        ),
+        {"state": "on", "on": "api"},
+    ),
+    (
+        "analytics-any-other-value",
+        _render({"app": _service(FUTURE_AGI_ANALYTICS="nope")}),
+        {"state": "off", "keys": "FUTURE_AGI_ANALYTICS"},
+    ),
+    (
+        "null-is-unset",
+        _render(
+            {"app": _service(DO_NOT_TRACK=None, FUTURE_AGI_TELEMETRY_DISABLED="false")}
+        ),
+        {
+            "state": "on",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+        },
+    ),
+    # Keys match case-sensitively: another variable to the app.
+    (
+        "lowercase-key",
+        _render({"app": _service(future_agi_telemetry_disabled="true")}),
+        {
+            "state": "on",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent absent -"],
+        },
+    ),
+    (
+        "no-sender",
+        _render({"postgres": POSTGRES}),
+        {"state": "unknown", "cause": "no service that sends telemetry"},
+    ),
+    (
+        "escaped-ascii",
+        r'{"name": "futureagi", "services": {"app": {"image": "futureagi/standalone:latest",'
+        r' "environment": {"FUTURE_AGI_TELEMETRY_DISABLED": "True"}}}}' + "\n",
+        {"state": "off"},
+    ),
+    # A control character stays in the value, as the app keeps it: U+0001
+    # inside true is not true, and before 0 it is not 0.
+    (
+        "a-control-character-inside-true",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="tr\x01ue")}),
+        {
+            "state": "on",
+            "on": "app",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+        },
+    ),
+    (
+        "a-control-character-before-zero",
+        _render({"app": _service(DO_NOT_TRACK="\x010")}),
+        {
+            "state": "off",
+            "keys": "DO_NOT_TRACK",
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 off absent absent -"],
+        },
+    ),
+    *[
+        (
+            f"malformed-number-{case_id}",
+            _render_with_number(number),
+            {
+                "state": "unknown",
+                "cause": "the installer cannot read what `docker compose config` printed",
+                "records": [],
+            },
+        )
+        for case_id, number in MALFORMED_NUMBERS.items()
+    ],
+    *[
+        (
+            f"number-{case_id}",
+            _render_with_number(number),
+            {
+                "state": "off",
+                "keys": "FUTURE_AGI_TELEMETRY_DISABLED",
+                "records": [
+                    "N futureagi",
+                    f"S app {APP_IMAGE} 0 0 absent absent off -",
+                ],
+            },
+        )
+        for case_id, number in VALID_NUMBERS.items()
+    ],
+    (
+        "not-json",
+        "not json\n",
+        {
+            "state": "unknown",
+            "cause": "the installer cannot read what `docker compose config` printed",
+        },
+    ),
+    (
+        "text-after-the-object",
+        '{"name": "futureagi", "services": {}} more\n',
+        {
+            "state": "unknown",
+            "cause": "the installer cannot read what `docker compose config` printed",
+        },
+    ),
+    (
+        "no-project-name",
+        '{"services": {}}\n',
+        {"state": "unknown", "cause": "`docker compose config` names no project"},
+    ),
+    (
+        "config-fails",
+        None,
+        {"state": "unknown", "cause": "`docker compose config` failed"},
+    ),
+]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_installers_read_telemetry_from_the_render_by_service_and_value(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh":
+        _require_pwsh()
+    directories = _state_directories(tmp_path, RENDER_CASES, "render.json")
+
+    results = _compose_state(shell, directories, _stub_environment(tmp_path))
+
+    _assert_states(RENDER_CASES, results)
+
+
+def test_the_power_shell_helper_returns_what_bash_returns(tmp_path: Path) -> None:
+    _require_pwsh()
+    directories = _state_directories(tmp_path, RENDER_CASES, "render.json")
+    environment = _stub_environment(tmp_path)
+
+    assert _compose_state("pwsh", directories, environment) == _compose_state(
+        "bash", directories, environment
+    )
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_render_reads_the_compose_file_the_caller_selects(
+    tmp_path: Path, shell: str
+) -> None:
+    """With no setting, the render keeps the COMPOSE_FILE the caller exports
+    (selected.yml, whose app is on), never the default stack (off); a setting
+    given replaces it."""
+    _require_shell(shell)
+    directory = tmp_path / "project"
+    directory.mkdir()
+    renders = {
+        "render.json": _render({"app": _service(**OFF)}),
+        "render.selected.yml.json": _render(
+            {"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="false")}
+        ),
+        "render.given.yml.json": _render({"app": _service(DO_NOT_TRACK="1")}),
+    }
+    for file_name, render in renders.items():
+        (directory / file_name).write_text(json.dumps(render) + "\n", encoding="utf-8")
+
+    inherited = _compose_state(
+        shell, [directory], _stub_environment(tmp_path, COMPOSE_FILE="selected.yml")
+    )
+    given = _compose_state(
+        shell,
+        [directory],
+        _stub_environment(
+            tmp_path, COMPOSE_FILE="selected.yml", FAGI_SETTING="given.yml"
+        ),
+    )
+    default = _compose_state(shell, [directory], _stub_environment(tmp_path))
+
+    assert (inherited[0]["state"], inherited[0]["on"]) == ("on", "app"), inherited
+    assert (given[0]["state"], given[0]["keys"]) == ("off", "DO_NOT_TRACK"), given
+    assert (default[0]["state"], default[0]["keys"]) == (
+        "off",
+        "FUTURE_AGI_TELEMETRY_DISABLED",
+    ), default
+
+
+def test_every_power_shell_script_is_ascii() -> None:
+    """Windows PowerShell 5.1 reads a script without a BOM in the ANSI code
+    page, so a non-ASCII character would reach it as other characters: in the
+    compiled helper's source, Add-Type would then fail."""
+    scripts = sorted((ROOT / "bin").rglob("*.ps1"))
+    assert COMPOSE_STATE_PS1 in scripts
+    assert [path for path in scripts if not path.read_bytes().isascii()] == []
+
+
+def _container(service: str, image: str, *entries: str, name: str = "") -> str:
+    """A line of the inspect template for one container."""
+    parts = (service, image, name or f"/futureagi-{service}-1", *entries)
+    return " ".join(json.dumps(part, ensure_ascii=False) for part in parts)
+
+
+APP_OFF = _container("app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=true")
+
+# (id, the inspect template's lines, expected state)
+INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
+    (
+        "an-orphan-worker-on",
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n",
+        {
+            "state": "on",
+            "on": "worker",
+            "containers": "futureagi-worker-1",
+            "records": [
+                f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent absent set futureagi-worker-1",
+            ],
+        },
+    ),
+    (
+        "every-container-off",
+        APP_OFF + "\n" + _container("postgres", "postgres:16") + "\n",
+        {
+            "state": "off",
+            "containers": "",
+            "not_checked": "",
+            "not_checked_containers": "",
+        },
+    ),
+    # An unknown service on another image with no key is left out of the
+    # state and named, with its container, as not checked.
+    (
+        "an-unknown-keyless-container-beside-an-off-app",
+        APP_OFF + "\n" + _container("custom-api", "mycorp/fa:1") + "\n",
+        {
+            "state": "off",
+            "containers": "",
+            "not_checked": "custom-api",
+            "not_checked_containers": "futureagi-custom-api-1",
+        },
+    ),
+    (
+        "newline-inside-a-value",
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=true\nx")
+        + "\n",
+        {"state": "on", "on": "worker"},
+    ),
+    (
+        "lowercase-key",
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "future_agi_telemetry_disabled=true")
+        + "\n",
+        {
+            "state": "on",
+            "on": "worker",
+            "records": [
+                f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent absent absent futureagi-worker-1",
+            ],
+        },
+    ),
+    (
+        "unreadable-escape",
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=true\b")
+        + "\n",
+        {"state": "unknown", "unresolved": "worker"},
+    ),
+    (
+        "equals-sign-in-a-value",
+        _container("app", APP_IMAGE, "DO_NOT_TRACK=a=b") + "\n",
+        {"state": "off", "keys": "DO_NOT_TRACK"},
+    ),
+    # A control character stays in the value, as the app keeps it, with or
+    # without the PowerShell helper.
+    (
+        "a-control-character-inside-true",
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=tr\x01ue")
+        + "\n",
+        {
+            "state": "on",
+            "on": "worker",
+            "records": [
+                f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent absent set futureagi-worker-1",
+            ],
+        },
+    ),
+    (
+        "a-control-character-before-zero",
+        _container("app", APP_IMAGE, "DO_NOT_TRACK=\x010") + "\n",
+        {
+            "state": "off",
+            "keys": "DO_NOT_TRACK",
+            "records": [f"S app {APP_IMAGE} 0 0 off absent absent futureagi-app-1"],
+        },
+    ),
+    # Every listed container must come back as one record.
+    (
+        "two-ids-and-one-record",
+        (("inventory", APP_OFF + "\n"), ("inventory.ids", "cid-a\ncid-b\n")),
+        {"state": "unknown", "cause": "docker inspect failed", "records": []},
+    ),
+    (
+        "one-id-and-two-records",
+        (
+            (
+                "inventory",
+                APP_OFF + "\n" + _container("postgres", "postgres:16") + "\n",
+            ),
+            ("inventory.ids", "cid-a\n"),
+        ),
+        {"state": "unknown", "cause": "docker inspect failed", "records": []},
+    ),
+    (
+        "no-containers",
+        "",
+        {"state": "unknown", "cause": "no service that sends telemetry", "records": []},
+    ),
+    (
+        "a-line-it-cannot-read",
+        '"worker" not-json\n',
+        {"state": "unknown", "cause": "docker inspect failed"},
+    ),
+]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
+def test_the_installers_read_telemetry_from_every_container_of_the_project(
+    tmp_path: Path, shell: str
+) -> None:
+    """Without the compiled helper, PowerShell inspects through docker itself
+    and must read the same records."""
+    _require_shell(shell)
+    directories = _state_directories(tmp_path, INVENTORY_CASES, "inventory")
+    extra = _shell_environment(shell, FAGI_MODE="inventory")
+
+    results = _compose_state(shell, directories, _stub_environment(tmp_path, **extra))
+
+    _assert_states(INVENTORY_CASES, results)
+
+
+def test_power_shell_reads_the_containers_as_bash_with_and_without_its_helper(
+    tmp_path: Path,
+) -> None:
+    """Every record, state and list, not only the ones a case names: the
+    compiled helper and the PowerShell that runs without it compare values
+    ordinally, as Bash and the app do."""
+    _require_pwsh()
+    directories = _state_directories(tmp_path, INVENTORY_CASES, "inventory")
+
+    results = {
+        shell: _compose_state(
+            shell,
+            directories,
+            _stub_environment(
+                tmp_path, **_shell_environment(shell, FAGI_MODE="inventory")
+            ),
+        )
+        for shell in ("bash", "pwsh", "pwsh-without-helper")
+    }
+
+    assert results["pwsh"] == results["bash"]
+    assert results["pwsh-without-helper"] == results["bash"]
+
+
+def test_without_the_power_shell_helper_the_render_is_unknown(tmp_path: Path) -> None:
+    _require_pwsh()
+    cases = RENDER_CASES[:1]
+    directories = _state_directories(tmp_path, cases, "render.json")
+
+    results = _compose_state(
+        "pwsh", directories, _stub_environment(tmp_path, FAGI_NO_HELPER="1")
+    )
+
+    assert results == [
+        {
+            "records": [],
+            "state": "unknown",
+            "cause": "the PowerShell helper that reads it could not be compiled",
+        }
+    ]
+
+
+SENTINEL_RENDER = _render(
+    {
+        "app": _service(
+            DO_NOT_TRACK=SENTINEL,
+            FUTURE_AGI_TELEMETRY_DISABLED="true",
+            UNSELECTED_SETTING=SENTINEL,
+        ),
+        "postgres": {
+            "image": "postgres:16",
+            "environment": {"POSTGRES_PASSWORD": SENTINEL},
+        },
+    }
+)
+SENTINEL_INVENTORY = _container("app", APP_IMAGE, f"DO_NOT_TRACK={SENTINEL}") + "\n"
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
+def test_tracing_never_shows_a_rendered_or_inspected_value(
+    tmp_path: Path, shell: str
+) -> None:
+    """Without its compiled helper, PowerShell reads the selected entries,
+    values included, in a runspace that the caller's Set-PSDebug does not
+    trace; the render is then unknown, so only the containers are read."""
+    if shell != "bash":
+        _require_pwsh()
+    render_dir = tmp_path / "render"
+    render_dir.mkdir()
+    (render_dir / "render.json").write_text(
+        json.dumps(SENTINEL_RENDER), encoding="utf-8"
+    )
+    inventory_dir = tmp_path / "inventory"
+    inventory_dir.mkdir()
+    (inventory_dir / "inventory").write_text(SENTINEL_INVENTORY, encoding="utf-8")
+    runs = [(render_dir, "render"), (inventory_dir, "inventory")]
+    extra: dict[str, str] = {}
+    if shell == "pwsh-without-helper":
+        runs = [(inventory_dir, "inventory")]
+        extra = {"FAGI_NO_HELPER": "1"}
+
+    for directory, mode in runs:
+        environment = _stub_environment(
+            tmp_path, FAGI_TRACE="1", FAGI_MODE=mode, **extra
+        )
+        result = _run_compose_state(shell.split("-")[0], [directory], environment)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        # The values were read: DO_NOT_TRACK turns telemetry off.
+        assert "state=off" in result.stdout
+        assert "keys=DO_NOT_TRACK" in result.stdout
+        assert SENTINEL not in result.stdout + result.stderr
+        if shell == "pwsh-without-helper":
+            # The trace ran and was captured: its source lines name the
+            # function that starts the runspace.
+            assert "Get-ComposeInventoryWithoutHelper" in result.stdout + result.stderr
+
+
+SERVICE_LIST_BASH = r"""set -uo pipefail
+source "$1"
+shift
+for service in "$@"; do
+  sender=0 non_sender=0
+  if compose_service_is_sender "$service"; then sender=1; fi
+  if compose_service_is_non_sender "$service"; then non_sender=1; fi
+  printf '%s %s %s\n' "$service" "$sender" "$non_sender"
+done
+"""
+
+SERVICE_LIST_POWER_SHELL = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{COMPOSE_STATE_PS1}'",
+        "foreach ($service in ($env:FAGI_SERVICES -split ' ')) {",
+        "  $sender = [int](Test-ComposeServiceSender $service)",
+        "  $nonSender = [int](Test-ComposeServiceNonSender $service)",
+        '  Write-Output "$service $sender $nonSender"',
+        "}",
+    ]
+)
+
+
+def _shipped_compose_services() -> list[str]:
+    files = [
+        STANDALONE_COMPOSE_FILE,
+        COMPOSE_FILE,
+        ROOT / "deploy" / "docker-compose.production.yml",
+        *sorted((ROOT / "deploy").glob("docker-compose.host-status.*.yml")),
+    ]
+    services: set[str] = set()
+    for path in files:
+        # Compose's merge tags; only the service names matter here.
+        text = _read(path).replace("!reset ", "").replace("!override ", "")
+        services.update(yaml.safe_load(text)["services"])
+    return sorted(services)
+
+
+# Custom services whose names only start like shipped ones: neither list
+# holds them, so their image and keys decide.
+LOOKALIKE_SERVICES = [
+    "temporal-backfill",
+    "peerdb-sync",
+    "property-catalog-api",
+    "serving-proxy",
+]
+
+
+def _service_lists(shell: str, services: list[str]) -> list[str]:
+    """`<service> <sender> <non-sender>` for each of SERVICES, 1 or 0."""
+    environment: dict[str, str] | None = None
+    if shell == "bash":
+        command = [
+            "bash",
+            "-c",
+            SERVICE_LIST_BASH,
+            "-",
+            str(COMPOSE_STATE_SH),
+            *services,
+        ]
+    else:
+        command = ["pwsh", "-NoProfile", "-Command", SERVICE_LIST_POWER_SHELL]
+        environment = {**os.environ, "FAGI_SERVICES": " ".join(services)}
+    result = subprocess.run(
+        command,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
+    shell: str,
+) -> None:
+    """Each shipped service is on exactly one list, by its exact name."""
+    _require_shell(shell)
+    services = _shipped_compose_services()
+    assert {"app", "backend", "worker", "serving", "peerdb-init", "frontend"} <= set(
+        services
+    )
+    names = [*services, *LOOKALIKE_SERVICES]
+
+    lists = _service_lists(shell, names)
+
+    lists_by_service = {line.split()[0]: line for line in lists}
+    assert sorted(lists_by_service) == sorted(names)
+    for service in services:
+        _, sender, non_sender = lists_by_service[service].split()
+        assert (sender, non_sender) in (("1", "0"), ("0", "1")), lists_by_service[
+            service
+        ]
+    for sender in (
+        "app",
+        "backend",
+        "worker-tasks-s",
+        "peerdb-init",
+        "peerdb-temporal-init",
+        "postgres-schema-bootstrap",
+    ):
+        assert lists_by_service[sender] == f"{sender} 1 0"
+    for other in (
+        "serving",
+        "frontend",
+        "fi-collector",
+        "peerdb-server",
+        "temporal",
+        "temporal-ui",
+        "property-catalog-kafka",
+        "postgres",
+    ):
+        assert lists_by_service[other] == f"{other} 0 1"
+    for lookalike in LOOKALIKE_SERVICES:
+        assert lists_by_service[lookalike] == f"{lookalike} 0 0"
+    if shell != "bash":
+        assert lists == _service_lists("bash", names)
+
+
+COMPOSE_VERSION_CASES = [
+    ("2.29.1", True),
+    ("v2.40.3", True),
+    ("10.0.0", True),
+    ("1.29.2", False),
+    ("0.9", False),
+    ("", False),
+    ("unknown", False),
+]
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_docker_compose_renders_from_version_2(shell: str) -> None:
+    if shell == "pwsh":
+        _require_pwsh()
+    versions = [version for version, _ in COMPOSE_VERSION_CASES]
+    if shell == "bash":
+        script = (
+            'source "$1"; shift; for v in "$@"; do '
+            'if compose_version_renders "$v"; then echo yes; else echo no; fi; done'
+        )
+        command = ["bash", "-c", script, "-", str(COMPOSE_STATE_SH), *versions]
+        environment = {"PATH": os.environ["PATH"]}
+    else:
+        script = "\n".join(
+            [
+                "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+                f". '{COMPOSE_STATE_PS1}'",
+                'foreach ($v in ($env:FAGI_VERSIONS -split "`n")) {',
+                "  if (Test-ComposeVersionRenders $v) { 'yes' } else { 'no' }",
+                "}",
+            ]
+        )
+        command = ["pwsh", "-NoProfile", "-Command", script]
+        environment = {**os.environ, "FAGI_VERSIONS": "\n".join(versions)}
+
+    result = subprocess.run(
+        command,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [
+        "yes" if renders else "no" for _, renders in COMPOSE_VERSION_CASES
+    ]
+
+
+# ---- real Docker Compose and Docker ----
+# Each shell path has its own test id. The render tests run Bash and the
+# compiled PowerShell helper: without the helper PowerShell does not read the
+# render (test_without_the_power_shell_helper_the_render_is_unknown). The
+# inspect tests run all three.
+
+
+REAL_COMPOSE_FILE = """name: fagi-render-probe
+services:
+  app:
+    image: futureagi/standalone:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+  postgres:
+    image: postgres:16
+"""
+
+
+def _real_config(directory: Path, **shell: str) -> dict[str, object]:
+    result = subprocess.run(
+        ["docker", "compose", "config", "--format", "json"],
+        cwd=directory,
+        env=_real_docker_environment(**shell),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_compose_config_names_the_project_and_reads_env_file_into_the_environment(
+    tmp_path: Path, shell: str
+) -> None:
+    """What the render readers rely on first: a top-level name, and env_file
+    read into environment and no longer listed."""
+    _require_shell(shell)
+    _require_docker_compose()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "docker-compose.yml").write_text(REAL_COMPOSE_FILE, encoding="utf-8")
+    (project / ".env").write_text("DO_NOT_TRACK=1\n", encoding="utf-8")
+
+    config = _real_config(project)
+
+    assert config["name"] == "fagi-render-probe"
+    app = config["services"]["app"]  # type: ignore[index]
+    assert "env_file" not in app
+    assert app["environment"]["DO_NOT_TRACK"] == "1"
+    blocks = _compose_state(shell, [project], _real_docker_environment())
+    assert blocks[0]["records"] == [
+        "N fagi-render-probe",
+        "S app futureagi/standalone:latest 0 0 off absent set -",
+        "S postgres postgres:16 0 0 absent absent absent -",
+    ]
+    assert blocks[0]["state"] == "off"
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+@pytest.mark.parametrize(
+    "dotenv, exported, state",
+    [
+        pytest.param(b"", {"DO_NOT_TRACK": "1"}, "on", id="exported-only-do-not-track"),
+        pytest.param(b"DO_NOT_TRACK=1\n", {}, "off", id="dotenv-only-do-not-track"),
+        pytest.param(
+            b"\xef\xbb\xbfDO_NOT_TRACK=1\n", {}, "off", id="bom-then-do-not-track"
+        ),
+        pytest.param(
+            b"FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
+            "on",
+            id="exported-false-over-dotenv-true",
+        ),
+        pytest.param(b"DO_NOT_TRACK: 1\n", {}, "off", id="colon-form"),
+    ],
+)
+def test_the_render_follows_what_compose_hands_the_containers(
+    tmp_path: Path, dotenv: bytes, exported: dict[str, str], state: str, shell: str
+) -> None:
+    """The exact state, so a render that fails (unknown) never passes for
+    one that is on."""
+    _require_shell(shell)
+    _require_docker_compose()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "docker-compose.yml").write_text(REAL_COMPOSE_FILE, encoding="utf-8")
+    (project / ".env").write_bytes(dotenv)
+
+    blocks = _compose_state(shell, [project], _real_docker_environment(**exported))
+
+    assert blocks[0]["state"] == state, blocks
+
+
+def _probe_compose_file(disabled: str) -> str:
+    """A project whose app has FUTURE_AGI_TELEMETRY_DISABLED set to DISABLED."""
+    return (
+        "name: fagi-render-probe\n"
+        "services:\n"
+        "  app:\n"
+        "    image: futureagi/standalone:latest\n"
+        "    environment:\n"
+        f'      FUTURE_AGI_TELEMETRY_DISABLED: "{disabled}"\n'
+    )
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_render_reads_the_files_an_exported_compose_file_selects(
+    tmp_path: Path, shell: str
+) -> None:
+    """With no setting, the render reads what COMPOSE_FILE in the caller's
+    environment selects. In each project the default file and the selected
+    one give opposite states; the state must be the selected one's."""
+    _require_shell(shell)
+    _require_docker_compose()
+    directories = []
+    for name, default, selected in (
+        ("selected-on", "true", "false"),
+        ("selected-off", "false", "true"),
+    ):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "docker-compose.yml").write_text(
+            _probe_compose_file(default), encoding="utf-8"
+        )
+        (directory / "selected.yml").write_text(
+            _probe_compose_file(selected), encoding="utf-8"
+        )
+        directories.append(directory)
+
+    blocks = _compose_state(
+        shell, directories, _real_docker_environment(COMPOSE_FILE="selected.yml")
+    )
+
+    assert [block["state"] for block in blocks] == ["on", "off"], blocks
+
+
+def _empty_image() -> str:
+    """A local image holding one small file, imported without a registry."""
+    tag = "fagi-install-test-empty:1"
+    if (
+        subprocess.run(
+            ["docker", "image", "inspect", tag],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        ).returncode
+        == 0
+    ):
+        return tag
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+        data = b"probe\n"
+        member = tarfile.TarInfo("probe")
+        member.size = len(data)
+        archive.addfile(member, io.BytesIO(data))
+    result = subprocess.run(
+        ["docker", "import", "-", tag],
+        input=archive_bytes.getvalue(),
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return tag
+
+
+def _create_containers(
+    project: str, image: str, environments: dict[str, list[str]], created: list[str]
+) -> None:
+    """One container of IMAGE per service of PROJECT, labelled as Compose
+    labels them, with that service's environment entries; each name goes into
+    CREATED for the caller to remove."""
+    for service, entries in environments.items():
+        name = f"{project}-{service}-1"
+        command = [
+            "docker",
+            "create",
+            "--name",
+            name,
+            "--label",
+            f"com.docker.compose.project={project}",
+            "--label",
+            f"com.docker.compose.service={service}",
+        ]
+        for entry in entries:
+            command += ["-e", entry]
+        result = subprocess.run(
+            [*command, image, "/probe"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        status = result.returncode
+        error = "" if SENTINEL in result.stderr else result.stderr
+        assert status == 0, f"docker create {service} failed: {error}"
+        created.append(name)
+
+
+def _remove_containers(names: list[str]) -> None:
+    if names:
+        subprocess.run(
+            ["docker", "rm", "-f", *names],
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+
+
+def _shipped_inspect_template() -> str:
+    """The inspect template, read from both installers' sources, which must
+    ship the same one."""
+    bash = re.search(
+        r"^COMPOSE_INSPECT_FORMAT='([^']*)'$", _read(COMPOSE_STATE_SH), re.MULTILINE
+    )
+    power_shell = re.search(
+        r"^\$ComposeInspectFormat = '([^']*)'$", _read(COMPOSE_STATE_PS1), re.MULTILINE
+    )
+    assert bash is not None and power_shell is not None
+    assert bash.group(1) == power_shell.group(1)
+    return bash.group(1)
+
+
+def _json_values(line: str) -> list[object]:
+    """The JSON values on LINE, separated by spaces, as the template prints
+    them."""
+    decoder = json.JSONDecoder()
+    values: list[object] = []
+    index = 0
+    while index < len(line):
+        if line[index] == " ":
+            index += 1
+            continue
+        value, index = decoder.raw_decode(line, index)
+        values.append(value)
+    return values
+
+
+TELEMETRY_KEYS = [
+    "DO_NOT_TRACK",
+    "FUTURE_AGI_ANALYTICS",
+    "FUTURE_AGI_TELEMETRY_DISABLED",
+]
+
+
+def test_the_shipped_inspect_template_prints_only_the_three_keys() -> None:
+    """The template's own output, before any reader drops what it does not
+    know. For a container with the three keys and, in other entries, the
+    sentinel (under an unselected name, and under names that only resemble a
+    key), it must print exactly the service, image and name, then the three
+    entries. Failure messages name entries, never their values."""
+    _require_docker_daemon()
+    template = _shipped_inspect_template()
+    image = _empty_image()
+    project = f"fagi-template-{uuid.uuid4().hex[:12]}"
+    selected = [
+        "DO_NOT_TRACK=0",
+        "FUTURE_AGI_ANALYTICS=true",
+        "FUTURE_AGI_TELEMETRY_DISABLED=false",
+    ]
+    unselected = [
+        f"UNSELECTED_SETTING={SENTINEL}",
+        f"DO_NOT_TRACK_FILE={SENTINEL}",
+        f"do_not_track={SENTINEL}",
+        f"XFUTURE_AGI_ANALYTICS={SENTINEL}",
+    ]
+    created: list[str] = []
+    try:
+        _create_containers(
+            project, image, {"backend": [*selected, *unselected]}, created
+        )
+        inspected = subprocess.run(
+            ["docker", "inspect", "--format", template, created[0]],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        leaked = SENTINEL in inspected.stdout + inspected.stderr
+        assert not leaked, "the template printed an entry it does not select"
+        status = inspected.returncode
+        assert status == 0, inspected.stderr
+        lines = inspected.stdout.splitlines()
+        line_count = len(lines)
+        assert line_count == 1, f"{line_count} lines for one container"
+        fields = _json_values(lines[0])
+        header = fields[:3] == ["backend", image, f"/{created[0]}"]
+        assert header, "the service, image and name come first"
+        names = [str(field).split("=", 1)[0] for field in fields[3:]]
+        assert sorted(names) == TELEMETRY_KEYS, names
+        exact = sorted(str(field) for field in fields[3:]) == sorted(selected)
+        assert exact, (
+            f"the entries {names} do not hold the values the container was given"
+        )
+    finally:
+        _remove_containers(created)
+
+
+# Per container: a newline stays inside its entry (worker), an entry holding
+# a newline then a key is not that key (worker-default), keys match
+# case-sensitively (worker-tasks-s), and an unselected entry never reaches
+# the output (backend).
+INSPECT_ENVIRONMENTS = {
+    "worker": ["FUTURE_AGI_TELEMETRY_DISABLED=true\nx"],
+    "worker-default": ["NOTE=x\nFUTURE_AGI_TELEMETRY_DISABLED=true"],
+    "worker-tasks-s": ["future_agi_telemetry_disabled=true"],
+    "backend": ["FUTURE_AGI_TELEMETRY_DISABLED=true", f"UNSELECTED_SETTING={SENTINEL}"],
+}
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
+def test_the_inspect_template_selects_only_the_telemetry_entries(
+    tmp_path: Path, shell: str
+) -> None:
+    """Docker's templates take split, json and backquoted strings; each
+    reader returns the records above, and no unselected value reaches the
+    output or the trace."""
+    _require_shell(shell)
+    _require_docker_daemon()
+    image = _empty_image()
+    project = f"fagi-inventory-{uuid.uuid4().hex[:12]}"
+    created: list[str] = []
+    directory = tmp_path / "inventory"
+    directory.mkdir()
+    try:
+        _create_containers(project, image, INSPECT_ENVIRONMENTS, created)
+        expected = sorted(
+            [
+                f"S backend {image} 0 0 absent absent off {project}-backend-1",
+                f"S worker {image} 0 0 absent absent set {project}-worker-1",
+                f"S worker-default {image} 0 0 absent absent absent {project}-worker-default-1",
+                f"S worker-tasks-s {image} 0 0 absent absent absent {project}-worker-tasks-s-1",
+            ]
+        )
+        environment = _real_docker_environment(
+            **_shell_environment(
+                shell, FAGI_MODE="inventory", FAGI_PROJECT=project, FAGI_TRACE="1"
+            )
+        )
+
+        run = _run_compose_state(shell, [directory], environment)
+
+        leaked = SENTINEL in run.stdout + run.stderr
+        assert not leaked, "an unselected value reached the output or the trace"
+        assert run.returncode == 0, run.stdout + run.stderr
+        records = sorted(
+            line for line in run.stdout.splitlines() if line.startswith("S ")
+        )
+        assert records == expected, run.stdout
+        assert "state=on" in run.stdout
+    finally:
+        _remove_containers(created)
+
+
+@pytest.mark.skipif(
+    shutil.which("docker-compose") is None,
+    reason=(
+        "needs a standalone docker-compose, the only Compose whose version is"
+        " read; hosted runners ship only the Compose plugin"
+    ),
+)
+def test_a_real_docker_compose_reports_a_version_the_installers_read() -> None:
+    binary = shutil.which("docker-compose")
+    assert binary is not None
+    version = subprocess.run(
+        [binary, "version", "--short"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    ).stdout.strip()
+    major = re.match(r"v?(\d+)\.", version)
+    assert major, version
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; compose_version_renders "$2"',
+            "-",
+            str(COMPOSE_STATE_SH),
+            version,
+        ],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert (result.returncode == 0) is (int(major.group(1)) >= 2)

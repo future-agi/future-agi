@@ -275,26 +275,60 @@ def job_passed(run: dict, job: str, jobs_by_run: dict[int, list[dict]]) -> bool:
     )
 
 
-def independent(failures: list[dict], runs: list[dict], jobs_by_run: dict[int, list[dict]]) -> list[dict]:
+def out_of_queue(events: list[tuple[datetime, str]], start: datetime, end: datetime, ignore: tuple = ()) -> bool:
+    """True when the pull request was out of the merge queue at some moment in
+    [start, end): it left by a removal whose reason is not in `ignore`, or had
+    left before `start` and was not added again. `events` is queue_events()'s,
+    oldest first. No events (none, or not read) is never out."""
+    last = None
+    for at, kind in events:
+        if at >= end:
+            break
+        if at <= start:
+            last = kind
+        elif kind != "added" and kind not in ignore:
+            return True
+    return last is not None and last != "added" and last not in ignore
+
+
+def independent(
+    failures: list[dict], runs: list[dict], jobs_by_run: dict[int, list[dict]],
+    events: dict[int, list[tuple[datetime, str]]] | None = None,
+) -> list[dict]:
     """The failures a defect ahead in the same group does not explain.
 
     Queue groups are cumulative, so one bad entry at the front fails every
-    group behind it. A failure on PR X's group is dropped when an entry ahead
-    in that group failed the same job (it is evicted for it), or when a later
-    build of X's group without one of those entries passed the job. Dev push
-    failures are the base itself and always stay.
+    group behind it. A failure on PR X's group is dropped when:
+    - an entry ahead in that group failed a job in the same workflow, or its
+      run was cancelled (GitHub evicts it for its failed checks), or it left
+      the queue without merging
+      once the group was built (`events`, see queue_events: a dequeue, a
+      closed rollup or failed checks); a group built on it holds its content;
+    - X's group stopped being tested before the job finished: GitHub started
+      a later build of X's group, or X left the queue for a reason other than
+      its own failed checks. Such a run still concludes failure;
+    - a later build of X's group without one of the entries ahead passed the job.
+    Dev push failures are the base itself and always stay.
     """
+    events = events or {}
+    far = datetime.max.replace(tzinfo=timezone.utc)
     by_id = {r["id"]: r for r in runs}
     by_head = {(r.get("path"), r.get("head_sha")): r for r in runs if r.get("head_sha")}
-    failed = {(f["run"], f["job"]) for f in failures if "run" in f}
+    failed = {f["run"] for f in failures if "run" in f} | {r["id"] for r in runs if r.get("conclusion") == "cancelled"}
     out = []
     for f in failures:
         run = by_id.get(f.get("run"))
         if f.get("dev") or run is None:
             out.append(f)
             continue
+        start, done = parse_ts(run["created_at"]), parse_ts(f["at"])
         front = ahead(run, by_head)
-        if any((r["id"], f["job"]) in failed for r in front):
+        if any(r["id"] in failed or out_of_queue(events.get(pr_number(r), []), start, far) for r in front):
+            continue
+        if out_of_queue(events.get(f["pr"], []), start, done, ignore=("failed_checks",)) or any(
+            pr_number(r) == f["pr"] and r.get("path") == run.get("path") and start < parse_ts(r["created_at"]) < done
+            for r in runs
+        ):
             continue
         prs = {pr_number(r) for r in front}
         rebuilt = [
@@ -383,13 +417,36 @@ def rollup_members(issues: list[dict], login: str) -> dict[str, dict]:
     return out
 
 
-def rollup_failures(runs: list[dict], jobs_by_run: dict[int, list[dict]], rollups: dict[str, dict]) -> list[dict]:
+def matching_rollup(run: dict, rollups: dict[str, dict], repo: str) -> dict | None:
+    rollup = rollups.get(run.get("head_sha"))
+    if not rollup:
+        return None
+    if any(pr.get("number") == rollup["pr"] for pr in run.get("pull_requests") or []):
+        return rollup
+    head = (run.get("head_repository") or {}).get("full_name")
+    # Without a PR association the branch identifies the rollup only within
+    # the base repository's namespace.
+    if (
+        head
+        and head.lower() == repo.lower()
+        and run.get("head_branch") == rollup["branch"]
+    ):
+        return rollup
+    return None
+
+
+def rollup_failures(
+    runs: list[dict],
+    jobs_by_run: dict[int, list[dict]],
+    rollups: dict[str, dict],
+    repo: str,
+) -> list[dict]:
     """queue_failures() of the rollups' own pull request runs, named as the
     queue names its jobs, each with its rollup's number and members."""
     out = []
     for r in runs:
-        rollup = rollups.get(r.get("head_sha"))
-        if not rollup or r.get("head_branch") != rollup["branch"]:
+        rollup = matching_rollup(r, rollups, repo)
+        if not rollup:
             continue
         prefix = DEV_PUSH_WORKFLOWS.get(os.path.basename(r.get("path") or ""), "")
         for f in queue_failures([r], jobs_by_run, prefix):
@@ -917,6 +974,43 @@ def collect_queue(api: Api, now: datetime, breaker_only: bool):
     return runs, queue_failures(runs, jobs_by_run), jobs_by_run
 
 
+def queue_events(api: Api, prs: set[int]) -> dict[int, list[tuple[datetime, str]]]:
+    """{pr: [(when, kind)], oldest first} of each pull request's merge-queue
+    events: "added", or a removal's reason in lower case ("manual" for a
+    dequeue or a closed rollup, "failed_checks", ...). GitHub records a merge
+    as a removal with reason "merged"; that one is left out. 25 pull requests
+    per GraphQL query. A failed read is logged and returns {}: independence
+    then rests on the failed runs alone, as before, and no trip is hidden."""
+    owner, name = api.repo.split("/")
+    out: dict[int, list[tuple[datetime, str]]] = {}
+    numbers = sorted(prs)
+    try:
+        for i in range(0, len(numbers), 25):
+            fields = " ".join(
+                f"p{n}: pullRequest(number: {n}) {{ number timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT,"
+                " REMOVED_FROM_MERGE_QUEUE_EVENT], last: 50) { nodes { __typename ... on AddedToMergeQueueEvent"
+                " { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } } } }"
+                for n in numbers[i:i + 25]
+            )
+            data = api.graphql(f'{{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}') or {}
+            if data.get("errors"):
+                print(f"::warning::merge-queue events partly read: {data['errors'][0].get('message')}")
+            for node in ((data.get("data") or {}).get("repository") or {}).values():
+                if node:
+                    kinds = [
+                        (parse_ts(e["createdAt"]),
+                         "added" if e.get("__typename") == "AddedToMergeQueueEvent" else (e.get("reason") or "").lower())
+                        for e in node["timelineItems"]["nodes"]
+                        if e and e.get("createdAt")
+                    ]
+                    # By time only: a dequeue and a re-add in one second keep the timeline's order.
+                    out[node["number"]] = sorted((k for k in kinds if k[1] != "merged"), key=lambda k: k[0])
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as err:
+        print(f"::warning::merge-queue events not read: {err}")
+        return {}
+    return out
+
+
 def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], dict[int, list[int]]]:
     """(failures, {rollup: members}) of the train's rollup pull request runs in
     the breaker window. Closed rollups count: the train closes a red one
@@ -931,13 +1025,19 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
         runs, jobs_by_run = [], {}
         for wf in DEV_PUSH_WORKFLOWS if rollups else ():
             for r in list_runs(api, wf, now - BREAKER_WINDOW, now, event="pull_request"):
-                if r.get("head_sha") in rollups and wants_jobs(r, now, breaker_only=True):
+                if matching_rollup(r, rollups, api.repo) and wants_jobs(
+                    r, now, breaker_only=True
+                ):
                     runs.append(r)
-                    jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+                    jobs_by_run[r["id"]] = api.get_all(
+                        f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100",
+                        "jobs",
+                    )
     except (OSError, http.client.HTTPException, ValueError, KeyError) as err:
         print(f"::warning::rollup runs not read: {err}")
         return [], {}
-    return rollup_failures(runs, jobs_by_run, rollups), {v["pr"]: v["members"] for v in rollups.values()}
+    members = {v["pr"]: v["members"] for v in rollups.values()}
+    return rollup_failures(runs, jobs_by_run, rollups, api.repo), members
 
 
 def collect_dev(api: Api) -> tuple[list[dict], list[dict]]:
@@ -1090,7 +1190,8 @@ def run_breaker(api: Api, now: datetime, runs, failures, jobs_by_run, dry: bool)
         # A rollup in the queue stands for its members, as its own runs do.
         if f.get("pr") in members:
             f["members"] = members[f["pr"]]
-    counted = independent(failures, runs, jobs_by_run) + rollup_fails + dev_failures
+    events = queue_events(api, {pr_number(r) for r in runs} - {None}) if failures and runs else {}
+    counted = independent(failures, runs, jobs_by_run, events) + rollup_fails + dev_failures
     breaker = detect_breaker(after_manual_close(counted, manual_closes(closed_breaker_issues(api, now))), now)
     issues = open_breaker_issues(api)
     # Every failure, cascades too, dates the last bad build; a green dev push counts as green.

@@ -1,5 +1,6 @@
 import uuid
 from collections import defaultdict
+from typing import Any
 
 import structlog
 from drf_yasg.utils import swagger_auto_schema
@@ -19,6 +20,7 @@ from tracer.serializers.langfuse_ingestion import (
     LangfuseIngestionResponseSerializer,
 )
 from tracer.utils.langfuse_upsert import (
+    LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
     parse_langfuse_timestamp,
     redact_langfuse_traces,
@@ -161,8 +163,10 @@ class LangfuseIngestionView(APIView):
         workspace = getattr(request, "workspace", None)
         workspace_id = str(workspace.id) if workspace else None
 
-        successes = []
+        successes: list[dict[str, Any]] = []
         errors = []
+        # Index by success position, not by client-supplied event id (may repeat).
+        event_traces = {}
 
         # ---- Group events by type and trace ID ----
         trace_bodies = {}  # langfuse_trace_id → body dict
@@ -183,6 +187,7 @@ class LangfuseIngestionView(APIView):
                         trace_bodies[trace_id].update(body)
                     else:
                         trace_bodies[trace_id] = body
+                    event_traces[len(successes)] = trace_id
                     successes.append({"id": event_id, "status": 201})
 
                 elif event_type in _EVENT_TYPE_TO_OBS_TYPE:
@@ -200,6 +205,7 @@ class LangfuseIngestionView(APIView):
                         trace_bodies[trace_id] = {"id": trace_id}
 
                     observation_bodies[trace_id].append(body)
+                    event_traces[len(successes)] = trace_id
                     successes.append({"id": event_id, "status": 201})
 
                 elif event_type == "score-create":
@@ -208,6 +214,7 @@ class LangfuseIngestionView(APIView):
                         score_bodies[trace_id].append(body)
                         if trace_id not in trace_bodies:
                             trace_bodies[trace_id] = {"id": trace_id}
+                    event_traces[len(successes)] = trace_id
                     successes.append({"id": event_id, "status": 201})
 
                 elif event_type == "sdk-log":
@@ -228,7 +235,7 @@ class LangfuseIngestionView(APIView):
         # ---- Process all traces ----
         if trace_bodies:
             try:
-                _process_traces(
+                refused = _process_traces(
                     trace_bodies=trace_bodies,
                     observation_bodies=observation_bodies,
                     score_bodies=score_bodies,
@@ -236,6 +243,31 @@ class LangfuseIngestionView(APIView):
                     workspace=workspace,
                     workspace_id=workspace_id,
                     user=user,
+                )
+                if refused:
+                    if len(refused) == len(trace_bodies):
+                        raise LangfuseIdCollisionError
+                    accepted = []
+                    for i, item in enumerate(successes):
+                        if event_traces.get(i) in refused:
+                            errors.append(
+                                {
+                                    "id": item["id"],
+                                    "status": 400,
+                                    "message": "Observation ids must remain distinct.",
+                                }
+                            )
+                        else:
+                            accepted.append(item)
+                    successes = accepted
+            except LangfuseIdCollisionError:
+                return Response(
+                    build_error_envelope(
+                        "Observation ids must remain distinct after redaction; "
+                        "nothing from this request was stored.",
+                        status_code=400,
+                    ),
+                    status=400,
                 )
             except PIIScrubError as exc:
                 # Raised before the first trace is written, so nothing of this
@@ -310,8 +342,13 @@ def _process_traces(
 
     # Redact every trace before the first one is stored: a scrub failure raises
     # PIIScrubError and the request stores nothing.
-    if assembled_traces and langfuse_pii_redaction_enabled(project):
-        assembled_traces = redact_langfuse_traces(assembled_traces)
+    refused: set[str] = set()
+    assembled_traces = redact_langfuse_traces(
+        assembled_traces,
+        project.pk,
+        redact=langfuse_pii_redaction_enabled(project),
+        refused=refused,
+    )
 
     for assembled in assembled_traces:
         try:
@@ -331,3 +368,4 @@ def _process_traces(
                 trace_id=assembled["id"],
                 error_type=type(exc).__name__,
             )
+    return refused

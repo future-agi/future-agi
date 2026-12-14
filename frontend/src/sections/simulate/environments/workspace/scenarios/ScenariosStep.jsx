@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { useSnackbar } from "notistack";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
 import { filterKeyOf } from "src/components/filter-panel/filterKeys";
@@ -42,7 +43,10 @@ import {
   useEnvironmentTags,
 } from "src/api/simulate-environments/scenarioTags";
 import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
-import { useEvidenceImports } from "src/api/simulate-environments/evidenceImports";
+import {
+  evidenceImportsKey,
+  useEvidenceImports,
+} from "src/api/simulate-environments/evidenceImports";
 import {
   QUALITY_REVIEW_STATUS,
   buildQualityReviewSummary,
@@ -65,6 +69,7 @@ import {
   HANDOFF_PARAMS,
   readHandoff,
 } from "../../evidence/sourcePanel";
+import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -249,6 +254,7 @@ export default function ScenariosStep({
   // here, lands as `?import=`.
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
   const [blockedHandoff, setBlockedHandoff] = useState(null);
   const evidenceEnvId =
     env?.supportsEvidenceImports === false ||
@@ -395,6 +401,11 @@ export default function ScenariosStep({
   const closeAdding = (reviewId) => {
     setAdding(false);
     setResumeId(null);
+    if (evidenceEnvId) {
+      queryClient.invalidateQueries({
+        queryKey: evidenceImportsKey(evidenceEnvId),
+      });
+    }
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
     if (reviewId) next.set(IMPORT_PARAM, reviewId);
@@ -498,6 +509,26 @@ export default function ScenariosStep({
   const drawerRow = openRow
     ? pageData.rows.find((one) => one.id === openRow.id) ?? openRow
     : null;
+  // `?scenario=<key>` (Review changes' Open) opens that scenario, wherever the list's page is.
+  // A review change names the scenario's folder, which is its name, else its key.
+  const openKey = searchParams.get(SCENARIO_PARAM);
+  const openLookup = useHarnessScenarios({
+    jobId: openKey ? env?.id : null,
+    search: openKey ?? "",
+    pageSize: 10,
+  });
+  useEffect(() => {
+    if (!openKey || !openLookup.isFetched || openLookup.isPlaceholderData)
+      return;
+    const row = openLookup.data?.rows?.find(
+      (one) => one.name === openKey || one.scenarioKey === openKey,
+    );
+    if (row) setOpenRow(row);
+    const next = new URLSearchParams(searchParams);
+    next.delete(SCENARIO_PARAM);
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the lookup for this key answers
+  }, [openKey, openLookup.isFetched, openLookup.isPlaceholderData]);
   const retryLoad = () => {
     if (pageData.isError) pageData.refetch();
     if (suiteQuery.isError) suiteQuery.refetch();
@@ -1507,10 +1538,9 @@ export default function ScenariosStep({
       );
       return { refused, failed: false };
     } catch (error) {
-      enqueueSnackbar(refusalText(error, "Couldn't save. Try again"), {
-        variant: "error",
-      });
-      return { refused: [], failed: true };
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
@@ -1962,6 +1992,7 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        worldSurface={env?.worldSurface || null}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,

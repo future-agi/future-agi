@@ -622,6 +622,7 @@ export function fixtureLaunchOptions(sourceRunId) {
     ship: { path: "pull_request", blocked: null },
     held_back_from: "sample",
     locked_version_label: null,
+    excluded_without_sub_goal_count: 0,
   };
 }
 

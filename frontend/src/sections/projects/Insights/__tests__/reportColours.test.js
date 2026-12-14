@@ -60,8 +60,17 @@ const listed = (taxonomy) => ({
 });
 const full = (taxonomy) => ({ ...listed(taxonomy), runs: [latest, oldest] });
 
-const railColours = (config) =>
-  Object.fromEntries(railSegments(config).map((s) => [s.id, s.color]));
+// A rail card's legend shows six entries.
+const CARD_ENTRIES = 6;
+
+// The colour of each topic the card names; what it folds into Other is left
+// out.
+const railColours = (config, max) =>
+  Object.fromEntries(
+    railSegments(config, { max })
+      .filter((s) => !s.muted)
+      .map((s) => [s.id, s.color]),
+  );
 
 const reportColours = (config, open, ids) => {
   const { result } = renderHook(() => useReportModel(config, open));
@@ -80,29 +89,6 @@ describe("rail card and report colours", () => {
     expect(reportColours(config, opened(latest), ids)).toEqual(rail);
     expect(reportColours(config, opened(oldest), ids)).toEqual(rail);
   });
-
-  it.each(["pending", "failed"])(
-    "keeps the open historical report's swatches when a rerun is %s",
-    (status) => {
-      const config = full({});
-      const open = opened(oldest);
-      const { result, rerender } = renderHook(
-        ({ current }) => useReportModel(current, open),
-        { initialProps: { current: config } },
-      );
-      const colours = () =>
-        open.result.categories.map(({ id }) => result.current.colorOf(id));
-      const before = colours();
-      const next = {
-        ...run("r3", "2026-10-15T09:00:00Z", [["partial", "Partial", 60]]),
-        status,
-      };
-      rerender({
-        current: { ...config, latest_run: next, runs: [next, ...config.runs] },
-      });
-      expect(colours()).toEqual(before);
-    },
-  );
 
   it("are unchanged for a report with saved categories", () => {
     const taxonomy = {
@@ -133,4 +119,68 @@ describe("rail card and report colours", () => {
     ids.forEach((id) => expect(report[id]).toBe(colorFor(id, reportBefore)));
     expect(report).toEqual(rail);
   });
+
+  // Seven topics as common as each other, listed G to A: more than the card
+  // shows on its own.
+  const tied = run(
+    "r3",
+    "2026-10-15T09:00:00Z",
+    ["g", "f", "e", "d", "c", "b", "a"].map((id) => [id, id.toUpperCase(), 6]),
+  );
+
+  it.each([
+    ["no saved categories", {}],
+    [
+      "saved categories",
+      {
+        tops: ["d", "a", "g", "b", "e", "c", "f"].map((id) => ({
+          id,
+          name: id.toUpperCase(),
+        })),
+      },
+    ],
+  ])("match when counts tie past the card's limit, with %s", (_, taxonomy) => {
+    const card = { id: "c1", name: "Topics", taxonomy, latest_run: tied };
+    const rail = railColours(card, CARD_ENTRIES);
+    const ids = tied.distribution.map((d) => d.category_id);
+    const report = reportColours(
+      { ...card, runs: [tied, oldest] },
+      opened(tied),
+      ids,
+    );
+    // Every topic the report gives a hue is on the card in that hue...
+    const hued = ids.filter((id) =>
+      CATEGORY_PALETTE.light.includes(report[id]),
+    );
+    expect(hued).toHaveLength(4);
+    hued.forEach((id) => expect(rail[id]).toBe(report[id]));
+    // ...and every topic the card names has the report's colour.
+    expect(Object.keys(rail)).toHaveLength(CARD_ENTRIES - 1);
+    Object.entries(rail).forEach(([id, colour]) =>
+      expect(report[id]).toBe(colour),
+    );
+  });
+
+  it.each(["pending", "running", "failed"])(
+    "keep the card's colours on any run opened while a newer run is %s",
+    (status) => {
+      // The card before the newer run started.
+      const rail = railColours(listed({}));
+      const ids = Object.keys(rail);
+      const newer = {
+        ...run("r3", "2026-10-15T09:00:00Z", [
+          ["returns", "Returns", 70],
+          ["refunds", "Refunds", 60],
+        ]),
+        status,
+      };
+      const config = {
+        ...full({}),
+        latest_run: newer,
+        runs: [newer, latest, oldest],
+      };
+      expect(reportColours(config, opened(latest), ids)).toEqual(rail);
+      expect(reportColours(config, opened(oldest), ids)).toEqual(rail);
+    },
+  );
 });

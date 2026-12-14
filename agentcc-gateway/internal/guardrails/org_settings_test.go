@@ -247,7 +247,7 @@ func TestWQ2ParallelPIIRemediation(t *testing.T) {
 		}}
 	}
 	registry := map[string]g.Guardrail{"pii-detection": wrap("pii-detection", redactor), "hook": wrap("hook", hook)}
-	p := acceptancePlugin(t, false, `{"pipeline_mode":"parallel","checks":{"pii-detection":{"enabled":true,"action":"warn","confidence_threshold":0.5},"hook":{"enabled":true,"action":"block","confidence_threshold":0.5}}}`, registry)
+	p := acceptancePlugin(t, false, `{"pipeline_mode":"parallel","timeout_ms":10000,"checks":{"pii-detection":{"enabled":true,"action":"warn","confidence_threshold":0.5},"hook":{"enabled":true,"action":"block","confidence_threshold":0.5}}}`, registry)
 	rc := acceptanceRC()
 	defer rc.Release()
 	rc.Request.Messages = make([]models.Message, 1000)

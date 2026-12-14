@@ -349,6 +349,46 @@ docker compose --profile sandbox rm -sf code-executor   # after turning sandbox 
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
 
+#### Memory limits per container (optional)
+
+By default the Standalone containers have no memory limit, so on a small host
+one busy container can take memory the others need. To give each its own
+limit on an 8 GB host, use the tested example
+`deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
+1 GB, ClickHouse 4 GB):
+
+```bash
+cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
+./bin/install                                    # or: docker compose up -d
+```
+
+If you already have a `docker-compose.override.yml`, merge the file's three
+`mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
+installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
+not load `docker-compose.override.yml`; add the file to that list instead, keeping
+the files already in it:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+```
+
+On native Windows, Compose separates the files with `;` instead of `:`.
+
+ClickHouse sizes its own memory budget to three quarters of its limit. The
+values were tested with a fresh install and steady trace ingestion, not with
+heavy query loads or large data volumes. If a process is killed for memory,
+raise that container's limit. The `app` container restarts a killed process
+inside it, so `docker compose ps` alone can miss it; check each container's
+memory events instead (cgroup v2, the default on current Docker hosts; on an
+older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
+means something was killed:
+
+```bash
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+```
+
+Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
+
 #### Code evals and the sandbox
 
 Custom code evals run user-written Python or JavaScript. In Standalone without
@@ -744,8 +784,9 @@ Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
 services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
-means `latest`, a release such as `v1.42.0` pins it, and `local` means images
-built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
+means the release pinned in the checked-out `docker-compose.yml` for Standalone
+(`latest` for Distributed), a release such as `v1.42.0` pins it, and `local`
+means images built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
@@ -785,6 +826,52 @@ password that is already set changes the same way, with the same caveat on
 Distributed, but removing one is not supported: the bootstrap re-creates the
 dictionaries only with a password, so they would keep the old one. No `<`,
 `>` or `&` in it: ClickHouse reads it into its XML configuration.
+
+#### Rotating the gateway admin token
+
+**Before step 1:** If the gateway stores batches in memory rather than Redis,
+pause batch submissions, finish outstanding work and collect results before
+recreating the gateway. Recreation discards both the batches and their
+idempotency records, even with an explicit owner. A retry can submit the work
+again. Keep submissions paused until rotation is complete.
+
+Apply each step to both the backend and the gateway. Recreate the affected
+containers after each step's edits; a restart keeps the old environment.
+Wait for every replica of both services to pick up the change before checking it
+and moving on. Use the command for your deployment each time:
+
+- **Root `.env` installs:** Set both tokens in the repository-root `.env` and
+  run `docker compose up -d` with the install's existing Compose file selection.
+- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
+  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
+  the container environment file for both `backend` and `agentcc-gateway`.
+  The overlay passes the current token from `--env-file`, not the previous one.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
+  do not delete the entry. Run the production command from the repository root
+  at every step:
+
+  ```bash
+  docker compose --env-file deploy/.env.production \
+    -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+    up -d --no-build --wait --wait-timeout 1200
+  ```
+
+1. **Enable overlap.** Keep `AGENTCC_ADMIN_TOKEN` set to the old token and
+   set `AGENTCC_ADMIN_TOKEN_PREVIOUS` to the new one. Verify that both tokens
+   work before switching any caller.
+2. **Switch callers.** Swap the values so the new token is current and the
+   old one remains accepted. Move callers to the new token. Direct batch
+   clients that omitted `X-Agentcc-Batch-Owner` must finish outstanding
+   reads, cancellations and idempotent retries with the submitting token
+   before retiring it. To carry a Redis-backed batch across gateway recreation
+   and the token switch, send the same explicit owner on the initial submission
+   and on every read, cancel and retry.
+3. **Retire the old token.** Leave the new token current and explicitly set
+   `AGENTCC_ADMIN_TOKEN_PREVIOUS=`. On every replica, check a protected route
+   directly: `GET /-/config` on each gateway and `GET /agentcc/api-keys/bulk/`
+   on each backend. Check only the status, not the response body. Retirement
+   is complete when the current bearer returns 200 on both routes and the
+   retired bearer returns 401 on the gateway and 403 on the backend.
 
 ### Ports reference
 
@@ -833,6 +920,16 @@ other machines, put the proxy in front of the collector's `127.0.0.1:4318` the
 same way and set `FI_COLLECTOR_PUBLIC_URL` to its URL: the in-app SDK snippet
 and the setup screen then show it as `FI_TRACES_URL`, next to the API's URL
 (`BASE_URL`, else `VITE_HOST_API`) as `FI_BASE_URL`.
+
+The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP
+transport accepts all use one address: `MCP_SERVER_BASE_URL` when set on the
+backend, else the backend's `MCP_SERVER_HOST` Django setting, else the API's
+public URL (`BASE_URL`, else `VITE_HOST_API`, else
+`http://localhost:<BACKEND_PORT>`; `BASE_URL` alone on Future AGI Cloud). If
+MCP is served at a different address, set `MCP_SERVER_BASE_URL` to that base
+URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
+must use HTTPS. HTTP is supported for sign-in only on `localhost` or
+`127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
 ---
 
@@ -1050,10 +1147,11 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. An install that follows `:latest` (empty version keys) gets the new
-release this way; one whose version keys are set, by you or by `./bin/update`,
-keeps running those versions until you change the keys (or use
-`./bin/update`, below).
+start. A Standalone install with empty version keys runs the release pinned in the
+checked-out `docker-compose.yml`, so it gets the new release this way (a
+Distributed one with empty keys follows `:latest`); one whose version keys are
+set, by you or by `./bin/update`, keeps running those versions until you change
+the keys (or use `./bin/update`, below).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1081,7 +1179,7 @@ git fetch --tags && git checkout vX.Y.Z   # the release's compose files
 ./bin/update apply
 ```
 
-The first update pins the version keys of an install that followed `:latest`;
+The first update pins the version keys of an install that left them empty;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization

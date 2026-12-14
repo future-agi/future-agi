@@ -162,7 +162,10 @@ class ShardRetryTest(unittest.TestCase):
                 at = first.index("-n") if "-n" in first else len(first)
                 self.assertEqual(first[at : at + 2], expected)
                 if expected:
-                    self.assertEqual(first[at + 2], "--max-worker-restart=0")
+                    self.assertEqual(
+                        first[at + 2 : at + 5],
+                        ["--max-worker-restart=0", "--dist", "worksteal"],
+                    )
                     self.assertIn("Pytest workers: 4\n", summary)
                 self.assertEqual(retry[retry.index("-n") + 1], "0")
                 self.assertEqual(retry.count("-n"), 1)
@@ -214,6 +217,35 @@ class ShardRetryTest(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
                 self.assertIsNone(flaky)
                 self.assertNotIn("Passed on retry", summary)
+
+    def test_impact_data_is_recorded_only_when_asked_and_only_on_the_first_pass(self):
+        def impact_args(call):
+            return [arg for arg in call if arg.startswith("--ci-impact-map")]
+
+        _result, calls, _flaky, _summary = self.run_step(first=1, failed=1, retry=1)
+        self.assertEqual([impact_args(call) for call in calls], [[], []])
+        result, calls, _flaky, _summary = self.run_step(
+            env={"CI_IMPACT_MAP": "record"}, first=1, failed=1, retry=1
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        first, retry = (impact_args(call) for call in calls)
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].endswith("/impact-data/impact.json"), first)
+        self.assertEqual(retry, [])
+        # The step asks for it on dev pushes only.
+        step = self.script_step()
+        self.assertIn(
+            "CI_IMPACT_MAP: ${{ github.event_name == 'push' && github.ref == "
+            "'refs/heads/dev' && 'record' || '' }}\n",
+            step,
+        )
+
+    @staticmethod
+    def script_step():
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        return workflow.split("      - name: Run shard\n", 1)[1].split(
+            "        run: |", 1
+        )[0]
 
     def test_only_a_finished_session_with_one_to_ten_failures_is_retried(self):
         cases = {
@@ -281,9 +313,44 @@ class QueueRunnerTest(unittest.TestCase):
         found = re.search(r"^    if: \$\{\{ ([^\n]*) \}\}$", body, re.M)
         return found[1] if found else None
 
-    # The paid Blacksmith label, and the hosted labels every job falls back to.
+    # The paid Blacksmith label, the merge-queue fast GCE control-plane labels,
+    # and the hosted labels every job falls back to.
     POOL_LABEL = "blacksmith-4vcpu-ubuntu-2404"
     HOSTED_LABELS = {"ubuntu-latest", "ubuntu-24.04"}
+    MQ_FAST_GUARD = (
+        "github.event_name == 'merge_group' && "
+        "github.repository == 'future-agi/future-agi' && "
+        "vars.MQ_FAST_RUNNER == 'gce' && "
+        '\'["self-hosted", "fagi-mq-fast"]\''
+    )
+    GCE_DISPATCH_FAST_GUARD = (
+        "github.repository == 'future-agi/future-agi' && "
+        "startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && "
+        "vars.MQ_FAST_RUNNER == 'gce' && "
+        '\'["self-hosted", "fagi-mq-fast"]\''
+    )
+    MQ_FAST_WORKFLOWS = {
+        "api-contracts.yml",
+        "backend-ci.yml",
+        "backend-queue-ci.yml",
+        "backend-queue-gce.yml",
+        "e2e-ci.yml",
+        "frontend-develop.yml",
+        "python-lint.yml",
+        "python-types.yml",
+    }
+    BACKEND_CI_FAST_JOBS = {
+        "policy-self-test",
+        "changes",
+        "update-safety",
+        "plan",
+        "gce",
+        "gce-result",
+        "gce-records",
+        "collection",
+        "terminal-parity",
+        "backend-tests",
+    }
 
     @staticmethod
     def permissions(body):
@@ -309,11 +376,13 @@ class QueueRunnerTest(unittest.TestCase):
         self.assertEqual(users, ["backend-queue-gce.yml"])
 
     def test_every_backend_ci_job_stays_on_hosted_runners(self):
-        # No backend-ci.yml job runs on the GCE pool. Each names a hosted
-        # label, or (the merge queue's Blacksmith opt-in, queue-pool) the
-        # Blacksmith label only when queue-pool answered blacksmith, else a
-        # hosted one. The GCE watchdog, its reader, the records copy and the
-        # hosted rerun are always hosted.
+        # No backend-ci.yml job runs on the GCE backend-shard pool. Heavy test
+        # jobs stay on hosted (or Blacksmith when queue-pool opted in); control,
+        # planning, qualification, and aggregator jobs may opt into the
+        # dedicated merge-queue fast pool strictly when event_name ==
+        # 'merge_group', repository == 'future-agi/future-agi', and
+        # vars.MQ_FAST_RUNNER == 'gce', falling back to hosted otherwise. The
+        # hosted rerun job is always hosted ubuntu-24.04.
         for job, body in self.jobs().items():
             # Include continuation lines of a folded runs-on scalar.
             selectors = re.findall(
@@ -322,8 +391,22 @@ class QueueRunnerTest(unittest.TestCase):
             self.assertEqual(re.findall(r"^    uses: ", body, re.M), [], job)
             self.assertEqual(len(selectors), 1, job)
             selector = " ".join(selectors[0].split())
-            if job in ("gce", "gce-result", "gce-records", "gce-rerun"):
+            if job == "gce-rerun":
                 self.assertIn(selector, self.HOSTED_LABELS, job)
+                continue
+            if job in self.BACKEND_CI_FAST_JOBS:
+                self.assertTrue(
+                    selector.startswith(f"${{{{ fromJSON({self.MQ_FAST_GUARD} || "),
+                    f"{job}: {selector}",
+                )
+                self.assertTrue(
+                    any(
+                        selector.endswith(f"'{json.dumps(label)}') }}}}")
+                        or selector.endswith(f"'{json.dumps(label)}')) }}}}")
+                        for label in self.HOSTED_LABELS
+                    ),
+                    f"{job}: missing hosted fallback in {selector}",
+                )
                 continue
             if selector in self.HOSTED_LABELS:
                 continue
@@ -393,12 +476,18 @@ class QueueRunnerTest(unittest.TestCase):
             self.permissions(jobs["pickup"]), {"contents": "read", "actions": "write"}
         )
         # The merge job needs no GITHUB_TOKEN scope (the artifact service
-        # uses the runner's own token), runs on a hosted runner, and runs
-        # only after the shards of a group the relay took, never after a
-        # cancel.
+        # uses the runner's own token), defaults to hosted unless the
+        # merge-queue fast pool kill switch is enabled for a dev queue ref,
+        # and runs only after the shards of a group the relay took, never
+        # after a cancel.
+        expected_gce_fast = (
+            f"    runs-on: ${{{{ fromJSON({self.GCE_DISPATCH_FAST_GUARD} || "
+            "'\"ubuntu-latest\"') }}\n"
+        )
+        for job_name in ("relay", "pickup", "merge-records"):
+            self.assertIn(expected_gce_fast, jobs[job_name], job_name)
         merge = jobs["merge-records"]
         self.assertIn("    permissions: {}\n", merge)
-        self.assertIn("    runs-on: ubuntu-latest\n", merge)
         self.assertIn("    needs: [relay, backend]\n", merge)
         self.assertIn(
             "    if: ${{ !cancelled() && needs.relay.outputs.go == 'true' }}\n", merge
@@ -446,6 +535,7 @@ class QueueRunnerTest(unittest.TestCase):
             "      shards: ${{ needs.relay.outputs.shards }}\n",
             "      db_artifact: ${{ needs.relay.outputs.db_artifact }}\n",
             "      db_recipe: ${{ needs.relay.outputs.db_recipe }}\n",
+            "      pytest_workers: ${{ needs.relay.outputs.pytest_workers }}\n",
         ):
             self.assertIn(line, jobs["backend"])
         # The GCE shards select exactly the hosted shards' tests.
@@ -588,8 +678,11 @@ class QueueRunnerTest(unittest.TestCase):
             "github.repository == 'future-agi/future-agi' && "
             "github.event.merge_group.base_ref == 'refs/heads/dev'",
         )
-        self.assertIn("    runs-on: ubuntu-latest\n", route)
-        self.assertIn("    timeout-minutes: 12\n", route)
+        self.assertIn(
+            f"    runs-on: ${{{{ fromJSON({self.MQ_FAST_GUARD} || '\"ubuntu-latest\"') }}}}\n",
+            route,
+        )
+        self.assertIn("    timeout-minutes: 24\n", route)
         self.assertEqual(
             self.permissions(route),
             {"contents": "read", "actions": "write", "pull-requests": "read"},
@@ -625,27 +718,259 @@ class QueueRunnerTest(unittest.TestCase):
 
     def test_no_workflow_requests_a_self_hosted_runner(self):
         workflows = ROOT / ".github/workflows"
+        allowed_mg_line = f"fromJSON({self.MQ_FAST_GUARD} || "
+        allowed_gce_line = (
+            f"fromJSON({self.GCE_DISPATCH_FAST_GUARD} || '\"ubuntu-latest\"') }}}}"
+        )
         for path in workflows.iterdir():
             if path.suffix in {".yml", ".yaml"}:
-                text = path.read_text().lower()
-                self.assertFalse("fagi-gce" in text, path.name)
+                text = path.read_text()
+                self.assertFalse("fagi-gce" in text.lower(), path.name)
                 # The backend shards' off-pool guard also runs on any
                 # self-hosted runner: a check of where it runs, not a request.
-                text = text.replace("runner.environment == 'self-hosted'", "")
-                # A YAML comment requests nothing. devflow-train.yml documents its
-                # runner variable in comments; that variable never applies to a
-                # pull request (test_devflow_train.py RunnerChoice pins the guard).
-                text = "\n".join(
-                    line
-                    for line in text.splitlines()
-                    if not line.lstrip().startswith("#")
+                cleaned = text.replace("runner.environment == 'self-hosted'", "")
+                for lineno, line in enumerate(cleaned.splitlines(), 1):
+                    if line.lstrip().startswith("#"):
+                        continue
+                    if not re.search(
+                        r"runs-on:[^\n]*self-hosted|['\"]self-hosted['\"]|\[\s*self-hosted",
+                        line,
+                        re.IGNORECASE,
+                    ):
+                        continue
+                    # Only the explicit merge-queue fast-runner allowlist may
+                    # request self-hosted, and only behind the full fail-closed
+                    # repository + merge_group/dev-queue-ref + MQ_FAST_RUNNER
+                    # guard with a hosted fallback.
+                    self.assertIn(
+                        path.name, self.MQ_FAST_WORKFLOWS, f"{path.name}:{lineno}"
+                    )
+                    if path.name == "backend-queue-gce.yml":
+                        self.assertIn(allowed_gce_line, line, f"{path.name}:{lineno}")
+                    else:
+                        self.assertIn(allowed_mg_line, line, f"{path.name}:{lineno}")
+                        self.assertTrue(
+                            any(
+                                line.rstrip().endswith(f"'{json.dumps(label)}') }}}}")
+                                or line.rstrip().endswith(
+                                    f"'{json.dumps(label)}')) }}}}"
+                                )
+                                for label in self.HOSTED_LABELS
+                            ),
+                            f"{path.name}:{lineno}: missing hosted fallback",
+                        )
+
+    def test_mq_fast_runner_expressions_fail_closed_to_hosted(self):
+        # Truth-table verification over every fagi-mq-fast runs-on line across
+        # all allowlisted workflows: pull requests, forks, non-queue refs, and
+        # an unset/non-'gce' MQ_FAST_RUNNER variable must always resolve to a
+        # GitHub-hosted (or Blacksmith) label, never self-hosted.
+        def eval_expr(expr, *, event_name, repo, ref, mq_fast, pool=""):
+            inner = re.fullmatch(r"\$\{\{\s*fromJSON\((.+)\)\s*\}\}", expr)
+            self.assertIsNotNone(inner, expr)
+            body = inner[1]
+            if body.startswith(self.MQ_FAST_GUARD + " || "):
+                cond = (
+                    event_name == "merge_group"
+                    and repo == "future-agi/future-agi"
+                    and mq_fast == "gce"
                 )
-                # A runner label, not prose (release notes mention self-hosted installs).
-                self.assertNotRegex(
-                    text,
-                    r"runs-on:[^\n]*self-hosted|['\"]self-hosted['\"]|\[\s*self-hosted",
-                    path.name,
+                fallback = body.removeprefix(self.MQ_FAST_GUARD + " || ")
+            elif body.startswith(self.GCE_DISPATCH_FAST_GUARD + " || "):
+                cond = (
+                    repo == "future-agi/future-agi"
+                    and ref.startswith("refs/heads/gh-readonly-queue/dev/")
+                    and mq_fast == "gce"
                 )
+                fallback = body.removeprefix(self.GCE_DISPATCH_FAST_GUARD + " || ")
+            else:
+                self.fail(f"Unexpected fromJSON guard: {expr}")
+            if cond:
+                return json.loads('["self-hosted", "fagi-mq-fast"]')
+            simple = re.fullmatch(r"'([^']+)'", fallback)
+            if simple:
+                return json.loads(simple[1])
+            pooled = re.fullmatch(
+                r"\(needs\.(?:queue-pool|backend)\.outputs\.pool == 'blacksmith' && "
+                r"'([^']+)' \|\| '([^']+)'\)",
+                fallback,
+            )
+            self.assertIsNotNone(pooled, fallback)
+            return json.loads(pooled[1] if pool == "blacksmith" else pooled[2])
+
+        checked = 0
+        for wf in sorted(self.MQ_FAST_WORKFLOWS):
+            for job, body in self.jobs(wf).items():
+                m = re.search(r"^    runs-on: ([^\n]+)$", body, re.M)
+                if not m or "fagi-mq-fast" not in m[1]:
+                    continue
+                checked += 1
+                expr = m[1].strip()
+                with self.subTest(workflow=wf, job=job):
+                    if wf == "backend-queue-gce.yml":
+                        self.assertEqual(
+                            eval_expr(
+                                expr,
+                                event_name="workflow_dispatch",
+                                repo="future-agi/future-agi",
+                                ref="refs/heads/gh-readonly-queue/dev/pr-1-abc",
+                                mq_fast="gce",
+                            ),
+                            ["self-hosted", "fagi-mq-fast"],
+                        )
+                        for bad_repo, bad_ref, bad_var in (
+                            (
+                                "future-agi/future-agi",
+                                "refs/heads/gh-readonly-queue/dev/pr-1-abc",
+                                "",
+                            ),
+                            (
+                                "future-agi/future-agi",
+                                "refs/heads/gh-readonly-queue/dev/pr-1-abc",
+                                "hosted",
+                            ),
+                            ("future-agi/future-agi", "refs/heads/dev", "gce"),
+                            ("future-agi/future-agi", "refs/heads/feature", "gce"),
+                            (
+                                "fork/future-agi",
+                                "refs/heads/gh-readonly-queue/dev/pr-1-abc",
+                                "gce",
+                            ),
+                        ):
+                            self.assertIn(
+                                eval_expr(
+                                    expr,
+                                    event_name="workflow_dispatch",
+                                    repo=bad_repo,
+                                    ref=bad_ref,
+                                    mq_fast=bad_var,
+                                ),
+                                self.HOSTED_LABELS,
+                            )
+                    else:
+                        self.assertEqual(
+                            eval_expr(
+                                expr,
+                                event_name="merge_group",
+                                repo="future-agi/future-agi",
+                                ref="refs/heads/gh-readonly-queue/dev/pr-1-abc",
+                                mq_fast="gce",
+                            ),
+                            ["self-hosted", "fagi-mq-fast"],
+                        )
+                        for bad_ev, bad_repo, bad_var in (
+                            ("pull_request", "future-agi/future-agi", "gce"),
+                            ("pull_request_target", "future-agi/future-agi", "gce"),
+                            ("push", "future-agi/future-agi", "gce"),
+                            ("workflow_dispatch", "future-agi/future-agi", "gce"),
+                            ("merge_group", "fork/future-agi", "gce"),
+                            ("merge_group", "future-agi/future-agi", ""),
+                            ("merge_group", "future-agi/future-agi", "hosted"),
+                        ):
+                            self.assertIn(
+                                eval_expr(
+                                    expr,
+                                    event_name=bad_ev,
+                                    repo=bad_repo,
+                                    ref="refs/heads/dev",
+                                    mq_fast=bad_var,
+                                ),
+                                self.HOSTED_LABELS,
+                            )
+        self.assertGreaterEqual(checked, 30)
+
+
+class ImpactMapTest(unittest.TestCase):
+    """Coverage-based selection in log mode: nothing it adds decides a check."""
+
+    jobs = QueueRunnerTest.jobs
+    text = staticmethod(QueueRunnerTest.text)
+    condition = staticmethod(QueueRunnerTest.condition)
+    permissions = staticmethod(QueueRunnerTest.permissions)
+
+    def steps(self, job):
+        return {
+            re.search(r"name: ([^\n]+)", step)[1]: step
+            for step in re.split(r"(?m)^      - ", self.jobs()[job])[1:]
+            if re.search(r"name: ([^\n]+)", step)
+        }
+
+    def test_no_required_job_needs_the_impact_jobs(self):
+        jobs = self.jobs()
+        gate = jobs["backend-tests"]
+        self.assertNotIn("impact", gate)
+        self.assertNotIn("timings", gate)
+        for job, body in jobs.items():
+            needs = re.search(r"^    needs:([^\n]*(?:\n      [^\n]*)*)", body, re.M)
+            if needs:
+                self.assertNotIn("impact-log", needs[1], job)
+        # The job sits before the gate, whose script runs to the end of the file.
+        names = list(jobs)
+        self.assertLess(names.index("impact-log"), names.index("backend-tests"))
+
+    def test_the_log_job_runs_only_in_log_mode_and_never_fails_the_run(self):
+        body = self.jobs()["impact-log"]
+        self.assertIn("\n    continue-on-error: true\n", body)
+        condition = self.condition(body)
+        for term in (
+            "!cancelled()",
+            "vars.BACKEND_IMPACT_MODE == 'log'",
+            "github.event_name == 'pull_request'",
+            "github.base_ref == 'dev'",
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            "github.workflow == 'Backend CI'",
+        ):
+            self.assertIn(term, condition)
+        self.assertEqual(
+            self.permissions(body), {"contents": "read", "actions": "read"}
+        )
+        # The base's blob of the rule, never the pull request's.
+        log = self.steps("impact-log")["Log what each selection arm would skip"]
+        self.assertIn('git show "$policy:.github/scripts/ci_impact.py"', log)
+        # It imports the same base's ci_scope.py, written beside it.
+        self.assertIn(
+            'git show "$policy:.github/scripts/ci_scope.py"'
+            ' > "$RUNNER_TEMP/impact-policy/ci_scope.py"\n',
+            log,
+        )
+        self.assertIn(
+            'python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \\\n', log
+        )
+        self.assertNotIn("python3 -I .github/scripts/ci_impact.py", log)
+
+    def test_the_shards_record_and_upload_on_dev_pushes_only(self):
+        upload = self.steps("test")["Upload impact data (dev pushes only)"]
+        self.assertIn(
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/dev'\n",
+            upload,
+        )
+        # A recorder that wrote nothing never fails the shard.
+        self.assertIn("if-no-files-found: ignore\n", upload)
+        self.assertIn(
+            "name: impact-data-${{ matrix.suite }}-${{ matrix.group }}\n", upload
+        )
+
+    def test_the_map_is_published_after_the_timings_and_never_fails_the_job(self):
+        steps = self.steps("timings")
+        names = list(steps)
+        impact = names[
+            names.index("Save merged timings for refs outside the dev cache scope")
+            + 1 :
+        ]
+        self.assertEqual(
+            impact,
+            [
+                "Fetch the shards' impact data",
+                "Merge the impact map (every planned leg or none)",
+                "Save the impact map",
+            ],
+        )
+        for name in impact:
+            self.assertIn("continue-on-error: true\n", steps[name], name)
+        self.assertIn("if: needs.test.result == 'success'\n", steps[impact[0]])
+        self.assertIn("futureagi/.ci/merge_impact_map.py", steps[impact[1]])
+        self.assertIn("name: test-impact-map\n", steps[impact[2]])
+        self.assertIn("retention-days: 14\n", steps[impact[2]])
 
 
 class MetricsShardTest(unittest.TestCase):

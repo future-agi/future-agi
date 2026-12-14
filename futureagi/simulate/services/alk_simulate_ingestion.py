@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from io import BytesIO
 from itertools import pairwise
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import structlog
+from django.core.files.base import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -116,6 +117,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        "alk_visual_artifacts",
         # Server-owned benchmark grading verdicts and artifacts — callers must
         # never forge official benchmark scores via call_metadata.
         "benchmark_grader",
@@ -202,7 +204,46 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
     missing execution."""
 
 
+class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
+    """The call's environment does not keep recordings."""
+
+
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+RECORDINGS_NOT_KEPT_REFUSAL = (
+    "Recordings are not kept for this environment's artifact level"
+)
+
+
+def _recordings_allowed_for_upload(run_test_id) -> bool:
+    """Whether ALK ingestion may store audio or recording URLs for ``run_test_id``.
+
+    Reads every harness job owning the run test, soft-deleted ones included,
+    and allows storage only when either no harness job owns the run test or
+    every owning job's artifact level explicitly admits recording artifacts.
+    An unrecognized or empty level on a harness job is treated as not keeping
+    recordings.
+    """
+    if not run_test_id:
+        return True
+    from simulate.services.harness_evals import _run_test_owners
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    levels = list(
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    if not levels:
+        return True
+    for level in levels:
+        allowed = _ALLOWED_ARTIFACTS.get(str(level or ""))
+        if allowed is None or set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS):
+            return False
+    return True
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -320,6 +361,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_RECORDING_CHUNK_BYTES = 1024 * 1024
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -337,7 +379,7 @@ class RecordingUploadResult:
 
 def store_alk_recording(
     call_execution: CallExecution,
-    audio_bytes: bytes,
+    recording: File,
     *,
     filename: str | None = None,
     expected_sha256: str | None = None,
@@ -364,10 +406,17 @@ def store_alk_recording(
         raise ALKSimulateInvalidCallTypeError(
             "Recording uploads are only valid for VOICE call executions"
         )
-    if not audio_bytes:
+    size = recording.size
+    if not size:
         raise ALKSimulateIngestionError("recording upload was empty")
 
-    digest = hashlib.sha256(audio_bytes).hexdigest()
+    hasher = hashlib.sha256()
+    try:
+        for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            hasher.update(chunk)
+    except OSError as exc:
+        raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
+    digest = hasher.hexdigest()
     expected = (expected_sha256 or "").removeprefix("sha256:").lower()
     if expected and digest != expected:
         raise ALKSimulateIngestionError("recording sha256 did not match uploaded bytes")
@@ -382,6 +431,15 @@ def store_alk_recording(
         )
         if sdk_caller:
             _refuse_unless_sdk_writable(call_execution)
+        run_test_id = (
+            TestExecution.objects.filter(id=call_execution.test_execution_id)
+            .values_list("run_test_id", flat=True)
+            .first()
+            if call_execution.test_execution_id
+            else None
+        )
+        if not _recordings_allowed_for_upload(run_test_id):
+            raise ALKSimulateRecordingsNotKeptError(RECORDINGS_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
         existing_artifact = dict(artifacts.get(kind) or {})
@@ -408,11 +466,12 @@ def store_alk_recording(
             f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
         )
         client = get_storage_client()
+        recording.seek(0)
         client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=object_key,
-            data=BytesIO(audio_bytes),
-            length=len(audio_bytes),
+            data=cast(BinaryIO, recording),
+            length=size,
             content_type=content_type,
         )
         recording_url = get_object_url(UPLOAD_BUCKET_NAME, object_key)
@@ -987,10 +1046,24 @@ def create_alk_sim_call_execution_batch(
     An explicit ``count`` selects at most that exact number of remaining rows.
     When omitted, the legacy ``batch_size + 1`` behavior is preserved.
 
+    A ``count`` that covers every expected row cannot be a page: it asks for
+    the whole execution again, e.g. after an earlier page's response was lost.
+    Such a request also gets back rows an earlier call claimed that have not
+    started yet (still PENDING), in canonical order, so a retry after a lost
+    or failed page sees the same ids instead of only the unclaimed rest or a
+    nothing-to-create error. Rows that started or finished are never
+    re-issued.
+
     With ``sdk_caller``, only an execution the SDK start route marked as its
     own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
     platform (``is_platform_owned_call``) is never claimed; both checked under
     the execution's row lock, which a hosted rerun's hand-over also takes.
+
+    Without ``sdk_caller`` (internal runner): on an SDK-started execution
+    (``result_sink == "sdk"``), only rows already handed over to the platform
+    are adopted and no new rows are created; on any other execution without a
+    platform sink, rows created or adopted are stamped with
+    ``HOSTED_RUNNER_RESULT_SINK`` so an SDK caller cannot write them.
     """
     if count is not None and count < 1:
         raise ALKSimulateIngestionError("count must be at least 1")
@@ -1001,6 +1074,16 @@ def create_alk_sim_call_execution_batch(
         )
         if sdk_caller and not is_sdk_owned_execution(locked_execution):
             raise ALKSimulateExecutionNotFoundError("Test execution not found")
+        execution_metadata = locked_execution.execution_metadata or {}
+        execution_sink = execution_metadata.get(RESULT_SINK_KEY)
+        # On an SDK-started execution, the internal runner claims only rows
+        # explicitly handed over for a hosted rerun and never creates new rows.
+        handed_over_only = not sdk_caller and execution_sink == SDK_RESULT_SINK
+        # On any other execution without a platform sink (native or pre-deploy),
+        # stamp rows created or adopted by an internal batch for the hosted runner.
+        stamp_hosted_runner = (
+            not sdk_caller and execution_sink not in PLATFORM_RESULT_SINKS
+        )
         expected_calls = _build_expected_call_executions(locked_execution)
         existing_calls = list(
             locked_execution.calls.select_for_update()
@@ -1008,22 +1091,37 @@ def create_alk_sim_call_execution_batch(
             .order_by("created_at", "id")
         )
         existing_by_key = {_call_execution_key(call): call for call in existing_calls}
+        # A whole-execution request re-issues claimed rows that have not started.
+        reclaim_pending = (
+            count is not None
+            and len(expected_calls) > 0
+            and count >= len(expected_calls)
+        )
 
         available: list[tuple[CallExecution, bool]] = []
         for expected_call in expected_calls:
             existing_call = existing_by_key.get(_call_execution_key(expected_call))
             if existing_call is None:
-                available.append((expected_call, False))
+                if not handed_over_only:
+                    available.append((expected_call, False))
                 continue
 
-            is_unclaimed = (
+            is_claimable = (
                 existing_call.status == CallExecution.CallStatus.PENDING
-                and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
+                and (
+                    reclaim_pending
+                    or not (existing_call.call_metadata or {}).get(
+                        _ALK_BATCH_CLAIMED_KEY
+                    )
+                )
             )
-            # A call handed to the platform is the platform's runner's to claim.
+            # A call handed to the platform is the platform's runner's to claim;
+            # on an SDK-started execution, the runner claims only handed-over calls.
             if sdk_caller and is_platform_owned_call(existing_call):
-                is_unclaimed = False
-            if is_unclaimed:
+                is_claimable = False
+            elif handed_over_only and not is_platform_owned_call(existing_call):
+                is_claimable = False
+            if is_claimable:
                 available.append((existing_call, True))
 
         if not available:
@@ -1039,6 +1137,8 @@ def create_alk_sim_call_execution_batch(
         for call, already_exists in selected:
             metadata = dict(call.call_metadata or {})
             metadata[_ALK_BATCH_CLAIMED_KEY] = True
+            if stamp_hosted_runner and not is_platform_owned_call(call):
+                metadata[RESULT_SINK_KEY] = HOSTED_RUNNER_RESULT_SINK
             call.call_metadata = metadata
             if already_exists:
                 adopted.append(call)
@@ -1176,6 +1276,7 @@ def ingest_alk_sim_result(
             "ALK result can only be submitted to VOICE or TEXT call executions"
         )
 
+    sealed_retry = False
     with transaction.atomic():
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
@@ -1187,9 +1288,15 @@ def ingest_alk_sim_result(
         if refuse_finished and is_terminal_call(call_execution):
             if not is_sealed_result_retry(call_execution, payload):
                 raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
-            return sealed_retry_outcome(call_execution)
-        _claim_result_digest(call_execution, payload)
-        _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+            sealed_retry = True
+        else:
+            _claim_result_digest(call_execution, payload)
+            _apply_payload(call_execution, payload, sdk_caller=sdk_caller)
+
+    if sealed_retry:
+        # Run the parent roll-up after releasing the call row lock so this path
+        # never locks CallExecution -> TestExecution opposite to /batch and reruns.
+        return sealed_retry_outcome(call_execution)
 
     from simulate.models import HostedHarnessJob
     from simulate.services.public_benchmarks import (
@@ -1732,13 +1839,19 @@ def _apply_payload(
             setattr(call_execution, field, value)
 
     recording_url = payload.get("recording_url")
-    if recording_url:
-        call_execution.recording_url = recording_url
-        call_execution.recording_available = True
-
     stereo = payload.get("stereo_recording_url")
-    if stereo:
-        call_execution.stereo_recording_url = stereo
+    if recording_url or stereo:
+        run_test_id = (
+            call_execution.test_execution.run_test_id
+            if call_execution.test_execution_id
+            else None
+        )
+        if _recordings_allowed_for_upload(run_test_id):
+            if recording_url:
+                call_execution.recording_url = recording_url
+                call_execution.recording_available = True
+            if stereo:
+                call_execution.stereo_recording_url = stereo
 
     costs = payload.get("costs") or {}
     for field in _COST_FIELDS:
@@ -2503,3 +2616,46 @@ def _dispatch_evaluations_once(
             call_execution.id, _release
         )
         return False
+
+
+def store_alk_visual_evidence(
+    call_execution: Any,
+    *,
+    surface: str = "browser",
+    works_by: str | None = None,
+    video_url: str | None = None,
+    timeline: Mapping[str, Any] | list[dict[str, Any]] | None = None,
+    screenshots: list[dict[str, Any]] | None = None,
+    cua_guards: Mapping[str, Any] | None = None,
+    site_changes: list[dict[str, Any]] | None = None,
+    viewport: Mapping[str, Any] | None = None,
+    allowed_sites: list[str] | None = None,
+) -> dict[str, Any]:
+    """Persist ALK Browser/Desktop visual artifacts onto ``call_execution.call_metadata``."""
+    stored: dict[str, Any] = {}
+
+    def _mutate(metadata: dict[str, Any]) -> None:
+        existing = dict(metadata.get("alk_visual_artifacts") or {})
+        existing["surface"] = surface
+        if works_by is not None:
+            existing["works_by"] = works_by
+        if video_url is not None:
+            existing["video_url"] = video_url
+        if timeline is not None:
+            existing["timeline"] = timeline
+        if screenshots is not None:
+            existing["screenshots"] = list(screenshots)
+        if cua_guards is not None:
+            existing["cua_guards"] = dict(cua_guards)
+        if site_changes is not None:
+            existing["site_changes"] = list(site_changes)
+        if viewport is not None:
+            existing["viewport"] = dict(viewport)
+        if allowed_sites is not None:
+            existing["allowed_sites"] = list(allowed_sites)
+        metadata["alk_visual_artifacts"] = existing
+        stored.clear()
+        stored.update(existing)
+
+    locked_call_metadata_update(call_execution.id, _mutate)
+    return stored

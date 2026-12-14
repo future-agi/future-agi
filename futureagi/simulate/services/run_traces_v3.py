@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
+from django.db.models import Max
 from django.utils import timezone
 
 from simulate.models import CallExecution, HostedHarnessJob, TestExecution
+from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.services.agent_setup import AgentNotFound, launched_agent_summary
 from tracer.services.clickhouse.client import get_clickhouse_client
 from tracer.services.clickhouse.v2.query_builders import columns as cols
@@ -47,7 +49,11 @@ COST_KIND_KEY = "fi.cost.kind"
 _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
 MAX_TRACES = 200
+# Reset pairs per usage read; the size the span reader uses for ids in a query.
+_RESET_PAIRS_PER_READ = 2500
 TRACED_AGENT_KIND = "source"
+# The lower bound of a call that was never reset: before any span.
+_NEVER_RESET = datetime.fromtimestamp(0, UTC)
 
 
 @dataclass(frozen=True)
@@ -137,8 +143,37 @@ def list_run_traces(
         return RunTraces(project_id=None, traces=[])
     return RunTraces(
         project_id=source.project_id,
-        traces=read_run_traces(source, call_execution_id=str(call_execution_id)),
+        traces=read_run_traces(
+            source,
+            call_execution_id=str(call_execution_id),
+            since=call_resets(execution, call_execution_id=call_execution_id).get(
+                str(call_execution_id)
+            ),
+        ),
     )
+
+
+def call_resets(
+    execution: TestExecution, *, call_execution_id: uuid.UUID | None = None
+) -> dict[str, datetime]:
+    """When each re-run call was last reset for a re-run of the call itself, by call id.
+    A re-run keeps the call's id and the job's marks, so this is the only line between
+    the spans of its attempts. A call never reset is missing."""
+    execution_id = getattr(execution, "id", None)
+    if execution_id is None:
+        return {}
+    snapshots = CallExecutionSnapshot.objects.filter(
+        call_execution__test_execution_id=execution_id,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+    )
+    if call_execution_id is not None:
+        snapshots = snapshots.filter(call_execution_id=call_execution_id)
+    rows = (
+        snapshots.order_by()
+        .values("call_execution_id")
+        .annotate(reset=Max("snapshot_timestamp"))
+    )
+    return {str(row["call_execution_id"]): row["reset"] for row in rows}
 
 
 def _job_scope_sql() -> str:
@@ -200,17 +235,21 @@ def run_traces_sql() -> str:
         f"{_job_scope_sql()}"
         "GROUP BY trace_id "
         "HAVING call_execution_id = %(call_execution_id)s "
+        # Only the traces begun after the call's last reset: an earlier attempt's spans
+        # carry the same marks.
+        "AND min(start_time) > %(attempt_since)s "
         "ORDER BY has_root ASC, root_start_time DESC, trace_id "
         "LIMIT %(limit)s"
     )
 
 
 def run_traces_params(
-    source: RunTracesSource, call_execution_id: str
+    source: RunTracesSource, call_execution_id: str, since: datetime | None = None
 ) -> dict[str, Any]:
     return {
         **_job_scope_params(source),
         "call_execution_id": call_execution_id,
+        "attempt_since": since or _NEVER_RESET,
         "limit": MAX_TRACES,
     }
 
@@ -284,6 +323,7 @@ def run_usage_sql() -> str:
     spans = (
         "SELECT trace_id, "
         f"{_span_call_columns()}, "
+        "min(start_time) AS span_start, "
         "max(observation_type = 'llm') AS is_llm, "
         "max(observation_type IN ('llm', 'embedding')) AS is_billed, "
         f"max({attrs}['{UNMEASURED_KEY}'] = 'partial') AS is_partial, "
@@ -311,11 +351,13 @@ def run_usage_sql() -> str:
         "SELECT if(names_call, span_call, "
         f"{_trace_call_sql('first_start')} "
         "OVER (PARTITION BY trace_id)) AS call_execution_id, "
+        "min(any_start) OVER (PARTITION BY trace_id) AS trace_start, "
         "models, llm_spans, billed_spans, cost, unpriced, unpriced_models, partial "
         "FROM ("
         # Summed by trace and named call first: finding a trace's call sorts its rows,
         # and these are far fewer than its spans.
         "SELECT trace_id, names_call, span_call, min(marked_start) AS first_start, "
+        "min(span_start) AS any_start, "
         "groupUniqArrayArray(llm_models) AS models, "
         "countIf(is_llm) AS llm_spans, "
         "countIf(is_billed) AS billed_spans, "
@@ -328,8 +370,25 @@ def run_usage_sql() -> str:
         "GROUP BY trace_id, names_call, span_call"
         ")) "
         "WHERE call_execution_id != '' "
+        # A re-run keeps the call's id, so a trace begun before the call's last reset
+        # belongs to an earlier attempt.
+        "AND toUnixTimestamp64Milli(toDateTime64(trace_start, 3, 'UTC')) > "
+        "transform(call_execution_id, %(reset_calls)s, %(reset_times)s, 0) "
         "GROUP BY call_execution_id"
     )
+
+
+def _reset_params(resets: dict[str, datetime]) -> dict[str, Any]:
+    """The resets as parallel arrays, in milliseconds. The first pair matches no call,
+    so the arrays are never empty."""
+    return {
+        "reset_calls": ["", *resets],
+        "reset_times": [0, *(int(_epoch_ms(at)) for at in resets.values())],
+    }
+
+
+def _epoch_ms(at: datetime) -> float:
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() * 1000
 
 
 def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
@@ -343,9 +402,25 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     source = run_traces_source(execution)
     if source is None:
         return None
-    rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
-        run_usage_sql(), _job_scope_params(source), timeout_ms=READ_TIMEOUT_MS
-    )
+    resets = call_resets(execution)
+    calls = list(resets)
+    rows: list[Any] = []
+    # The reset pairs go into the query text, so a long run's are sent in chunks to
+    # stay under the server's query size limit.
+    for start in range(0, max(len(calls), 1), _RESET_PAIRS_PER_READ):
+        chunk = {
+            call: resets[call] for call in calls[start : start + _RESET_PAIRS_PER_READ]
+        }
+        read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
+            run_usage_sql(),
+            {**_job_scope_params(source), **_reset_params(chunk)},
+            timeout_ms=READ_TIMEOUT_MS,
+        )
+        # A reset call is bound only by the chunk that holds its reset; in another
+        # chunk it reads unbounded. A call never reset reads the same in every chunk.
+        rows.extend(
+            row for row in read if str(row[0]) in chunk or str(row[0]) not in resets
+        )
     return {
         str(call_id): CallUsage(
             models=sorted(models),
@@ -371,11 +446,11 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
 
 
 def read_run_traces(
-    source: RunTracesSource, *, call_execution_id: str
+    source: RunTracesSource, *, call_execution_id: str, since: datetime | None = None
 ) -> list[RunTrace]:
     rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
         run_traces_sql(),
-        run_traces_params(source, call_execution_id),
+        run_traces_params(source, call_execution_id, since),
         timeout_ms=READ_TIMEOUT_MS,
     )
     return [

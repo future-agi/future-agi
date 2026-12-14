@@ -1,6 +1,27 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { BaseSequencer } from "vitest/node";
 import { mergeConfig } from "vite";
 import viteConfig from "./vite.config.js";
+import {
+  partition,
+  readDurations,
+  SPLIT_BY,
+} from "./scripts/ci-vitest-shards.mjs";
+
+// `--shard` splits by the recorded file times in .vitest-durations.json, so
+// the CI shards finish together; without that file, by count as Vitest does.
+class DurationSequencer extends BaseSequencer {
+  async shard(files) {
+    const recorded = readDurations();
+    globalThis[SPLIT_BY] = recorded?.digest ?? null;
+    if (!recorded) return super.shard(files);
+    const { root, shard } = this.ctx.config;
+    const names = files.map((spec) => path.relative(root, spec.moduleId));
+    const owner = partition(names, recorded.times, shard.count);
+    return files.filter((_, at) => owner[at] === shard.index);
+  }
+}
 
 export default mergeConfig(
   viteConfig,
@@ -12,6 +33,7 @@ export default mergeConfig(
       css: true,
       // Performance optimizations
       cache: true,
+      sequence: { sequencer: DurationSequencer },
       maxConcurrency: 4,
       testTimeout: 30000,
       hookTimeout: 30000,

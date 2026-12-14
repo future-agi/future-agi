@@ -25,7 +25,7 @@ from mcp.server.auth.provider import (
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import AnyUrl
+from pydantic import Field
 
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 
@@ -45,6 +45,9 @@ CLIENT_OWNER_PREFIX = "mcp_oauth_client_owner:"
 # encrypted and self-contained, so deleting the cached copy alone does not stop
 # them from authenticating.
 REVOKED_ACCESS_PREFIX = "mcp_oauth_revoked_access:"
+# Tracks active cache-backed access tokens by hash so losing a revocation
+# marker or flushing cache fails closed instead of resurrecting revoked tokens.
+ACCESS_HASH_PREFIX = "mcp_oauth_access_hash:"
 # Marks a refresh token revoked together with the access token issued with it.
 # The access record holds only a hash of the refresh token, not the token.
 REVOKED_REFRESH_PREFIX = "mcp_oauth_revoked_refresh:"
@@ -89,13 +92,151 @@ class AccountCheckUnavailable(Exception):
     lost grant and drop the refresh token."""
 
 
-def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
-    """Run the account check with the connection handling Django's request
-    cycle would give it. The OAuth app is served outside that cycle, so
-    without this a connection the database has dropped is reused and fails."""
+def _workspace_and_connection_is_active(
+    user_id,
+    organization_id,
+    workspace_id=None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+) -> bool:
+    """Whether the token's workspace access and bound MCPConnection are still active."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from mcp_server.oauth_revocation import (
+        connection_is_usable,
+        resolve_accessible_workspace,
+    )
+
+    if not connection_id:
+        return False
+    try:
+        user = User.objects.filter(id=user_id).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError):
+        return False
+    if user is None or not user.is_active or organization is None:
+        return False
+    workspace, ok = resolve_accessible_workspace(user, organization, workspace_id)
+    if not ok or workspace is None:
+        return False
+    return connection_is_usable(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        require_row=True,
+        expected_generation=connection_generation,
+        require_generation=True,
+        expected_api_key_id=api_key_id,
+    )
+
+
+def _grant_connection(
+    user_id,
+    organization_id,
+    workspace_id=None,
+    *,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    issued_at=None,
+) -> tuple[str, str, str | None] | None:
+    """Verify an authorization code's principal, workspace and connection,
+    returning (connection_id, connection_generation, api_key_id) or None."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from mcp_server.oauth_revocation import (
+        ensure_active_grant_connection,
+        ensure_connection_generation,
+        resolve_accessible_workspace,
+    )
+
+    try:
+        user = User.objects.filter(id=user_id).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError):
+        return None
+    if user is None or not user.is_active or organization is None:
+        return None
+    if user.get_membership_level(organization) is None:
+        return None
+    workspace, ok = resolve_accessible_workspace(user, organization, workspace_id)
+    if not ok or workspace is None:
+        return None
+    connection = ensure_active_grant_connection(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        expected_generation=connection_generation,
+        expected_api_key_id=api_key_id,
+        issued_at=issued_at,
+    )
+    if connection is None:
+        return None
+    generation = ensure_connection_generation(connection.pk)
+    bound_api_key_id = (
+        str(connection.api_key_id) if connection.api_key_id is not None else None
+    )
+    return str(connection.id), generation, bound_api_key_id
+
+
+def _principal_is_active_on_fresh_connection(
+    user_id,
+    organization_id,
+    workspace_id=None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+) -> bool:
+    """Run the account, workspace and connection check with the connection
+    handling Django's request cycle would give it. The OAuth app is served
+    outside that cycle, so without this a connection the database has dropped
+    is reused and fails."""
     close_old_connections()
     try:
-        return _principal_is_active(user_id, organization_id)
+        if not _principal_is_active(user_id, organization_id):
+            return False
+        return _workspace_and_connection_is_active(
+            user_id,
+            organization_id,
+            workspace_id,
+            connection_id,
+            connection_generation,
+            api_key_id,
+        )
+    finally:
+        close_old_connections()
+
+
+def _grant_connection_on_fresh_connection(
+    user_id,
+    organization_id,
+    workspace_id=None,
+    *,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    issued_at=None,
+) -> tuple[str, str, str | None] | None:
+    """Run the authorization-code principal and connection check on a fresh DB
+    connection."""
+    close_old_connections()
+    try:
+        return _grant_connection(
+            user_id,
+            organization_id,
+            workspace_id,
+            connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
+            issued_at=issued_at,
+        )
     finally:
         close_old_connections()
 
@@ -115,10 +256,20 @@ def _revoked_access_key(token: str) -> str:
     return f"{REVOKED_ACCESS_PREFIX}{_access_token_hash(token)}"
 
 
+def _access_hash_key(token_hash: str) -> str:
+    return f"{ACCESS_HASH_PREFIX}{token_hash}"
+
+
 def access_token_is_revoked(token: str) -> bool:
     """Whether the access token was revoked. A cache error propagates, so a
     request fails rather than authenticating unchecked."""
     return cache.get(_revoked_access_key(token)) is not None
+
+
+def access_token_is_active_in_cache(token: str) -> bool:
+    """Whether a cache-backed access token still has its active allowlist key.
+    A cache error propagates so callers fail closed."""
+    return cache.get(_access_hash_key(_access_token_hash(token))) is not None
 
 
 def _mark_access_hash_revoked(token_hash: str, expires_at: int | None) -> None:
@@ -202,6 +353,10 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
+    issued_at: float | None = Field(default_factory=time.time)
 
 
 class FutureAGIAccessToken(AccessToken):
@@ -210,6 +365,10 @@ class FutureAGIAccessToken(AccessToken):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
+    cache_backed: bool = False
     # Hash of the refresh token issued with this one. None for tokens issued
     # before pairs were recorded and for tokens loaded from their own contents.
     refresh_token_hash: str | None = None
@@ -221,6 +380,9 @@ class FutureAGIRefreshToken(RefreshToken):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    connection_id: str | None = None
+    connection_generation: str | None = None
+    api_key_id: str | None = None
     # Hash and expiry of the access token issued with this one. None for
     # tokens issued before pairs were recorded.
     access_token_hash: str | None = None
@@ -241,6 +403,16 @@ def _store_token_pair(
         raise TokenError(error="invalid_grant", error_description="Client expired")
     cache.touch(f"{CLIENT_META_PREFIX}{refresh.client_id}", ttl)
     cache.touch(f"{CLIENT_OWNER_PREFIX}{refresh.client_id}", ttl)
+    access_ttl = (
+        max(int(access.expires_at - time.time()) + 2, 1)
+        if access.expires_at
+        else ACCESS_TTL
+    )
+    cache.set(
+        _access_hash_key(_access_token_hash(access.token)),
+        True,
+        access_ttl,
+    )
     cache.set(
         f"{ACCESS_PREFIX}{access.token}", access.model_dump(mode="json"), ACCESS_TTL
     )
@@ -481,6 +653,40 @@ class FutureAGIOAuthProvider:
                 error_description="authorization code expired or already used",
             )
 
+        # Verify principal, workspace access, and connection state before
+        # claiming client ownership or consuming the code. A database outage
+        # raises AccountCheckUnavailable so the client can retry; a confirmed
+        # revocation consumes the code and refuses the exchange.
+        try:
+            grant_binding = await sync_to_async(_grant_connection_on_fresh_connection)(
+                authorization_code.user_id,
+                authorization_code.organization_id,
+                authorization_code.workspace_id,
+                connection_id=authorization_code.connection_id,
+                connection_generation=authorization_code.connection_generation,
+                api_key_id=authorization_code.api_key_id,
+                issued_at=authorization_code.issued_at,
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_code_principal_check_unavailable",
+                user_id=authorization_code.user_id,
+                error_type=type(e).__name__,
+            )
+            raise AccountCheckUnavailable("the account could not be checked") from e
+        if grant_binding is None:
+            await sync_to_async(cache.delete)(code_key)
+            logger.warning(
+                "oauth_code_exchange_revoked",
+                client_id=authorization_code.client_id,
+                user_id=authorization_code.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is no longer valid",
+            )
+        connection_id, connection_generation, api_key_id = grant_binding
+
         # Claim and mirror the owner before consuming the code or writing tokens.
         # If cache.add or the metadata write fails, the client can retry the code
         # without a consumed grant or orphan token records.
@@ -513,6 +719,10 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
+            connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
+            cache_backed=True,
         )
 
         # Generate refresh token
@@ -534,6 +744,10 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
+            connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
+            cache_backed=True,
             refresh_token_hash=_refresh_token_hash(refresh_token_str),
         )
 
@@ -545,6 +759,9 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
+            connection_id=connection_id,
+            connection_generation=connection_generation,
+            api_key_id=api_key_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
@@ -585,16 +802,26 @@ class FutureAGIOAuthProvider:
                 if access.expires_at and access.expires_at < time.time():
                     await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token}")
                     return None
+                if access.cache_backed:
+                    ok = await sync_to_async(access_token_is_active_in_cache)(token)
+                    if not ok:
+                        await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token}")
+                        return None
                 return access
             except Exception:
                 logger.exception("oauth_load_access_failed")
 
-        # Fall back to decrypting the token directly (survives cache restart)
+        # Fall back to decrypting the token directly only when the token is not
+        # cache-backed. Cache-backed tokens require their active allowlist key
+        # so losing a revocation marker never resurrects a revoked bearer token.
         from mcp_server.oauth_utils import decrypt_oauth_token
 
         payload = await sync_to_async(decrypt_oauth_token)(token)
         if not payload or payload.get("type") != "mcp_oauth":
             return None
+        if payload.get("cache_backed"):
+            if not await sync_to_async(access_token_is_active_in_cache)(token):
+                return None
 
         return FutureAGIAccessToken(
             token=token,
@@ -612,6 +839,10 @@ class FutureAGIOAuthProvider:
             user_id=payload["user_id"],
             organization_id=payload["org_id"],
             workspace_id=payload.get("workspace_id"),
+            connection_id=payload.get("connection_id"),
+            connection_generation=payload.get("connection_generation"),
+            api_key_id=payload.get("api_key_id"),
+            cache_backed=bool(payload.get("cache_backed", False)),
         )
 
     # ── Refresh Token ────────────────────────────────────────────────
@@ -646,11 +877,22 @@ class FutureAGIOAuthProvider:
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
-        # Check the account before the old token is deleted, so a refusal or a
-        # database outage leaves it in place.
+        if await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+
+        # Check the account, workspace access and MCPConnection before the old
+        # token is deleted, so a refusal or a database outage leaves it in place.
         try:
             active = await sync_to_async(_principal_is_active_on_fresh_connection)(
-                refresh_token.user_id, refresh_token.organization_id
+                refresh_token.user_id,
+                refresh_token.organization_id,
+                refresh_token.workspace_id,
+                refresh_token.connection_id,
+                refresh_token.connection_generation,
+                refresh_token.api_key_id,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -668,8 +910,30 @@ class FutureAGIOAuthProvider:
                 error_description="refresh token is no longer valid",
             )
 
-        # Delete old refresh token
-        await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{refresh_token.token}")
+        # Atomically consume the old refresh token so concurrent rotations or
+        # an already-revoked refresh token cannot mint replacement credentials.
+        refresh_key = f"{REFRESH_PREFIX}{refresh_token.token}"
+        consumed = await sync_to_async(cache.delete)(refresh_key)
+        if not consumed:
+            logger.warning(
+                "oauth_refresh_replay_rejected",
+                client_id=refresh_token.client_id,
+                user_id=refresh_token.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token already used or revoked",
+            )
+        if await sync_to_async(_refresh_token_is_revoked)(refresh_token.token):
+            logger.warning(
+                "oauth_refresh_replay_rejected",
+                client_id=refresh_token.client_id,
+                user_id=refresh_token.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token already used or revoked",
+            )
 
         effective_scopes = scopes if scopes else refresh_token.scopes
 
@@ -680,6 +944,10 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
+            connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
+            cache_backed=True,
         )
 
         # Generate new refresh token (rotation)
@@ -699,6 +967,10 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
+            connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
+            cache_backed=True,
             refresh_token_hash=_refresh_token_hash(new_refresh_str),
         )
 
@@ -710,6 +982,9 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
+            connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
@@ -751,6 +1026,9 @@ class FutureAGIOAuthProvider:
             await sync_to_async(_mark_access_token_revoked)(
                 token.token, token.expires_at
             )
+            await sync_to_async(cache.delete)(
+                _access_hash_key(_access_token_hash(token.token))
+            )
             await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token.token}")
         elif isinstance(token, FutureAGIRefreshToken):
             # Mark the access token issued with it before deleting the entry
@@ -759,6 +1037,9 @@ class FutureAGIOAuthProvider:
             if token.access_token_hash:
                 await sync_to_async(_mark_access_hash_revoked)(
                     token.access_token_hash, token.access_expires_at
+                )
+                await sync_to_async(cache.delete)(
+                    _access_hash_key(token.access_token_hash)
                 )
             await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{token.token}")
         logger.info("oauth_token_revoked", client_id=token.client_id)

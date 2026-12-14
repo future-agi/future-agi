@@ -73,6 +73,12 @@ def scope_now():
     return Scope(uuid4(), uuid4(), uuid4()), datetime.now(UTC).replace(microsecond=0)
 
 
+# Production runs unit_values_select and committed_unit_values_select under
+# ClickHouse 25's analyzer (WRITE_SETTINGS / reader transport); the legacy
+# analyzer explodes unit_aliases / unit_source_keys CTE IN-sets.
+UNIT_READ_SETTINGS = {**QUERY_SETTINGS, "enable_analyzer": 1}
+
+
 def read(client, definition, scope, ids, now, **kwargs):
     sql, params = unit_values_select(
         definition,
@@ -83,7 +89,7 @@ def read(client, definition, scope, ids, now, **kwargs):
         as_of=now,
         **kwargs,
     )
-    return rows_as_dicts(client, sql, params)
+    return rows_as_dicts(client, sql, params, settings=UNIT_READ_SETTINGS)
 
 
 def stage(client, definition, scope, ids, now, attempt, generation, **kwargs):
@@ -110,7 +116,7 @@ def stage(client, definition, scope, ids, now, attempt, generation, **kwargs):
             {", ".join(PAYLOAD_COLUMNS)}
         FROM ({sql})""",
         params,
-        settings=QUERY_SETTINGS,
+        settings=UNIT_READ_SETTINGS,
     )
 
 
@@ -286,7 +292,7 @@ def _explain(client, sql, params):
     plan = client.execute(
         "EXPLAIN PLAN actions=1, indexes=1 " + sql,
         params,
-        settings={**QUERY_SETTINGS, "max_result_rows": 0},
+        settings={**UNIT_READ_SETTINGS, "max_result_rows": 0},
     )
     return "\n".join(row[0] for row in plan)
 
@@ -576,7 +582,8 @@ def test_remap_retires_a_committed_unit_with_a_tombstone_at_its_old_anchor(unit_
         scope, definition.metric_id, 1, [survivor, retired, new], manifest
     )
     stored = {
-        row["unit_id"]: row["is_deleted"] for row in rows_as_dicts(unit_ch, sql, params)
+        row["unit_id"]: row["is_deleted"]
+        for row in rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS)
     }
     assert stored == {str(survivor): 0, str(retired): 1, str(new): 1}
 
@@ -673,7 +680,12 @@ def test_moved_source_does_not_resurrect_old_membership_and_dependency_is_consul
     assert "metric_source_dependencies" in sql and params[
         "unit_read_dependency_attempts"
     ] == (str(attempt),)
-    assert rows_as_dicts(unit_ch, sql, params)[0]["is_deleted"] == 1
+    assert (
+        rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS)[0][
+            "is_deleted"
+        ]
+        == 1
+    )
     # Physical old versions are merely nominees too: collapse precedes membership.
     seed_typed(
         unit_ch,
@@ -966,15 +978,25 @@ def test_committed_overlay_excludes_uncommitted_revisions_before_collapse(unit_c
         )
     manifest = {"checkpoint_attempt_id": checkpoint, "delta_attempt_ids": []}
     sql, params = committed_unit_values_select(scope, field_id, 1, [session], manifest)
-    assert rows_as_dicts(unit_ch, sql, params)[0]["value_number"] == 1
+    assert (
+        rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS)[0][
+            "value_number"
+        ]
+        == 1
+    )
     # The newer generation wins although its _version is lower than the base's.
     manifest["delta_attempt_ids"] = [delta]
     sql, params = committed_unit_values_select(scope, field_id, 1, [session], manifest)
-    assert rows_as_dicts(unit_ch, sql, params)[0]["is_deleted"] == 1
+    assert (
+        rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS)[0][
+            "is_deleted"
+        ]
+        == 1
+    )
     sql, params = committed_unit_values_select(
         scope, field_id, 1, [session], manifest, include_deleted=False
     )
-    assert rows_as_dicts(unit_ch, sql, params) == []
+    assert rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS) == []
     # A raw-source tombstone uses the old committed anchor, not epoch/now, so
     # the writer can invalidate the original bucket even after spans vanished.
     definition = field("average", [descriptor()])
@@ -987,7 +1009,7 @@ def test_committed_overlay_excludes_uncommitted_revisions_before_collapse(unit_c
     sql, params = committed_unit_values_select(
         scope, field_id, 1, [session], manifest, include_deleted=False
     )
-    assert rows_as_dicts(unit_ch, sql, params) == []
+    assert rows_as_dicts(unit_ch, sql, params, settings=UNIT_READ_SETTINGS) == []
 
 
 def test_typed_eval_and_span_conditions_preserve_all_three_evidence_maps(unit_ch):

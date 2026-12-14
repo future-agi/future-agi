@@ -994,12 +994,27 @@ def _coerce_strict_bool(v: Any) -> int:
     )
 
 
+def _finite_float(value: Any) -> float:
+    """Return ``value`` as a finite float, or raise ``ValueError``.
+
+    Oversized integers and non-finite text (``inf``, ``nan``) are refused
+    rather than bound as a query parameter.
+    """
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("number is out of range") from exc
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
 _SPAN_ATTR_TYPE_META: dict[str, tuple[str, Callable[[Any], Any]]] = {
     FilterType.TEXT.value: (
         "span_attr_str",
         lambda v: v if isinstance(v, str) else str(v),
     ),
-    FilterType.NUMBER.value: ("span_attr_num", lambda v: float(v)),
+    FilterType.NUMBER.value: ("span_attr_num", lambda v: _finite_float(v)),
     FilterType.BOOLEAN.value: ("span_attr_bool", _coerce_strict_bool),
 }
 
@@ -1065,6 +1080,10 @@ class ClickHouseFilterBuilder:
     # the filter result matches what the user sees in the row — without
     # this, a trace whose root has no tokens but a child LLM span does
     # would silently pass a `total_tokens > N` filter (TH-4044).
+    # Displayed trace name expression matching trace list & latest-filter reads:
+    # falls back to the root span's name when stored trace_name is empty/null.
+    DISPLAY_TRACE_NAME_EXPR = "coalesce(nullIf(trace_name, ''), name, '')"
+
     ROOT_ONLY_SYSTEM_METRICS = {
         "total_tokens",
         "prompt_tokens",
@@ -1333,10 +1352,29 @@ class ClickHouseFilterBuilder:
         metric_candidates=None,
         metric_outer_column: str | None = None,
         eval_relation_root_window: tuple[datetime, datetime] | None = None,
+        root_row_metrics: bool = False,
+        span_version_scope: bool = False,
+        use_display_trace_name: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
         self.eval_count_mode = eval_count_mode
+        # Trace mode only. When the outer statement already reads exactly one
+        # root row per result row, compare root-only metric leaves on that row
+        # instead of through a ``trace_id IN (...)`` subquery. The row then
+        # matches in its own project version, and every such leaf holds on the
+        # same root. Default off keeps the subquery SQL byte-identical.
+        self.root_row_metrics = bool(root_row_metrics)
+        # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
+        # of a system-metric leaf also requires ``project_version_id =
+        # %(project_version_id)s``, so a version-scoped list matches only
+        # spans of its own project version. The caller binds that param.
+        # Default off keeps the subquery SQL byte-identical.
+        self.span_version_scope = bool(span_version_scope)
+        # Trace-list surfaces filter ``trace_name`` against the displayed root
+        # name (``coalesce(nullIf(trace_name, ''), name, '')``) rather than the
+        # raw stored column. Voice and span surfaces keep this False.
+        self.use_display_trace_name = bool(use_display_trace_name)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -3376,7 +3414,11 @@ class ClickHouseFilterBuilder:
                 case_insensitive=True,
             )
         elif col_id in self.SYSTEM_METRIC_MAP:
-            ch_col = self.SYSTEM_METRIC_MAP[col_id]
+            ch_col = (
+                self.DISPLAY_TRACE_NAME_EXPR
+                if col_id == "trace_name" and self.use_display_trace_name
+                else self.SYSTEM_METRIC_MAP[col_id]
+            )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
             )
@@ -3399,11 +3441,17 @@ class ClickHouseFilterBuilder:
         # original col_id and the mapped ClickHouse column so OTel
         # attribute aliases (e.g. ``gen_ai.usage.total_tokens``) are caught.
         mapped_col = self.SYSTEM_METRIC_MAP.get(col_id)
-        is_root_only = col_id in self.ROOT_ONLY_SYSTEM_METRICS or (
-            col_id != "span_name"
-            and mapped_col is not None
-            and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+        is_root_only = (
+            col_id in self.ROOT_ONLY_SYSTEM_METRICS
+            or (col_id == "trace_name" and self.use_display_trace_name)
+            or (
+                col_id != "span_name"
+                and mapped_col is not None
+                and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+            )
         )
+        if is_root_only and self.root_row_metrics:
+            return inner
 
         # TODO: make sure parent_span_id is not empty string in the data and remove the `OR parent_span_id = ''` check
         root_clause = (
@@ -3420,11 +3468,17 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
+        version_filter = (
+            " AND project_version_id = %(project_version_id)s"
+            if self.span_version_scope
+            else ""
+        )
         return (
             f"trace_id IN ("
             f"SELECT trace_id FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
-            f"{self._span_membership_date_filter()} "
+            f"{self._span_membership_date_filter()}"
+            f"{version_filter} "
             f"{candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"
@@ -3787,6 +3841,7 @@ class ClickHouseFilterBuilder:
         "observation_type",
         "name",
         "trace_name",
+        DISPLAY_TRACE_NAME_EXPR,
         "model",
         "provider",
     }
@@ -3945,6 +4000,8 @@ class ClickHouseFilterBuilder:
         if filter_op == "is_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} = '')"
             # Empty-string fallback is text-only; comparing a numeric/datetime
             # column to '' raises a ClickHouse cast error.
             if filter_type == FilterType.TEXT.value:
@@ -3953,6 +4010,8 @@ class ClickHouseFilterBuilder:
         elif filter_op == "is_not_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NOT NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} != '')"
             if filter_type == FilterType.TEXT.value:
                 return f"({column} IS NOT NULL AND {column} != '')"
             return f"{column} IS NOT NULL"
@@ -4367,8 +4426,8 @@ class ClickHouseFilterBuilder:
             and len(filter_value) == 2
         ):
             try:
-                lo = float(filter_value[0]) / 100.0
-                hi = float(filter_value[1]) / 100.0
+                lo = _finite_float(filter_value[0]) / 100.0
+                hi = _finite_float(filter_value[1]) / 100.0
             except (ValueError, TypeError):
                 return "0 = 1"
             p_lo = self._next_param("eval_lo")
@@ -4382,7 +4441,7 @@ class ClickHouseFilterBuilder:
 
         if filter_op in ("in", "not_in"):
             try:
-                raw_values = tuple(float(value) / 100.0 for value in values)
+                raw_values = tuple(_finite_float(value) / 100.0 for value in values)
             except (ValueError, TypeError):
                 return "0 = 1"
             if not raw_values:
@@ -4397,14 +4456,16 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         param = self._next_param("eval")
         try:
-            raw_val = (
-                float(single_value)
-                if not isinstance(single_value, (int, float))
-                else single_value
-            )
-            self._params[param] = raw_val / 100.0
+            number = float(single_value)
+        except OverflowError:
+            return "0 = 1"
         except (ValueError, TypeError):
             self._params[param] = filter_value
+        else:
+            if not math.isfinite(number):
+                # Oversized or non-finite numbers match nothing.
+                return "0 = 1"
+            self._params[param] = number / 100.0
         return eval_value_subquery(f"output_float {op} %({param})s")
 
     def _build_annotation_condition(

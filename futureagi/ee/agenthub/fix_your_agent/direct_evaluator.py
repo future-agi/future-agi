@@ -12,7 +12,7 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from evaluations.engine.refusals import input_too_large_refusal
+from evaluations.engine.refusals import MODEL_CALL_FAILED, input_too_large_refusal
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 import structlog
@@ -26,6 +26,16 @@ from ee.agent_opt.utils.template_variables import (
 from model_hub.utils.scoring import score_eval_output
 
 logger = structlog.get_logger(__name__)
+
+
+class ExecutionModelCallFailed(Exception):
+    """The execution model call failed, so there is no output to grade.
+
+    Not an ``EvaluationDenied``: a provider outage, rate limit or missing key
+    may pass on a retry, so the run activity is left to retry it.
+    """
+
+    code = MODEL_CALL_FAILED
 
 
 def _not_measured_reason(entry: dict[str, Any]) -> str:
@@ -213,7 +223,10 @@ class DirectEvaluator:
                 if filled_prompt
                 else "(empty)",
             )
-            llm_output = await self._call_llm_async(filled_prompt)
+            try:
+                llm_output = await self._call_llm_async(filled_prompt)
+            except ExecutionModelCallFailed as failed:
+                return self._row_not_measured(input_data, failed)
 
             loop = asyncio.get_event_loop()
             # One (score, reason) pair per eval config, in order: the stored
@@ -277,16 +290,15 @@ class DirectEvaluator:
                     "; ".join(reasons) if reasons else "Evaluated successfully"
                 )
             else:
-                if llm_output and not llm_output.startswith("Error:"):
+                # A failed model call is not measured and never gets here.
+                if llm_output:
                     final_score = 0.5
                     reason_text = (
                         "No evals configured - LLM output generated successfully"
                     )
                 else:
                     final_score = 0.0
-                    reason_text = (
-                        f"No evals configured and LLM call failed: {llm_output}"
-                    )
+                    reason_text = "No evals configured and the model returned nothing"
 
             logger.info(
                 f"Evaluation complete for input {idx}",
@@ -311,7 +323,12 @@ class DirectEvaluator:
             return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
 
     def _row_not_measured(self, input_data, refused) -> EvaluationResult:
-        """A row refused as a whole: every eval keeps its place, unmeasured."""
+        """A row not measured as a whole: every eval keeps its place, unmeasured.
+
+        ``refused`` is a refusal before anything was sent, or the failed model
+        call. Its code is kept, so a baseline that measured nothing stops for
+        the right reason.
+        """
         not_measured = [
             {
                 "eval": self._eval_name(eval_config),
@@ -328,6 +345,8 @@ class DirectEvaluator:
                 "input": input_data.get("input", {}),
                 "individual_scores": [(None, reason) for reason in reasons],
                 "not_measured": not_measured,
+                # On the row, not the entries: with no evals there are none.
+                "not_measured_code": refused.code,
             },
             measured=False,
         )
@@ -396,6 +415,8 @@ class DirectEvaluator:
                 seed=47,
                 model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
+                # Reasoning models reject a fixed temperature or seed.
+                drop_params=True,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -403,9 +424,14 @@ class DirectEvaluator:
                 output_len=len(output) if output else 0,
             )
             return output
+        except EvaluationDenied:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed: {e}", exc_info=True)
-            return f"Error: {e}"
+            # Error text must never be graded as if the model had said it.
+            raise ExecutionModelCallFailed(
+                f"model call failed: {type(e).__name__}: {e}"
+            ) from e
 
     def _run_eval_with_config(
         self,
