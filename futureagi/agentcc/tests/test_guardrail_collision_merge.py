@@ -172,11 +172,12 @@ def test_content_moderation_same_categories_still_merge():
         ],
     )
     assert unmerged == []
-    assert merged == {"categories": ["toxicity", "hate_speech"], "category_threshold": 3}
+    assert merged == {
+        "categories": ["toxicity", "hate_speech"],
+        "category_threshold": 3,
+    }
 
-    merged, unmerged = _merge_configs(
-        "content-moderation", [{"categories": []}, {}]
-    )
+    merged, unmerged = _merge_configs("content-moderation", [{"categories": []}, {}])
     assert unmerged == []
     assert merged == {}
 
@@ -185,8 +186,6 @@ def test_content_moderation_same_categories_still_merge():
 def test_push_keeps_blocking_content_moderation_entry_whole():
     # A stored rules list naming content-moderation twice must keep the block
     # entry's narrow categories so its text still scores above the cutoff.
-    from agentcc.guardrail_collision_merge import merge_colliding_entries
-
     block_entry = {
         "enabled": True,
         "action": "block",
@@ -201,7 +200,7 @@ def test_push_keeps_blocking_content_moderation_entry_whole():
             "config": other_cfg,
         }
         for entries in ([block_entry, other], [other, block_entry]):
-            merged, unmerged = merge_colliding_entries(
+            merged, unmerged = _merge_entries(
                 "content-moderation", entries, "block", 0.8
             )
             assert unmerged == ["categories"]
