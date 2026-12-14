@@ -272,7 +272,7 @@ class UsageReferenceTests(unittest.TestCase):
                     if kind=='DecimalField': self.assertEqual((options['max_digits'],options['decimal_places']),(16,8))
                 self.assertEqual(actual,u.SOURCE_FIELDS[name])
                 self.assertEqual(unique,{'log_id'} if name=='APICallLog' else {'name'})
-        check_usage_models((ROOT/'futureagi/ee/usage/models/usage.py').read_text(),(ROOT/'futureagi/tfc/utils/base_model.py').read_text())
+        check_usage_models((ROOT/'futureagi/ee/usage/models/usage.py').read_text(),source(REVISIONS[0],'tfc/utils/base_model.py'))
         for revision in REVISIONS:
             raw=source(revision,'ee/usage/models/usage.py')
             check_usage_models(raw,source(revision,'tfc/utils/base_model.py'))

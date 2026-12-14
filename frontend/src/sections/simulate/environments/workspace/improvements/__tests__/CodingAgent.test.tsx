@@ -109,8 +109,12 @@ const { attemptNote, isUncountedAttempt } = await import(
 );
 
 const SETUP_URL = `${window.location.origin}/dashboard/settings/mcp-server`;
-const attemptFix = (): AgentFixRunDetailApi =>
-  outsideAttemptFix(structuredClone(fixtureFixRun("fix-ready-archive")));
+const attemptFix = (): AgentFixRunDetailApi => {
+  const fix = outsideAttemptFix(
+    structuredClone(fixtureFixRun("fix-ready-archive")),
+  );
+  return { ...fix, request: { ...fix.request, budget_credits: 15 } };
+};
 
 // The candidates' chart reads theme.palette.data, so render with the app theme. The
 // palette's mode reads as a string from its JS, so it is named again here.
@@ -749,9 +753,9 @@ describe("An attempt's running stages and ending", () => {
   // A counted attempt's tree was checked: the platform refuses it again
   // (fix_outside_tree_checked).
   it.each([
-    ["failed", { code: "fix_engine_failed", message: "x" }, 1500],
-    ["failed", { code: "fix_deadline", message: "x" }, 1500],
-    ["out_of_budget", null, 1500],
+    ["failed", { code: "fix_engine_failed", message: "x" }, 15],
+    ["failed", { code: "fix_deadline", message: "x" }, 15],
+    ["out_of_budget", null, 15],
   ])(
     "never tells a counted %s attempt to send the same tree again",
     (state, failure, budget_credits) => {
@@ -788,14 +792,14 @@ describe("An attempt's running stages and ending", () => {
     [
       "out_of_budget",
       null,
-      1500,
+      15,
       2,
       "Submit it again with a larger budget: fagi epoch submit --budget-credits.",
     ],
     [
       "failed",
       { code: "fix_engine_failed", message: "x" },
-      1500,
+      15,
       4,
       "Submit it again with fagi epoch submit.",
     ],
