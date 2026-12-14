@@ -1754,8 +1754,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                             obj.release_conn()
                     else:
                         import httpx
+                        from tfc.utils.redaction import http_client_span_url_scope
 
-                        resp = httpx.get(f.storage_url, timeout=10)
+                        with http_client_span_url_scope(redact_path=True):
+                            resp = httpx.get(f.storage_url, timeout=10)
                         if resp.status_code == 200:
                             img_bytes = resp.content
                     if img_bytes:
