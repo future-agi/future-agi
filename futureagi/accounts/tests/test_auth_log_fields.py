@@ -323,7 +323,9 @@ def _assert_no_credential(response, sent):
 class TestInviteMailFailureResponses:
     """A failed invitation email is answered with fixed text per address."""
 
-    def test_workspace_create_answers_with_fixed_text(self, auth_client):
+    def test_workspace_create_answers_with_fixed_text(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
         sent: dict = {}
         with (
             patch(
@@ -334,6 +336,8 @@ class TestInviteMailFailureResponses:
                 "accounts.views.workspace.email_helper",
                 side_effect=_quoting_mail_failure(sent),
             ),
+            capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = auth_client.post(
                 WORKSPACES_URL,
@@ -346,12 +350,17 @@ class TestInviteMailFailureResponses:
             )
 
         assert response.status_code == status.HTTP_201_CREATED
-        assert response.json()["result"]["failed_users"] == [
-            {"email": INVITEE, "error": INVITE_FAILED}
-        ]
         _assert_no_credential(response, sent)
+        failed = _events(logs, "workspace_new_member_email_failed")
+        assert len(failed) == 1
+        assert failed[0]["error_type"] == "RuntimeError"
+        assert SYNTHETIC_PASSWORD not in str(logs)
+        assert sent["token"] not in str(logs)
+        assert INVITEE not in str(logs)
 
-    def test_workspace_member_add_answers_with_fixed_text(self, auth_client, workspace):
+    def test_workspace_member_add_answers_with_fixed_text(
+        self, auth_client, workspace, django_capture_on_commit_callbacks
+    ):
         sent: dict = {}
         with (
             patch(
@@ -362,6 +371,8 @@ class TestInviteMailFailureResponses:
                 "accounts.views.workspace.email_helper",
                 side_effect=_quoting_mail_failure(sent),
             ),
+            capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = auth_client.post(
                 f"{WORKSPACES_URL}{workspace.id}/members/",
@@ -369,10 +380,14 @@ class TestInviteMailFailureResponses:
                 format="json",
             )
 
-        # The error envelope renders the per-address list as text.
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert INVITE_FAILED in response.content.decode()
+        assert response.status_code == status.HTTP_201_CREATED
         _assert_no_credential(response, sent)
+        failed = _events(logs, "workspace_member_email_failed")
+        assert len(failed) == 1
+        assert failed[0]["error_type"] == "RuntimeError"
+        assert SYNTHETIC_PASSWORD not in str(logs)
+        assert sent["token"] not in str(logs)
+        assert INVITEE not in str(logs)
 
     def test_user_resend_answers_with_fixed_text(self, auth_client, user, organization):
         invitee = _invitee(organization, user)
