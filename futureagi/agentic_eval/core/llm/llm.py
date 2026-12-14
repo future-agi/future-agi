@@ -2688,6 +2688,27 @@ class LLM:
                 raise ValueError(
                     f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
                 ) from e
+            # A failed Vertex token exchange never shows the token
+            # endpoint's response body.
+            token_exchange_msg = vertex_token_exchange_error(e)
+            if token_exchange_msg is None and not isinstance(
+                e, CustomModelCredentialError
+            ):
+                refusal = extract_provider_refusal(e)
+                if refusal is not None:
+                    status_code, sanitized_msg = refusal
+                    logger.warning(
+                        "llm_call_refused",
+                        model=self.model_name,
+                        provider=provider,
+                        status_code=status_code,
+                        error=sanitized_msg,
+                        error_type=type(e).__name__,
+                    )
+                    raise ProviderRequestRefusalError(
+                        sanitized_msg, status_code=status_code
+                    ) from e
+
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.

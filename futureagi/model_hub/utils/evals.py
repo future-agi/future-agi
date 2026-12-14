@@ -3074,12 +3074,20 @@ def prepare_user_eval_config(
                 "A judge model is required for LLM evaluations. Select a model."
             )
         config["model"] = model
+        org_id = (
+            getattr(organization, "id", organization)
+            if organization is not None
+            else None
+        )
+        ws_id = getattr(workspace, "id", workspace) if workspace is not None else None
         model_manager = LiteLLMModelManager(
             model,
-            organization_id=getattr(organization, "id", organization),
+            organization_id=org_id,
             exclude_providers="custom",
         )
-        config["provider"] = model_manager.get_provider(model)
+        config["provider"] = model_manager.get_provider(
+            model, organization_id=org_id, workspace_id=ws_id
+        )
 
     elif template_type == EvalTemplateType.FUNCTION.value:
         template = None

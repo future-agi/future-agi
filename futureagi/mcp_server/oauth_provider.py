@@ -806,6 +806,10 @@ class FutureAGIOAuthProvider:
                 org_id=authorization_code.organization_id,
                 client_id=authorization_code.client_id,
                 scope=authorization_code.scopes,
+                session_hash=session_hash,
+                connection_id=connection_id,
+                connection_generation=connection_generation,
+                api_key_id=api_key_id,
             )
 
         # Store access token metadata in cache. Each record carries the shared
@@ -846,6 +850,7 @@ class FutureAGIOAuthProvider:
                 api_key_id=api_key_id,
                 access_token_hash=_access_token_hash(access_token_str),
                 access_expires_at=access_data.expires_at,
+                session_hash=session_hash,
                 grant_id=grant_id,
             )
         await sync_to_async(_store_token_pair)(access_data, refresh_data)
