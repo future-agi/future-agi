@@ -359,6 +359,8 @@ class TestAgentccAPIKeyWorkspaceScope:
             organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
         )
         key = scoped_keys["key_a"]
+        key.user = member
+        key.save(update_fields=["user"])
         detail_url = f"{API_KEYS_URL}{key.id}/"
         mock_bridge.update_key.return_value = key
         mock_bridge.revoke_key.return_value = (key, False)
@@ -650,6 +652,8 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         mock_bridge.revoke_key.assert_not_called()
 
         own_key = scoped_keys["key_a"]
+        own_key.user = member
+        own_key.save(update_fields=["user"])
         own_url = f"{API_KEYS_URL}{own_key.id}/"
         mock_bridge.update_key.return_value = own_key
         mock_bridge.revoke_key.return_value = (own_key, False)

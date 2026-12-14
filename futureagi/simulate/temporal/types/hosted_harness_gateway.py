@@ -44,6 +44,20 @@ class HostedHarnessGatewayOutput:
 @dataclass(frozen=True)
 class HostedHarnessAttemptInput:
     attempt_id: str
+    defer_offline_recovery: bool = False
+    skip_offline_recovery: bool = False
+
+
+@dataclass(frozen=True)
+class HostedHarnessOfflineRecoveryInput:
+    attempt_id: str
+    max_entries: int | None = None
+
+
+@dataclass(frozen=True)
+class HostedHarnessOfflineRecoveryOutput:
+    completed: bool
+    has_more: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,3 +94,4 @@ class HostedHarnessPollOutput:
     terminal_pending: bool = False
     poll_initial_seconds: float | None = None
     poll_max_seconds: float | None = None
+    needs_offline_recovery: bool = False

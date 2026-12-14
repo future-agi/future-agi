@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -71,23 +70,6 @@ func TestToolPolicyLogOnlyNamesAndSettingKeys(t *testing.T) {
 	}
 }
 
-type toolPolicyLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *toolPolicyLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *toolPolicyLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // Sending a mixed tool list (one supported function and one unsupported entry)
 // must reach upstream and emit the mixed-tool warning with exact kept/dropped
 // counts and zero caller-supplied labels in the complete log record.
@@ -124,7 +106,7 @@ func TestGeminiMixedToolWarningReportsCountsWithoutCallerLabel(t *testing.T) {
 				mode = "stream"
 			}
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				var logBuf toolPolicyLogBuffer
+				var logBuf lockedLogBuffer
 				previous := slog.Default()
 				t.Cleanup(func() { slog.SetDefault(previous) })
 				slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))

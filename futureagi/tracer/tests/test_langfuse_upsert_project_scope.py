@@ -7,6 +7,7 @@ written.  Resending the same ids to the same project stays an idempotent upsert.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.db import IntegrityError
@@ -547,6 +548,80 @@ def test_rows_of_other_project_in_same_organization_are_not_rewritten(
         eval_id="shared-score", trace__project_id=observe_project.id
     )
     assert own.observation_span_id == "own-span"
+
+
+@pytest.fixture
+def scored_trace_with_earlier_duplicate(observe_project):
+    _upsert(
+        observe_project,
+        {
+            "id": "replayed",
+            "observations": [_obs("rated", name="answer", text="first")],
+            "scores": [
+                {
+                    "id": "rating",
+                    "name": "quality",
+                    "value": 0.2,
+                    "observationId": "rated",
+                }
+            ],
+        },
+    )
+    original = EvalLogger.no_workspace_objects.get(eval_id="rating")
+    # Force the next batch to select a different physical row for this trace.
+    earlier = Trace.no_workspace_objects.create(
+        project=observe_project, external_id="replayed"
+    )
+    Trace.no_workspace_objects.filter(pk=earlier.pk).update(
+        created_at=original.trace.created_at - timedelta(seconds=1)
+    )
+    return original
+
+
+@pytest.mark.parametrize("resend_observation_id", [True, False])
+def test_score_replay_keeps_original_trace_and_span_on_duplicate_traces(
+    observe_project, scored_trace_with_earlier_duplicate, resend_observation_id
+):
+    original = scored_trace_with_earlier_duplicate
+    replay = {"id": "rating", "name": "quality", "value": 0.9}
+    if resend_observation_id:
+        replay["observationId"] = "rated"
+    result = _upsert(observe_project, {"id": "replayed", "scores": [replay]})
+
+    assert result == (False, 0, 1)
+    updated = EvalLogger.no_workspace_objects.get(eval_id="rating")
+    assert updated.pk == original.pk
+    assert updated.trace_id == original.trace_id
+    assert updated.observation_span_id == "rated"
+    assert updated.output_float == 0.9
+
+
+def test_new_score_uses_its_spans_trace_among_duplicates(
+    observe_project, scored_trace_with_earlier_duplicate
+):
+    score = {"id": "new", "name": "quality", "value": 1, "observationId": "rated"}
+    _upsert(observe_project, {"id": "replayed", "scores": [score]})
+
+    log = EvalLogger.no_workspace_objects.get(eval_id="new")
+    assert log.trace_id == scored_trace_with_earlier_duplicate.trace_id
+    assert log.observation_span_id == "rated"
+
+
+def test_score_id_is_independent_across_trace_ids_in_one_project(observe_project):
+    for external_id, value in (("first", 0.2), ("second", 0.8), ("first", 0.5)):
+        _upsert(
+            observe_project,
+            {
+                "id": external_id,
+                "scores": [{"id": "rating", "name": "quality", "value": value}],
+            },
+        )
+
+    logs = EvalLogger.no_workspace_objects.filter(eval_id="rating")
+    assert sorted(logs.values_list("trace__external_id", "output_float")) == [
+        ("first", 0.5),
+        ("second", 0.8),
+    ]
 
 
 def test_same_project_resend_updates_in_place(observe_project):
