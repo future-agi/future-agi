@@ -244,7 +244,15 @@ UsageGauge.propTypes = {
 
 function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const theme = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  // Open "How this was billed" by default when the meter actually billed
+  // something, so users can see which tier they are in without a click.
+  const hasBillableBreakdown =
+    Array.isArray(dim.tier_breakdown) &&
+    dim.tier_breakdown.length > 0 &&
+    (Number(dim.estimated_cost || 0) > 0 ||
+      (Number(dim.free_allowance || 0) > 0 &&
+        Number(dim.current_usage || 0) > Number(dim.free_allowance || 0)));
+  const [expanded, setExpanded] = useState(hasBillableBreakdown);
   const config = DIMENSION_CONFIG[dim.key] || {};
   const color = dimensionColor(theme, config) || theme.palette.primary.main;
   const periodFreeAllowance = getPeriodAllowance(
@@ -723,7 +731,7 @@ export default function UsageSummaryV2() {
 
   // Derived values
   const planLabel = useMemo(() => {
-    if (!overview) return "";
+    if (!overview || !overview.plan) return "—";
     if (overview.plan === "free") return "Free";
     if (overview.plan === "payg") return "Pay-as-you-go";
     if (overview.plan_display_name)
@@ -864,7 +872,9 @@ export default function UsageSummaryV2() {
               color: "text.primary",
             }}
           >
-            {fCurrency(overview?.total_with_platform || 0)}
+            {overview?.total_with_platform == null
+              ? "—"
+              : fCurrency(overview.total_with_platform)}
           </Typography>
           {overview?.platform_fee > 0 && (
             <Typography
