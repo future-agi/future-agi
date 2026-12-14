@@ -535,9 +535,11 @@ class TestStandaloneEvalCostLogging:
             assert raised.value.args == (error,)
             assert any(e["event"].startswith("Protect Eval | Failed") for e in errors)
         assert log_row.status == APICallStatusChoices.ERROR.value
+        from model_hub.views.utils.evals import failed_evaluation_reason
+
         assert json.loads(log_row.config)["output"] == {
             "output": None,
-            "reason": str(error),
+            "reason": failed_evaluation_reason(error),
         }
         log_row.save.assert_called_once_with()
 
