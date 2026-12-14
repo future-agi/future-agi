@@ -125,7 +125,7 @@ def test_span_retirement_keeps_user_delete_cancel_time_and_bumps_answers_version
         trace_id=str(trace_id),
         cancelled_at=earlier_cancel,
         answers_version=1,
-        deleted=True,
+        deleted=False,
     )
 
     retention.retire_instant_tasks_for_spans(observe_project, [("span-1", trace_id)])

@@ -246,7 +246,9 @@ def test_key_change_without_prior_reading_skips_for_unpinned_github_and_archive(
             )
 
 
-def test_next_code_change_reads_agent_and_later_key_change_reuses_it(agent, settings):
+def test_next_code_change_reads_agent_and_later_key_change_reuses_it(
+    agent, settings, fake_storage
+):
     settings.HARNESS_AGENT_READING_ENABLED = False
     first = _connect(agent)
     assert _pass(first).status == Status.PASSED
@@ -263,9 +265,16 @@ def test_next_code_change_reads_agent_and_later_key_change_reuses_it(agent, sett
     read_calls = []
 
     def fake_read(version_id, *, check_id=None):
+        from simulate.services.agent_contracts import store_version_contract
+
         read_calls.append((version_id, check_id))
         store_agent(
             agent_version_id=version_id, agent=source_agent(), sdk_version="0.2.3"
+        )
+        store_version_contract(
+            organization_id=agent.organization_id,
+            agent_version_id=version_id,
+            contract={"tools": [], "reading_inputs": {"version": 1}},
         )
         return ReadOutcome("stored")
 
