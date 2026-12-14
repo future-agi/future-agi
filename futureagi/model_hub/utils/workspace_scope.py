@@ -53,6 +53,25 @@ def request_workspace_filter(request=None, field_name="workspace"):
     return explicit_workspace_filter(workspace, field_name)
 
 
+def request_workspace_or_org_filter(request=None, field_name="workspace"):
+    """Visibility filter for workspace rows plus organization-level rows.
+
+    Any workspace (default or non-default) sees its own rows alongside
+    organization-level rows that have no workspace. Requests without a
+    workspace follow ``no_workspace_q`` (organization Admin or Owner only).
+    """
+    from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
+
+    workspace = request_workspace(request)
+    if workspace is None and (request is not None or withholds_workspace_rows()):
+        return no_workspace_q(request)
+    if workspace is None:
+        return Q()
+    return workspace_filter(workspace, field_name=field_name) | Q(
+        **{f"{field_name}__isnull": True}
+    )
+
+
 def eval_picker_workspace_filter(request=None, field_name="workspace"):
     """User eval templates the eval picker offers in the caller's workspace.
 

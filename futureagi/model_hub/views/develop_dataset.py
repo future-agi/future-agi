@@ -352,6 +352,7 @@ from model_hub.utils.api_column_request import (
     redirect_message,
     resolve_secret_value,
     response_text,
+    sanitize_operation_metadata,
     scoped_secrets,
     send_api_request,
     vector_db_config_error,
@@ -3785,7 +3786,7 @@ class GetDatasetTableView(APIView):
 
                     status = column.status
                     metadata = {"run_prompt": False, "run_prompt_id": []}
-                    column_metadata = column.metadata
+                    column_metadata = sanitize_operation_metadata(column)
                     # Historical columns can have NULL (and JSONField can
                     # technically contain a non-object). Presentation
                     # metadata is optional; it must not make an otherwise
@@ -8033,7 +8034,7 @@ class UpdateRowView(APIView):
 
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
-                return self._gm.not_found("Dataset not found")
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
             # Get valid columns for this dataset
             columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
