@@ -37,6 +37,11 @@ function sentryOptions(hooks = {}) {
       },
       browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
       makeFetchTransport: (value) => value,
+      reactRouterV6BrowserTracingIntegration: (value) => ({
+        name: "Tracing",
+        ...value,
+      }),
+      spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
     },
     React: { useEffect() {} },
     useLocation() {},

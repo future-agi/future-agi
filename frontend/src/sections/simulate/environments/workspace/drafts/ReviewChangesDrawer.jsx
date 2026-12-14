@@ -57,18 +57,10 @@ const cardSx = {
   borderRadius: "8px",
 };
 
-function decideErrorText(error) {
-  const known = error?.error && DRAFTS_COPY.errors[error.error];
-  if (known) return known;
-  // Axios sets transportCode (ERR_BAD_REQUEST / ERR_BAD_RESPONSE) on HTTP responses too,
-  // so absence of statusCode is what distinguishes an unreachable server from an API refusal.
-  if (error?.statusCode == null) {
-    return DRAFTS_COPY.decideNetworkError;
-  }
-  return refusalText(error, DRAFTS_COPY.decideError);
-}
+// A group longer than this shows its first few changes; the rest open on request.
 
-function GroupHeading({ children }) {
+// What the group is, and where all of it came from when that is the same for every change.
+function GroupHeading({ children, source, check }) {
   return (
     <Stack
       direction="row"
@@ -125,13 +117,12 @@ export default function ReviewChangesDrawer({
     enabled: open && Boolean(env?.versioning?.enabled),
   });
   const decide = useDecideChanges(env?.id);
-  const resetDecide = decide.reset;
   // The name as the person typed it; until they do, the field follows the suggestion.
   const [typedName, setTypedName] = useState(null);
   const [discarding, setDiscarding] = useState(false);
-  const [retrying, setRetrying] = useState(false);
   const [announced, setAnnounced] = useState("");
-  const deciding = decide.isPending || retrying;
+  const [moreAnchor, setMoreAnchor] = useState(null);
+  // Groups opened past their first few changes.
   const saveRef = useRef(null);
   // Validate or Save pressed while changes are still undecided: they are accepted first, then it runs.
   const afterAccept = useRef(null);
@@ -183,41 +174,33 @@ export default function ReviewChangesDrawer({
   useEffect(() => {
     if (!flow.open) setTypedName(null);
   }, [flow.open]);
-  // Clear a stale decision error once the drawer closes.
-  useEffect(() => {
-    if (!open) resetDecide?.();
-  }, [open, resetDecide]);
 
-  const sendDecisions = (decisions, targetReview = review) => {
+  const sendDecisions = (decisions) => {
     flow.clearRefusals();
-    decide.reset?.();
-    decide.mutate({
-      expectedRevisions: Object.fromEntries(
-        Object.entries(targetReview?.drafts ?? {}).map(([one, draft]) => [
-          one,
-          draft.revision,
-        ]),
-      ),
-      decisions,
-    });
-  };
-
-  const retryDecisions = async () => {
-    const decisions = decide.variables?.decisions;
-    if (retrying || !reviewQuery?.refetch) return;
-    setRetrying(true);
-    try {
-      // Check what the server holds first: a write may have committed even if its reply was lost.
-      const { data } = await reviewQuery.refetch();
-      if (!data || !decisions) return;
-      decide.reset?.();
-      const undecided =
-        data.counts?.undecided ?? reviewCounts(data.changes).undecided;
-      if (!undecided && decisions.every((one) => one.remaining)) return;
-      sendDecisions(decisions, data);
-    } finally {
-      setRetrying(false);
-    }
+    decide.mutate(
+      {
+        expectedRevisions: Object.fromEntries(
+          Object.entries(review?.drafts ?? {}).map(([one, draft]) => [
+            one,
+            draft.revision,
+          ]),
+        ),
+        decisions,
+      },
+      {
+        onError: (error) => {
+          afterAccept.current = null;
+          enqueueSnackbar(
+            DRAFTS_COPY.errors[error?.error] ||
+              refusalText(error, DRAFTS_COPY.saveError),
+            {
+              variant: "error",
+            },
+          );
+          reviewQuery?.refetch();
+        },
+      },
+    );
   };
 
   const decideChange = (change, decision) => {
@@ -443,7 +426,7 @@ export default function ReviewChangesDrawer({
                       size="small"
                       disabled={
                         flow.validating ||
-                        deciding ||
+                        decide.isPending ||
                         sourceFiles.every((file) => file.decision === decision)
                       }
                       onClick={() =>
@@ -462,61 +445,62 @@ export default function ReviewChangesDrawer({
             </Box>
           </Box>
         )}
-        {groupChanges(visibleChanges).map((group) => (
-          <Box key={group.id} component="section" aria-label={group.label}>
-            <GroupHeading>
-              {COPY.groupTitle(group.label, group.changes.length)}
-            </GroupHeading>
-            <Box sx={cardSx}>
-              {group.changes.map((change) => (
-                <ChangeRow
-                  key={change.id}
-                  change={change}
-                  changes={changes}
-                  canEdit={canEdit && !flow.validating}
-                  disabled={deciding}
-                  onDecide={(decision) => decideChange(change, decision)}
-                  onOpen={(link) =>
-                    openLink(
-                      link,
-                      changeTab(change, group.tab, Boolean(env?.actorsTab)),
-                      change,
-                    )
-                  }
-                />
-              ))}
+        {groupChanges(visibleChanges).map((group) => {
+          // One source for the whole group is said once, on its heading, not on every row.
+          const sources = new Set(
+            group.changes.map((change) => sourceText(change.sources?.[0])),
+          );
+          const sharedSource = group.changes.length > 1 && sources.size === 1;
+          const included = group.changes.filter(
+            (change) => change.decision !== "rejected",
+          ).length;
+          return (
+            <Box key={group.id} component="section" aria-label={group.label}>
+              <GroupHeading
+                source={sharedSource ? [...sources][0] : undefined}
+                check={
+                  <Checkbox
+                    size="small"
+                    checked={included === group.changes.length}
+                    indeterminate={
+                      included > 0 && included < group.changes.length
+                    }
+                    disabled={!canEdit || flow.validating}
+                    onChange={() => toggleGroup(group)}
+                    inputProps={{
+                      "aria-label": COPY.includeGroup(group.label),
+                    }}
+                    sx={{ p: 0.5, ml: -0.75 }}
+                  />
+                }
+              >
+                {COPY.groupTitle(group.label, group.changes.length)}
+              </GroupHeading>
+              <Box sx={cardSx}>
+                {group.changes.map((change) => (
+                  <ChangeRow
+                    key={change.id}
+                    change={change}
+                    changes={changes}
+                    canEdit={canEdit && !flow.validating}
+                    showSource={!sharedSource}
+                    onDecide={(decision) => decideChange(change, decision)}
+                    onOpen={(link) =>
+                      openLink(
+                        link,
+                        changeTab(change, group.tab, Boolean(env?.actorsTab)),
+                        change,
+                      )
+                    }
+                  />
+                ))}
+              </Box>
             </Box>
           );
         })}
       </Stack>
     );
   };
-
-  const showFooter = canEdit && changes.length > 0;
-  const showDecideError = Boolean(decide.isError);
-  const showRefreshError =
-    !showDecideError && Boolean(reviewQuery?.isError && review);
-  const inlineAlert = (showDecideError || showRefreshError) && (
-    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-      <Typography
-        role="alert"
-        sx={{ typography: "s3", color: "status.danger.fg", flex: 1 }}
-      >
-        {showDecideError ? decideErrorText(decide.error) : COPY.refreshError}
-      </Typography>
-      <Button
-        size="small"
-        color="inherit"
-        disabled={deciding}
-        onClick={
-          showDecideError ? retryDecisions : () => reviewQuery?.refetch()
-        }
-        sx={{ color: "text.secondary", flexShrink: 0 }}
-      >
-        {COPY.retry}
-      </Button>
-    </Stack>
-  );
 
   return (
     <SideDrawer open={open} onClose={onClose} width={640} beside>
@@ -584,9 +568,6 @@ export default function ReviewChangesDrawer({
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 2 }}>
           {children}
-          {!showFooter && inlineAlert && (
-            <Box sx={{ mb: 1.5 }}>{inlineAlert}</Box>
-          )}
           {sourceHold && (
             <Typography role="status" variant="body2" sx={{ mb: 2 }}>
               {sourceHold}
@@ -595,7 +576,7 @@ export default function ReviewChangesDrawer({
           {body()}
         </Box>
 
-        {showFooter && (
+        {canEdit && changes.length > 0 && (
           <Stack
             spacing={1}
             sx={{
@@ -629,41 +610,6 @@ export default function ReviewChangesDrawer({
                   />
                 </Box>
               </Collapse>
-              <Stack direction="row" alignItems="center" spacing={1}>
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    color: counts.undecided
-                      ? "text.secondary"
-                      : "text.tertiary",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {COPY.progress(counts)}
-                </Typography>
-                {counts.undecided > 0 && canEdit && (
-                  <Button
-                    size="small"
-                    color="inherit"
-                    disabled={deciding}
-                    aria-busy={deciding || undefined}
-                    startIcon={
-                      deciding ? (
-                        <CircularProgress size={12} color="inherit" />
-                      ) : undefined
-                    }
-                    onClick={acceptRemaining}
-                    sx={{ color: "text.secondary" }}
-                  >
-                    {deciding
-                      ? COPY.accepting
-                      : counts.undecided === counts.total
-                        ? COPY.acceptAll
-                        : COPY.acceptRemaining}
-                  </Button>
-                )}
-              </Stack>
-              {inlineAlert && <Box sx={{ mt: 0.75 }}>{inlineAlert}</Box>}
             </Box>
             {(flow.droppedScenarios?.length > 0 ||
               flow.keptAsWrittenScenarios?.length > 0) && (
