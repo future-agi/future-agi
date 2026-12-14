@@ -74603,6 +74603,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 50,
         },
+        license_key: {
+          title: "License key",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        activation_timestamp: {
+          title: "Activation timestamp",
+          type: "integer",
+          minimum: 0,
+        },
+        activation_proof: {
+          title: "Activation proof",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          minLength: 1,
+        },
         license_key_hash: {
           title: "License key hash",
           type: "string",
@@ -74657,6 +74674,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scope",
           type: "string",
           enum: ["oss", "enterprise"],
+        },
+        heartbeat_secret: {
+          title: "Heartbeat secret",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -77003,6 +77025,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -77592,6 +77615,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+          "x-nullable": true,
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -77717,6 +77747,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+          "x-nullable": true,
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -77772,6 +77809,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         limits: {
           $ref: "#/definitions/AgentFixLaunchLimits",
+        },
+        engine_models: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+          readOnly: true,
         },
         blocked: {
           $ref: "#/definitions/AgentFixLaunchBlocked",
@@ -94752,6 +94796,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+          "x-nullable": true,
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -99084,6 +99135,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -99109,6 +99161,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -105442,6 +105495,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -105477,6 +105531,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "received",
             "queued",
+            "waiting_for_capacity",
             "admitted",
             "provisioning",
             "running",
@@ -141354,6 +141409,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         reply_latency_margin_pct: {
           title: "Reply latency margin pct",
           type: "integer",
@@ -162132,6 +162193,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
+        },
         updated_at: {
           title: "Updated at",
           type: "string",
@@ -175179,6 +175243,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         regrade_available: {
           $ref: "#/definitions/RunRegradeAvailable",
         },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
+        },
         scenarios_total: {
           title: "Scenarios total",
           type: "integer",
@@ -175968,6 +176035,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           ],
           readOnly: true,
           "x-nullable": true,
+        },
+        capacity_queue: {
+          $ref: "#/definitions/CapacityQueue",
         },
         run_number: {
           title: "Run number",
@@ -201923,6 +201993,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    CapacityQueue: {
+      required: [
+        "state",
+        "position",
+        "reason",
+        "queued_at",
+        "max_wait_seconds",
+        "wait_exceeded",
+      ],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["waiting_for_capacity"],
+        },
+        position: {
+          title: "Position",
+          type: "integer",
+          minimum: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["platform_capacity", "org_capacity", "provider_rate_limited"],
+        },
+        queued_at: {
+          title: "Queued at",
+          type: "string",
+          format: "date-time",
+        },
+        max_wait_seconds: {
+          title: "Max wait seconds",
+          type: "integer",
+          minimum: 1,
+        },
+        wait_exceeded: {
+          title: "Wait exceeded",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessBuildCheckpoint: {
       required: [

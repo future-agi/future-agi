@@ -13,6 +13,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
+from agentcc.services.org_config_secrets import mask_url
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai._ssrf_compat import (
     check_endpoint_url,
@@ -60,6 +62,9 @@ from tfc.utils.general_methods import GeneralMethods
 
 CONNECTOR_MANAGE_DENIED = (
     "Only the person who added this connector or a workspace admin can manage it."
+)
+SERVER_URL_REENTRY_REQUIRED = (
+    "The server URL has hidden parts. Enter the full URL to change it."
 )
 
 logger = structlog.get_logger(__name__)
@@ -442,7 +447,22 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
             return _gm.bad_request(HEADER_NAME_REFUSED)
 
         new_url = request.validated_data.get("server_url")
-        url_moved = new_url is not None and new_url != connector.server_url
+        echoed_masked_url = new_url is not None and new_url == mask_url(
+            connector.server_url
+        )
+        if (
+            new_url is not None
+            and not echoed_masked_url
+            and ENCRYPTED_SENTINEL in new_url
+        ):
+            # An edited copy of the masked URL would store the placeholder in
+            # place of the hidden parts.
+            return _gm.bad_request(SERVER_URL_REENTRY_REQUIRED)
+        url_moved = (
+            new_url is not None
+            and not echoed_masked_url
+            and new_url != connector.server_url
+        )
         if url_moved:
             refusal = _server_address_refusal(new_url)
             if refusal:
@@ -466,6 +486,9 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
         for field in updatable_fields:
             if field in request.validated_data:
                 value = request.validated_data[field]
+                if field == "server_url" and echoed_masked_url:
+                    # A settings form can echo the displayed URL on a rename.
+                    continue
                 if field == "auth_header_value":
                     value = encrypt_falcon_token(value)
                 changes[field] = value

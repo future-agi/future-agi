@@ -349,6 +349,7 @@ var reservedMetadataKeys = setOf(
 	"decision_format", "decision_question_count", // the decision handler's format and question count
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller
 	"gateway_log_storage_mode", "inspection_operation", // gateway-written log storage mode (ZDR) and inspection surface
+	"gateway_logs_storage_mode", "gateway_log_storage_enabled", // log-storage controls owned by the org retention (ZDR) policy, never the caller
 	"tools_requested", "tools_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",

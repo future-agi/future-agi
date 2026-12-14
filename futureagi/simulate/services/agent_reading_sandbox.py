@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -197,6 +198,42 @@ def _launch_spec(
     return spec, env, material, timeout
 
 
+_CAPACITY_WAIT_STATE = threading.local()
+
+
+def _capacity_wait_locals() -> threading.local:
+    return _CAPACITY_WAIT_STATE
+
+
+@contextmanager
+def capacity_wait_mode(
+    *,
+    yield_on_capacity: bool = False,
+    environment_id: str | None = None,
+    deadline_monotonic: float | None = None,
+):
+    state = _capacity_wait_locals()
+    prev = getattr(state, "config", None)
+    state.config = (yield_on_capacity, environment_id, deadline_monotonic)
+    try:
+        yield
+    finally:
+        state.config = prev
+
+
+def _heartbeat_if_in_activity() -> None:
+    try:
+        from temporalio import activity
+    except ImportError:
+        return
+    if not activity.in_activity():
+        return
+    try:
+        activity.heartbeat("waiting_for_sandbox_capacity")
+    except RuntimeError:
+        logger.debug("agent_reading_activity_heartbeat_skipped", exc_info=True)
+
+
 def _reading_stopped() -> HostedHarnessError:
     return HostedHarnessError(
         READING_STOPPED,
@@ -218,21 +255,175 @@ def _sandbox(
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
     reading ends with ``reading_stopped``."""
+    import random
+    import time
+    import uuid as uuid_mod
+
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import (
+        SandboxCapacityError,
+        SandboxNotFoundError,
+    )
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        AgentReadingCapacityDeferred,
+        SandboxCapacityDeferred,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        release_slot_by_provider_ref,
+        release_waiting_slots_by_prefix,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
+        upsert_waiting_slot,
+    )
+
     if still_wanted is not None and not still_wanted():
         raise _reading_stopped()
+
     provider = _provider()
     key_run_id = f"reading-{uuid4().hex[:16]}"
     spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
+    yield_on_capacity, environment_id, deadline_monotonic = getattr(
+        _capacity_wait_locals(), "config", None
+    ) or (False, None, None)
+
+    call_hex = uuid_mod.uuid4().hex[:12]
+    owner_id = (
+        f"design:{environment_id}:{call_hex}"
+        if environment_id
+        else str(uuid_mod.uuid4())
+    )
+    loop_started_at = timezone.now()
+    attempt_wait = 0
+    sandbox = None
+    slot = None
+
     try:
-        sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+        while True:
+            if still_wanted is not None and not still_wanted():
+                raise _reading_stopped()
+            slot = acquire_platform_slot(
+                SandboxSlot.Kind.AGENT_READING,
+                owner_id,
+                organization_id=None,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                caller_enqueued_at=loop_started_at,
+            )
+            if slot is None:
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        "agent reading waiting for platform capacity",
+                        retry_after_seconds=10.0,
+                    )
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            retry_after_seconds=15.0,
+                        )
+                    raise AgentReadingCapacityDeferred(retry_after_seconds=15.0)
+                if environment_id:
+                    upsert_waiting_slot(SandboxSlot.Kind.AGENT_READING, owner_id)
+                attempt_wait += 1
+                floor = min(5.0 * (2 ** min(attempt_wait - 1, 3)), 15.0)
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+
+            if environment_id:
+                release_waiting_slots_by_prefix(
+                    SandboxSlot.Kind.AGENT_READING,
+                    f"design:{environment_id}:",
+                    reason="admitted",
+                )
+            refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+            try:
+                with slot_lease_heartbeat(
+                    slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
+                ):
+                    sandbox = provider.create(
+                        spec, timeout=provider.create_timeout_seconds
+                    )
+                break
+            except SandboxCapacityError as exc:
+                retry_after = float(exc.retry_after_seconds or 5.0)
+                if exc.unverified_sandbox_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=exc.unverified_sandbox_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="rate_limited")
+                set_provider_cooldown(retry_after)
+                if yield_on_capacity:
+                    raise SandboxCapacityDeferred(
+                        str(exc), retry_after_seconds=retry_after
+                    ) from exc
+                if deadline_monotonic is not None and (
+                    deadline_monotonic - time.monotonic() < 300.0
+                ):
+                    if environment_id:
+                        upsert_waiting_slot(
+                            SandboxSlot.Kind.AGENT_READING,
+                            owner_id,
+                            wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                            retry_after_seconds=retry_after,
+                        )
+                    raise AgentReadingCapacityDeferred(
+                        retry_after_seconds=retry_after
+                    ) from exc
+                if environment_id:
+                    upsert_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id,
+                        wait_reason=SandboxSlot.WaitReason.PROVIDER_RATE_LIMITED,
+                    )
+                attempt_wait += 1
+                floor = max(
+                    min(5.0 * (2 ** min(attempt_wait - 1, 3)), 60.0), retry_after
+                )
+                _heartbeat_if_in_activity()
+                time.sleep(random.uniform(floor * 0.5, floor))
+                continue
+            except Exception as exc:
+                unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                if unverified_id:
+                    activate_slot(
+                        slot.id,
+                        provider_ref=unverified_id,
+                        ttl_seconds=spec.ttl_seconds,
+                        kind=SandboxSlot.Kind.AGENT_READING,
+                        owner_id=owner_id,
+                    )
+                else:
+                    release_slot(slot.id, reason="create_failed")
+                raise
+
+        assert sandbox is not None and slot is not None
+        activate_slot(
+            slot.id,
+            provider_ref=str(sandbox.id),
+            ttl_seconds=spec.ttl_seconds,
+            kind=SandboxSlot.Kind.AGENT_READING,
+            owner_id=owner_id,
+        )
         with stop_when_unwanted(provider, sandbox, still_wanted) as stopped:
             try:
                 if on_created is not None:
                     on_created(sandbox)
-                ready, ready_env = _prepared(
-                    sandbox, source_archive, job_document, material, files, env
-                )
-                yield ready, ready_env, timeout
+                with slot_lease_heartbeat(slot.id, acquiring=False):
+                    ready, ready_env = _prepared(
+                        sandbox, source_archive, job_document, material, files, env
+                    )
+                    yield ready, ready_env, timeout
                 if stopped.is_set():
                     raise _reading_stopped()
             except Exception:
@@ -240,14 +431,21 @@ def _sandbox(
                     raise _reading_stopped() from None
                 raise
             finally:
+                absent = False
                 try:
-                    provider.delete(sandbox, timeout=120, wait=True)
+                    absent = (
+                        provider.delete(sandbox, timeout=120, wait=True) is not False
+                    )
+                except SandboxNotFoundError:
+                    absent = True
                 except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
                     logger.warning(
                         "reading_sandbox_not_deleted",
                         sandbox=str(sandbox.id),
                         exc_info=True,
                     )
+                if absent:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
         revoke_ephemeral_sandbox_key(key_run_id)
 

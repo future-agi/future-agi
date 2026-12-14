@@ -1,5 +1,6 @@
 from .base import (
     SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -31,6 +32,7 @@ __all__ = [
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
     "SANDBOX_ISOLATION_UNAVAILABLE",
+    "SandboxCapacityError",
     "SandboxCommand",
     "SandboxCommandLogs",
     "SandboxCommandRequest",

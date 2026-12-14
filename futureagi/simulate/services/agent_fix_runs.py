@@ -206,6 +206,7 @@ def launch_fix_run(
     user: Any,
     protected_scenario_keys: Sequence[str] = (),
     allowed_models: Sequence[str] | None = None,
+    proposer_model: str | None = None,
     reply_latency_margin_pct: int | None = None,
     cost_margin_pct: int | None = None,
     cost_limit_usd: float | None = None,
@@ -362,6 +363,17 @@ def launch_fix_run(
         allowed_models=allowed,
         seen_models=seen,
     )
+    resolved_proposer: str | None = None
+    if proposer_model is not None and proposer_model.strip():
+        resolved_proposer = proposer_model.strip()
+        allowed_engine = list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+        if resolved_proposer not in allowed_engine:
+            raise HostedHarnessError(
+                "fix_proposer_model_not_allowed",
+                f"proposer_model {resolved_proposer!r} is not an allowed engine model. "
+                f"Allowed models: {', '.join(allowed_engine) or 'none configured'}.",
+                status_code=400,
+            )
     request = FixRequest(
         target_scenario_keys=target_scenario_keys,
         protected_scenario_keys=list(protected_scenario_keys),
@@ -376,6 +388,7 @@ def launch_fix_run(
         variations_pending=variations,
         variations_per_case=per_case or VARIATIONS_PER_CASE,
         allowed_models=allowed,
+        proposer_model=resolved_proposer,
         reply_latency_margin_pct=(
             constraints.reply_latency_margin_pct
             if reply_latency_margin_pct is None

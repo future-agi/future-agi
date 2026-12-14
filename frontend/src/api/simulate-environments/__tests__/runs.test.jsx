@@ -935,6 +935,32 @@ describe("runSimulationTarget", () => {
   });
 });
 
+describe("executionToRun capacity queue", () => {
+  it("maps capacity_queue onto runState and capacityQueue without overriding timed_out", () => {
+    const waiting = {
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "org_capacity",
+    };
+    const row = executionToRun({
+      id: "ex-wait",
+      status: "Pending",
+      capacity_queue: waiting,
+    });
+    expect(row.runState).toBe("waiting_for_capacity");
+    expect(row.capacityQueue).toEqual(waiting);
+    expect(row.stoppable).toBe(true);
+
+    const timedOut = executionToRun({
+      id: "ex-to",
+      status: "Failed",
+      status_reason: "timed_out",
+      capacity_queue: waiting,
+    });
+    expect(timedOut.runState).toBe("timed_out");
+  });
+});
+
 describe("automatic adaptation in the Runs table", () => {
   const job = (status = {}, result = {}) => ({
     job: { job_id: "adapt-1", metadata: { adaptation_result: result } },
