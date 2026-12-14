@@ -1080,6 +1080,10 @@ class ClickHouseFilterBuilder:
     # the filter result matches what the user sees in the row — without
     # this, a trace whose root has no tokens but a child LLM span does
     # would silently pass a `total_tokens > N` filter (TH-4044).
+    # Displayed trace name expression matching trace list & latest-filter reads:
+    # falls back to the root span's name when stored trace_name is empty/null.
+    DISPLAY_TRACE_NAME_EXPR = "coalesce(nullIf(trace_name, ''), name, '')"
+
     ROOT_ONLY_SYSTEM_METRICS = {
         "total_tokens",
         "prompt_tokens",
@@ -1350,6 +1354,7 @@ class ClickHouseFilterBuilder:
         eval_relation_root_window: tuple[datetime, datetime] | None = None,
         root_row_metrics: bool = False,
         span_version_scope: bool = False,
+        use_display_trace_name: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
@@ -1366,6 +1371,10 @@ class ClickHouseFilterBuilder:
         # spans of its own project version. The caller binds that param.
         # Default off keeps the subquery SQL byte-identical.
         self.span_version_scope = bool(span_version_scope)
+        # Trace-list surfaces filter ``trace_name`` against the displayed root
+        # name (``coalesce(nullIf(trace_name, ''), name, '')``) rather than the
+        # raw stored column. Voice and span surfaces keep this False.
+        self.use_display_trace_name = bool(use_display_trace_name)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -3405,7 +3414,11 @@ class ClickHouseFilterBuilder:
                 case_insensitive=True,
             )
         elif col_id in self.SYSTEM_METRIC_MAP:
-            ch_col = self.SYSTEM_METRIC_MAP[col_id]
+            ch_col = (
+                self.DISPLAY_TRACE_NAME_EXPR
+                if col_id == "trace_name" and self.use_display_trace_name
+                else self.SYSTEM_METRIC_MAP[col_id]
+            )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
             )
@@ -3428,10 +3441,14 @@ class ClickHouseFilterBuilder:
         # original col_id and the mapped ClickHouse column so OTel
         # attribute aliases (e.g. ``gen_ai.usage.total_tokens``) are caught.
         mapped_col = self.SYSTEM_METRIC_MAP.get(col_id)
-        is_root_only = col_id in self.ROOT_ONLY_SYSTEM_METRICS or (
-            col_id != "span_name"
-            and mapped_col is not None
-            and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+        is_root_only = (
+            col_id in self.ROOT_ONLY_SYSTEM_METRICS
+            or (col_id == "trace_name" and self.use_display_trace_name)
+            or (
+                col_id != "span_name"
+                and mapped_col is not None
+                and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
+            )
         )
         if is_root_only and self.root_row_metrics:
             return inner
@@ -3824,6 +3841,7 @@ class ClickHouseFilterBuilder:
         "observation_type",
         "name",
         "trace_name",
+        DISPLAY_TRACE_NAME_EXPR,
         "model",
         "provider",
     }
@@ -3982,6 +4000,8 @@ class ClickHouseFilterBuilder:
         if filter_op == "is_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} = '')"
             # Empty-string fallback is text-only; comparing a numeric/datetime
             # column to '' raises a ClickHouse cast error.
             if filter_type == FilterType.TEXT.value:
@@ -3990,6 +4010,8 @@ class ClickHouseFilterBuilder:
         elif filter_op == "is_not_null":
             if column in self._UUID_COLUMNS:
                 return f"{column} IS NOT NULL"
+            if column == self.DISPLAY_TRACE_NAME_EXPR:
+                return f"({column} != '')"
             if filter_type == FilterType.TEXT.value:
                 return f"({column} IS NOT NULL AND {column} != '')"
             return f"{column} IS NOT NULL"
