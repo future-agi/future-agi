@@ -205,6 +205,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
         [
             {
                 "request_id": "ingest-unpriced-speech",
+                "org_id": str(organization.id),
                 "model": "acme/unpriced-tts",
                 "provider": "openai",
                 "cost": 0,
@@ -217,6 +218,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
             },
             {
                 "request_id": "ingest-unpriced-chat",
+                "org_id": str(organization.id),
                 "model": "acme/unpriced-chat",
                 "provider": "openai",
                 "prompt_tokens": 1000,
