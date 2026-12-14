@@ -121,6 +121,16 @@ function sendToWaitlist() {
   window.location.replace(WAITLIST_PATH);
 }
 
+// True right after a 403 `waitlisted` sent the tab to the waitlist screen.
+export const sentToWaitlistRecently = () => {
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    return Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+};
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -2071,9 +2081,12 @@ export const endpoints = {
     environment: (envId) =>
       apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
     run: (executionId) =>
-      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
-        test_execution_id: executionId,
-      }),
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+        {
+          test_execution_id: executionId,
+        },
+      ),
     trial: (callExecutionId) =>
       apiPath(
         "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",

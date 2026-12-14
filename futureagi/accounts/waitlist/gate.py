@@ -70,7 +70,11 @@ def org_is_gated(org: Organization | uuid.UUID | str | None) -> bool:
             return False
         org_id: Any = org.pk
     else:
-        org_id = org
+        try:
+            org_id = uuid.UUID(str(org))
+        except (AttributeError, TypeError, ValueError):
+            # Not an org id, so no org it could name is gated.
+            return False
     if not WaitlistSettings.load().enabled:
         return False
     with force_primary():
@@ -87,7 +91,7 @@ def enforce_waitlist_gate(request: Any, organization: Organization | None) -> No
     """Raise ``Waitlisted`` (403 ``waitlisted``) for a gated org outside the open routes."""
     if not waitlist_env_enabled() or is_waitlist_open_request(request):
         return
-    if org_is_gated(organization):
+    if organization is not None and org_is_gated(organization):
         logger.info(
             "access_denied",
             reason="waitlisted",

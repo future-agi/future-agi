@@ -174,29 +174,25 @@ class TestWaitlistCommand:
 
 
 class TestReconcileCommand:
-    def test_env_on_marks_seen_and_releases_nobody(self, gated_org):
+    def test_env_on_releases_nobody(self, gated_org):
         out = StringIO()
         call_command("waitlist_reconcile", stdout=out)
         assert "released: 0" in out.getvalue()
-        assert WaitlistSettings.objects.get(pk=1).env_seen_on is True
         assert WaitlistEntry.objects.get(pk=gated_org.entry.pk).status == (
             WaitlistStatus.WAITLISTED
         )
 
-    def test_env_off_after_seen_on_releases_everyone_once(self, gated_org, settings):
-        call_command("waitlist_reconcile", stdout=StringIO())
+    def test_env_off_releases_everyone_once(self, gated_org, settings):
         settings.LAUNCH_WAITLIST_ENABLED = False
         out = StringIO()
         call_command("waitlist_reconcile", stdout=out)
         assert "released: 1" in out.getvalue()
         _assert_released(gated_org, source="env_off")
-        assert WaitlistSettings.objects.get(pk=1).env_seen_on is False
         out = StringIO()
         call_command("waitlist_reconcile", stdout=out)
         assert "released: 0" in out.getvalue()
 
     def test_not_cloud_is_a_no_op(self, gated_org, settings):
-        WaitlistSettings.objects.update_or_create(pk=1, defaults={"env_seen_on": True})
         settings.LAUNCH_WAITLIST_ENABLED = False
         settings.CLOUD_DEPLOYMENT = ""
         out = StringIO()

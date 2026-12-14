@@ -36,6 +36,7 @@ from accounts.utils import (
     first_signup,
     process_post_registration,
 )
+from accounts.waitlist import services
 from saml2_auth import views as sso_views
 from saml2_auth.tests.test_oauth_callback_state import (  # noqa: F401
     GITHUB_API,
@@ -114,6 +115,22 @@ def test_gated_signup_keeps_post_registration(
 
 
 @pytest.mark.django_db
+def test_gated_signup_evicts_its_disabled_system_key(
+    waitlist_on, quiet_signup, django_capture_on_commit_callbacks
+):
+    with (
+        patch("accounts.key_cache.publish_key_revocation") as publish,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        user = _signup(_email(), self_serve=True, email_verified=True)
+    _assert_gated(user)
+    key = OrgApiKey.no_workspace_objects.get(
+        organization_id=user.organization_id, type="system"
+    )
+    publish.assert_any_call(key.api_key, key.secret_key)
+
+
+@pytest.mark.django_db
 def test_allow_listed_verified_signup_is_exempt(waitlist_on, quiet_signup):
     _allow(DOMAIN)
     _assert_open(_signup(_email(), self_serve=True, email_verified=True))
@@ -157,6 +174,18 @@ def test_create_owner_account_is_never_gated(waitlist_on, quiet_signup):
 def test_runtime_switch_off_does_not_gate(waitlist_on, quiet_signup):
     _allow(enabled=False)
     _assert_open(_signup(_email(), self_serve=True))
+
+
+@pytest.mark.django_db
+def test_env_on_gates_nobody_until_the_runtime_switch_is_on(settings, quiet_signup):
+    settings.LAUNCH_WAITLIST_ENABLED = True
+    settings.CLOUD_DEPLOYMENT = "US"
+    reset_waitlist_settings_cache()
+    _assert_open(_signup(_email(), self_serve=True))
+    assert WaitlistSettings.objects.get(pk=1).enabled is False
+    services.set_waitlist_enabled(True, None)
+    reset_waitlist_settings_cache()
+    _assert_gated(_signup(_email(), self_serve=True))
 
 
 @pytest.mark.django_db

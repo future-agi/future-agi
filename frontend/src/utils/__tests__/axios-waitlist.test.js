@@ -152,12 +152,41 @@ describe("403 waitlisted", () => {
 
   it("logs out on another 403 code from user-info (parity)", async () => {
     const rejected = await loadRejected();
-    await rejected(forbidden("/accounts/user-info/", "permission_denied")).catch(
-      () => {},
-    );
+    await rejected(
+      forbidden("/accounts/user-info/", "permission_denied"),
+    ).catch(() => {});
     expect(replace).not.toHaveBeenCalled();
     expect(h.session).toHaveBeenCalledWith(null);
     expect(h.clear).toHaveBeenCalled();
     expect(window.location.href).toBe("/auth/jwt/login");
+  });
+});
+
+describe("sentToWaitlistRecently", () => {
+  it("is true right after a waitlisted 403 redirect", async () => {
+    const rejected = await loadRejected();
+    const { sentToWaitlistRecently } = await import("../axios");
+    expect(sentToWaitlistRecently()).toBe(false);
+    await rejected(forbidden("/model-hub/datasets/")).catch(() => {});
+    expect(replace).toHaveBeenCalledWith(WAITLIST);
+    expect(sentToWaitlistRecently()).toBe(true);
+  });
+
+  it("is false once the cooldown has passed", async () => {
+    sessionStorage.setItem(
+      "fai_waitlist_redirect_at",
+      String(Date.now() - 11_000),
+    );
+    const { sentToWaitlistRecently } = await import("../axios");
+    expect(sentToWaitlistRecently()).toBe(false);
+  });
+
+  it("is false when storage is blocked", async () => {
+    const { sentToWaitlistRecently } = await import("../axios");
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(sentToWaitlistRecently()).toBe(false);
+    vi.mocked(Storage.prototype.getItem).mockRestore();
   });
 });

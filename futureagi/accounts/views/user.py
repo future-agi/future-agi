@@ -29,6 +29,7 @@ from accounts.models.auth_token import (
     AuthToken,
     AuthTokenType,
 )
+from accounts.models.waitlist import WaitlistEntry
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from accounts.serializers import UserSerializer
 from accounts.serializers.contracts import (
@@ -1165,9 +1166,10 @@ def _save_waitlist_profiling(request, user, validated_data):
             properties["role"] = user.role
             properties["goals"] = user.goals
             track_mixpanel_event("Onboarding Completed", properties)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - best-effort analytics event
             logger.warning("onboarding_event_track_failed", error=str(e))
 
+    entry: WaitlistEntry | None
     if "building" in validated_data:
         entry = waitlist_services.save_build_fields(
             user,

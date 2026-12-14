@@ -109,11 +109,9 @@ class TestSlackHelpers:
         assert exc.value.status_code is None
         assert WEBHOOK not in str(exc.value)
 
-    def test_feed_and_eval_alerts_share_the_helper(self):
+    def test_eval_alerts_share_the_helper(self):
         from tracer.services.eval_tasks import failure_alert
-        from tracer.services.feed_alerts import events
 
-        assert events._escape_slack is escape_slack_text
         assert failure_alert._esc is escape_slack_text
 
 
@@ -414,6 +412,21 @@ class TestServices:
             )
         assert WaitlistSettings.objects.get(pk=1).enabled is False
 
+    def test_runtime_off_release_evicts_enabled_keys(
+        self, waitlist_on, django_capture_on_commit_callbacks
+    ):
+        gated = make_gated_org()
+        with (
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            patch("accounts.utils._dispatch_demo_seeding"),
+            patch("tfc.temporal.drop_in.start_activity"),
+        ):
+            with django_capture_on_commit_callbacks(execute=True):
+                assert services.set_waitlist_enabled(False, None) == 1
+        key = OrgApiKey.no_workspace_objects.get(pk=gated.system_key.pk)
+        assert key.enabled is True
+        publish.assert_called_once_with(key.api_key, key.secret_key)
+
     def test_sweep_releases_after_runtime_switch(self, gated_org):
         WaitlistSettings.objects.update_or_create(pk=1, defaults={"enabled": False})
         with patch.object(notifications, "redispatch_pending"):
@@ -442,15 +455,102 @@ class TestServices:
             WaitlistStatus.WAITLISTED
         )
 
-    def test_sweep_split_brain_logs_only(self, gated_org, settings):
-        WaitlistSettings.objects.update_or_create(pk=1, defaults={"env_seen_on": True})
+    def test_sweep_releases_after_env_switch_off(
+        self, waitlist_on, settings, django_capture_on_commit_callbacks
+    ):
+        orgs = [
+            make_gated_org(),
+            make_gated_org(status=WaitlistStatus.PRIORITY_REVIEW),
+        ]
         settings.LAUNCH_WAITLIST_ENABLED = False
-        with patch.object(notifications, "redispatch_pending"), capture_logs() as logs:
+        with (
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            patch("accounts.utils._dispatch_demo_seeding"),
+            patch("tfc.temporal.drop_in.start_activity"),
+            patch.object(notifications, "redispatch_pending") as retry,
+        ):
+            with django_capture_on_commit_callbacks(execute=True):
+                assert services.waitlist_sweep() == 2
             assert services.waitlist_sweep() == 0
-        assert any(log["event"] == "waitlist_env_split_brain" for log in logs)
-        assert WaitlistEntry.objects.get(pk=gated_org.entry.pk).status == (
+        # The collector caches negative lookups: each enabled key is evicted.
+        keys = OrgApiKey.no_workspace_objects.filter(
+            pk__in=[g.system_key.pk for g in orgs]
+        )
+        assert sorted(c.args for c in publish.call_args_list) == sorted(
+            (k.api_key, k.secret_key) for k in keys
+        )
+        assert retry.call_count == 2
+        for gated in orgs:
+            entry = WaitlistEntry.objects.get(pk=gated.entry.pk)
+            assert entry.status == WaitlistStatus.GRANTED
+            assert entry.granted_reason == WaitlistGrantReason.WAITLIST_DISABLED
+            assert not Organization.objects.get(pk=gated.organization.pk).waitlist_gated
+            key = OrgApiKey.no_workspace_objects.get(pk=gated.system_key.pk)
+            assert key.enabled is True
+            spot_ready = WaitlistNotification.objects.filter(
+                entry=entry, kind=Kind.SPOT_READY
+            )
+            assert spot_ready.count() == 1
+            audit = AuditLog.objects.get(target_id=entry.id)
+            assert audit.action == AuditAction.WAITLIST_GRANTED
+            assert audit.metadata["source"] == "env_off" and audit.actor is None
+
+    def test_sweep_env_off_releases_in_batches(self, waitlist_on, settings):
+        for _ in range(3):
+            make_gated_org()
+        settings.LAUNCH_WAITLIST_ENABLED = False
+        with (
+            patch.object(services, "SWEEP_RELEASE_BATCH", 2),
+            patch.object(notifications, "redispatch_pending"),
+        ):
+            assert services.waitlist_sweep() == 2
+            assert services.waitlist_sweep() == 1
+            assert services.waitlist_sweep() == 0
+        assert not WaitlistEntry.objects.filter(
+            status__in=services.WAITING_STATUSES
+        ).exists()
+
+    def test_sweep_env_off_with_nobody_waiting_is_one_query(
+        self, settings, django_assert_num_queries
+    ):
+        settings.LAUNCH_WAITLIST_ENABLED = False
+        settings.CLOUD_DEPLOYMENT = "US"
+        with (
+            patch.object(notifications, "redispatch_pending") as retry,
+            django_assert_num_queries(1),
+        ):
+            assert services.waitlist_sweep() == 0
+        # The outbox retry still runs: env-off releases queue spot-ready emails.
+        assert retry.call_count == 1
+
+    def test_batched_release_skips_rows_another_tick_holds(self, waitlist_on):
+        gated = make_gated_org()
+        manager = WaitlistEntry.objects
+        with patch.object(
+            manager, "select_for_update", wraps=manager.select_for_update
+        ) as lock:
+            assert services.release_all_waiting(actor=None, limit=5) == 1
+        lock.assert_any_call(skip_locked=True)
+        assert WaitlistEntry.objects.get(pk=gated.entry.pk).status == (
+            WaitlistStatus.GRANTED
+        )
+
+    def test_sweep_never_releases_outside_cloud(self, waitlist_on, settings):
+        gated = make_gated_org()
+        settings.LAUNCH_WAITLIST_ENABLED = False
+        settings.CLOUD_DEPLOYMENT = ""
+        with patch.object(notifications, "redispatch_pending"):
+            assert services.waitlist_sweep() == 0
+        assert WaitlistEntry.objects.get(pk=gated.entry.pk).status == (
             WaitlistStatus.WAITLISTED
         )
+
+    def test_sweep_schedule_is_registered_regardless_of_env(self):
+        from tfc.temporal.schedules import ALL_SCHEDULES
+
+        (schedule,) = [s for s in ALL_SCHEDULES if s.schedule_id == "waitlist-sweep"]
+        assert schedule.activity_name == "waitlist_sweep_activity"
+        assert schedule.queue == "default"
 
     def test_reconcile_env_on_releases_only_orgs_with_user_credentials(
         self, waitlist_on
@@ -473,7 +573,6 @@ class TestServices:
             is_active=True,
         )
         assert services.reconcile_env_switch() == 2
-        assert WaitlistSettings.objects.get(pk=1).env_seen_on is True
         status = {
             g.entry.pk: WaitlistEntry.objects.get(pk=g.entry.pk).status
             for g in (quiet, with_key, with_member, backend_only)
@@ -484,20 +583,18 @@ class TestServices:
         assert status[backend_only.entry.pk] == WaitlistStatus.WAITLISTED
         assert services.reconcile_env_switch() == 0
 
-    def test_reconcile_env_off_releases_when_seen_on(self, waitlist_on, settings):
+    def test_reconcile_env_off_releases_everyone_once(self, waitlist_on, settings):
         gated = make_gated_org()
-        services.reconcile_env_switch()
+        assert services.reconcile_env_switch() == 0
         settings.LAUNCH_WAITLIST_ENABLED = False
         assert services.reconcile_env_switch() == 1
         entry = WaitlistEntry.objects.get(pk=gated.entry.pk)
         assert entry.status == WaitlistStatus.GRANTED
         assert AuditLog.objects.get(target_id=entry.id).metadata["source"] == "env_off"
-        assert WaitlistSettings.objects.get(pk=1).env_seen_on is False
         assert services.reconcile_env_switch() == 0
 
     def test_reconcile_skips_outside_cloud(self, waitlist_on, settings):
         make_gated_org()
-        WaitlistSettings.objects.update_or_create(pk=1, defaults={"env_seen_on": True})
         settings.LAUNCH_WAITLIST_ENABLED = False
         settings.CLOUD_DEPLOYMENT = ""
         assert services.reconcile_env_switch() == 0

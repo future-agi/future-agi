@@ -838,7 +838,7 @@ def _github_email_verified(user_email: str, headers: dict[str, str]) -> bool:
         if response.status_code != 200:
             return False
         emails = response.json()
-    except Exception:
+    except Exception:  # noqa: BLE001 - GitHub API boundary; fail closed
         logger.warning("github_email_verification_unavailable")
         return False
     if not isinstance(emails, list):

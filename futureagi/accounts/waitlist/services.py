@@ -350,17 +350,24 @@ def release_all_waiting(
     reason: str = GrantReason.WAITLIST_DISABLED,
     source: str = "command",
     entry_ids: Iterable[uuid.UUID] | None = None,
+    limit: int | None = None,
 ) -> int:
-    """Grant every waiting entry (or only ``entry_ids``) in one transaction. Idempotent."""
+    """Grant every waiting entry (or only ``entry_ids``) in one transaction. Idempotent.
+
+    ``limit`` grants one bounded batch and skips rows a concurrent caller holds.
+    """
     with transaction.atomic():
-        waiting = WaitlistEntry.objects.select_for_update().filter(
-            status__in=WAITING_STATUSES
-        )
+        waiting = WaitlistEntry.objects.select_for_update(
+            skip_locked=limit is not None
+        ).filter(status__in=WAITING_STATUSES)
         if entry_ids is not None:
             waiting = waiting.filter(pk__in=list(entry_ids))
+        waiting = waiting.order_by("created_at")
+        if limit is not None:
+            waiting = waiting[:limit]
         return sum(
             grant_entry(entry, actor=actor, reason=reason, source=source)
-            for entry in waiting.order_by("created_at")
+            for entry in waiting
         )
 
 
@@ -435,75 +442,79 @@ def waiting_with_user_credentials() -> list[uuid.UUID]:
 
 
 def reconcile_env_switch() -> int:
-    """Deploy-time reconcile of the env switch (migration step only). Returns released."""
+    """Optional deploy-time reconcile; the sweep does the same release. Returns released."""
     if not is_cloud_env(settings.CLOUD_DEPLOYMENT):
         logger.info("waitlist_reconcile_skipped", reason="not_cloud")
         return 0
     env_on = waitlist_env_enabled()
-    with transaction.atomic():
-        WaitlistSettings.objects.get_or_create(pk=1)
-        row = WaitlistSettings.objects.select_for_update().get(pk=1)
-        if env_on:
-            if not row.env_seen_on:
-                row.env_seen_on = True
-                row.save(update_fields=["env_seen_on", "updated_at"])
-            evidence = list(_credential_evidence())
-            for entry in evidence:
-                logger.warning(
-                    "waitlist_released_with_live_credentials",
-                    entry_id=str(entry.pk),
-                    evidence=_evidence_kinds(entry),
-                )
-            released = (
-                release_all_waiting(
-                    actor=None,
-                    reason=GrantReason.WAITLIST_DISABLED,
-                    source="env_reconcile",
-                    entry_ids=[entry.pk for entry in evidence],
-                )
-                if evidence
-                else 0
+    if env_on:
+        evidence = list(_credential_evidence())
+        for entry in evidence:
+            logger.warning(
+                "waitlist_released_with_live_credentials",
+                entry_id=str(entry.pk),
+                evidence=_evidence_kinds(entry),
             )
-        elif row.env_seen_on:
-            released = release_all_waiting(
-                actor=None, reason=GrantReason.WAITLIST_DISABLED, source="env_off"
+        released = (
+            release_all_waiting(
+                actor=None,
+                reason=GrantReason.WAITLIST_DISABLED,
+                source="env_reconcile",
+                entry_ids=[entry.pk for entry in evidence],
             )
-            row.env_seen_on = False
-            row.save(update_fields=["env_seen_on", "updated_at"])
-        else:
-            released = 0
+            if evidence
+            else 0
+        )
+    else:
+        released = release_all_waiting(
+            actor=None, reason=GrantReason.WAITLIST_DISABLED, source="env_off"
+        )
     logger.info("waitlist_reconcile_done", env_on=env_on, released=released)
     return released
 
 
+# Each grant dispatches on commit; keep a tick well inside the activity time limit.
+SWEEP_RELEASE_BATCH = 50
+
+
 def waitlist_sweep() -> int:
-    """Minute safety net. Releases only on the runtime switch; everything else is reported."""
+    """Minute safety net: releases while either switch is off, reports, retries the outbox."""
     released = 0
-    with force_primary():
-        row = WaitlistSettings.objects.filter(pk=1).first()
-        waiting = WaitlistEntry.objects.filter(status__in=WAITING_STATUSES).exists()
     env_on = waitlist_env_enabled()
-    if waiting and env_on and row is not None and not row.enabled:
-        # A signup that slipped through the settings cache after the switch went off.
+    waiting = False
+    # The env switch is never on outside Cloud, where nobody is ever gated.
+    if is_cloud_env(settings.CLOUD_DEPLOYMENT):
+        with force_primary():
+            waiting = WaitlistEntry.objects.filter(status__in=WAITING_STATUSES).exists()
+    if waiting and not env_on:
+        # The env switch went off; no deploy step has to run for this.
         released = release_all_waiting(
-            actor=None, reason=GrantReason.WAITLIST_DISABLED, source="sweep"
+            actor=None,
+            reason=GrantReason.WAITLIST_DISABLED,
+            source="env_off",
+            limit=SWEEP_RELEASE_BATCH,
         )
-    elif waiting and env_on:
-        evidence = list(_credential_evidence())
-        if evidence:
-            logger.error(
-                "waitlist_waiting_org_has_live_credentials",
-                entries=[
-                    {"entry_id": str(e.pk), "evidence": _evidence_kinds(e)}
-                    for e in evidence
-                ],
+        logger.warning("waitlist_env_off_released", released=released)
+    elif waiting:
+        with force_primary():
+            runtime_on = WaitlistSettings.objects.filter(pk=1, enabled=True).exists()
+        if not runtime_on:
+            # The runtime switch is off; catches signups that slipped through its cache.
+            released = release_all_waiting(
+                actor=None,
+                reason=GrantReason.WAITLIST_DISABLED,
+                source="sweep",
+                limit=SWEEP_RELEASE_BATCH,
             )
-    elif (
-        waiting
-        and is_cloud_env(settings.CLOUD_DEPLOYMENT)
-        and row is not None
-        and row.env_seen_on
-    ):
-        logger.error("waitlist_env_split_brain", env_enabled=False)
+        else:
+            evidence = list(_credential_evidence())
+            if evidence:
+                logger.error(
+                    "waitlist_waiting_org_has_live_credentials",
+                    entries=[
+                        {"entry_id": str(e.pk), "evidence": _evidence_kinds(e)}
+                        for e in evidence
+                    ],
+                )
     notifications.redispatch_pending()
     return released

@@ -569,3 +569,76 @@ describe("WaitlistView focus refetch", () => {
     expect(auth.refreshUser).toHaveBeenCalledTimes(2);
   });
 });
+
+// WL-C10: a 403 `waitlisted` sent the tab here, but user-info says not gated
+// (tampered, or out of step with the gate). The status read decides.
+describe("WaitlistView after a waitlisted 403 redirect", () => {
+  const ungated = { waitlist_status: null, org_setup_pending: false };
+  const stamp = (ago = 0) =>
+    sessionStorage.setItem(
+      "fai_waitlist_redirect_at",
+      String(Date.now() - ago),
+    );
+
+  afterEach(() => sessionStorage.removeItem("fai_waitlist_redirect_at"));
+
+  it("stays and renders the waitlist when the status says waitlisted", async () => {
+    stamp();
+    renderView(user(ungated));
+    expect(
+      await screen.findByText(
+        "Thanks for signing up — you're on the early-access list!",
+      ),
+    ).toBeInTheDocument();
+    expect(statusGets()).toHaveLength(1);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.logout).not.toHaveBeenCalled();
+  });
+
+  it("stays and renders the fast track when the status says priority_review", async () => {
+    stamp();
+    statusReply = () => ok(result({ status: "priority_review" }));
+    renderView(user(ungated));
+    expect(
+      await screen.findByText("Thanks for sharing! You're on the fast track."),
+    ).toBeInTheDocument();
+    expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["granted", () => ok(result({ status: "granted" }))],
+    ["404", () => Promise.reject(apiError(404))],
+    ["a server error", () => Promise.reject(apiError(500))],
+  ])(
+    "leaves to the post-login path when the status read is %s",
+    async (_, reply) => {
+      stamp();
+      statusReply = reply;
+      renderView(user(ungated));
+      await waitFor(() =>
+        expect(mocks.replace).toHaveBeenCalledWith("/dashboard/falcon-ai"),
+      );
+      expect(statusGets()).toHaveLength(1);
+    },
+  );
+
+  it("does not read the status when the redirect is older than the cooldown", async () => {
+    stamp(11_000);
+    renderView(user(ungated));
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith("/dashboard/falcon-ai"),
+    );
+    expect(statusGets()).toHaveLength(0);
+  });
+
+  it("still sends a pending org setup to org setup without a status read", async () => {
+    stamp();
+    renderView(user({ waitlist_status: "granted", org_setup_pending: true }));
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith(
+        `${paths.auth.jwt.setup_org}?step=2`,
+      ),
+    );
+    expect(statusGets()).toHaveLength(0);
+  });
+});

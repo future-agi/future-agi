@@ -127,7 +127,7 @@ class GetKeysView(APIView):
             if not apiKeys.exists():
                 # A waitlisted org keeps its one (disabled) system key until the
                 # grant enables it; creating another would hit the unique key.
-                if user_organization.waitlist_gated:
+                if user_organization is not None and user_organization.waitlist_gated:
                     return self._gm.custom_error_response(
                         409,
                         get_error_message("WAITLIST_RELEASE_PENDING"),

@@ -203,10 +203,9 @@ class Migration(migrations.Migration):
                         default=1, editable=False, primary_key=True, serialize=False
                     ),
                 ),
-                ("enabled", models.BooleanField(default=True)),
+                ("enabled", models.BooleanField(default=False)),
                 ("book_call_url", models.URLField(blank=True, default="")),
                 ("allowed_domains", models.JSONField(blank=True, default=list)),
-                ("env_seen_on", models.BooleanField(default=False)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
                 (
                     "updated_by",

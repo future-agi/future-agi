@@ -1,7 +1,7 @@
 """Deploy-time reconcile of the launch waitlist env switch.
 
-Runs right after ``migrate`` in the deploy's migration step only (entrypoint and
-``bootstrap_install``). Bare command, no options.
+Runs right after ``migrate`` in the entrypoint and ``bootstrap_install``. Optional:
+the minute ``waitlist-sweep`` does the same env-off release. Bare command, no options.
 """
 
 from __future__ import annotations

@@ -31,6 +31,7 @@ from accounts.models.waitlist import (
 from accounts.tests.waitlist_fixtures import (  # noqa: F401
     gated_org,
     make_gated_org,
+    reset_waitlist_settings_cache,
     waitlist_on,
 )
 
@@ -107,6 +108,16 @@ class TestVisibility:
         client = _client(_superuser())
         assert client.get(ENTRIES_URL).status_code == 200
         assert "waitlistentry" in client.get("/admin/").content.decode()
+
+    def test_visible_with_env_on_and_runtime_switch_at_default(self, settings):
+        settings.LAUNCH_WAITLIST_ENABLED = True
+        settings.CLOUD_DEPLOYMENT = "US"
+        reset_waitlist_settings_cache()
+        client = _client(_superuser())
+        assert client.get(ENTRIES_URL).status_code == 200
+        assert client.get(SETTINGS_URL).status_code == 200
+        assert client.get(f"{SETTINGS_URL}1/change/").status_code == 200
+        assert WaitlistSettings.objects.get(pk=1).enabled is False
 
     def test_organization_gate_is_read_only(self):
         assert "waitlist_gated" in OrganizationAdmin.readonly_fields
@@ -252,7 +263,7 @@ class TestSettingsAdmin:
         staff = _superuser()
         stale = WaitlistSettings.objects.get_or_create(pk=1)[0]
         # The switch goes off while the form is open; the form save must not undo it.
-        WaitlistSettings.objects.filter(pk=1).update(enabled=False, env_seen_on=True)
+        WaitlistSettings.objects.filter(pk=1).update(enabled=False)
         stale.book_call_url = "https://cal.com/a"
         request = RequestFactory().post(SETTINGS_URL)
         request.user = staff
@@ -260,7 +271,7 @@ class TestSettingsAdmin:
             request, stale, form=None, change=True
         )
         row = WaitlistSettings.objects.get(pk=1)
-        assert row.enabled is False and row.env_seen_on is True
+        assert row.enabled is False
         assert row.book_call_url == "https://cal.com/a"
         assert row.updated_by == staff
 
@@ -270,7 +281,6 @@ class TestSettingsAdmin:
         WaitlistSettings.load()
         page = client.get(f"{SETTINGS_URL}1/change/")
         assert page.status_code == 200
-        assert "env_seen_on" not in page.content.decode()
         response = client.post(
             f"{SETTINGS_URL}1/change/",
             {

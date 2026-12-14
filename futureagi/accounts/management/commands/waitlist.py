@@ -62,8 +62,7 @@ class Command(BaseCommand):
     def _status(self) -> None:
         row = WaitlistSettings.objects.filter(pk=1).first()
         self.stdout.write(f"env_enabled: {waitlist_env_enabled()}")
-        self.stdout.write(f"runtime_enabled: {row.enabled if row else True}")
-        self.stdout.write(f"env_seen_on: {row.env_seen_on if row else False}")
+        self.stdout.write(f"runtime_enabled: {row.enabled if row else False}")
         for status in WaitlistStatus:
             count = WaitlistEntry.objects.filter(status=status).count()
             self.stdout.write(f"{status.value}: {count}")

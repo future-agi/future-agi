@@ -19,6 +19,7 @@ from accounts.models.user import OrgApiKey, User
 from accounts.models.waitlist import (
     WAITLIST_SETTINGS_CACHE_KEY,
     WaitlistEntry,
+    WaitlistSettings,
     WaitlistStatus,
 )
 from accounts.models.workspace import Workspace
@@ -102,10 +103,11 @@ def jwt_client(
 
 
 @pytest.fixture
-def waitlist_on(settings):
-    """The env switch on, on Cloud; the runtime switch keeps its default (on)."""
+def waitlist_on(db, settings):
+    """The env switch on, on Cloud, and the runtime switch on (it defaults off)."""
     settings.LAUNCH_WAITLIST_ENABLED = True
     settings.CLOUD_DEPLOYMENT = "US"
+    WaitlistSettings.objects.update_or_create(pk=1, defaults={"enabled": True})
     reset_waitlist_settings_cache()
     yield settings
     reset_waitlist_settings_cache()

@@ -73,18 +73,20 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
                 if transaction.get_connection().in_atomic_block
                 else nullcontext()
             )
+            created: OrgApiKey | None
             try:
                 with savepoint:
-                    org_key = OrgApiKey.no_workspace_objects.create(
+                    created = OrgApiKey.no_workspace_objects.create(
                         organization_id=organization_id,
                         type="system",
                         enabled=not org_is_gated(organization_id),
                     )
             except IntegrityError:
-                org_key = None
-            if org_key is None or not org_key.enabled:
+                created = None
+            if created is None or not created.enabled:
                 logger.error("websocket_relay_key_disabled")
                 return {"status": "error", "message": "Failed to generate API keys"}
+            org_key = created
         if not org_key.api_key or not org_key.secret_key:
             logger.error("websocket_relay_missing_credentials")
             return {"status": "error", "message": "Failed to generate API keys"}

@@ -759,7 +759,7 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
             )
 
 
-class _WaitlistAdminMixin:
+class _WaitlistAdminMixin(admin.ModelAdmin):
     """Hidden with the env switch off; actions need ``accounts.manage_waitlist``."""
 
     def has_module_permission(self, request) -> bool:
@@ -772,7 +772,7 @@ class _WaitlistAdminMixin:
         return False
 
     def has_manage_waitlist_permission(self, request) -> bool:
-        return request.user.has_perm("accounts.manage_waitlist")
+        return bool(request.user.has_perm("accounts.manage_waitlist"))
 
 
 @admin.register(WaitlistEntry)
@@ -849,9 +849,9 @@ class WaitlistEntryAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
             else {"grant_access"}
         )
         return [
-            (name, description)
-            for name, (_, _, description) in self.get_actions(request).items()
-            if name in applicable
+            (name, entry_action[2])
+            for name, entry_action in self.get_actions(request).items()
+            if entry_action is not None and name in applicable
         ]
 
     def run_entry_action_view(self, request, object_id: str, action: str):
@@ -865,12 +865,13 @@ class WaitlistEntryAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
             raise PermissionDenied
         # get_actions only holds the actions this user may run.
         actions = self.get_actions(request)
-        if action not in self.actions or action not in actions:
+        action_entry = actions.get(action)
+        if action not in self.actions or action_entry is None:
             raise PermissionDenied
         entry = self.get_object(request, object_id)
         if entry is None:
             raise Http404
-        func = actions[action][0]
+        func = action_entry[0]
         func(self, request, self.get_queryset(request).filter(pk=entry.pk))
         return HttpResponseRedirect(
             reverse(
@@ -987,7 +988,7 @@ class WaitlistSettingsForm(forms.ModelForm):
         self.initial["allowed_domains"] = "\n".join(self.instance.allowed_domains or [])
 
     def clean_book_call_url(self) -> str:
-        url = self.cleaned_data.get("book_call_url", "")
+        url: str = self.cleaned_data.get("book_call_url", "")
         if url:
             _https_only(url)
         return url

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
+import axios, { endpoints, sentToWaitlistRecently } from "src/utils/axios";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
@@ -83,7 +83,13 @@ export default function WaitlistView() {
   const queryClient = useQueryClient();
 
   const gated = isWaitlistGated(user);
-  const onWaitlistStep = gated && profilingStepIndex(user) === undefined;
+  // A 403 `waitlisted` just sent the tab here but user-info says not gated:
+  // the status read (same gate as the 403) decides, not user-info.
+  const [sentBy403] = useState(sentToWaitlistRecently);
+  const serverHeld =
+    sentBy403 && Boolean(user) && !gated && !isOrgSetupPending(user);
+  const onWaitlistStep =
+    (gated && profilingStepIndex(user) === undefined) || serverHeld;
 
   const {
     data: status,
@@ -102,6 +108,8 @@ export default function WaitlistView() {
     meta: { errorHandled: true },
   });
   const notFound = statusError?.statusCode === 404;
+  const heldHere =
+    serverHeld && ((isPending && !statusError) || viewFor(status) !== null);
 
   // Leave the screen when the server no longer keeps the user here. A null
   // user means logout is in progress; the footer navigates to login itself.
@@ -120,6 +128,7 @@ export default function WaitlistView() {
       }
       return;
     }
+    if (heldHere) return;
     if (isOrgSetupPending(user)) {
       router.replace(orgSetupPath());
       return;
@@ -128,6 +137,7 @@ export default function WaitlistView() {
   }, [
     user,
     gated,
+    heldHere,
     status?.status,
     notFound,
     router,
@@ -138,7 +148,7 @@ export default function WaitlistView() {
   // Pick up a grant when the user comes back to the tab.
   const lastSync = useRef(0);
   useEffect(() => {
-    if (!gated) return undefined;
+    if (!gated && !serverHeld) return undefined;
     const sync = () => {
       if (document.visibilityState === "hidden") return;
       const now = Date.now();
@@ -153,7 +163,7 @@ export default function WaitlistView() {
       window.removeEventListener("focus", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [gated, onWaitlistStep, refreshUser, refetch]);
+  }, [gated, serverHeld, onWaitlistStep, refreshUser, refetch]);
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -300,6 +310,7 @@ export default function WaitlistView() {
             {isHttps(status.post_url) && (
               <a
                 className="sg-link"
+                style={{ overflowWrap: "anywhere", minWidth: 0 }}
                 href={status.post_url}
                 target="_blank"
                 rel="noopener noreferrer"

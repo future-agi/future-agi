@@ -22,11 +22,9 @@ from accounts.models.waitlist import (
     WaitlistStatus,
 )
 from accounts.serializers.organization import OrganizationSerializer
-from accounts.tests.waitlist_fixtures import (  # noqa: F401
-    gated_org,
+from accounts.tests.waitlist_fixtures import (
     make_gated_org,
     reset_waitlist_settings_cache,
-    waitlist_on,
 )
 from accounts.waitlist import gate
 from accounts.waitlist.fit import fit_score
@@ -171,6 +169,18 @@ class TestOrgIsGated:
     def test_broken_ee_import_does_not_open_the_gate(self, gated_org):
         with patch("tfc.ee_gating.is_oss", return_value=True):
             assert gate.org_is_gated(gated_org.organization) is True
+
+    @pytest.mark.parametrize("bad_id", ["not-a-uuid", "", 42, object()])
+    def test_invalid_id_is_not_gated(self, gated_org, bad_id):
+        assert gate.org_is_gated(bad_id) is False
+        assert gate.org_is_gated(gated_org.organization.id) is True
+
+    def test_unknown_id_is_not_gated(self, gated_org):
+        import uuid
+
+        assert gate.org_is_gated(uuid.uuid4()) is False
+        assert gate.org_is_gated(str(uuid.uuid4())) is False
+        assert gate.org_is_gated(gated_org.organization.id) is True
 
 
 class TestOpenRoutes:
@@ -361,30 +371,25 @@ class TestModels:
         reset_waitlist_settings_cache()
         row = WaitlistSettings.load()
         assert row.pk == 1
-        assert row.enabled is True
+        assert row.enabled is False
         assert row.allowed_domains == []
         assert row.book_call_url == ""
-        assert row.env_seen_on is False
 
     def test_load_caches_and_save_drops_cache(self, django_assert_num_queries):
         reset_waitlist_settings_cache()
         WaitlistSettings.load()
         with django_assert_num_queries(0):
-            assert WaitlistSettings.load().enabled is True
+            assert WaitlistSettings.load().enabled is False
         row = WaitlistSettings.objects.get(pk=1)
-        row.enabled = False
+        row.enabled = True
         row.save()
-        assert WaitlistSettings.load().enabled is False
+        assert WaitlistSettings.load().enabled is True
 
     def test_load_falls_back_to_db_on_cache_error(self):
         reset_waitlist_settings_cache()
         with (
-            patch(
-                "accounts.models.waitlist.cache.get", side_effect=ConnectionError
-            ),
-            patch(
-                "accounts.models.waitlist.cache.set", side_effect=ConnectionError
-            ),
+            patch("accounts.models.waitlist.cache.get", side_effect=ConnectionError),
+            patch("accounts.models.waitlist.cache.set", side_effect=ConnectionError),
         ):
             assert WaitlistSettings.load().pk == 1
 

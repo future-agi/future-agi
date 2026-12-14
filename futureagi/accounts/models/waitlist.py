@@ -142,12 +142,11 @@ class WaitlistSettings(models.Model):
     """Single row (pk=1). ``enabled`` is the runtime switch, effective only with the env on."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    enabled = models.BooleanField(default=True)
+    # Off until staff turn it on, so an env-on deploy gates nobody by itself.
+    enabled = models.BooleanField(default=False)
     book_call_url = models.URLField(blank=True, default="")
     # Lowercase IDNA domains, exact match.
     allowed_domains = models.JSONField(default=list, blank=True)
-    # Last env state the deploy reconcile saw; never in a form.
-    env_seen_on = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -179,7 +178,7 @@ class WaitlistSettings(models.Model):
         """Cached (30 s) row; a cache error falls back to the DB, a DB error propagates."""
         try:
             cached = cache.get(WAITLIST_SETTINGS_CACHE_KEY)
-        except Exception:
+        except Exception:  # noqa: BLE001 - cache backend errors fall back to the DB
             logger.warning("waitlist_settings_cache_unavailable", op="get")
             cached = None
         if isinstance(cached, cls):
@@ -187,7 +186,7 @@ class WaitlistSettings(models.Model):
         row, _ = cls.objects.get_or_create(pk=1)
         try:
             cache.set(WAITLIST_SETTINGS_CACHE_KEY, row, WAITLIST_SETTINGS_CACHE_TTL)
-        except Exception:
+        except Exception:  # noqa: BLE001 - cache backend errors fall back to the DB
             logger.warning("waitlist_settings_cache_unavailable", op="set")
         return row
 
@@ -195,7 +194,7 @@ class WaitlistSettings(models.Model):
 def _drop_settings_cache() -> None:
     try:
         cache.delete(WAITLIST_SETTINGS_CACHE_KEY)
-    except Exception:
+    except Exception:  # noqa: BLE001 - cache backend errors fall back to the DB
         logger.warning("waitlist_settings_cache_unavailable", op="delete")
 
 
