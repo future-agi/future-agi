@@ -100,10 +100,10 @@ def get_event_flush_seconds() -> int:
 
 
 def get_telemetry_url() -> str:
-    return os.getenv(
-        "FUTURE_AGI_TELEMETRY_URL",
-        "https://api.futureagi.com",
-    ).rstrip("/")
+    configured = (os.getenv("FUTURE_AGI_TELEMETRY_URL") or "").strip()
+    if not configured:
+        return "https://api.futureagi.com"
+    return configured.rstrip("/")
 
 
 def get_telemetry_timeout_seconds() -> float:
