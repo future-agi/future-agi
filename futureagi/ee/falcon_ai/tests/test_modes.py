@@ -205,3 +205,8 @@ def test_usage_tools_follow_cloud_availability(monkeypatch, cloud_available):
     skill = next(s for s in load_builtin_skills() if s["slug"] == "analyze-costs")
     assert all(target.get(name) for name in skill["tool_names"])
     assert "get_usage_overview" not in skill["instructions"]
+
+
+def test_datasets_mode_offers_eval_template_tools():
+    names = _names(load_tools_for_mode("datasets"))
+    assert {"create_eval_template", "get_eval_template"} <= names

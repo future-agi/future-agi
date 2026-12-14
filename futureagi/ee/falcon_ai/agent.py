@@ -10,7 +10,6 @@ import structlog
 from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
-from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
@@ -75,6 +74,7 @@ class AgentLoop:
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []
+        self._all_tools: list[Any] = []
         self.mode = "general"
         self.total_input_tokens = 0
         self.total_output_tokens = 0
@@ -561,21 +561,14 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                # With an override, both active and deferred tools come from
-                # the caller. Only ordinary runs consult the shared registry.
-                tool = tool_registry.get(tool_name) if tools_override is None else None
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
-                    tool = next((t for t in self.tools if t.name == tool_name), None)
-                # Deferred tool loading: if not in active tools, check full list
-                if not tool and hasattr(self, "_all_tools"):
-                    tool = next(
-                        (t for t in self._all_tools if t.name == tool_name), None
-                    )
-                    if tool:
-                        # Auto-load the deferred tool into active list
-                        self.tools.append(tool)
-                        self._cached_openai_tools = None
+                # Resolve tool calls strictly from the current mode's tool list
+                # (active and deferred tools in self._all_tools), never from
+                # the global registry.
+                tool = next((t for t in self._all_tools if t.name == tool_name), None)
+                if tool and all(t.name != tool_name for t in self.tools):
+                    # Auto-load the deferred tool into active list
+                    self.tools.append(tool)
+                    self._cached_openai_tools = None
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -660,9 +653,13 @@ class AgentLoop:
                     )
                     return refusal.content, refusal.is_error
                 else:
-                    # Suggest similar tools to help the model self-correct
+                    # Suggest similar tools from the current mode to help the
+                    # model self-correct.
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
-                    hint = f"Tool '{exec_info['tool_name']}' not found."
+                    hint = (
+                        f"Tool '{exec_info['tool_name']}' is not available in "
+                        f"'{self.mode}' mode."
+                    )
                     if suggestions:
                         hint += f" Did you mean: {', '.join(suggestions)}?"
                     return hint, True
