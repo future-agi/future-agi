@@ -1,3 +1,4 @@
+import EmptyState from "src/components/empty-state";
 import React, { useState, useCallback, useMemo } from "react";
 import { useParams } from "react-router";
 import PropTypes from "prop-types";
@@ -6,7 +7,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Divider,
   Stack,
   Typography,
@@ -21,10 +21,13 @@ import {
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import SharedVoiceView from "./SharedVoiceView";
 import SharedSimulationCallView from "./SharedSimulationCallView";
 import SharedErrorIssueView from "./SharedErrorIssueView";
 import { isVoiceCall, simulationCallKind } from "./sharedViewHelpers";
+import ContentSkeleton from "src/components/content-skeleton";
 
 function getSpan(entry) {
   return entry?.observation_span || entry?.observationSpan || {};
@@ -134,54 +137,34 @@ export default function SharedView() {
         <Helmet>
           <title>Shared Link</title>
         </Helmet>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: "100vh",
-            bgcolor: "background.default",
-          }}
-        >
-          <Box sx={{ textAlign: "center", maxWidth: 420, p: 4 }}>
-            <Iconify
-              icon={
-                status === 401
-                  ? "mdi:lock-outline"
-                  : status === 403
-                    ? "mdi:shield-lock-outline"
-                    : "mdi:link-off"
-              }
-              width={48}
-              sx={{ color: "text.disabled", mb: 2 }}
-            />
-            <Typography variant="h6" sx={{ mb: 1, color: "text.primary" }}>
-              {status === 401 && "Sign in required"}
-              {status === 403 && "Access denied"}
-              {status === 410 && "Link expired"}
-              {status === 404 && "Link not found"}
-              {![401, 403, 404, 410].includes(status) && "Something went wrong"}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
-            </Typography>
-            {status === 401 && (
-              <Typography
-                component="a"
-                href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
-                sx={{
-                  display: "inline-block",
-                  mt: 2,
-                  color: "primary.main",
-                  fontSize: 14,
-                  fontWeight: 500,
-                }}
-              >
-                Sign in to continue
-              </Typography>
-            )}
-          </Box>
-        </Box>
+        <AuthSignalLayout mode="login" stepKey={`shared-${status}`}>
+          <Tile>
+            {status === 401
+              ? Ic.lock(20)
+              : status === 403
+                ? Ic.shield(20)
+                : Ic.link(20)}
+          </Tile>
+          <Head
+            title={
+              {
+                401: "Sign in required",
+                403: "Access denied",
+                410: "Link expired",
+                404: "Link not found",
+              }[status] || "Something went wrong"
+            }
+            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+          />
+          {status === 401 && (
+            <a
+              className="sg-btn primary"
+              href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
+            >
+              Sign in to continue
+            </a>
+          )}
+        </AuthSignalLayout>
       </>
     );
   }
@@ -232,22 +215,22 @@ export default function SharedView() {
             <Iconify
               icon={
                 isVoiceView
-                  ? "mdi:phone-outline"
+                  ? "solar:phone-linear"
                   : isChatCall
-                    ? "mdi:message-text-outline"
+                    ? "solar:chat-round-line-linear"
                     : isErrorIssue
-                      ? "mdi:bug-outline"
+                      ? "solar:bug-linear"
                       : resourceType === "dashboard"
-                        ? "mdi:view-dashboard-outline"
+                        ? "solar:widget-4-linear"
                         : resourceType === "project"
-                          ? "mdi:folder-outline"
-                          : "mdi:share-variant-outline"
+                          ? "solar:folder-linear"
+                          : "solar:share-linear"
               }
               width={20}
               sx={{ color: "primary.main" }}
             />
             <Typography
-              sx={{ fontSize: 14, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
             >
               {isVoiceView
                 ? "Shared voice call"
@@ -290,7 +273,7 @@ export default function SharedView() {
               justifyContent: "center",
             }}
           >
-            <CircularProgress size={32} />
+            <ContentSkeleton variant="panel" />
           </Box>
         ) : isErrorIssue ? (
           <SharedErrorIssueView token={token} data={resourceData} />
@@ -387,11 +370,11 @@ export default function SharedView() {
                   }}
                 >
                   <Iconify
-                    icon="mdi:cursor-default-click-outline"
+                    icon="solar:cursor-linear"
                     width={40}
                     sx={{ mb: 1, opacity: 0.5 }}
                   />
-                  <Typography variant="body2" fontSize={13}>
+                  <Typography variant="body2" fontSize={12}>
                     Select a span to view details
                   </Typography>
                   {summary && (
@@ -478,7 +461,7 @@ function SharedProjectView({ project }) {
               component="h1"
               sx={{
                 fontSize: { xs: 22, md: 28 },
-                fontWeight: 700,
+                fontWeight: 600,
                 color: "text.primary",
                 wordBreak: "break-word",
               }}
@@ -502,7 +485,9 @@ function SharedProjectView({ project }) {
             <Button
               href={projectUrl}
               variant="contained"
-              startIcon={<Iconify icon="mdi:open-in-new" width={16} />}
+              startIcon={
+                <Iconify icon="solar:arrow-right-up-linear" width={16} />
+              }
               sx={{ flexShrink: 0 }}
             >
               Open project
@@ -521,7 +506,7 @@ function SharedProjectView({ project }) {
         >
           <Box sx={{ p: 2.5 }}>
             <Typography
-              sx={{ fontSize: 13, fontWeight: 700, color: "text.primary" }}
+              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
             >
               Project details
             </Typography>
@@ -574,7 +559,7 @@ function SharedDashboardView({ dashboard }) {
               component="h1"
               sx={{
                 fontSize: { xs: 22, md: 28 },
-                fontWeight: 700,
+                fontWeight: 600,
                 color: "text.primary",
                 wordBreak: "break-word",
               }}
@@ -585,7 +570,7 @@ function SharedDashboardView({ dashboard }) {
               <Typography
                 sx={{
                   mt: 0.75,
-                  fontSize: 14,
+                  fontSize: 12,
                   color: "text.secondary",
                   maxWidth: 760,
                 }}
@@ -597,7 +582,7 @@ function SharedDashboardView({ dashboard }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="mdi:view-grid-outline" width={16} />}
+            icon={<Iconify icon="solar:widget-4-linear" width={16} />}
             label={`${widgetCount} ${widgetCount === 1 ? "widget" : "widgets"}`}
             sx={{ flexShrink: 0 }}
           />
@@ -619,26 +604,19 @@ function SharedDashboardView({ dashboard }) {
             ))}
           </Box>
         ) : (
-          <Box
+          <EmptyState
+            icon="solar:widget-4-linear"
+            title="No widgets yet"
+            description="This dashboard has no widgets."
             sx={{
-              py: 8,
-              px: 2,
-              textAlign: "center",
+              pt: 6,
+              pb: 6,
               bgcolor: "background.paper",
               border: "1px solid",
               borderColor: "divider",
               borderRadius: 1,
             }}
-          >
-            <Iconify
-              icon="mdi:view-dashboard-outline"
-              width={40}
-              sx={{ color: "text.disabled", mb: 1 }}
-            />
-            <Typography sx={{ fontSize: 14, color: "text.secondary" }}>
-              No widgets in this dashboard
-            </Typography>
-          </Box>
+          />
         )}
       </Box>
     </Box>
@@ -678,8 +656,8 @@ function DashboardWidgetPreview({ widget }) {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontSize: 15,
-                fontWeight: 700,
+                fontSize: 12,
+                fontWeight: 600,
                 color: "text.primary",
                 wordBreak: "break-word",
               }}
@@ -723,9 +701,9 @@ function DashboardWidgetPreview({ widget }) {
           sx={{
             mb: 1,
             fontSize: 11,
-            fontWeight: 700,
+            fontWeight: 600,
             color: "text.secondary",
-            textTransform: "uppercase",
+            textTransform: "none",
           }}
         >
           Metrics
@@ -742,7 +720,7 @@ function DashboardWidgetPreview({ widget }) {
             ))}
           </Stack>
         ) : (
-          <Typography sx={{ fontSize: 13, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
             No metrics configured
           </Typography>
         )}
@@ -757,16 +735,16 @@ function WidgetStat({ label, value }) {
       <Typography
         sx={{
           fontSize: 11,
-          fontWeight: 700,
+          fontWeight: 600,
           color: "text.disabled",
-          textTransform: "uppercase",
+          textTransform: "none",
         }}
       >
         {label}
       </Typography>
       <Typography
         sx={{
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: 600,
           color: "text.primary",
           wordBreak: "break-word",

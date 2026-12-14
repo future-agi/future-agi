@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -109,6 +110,28 @@ func TestRerankCost(t *testing.T) {
 	priced(t, rc, 0.002) // no billed units reported: one call
 }
 
+func TestSearchCostPerRequest(t *testing.T) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		"perplexity/search": {ID: "perplexity/search", Mode: modeldb.ModeSearch, Pricing: modeldb.PricingInfo{InputPerQuery: 0.005}},
+	}, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	search := func(provider string) *models.RequestContext {
+		rc := endpointRC("search", "")
+		rc.SearchRequest = &models.SearchRequest{SearchProvider: provider}
+		rc.SearchResponse = &models.SearchResponse{}
+		return rc
+	}
+	pricedBy(t, p, search("perplexity"), 0.005)
+	pricedBy(t, p, search("no-such-search"), 0) // no price: unpriced, not free
+
+	rc := endpointRC("search", "") // no response: nothing was used
+	rc.SearchRequest = &models.SearchRequest{SearchProvider: "no-such-search"}
+	p.ProcessResponse(context.Background(), rc)
+	if rc.Metadata["cost_source"] != "" {
+		t.Fatalf("cost_source = %q for a search that returned nothing", rc.Metadata["cost_source"])
+	}
+}
+
 // The table lists OCR under the provider ("mistral/mistral-ocr-latest") while
 // the request names the bare model; the lookup must add the prefix.
 func TestOCRCostByPagesUnderTheProviderKey(t *testing.T) {
@@ -130,6 +153,73 @@ func TestChatCostUnderTheProviderKey(t *testing.T) {
 	rc.Provider = "perplexity"
 	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 100, CompletionTokens: 50}}
 	priced(t, rc, 150*1e-6)
+}
+
+func TestChatCostDottedClaudeUsesCatalogue(t *testing.T) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		"claude-sonnet-5-5": {Provider: "anthropic", Pricing: modeldb.PricingInfo{InputPerToken: 2e-6, OutputPerToken: 1e-5}},
+	}, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	rc := endpointRC("chat", "claude-sonnet-5.5")
+	rc.Provider = "anthropic"
+	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 500}}
+	pricedBy(t, p, rc, 0.007)
+	if source := rc.Metadata["cost_source"]; source != CostSourceCatalogue {
+		t.Fatalf("cost_source = %q, want %q", source, CostSourceCatalogue)
+	}
+	if _, ok := db.Get(rc.Model); ok {
+		t.Fatal("price-only alias entered the general model lookup")
+	}
+}
+
+// A dotted name the serving provider returns is priced at that provider's
+// entry for the dashed spelling, not at the cheaper bare entry.
+func TestChatCostDottedClaudeUsesServingProvidersRate(t *testing.T) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		"claude-sonnet-5-5":           {Provider: "anthropic", Pricing: modeldb.PricingInfo{InputPerToken: 2e-6, OutputPerToken: 1e-5}},
+		"vertex_ai/claude-sonnet-5-5": {Provider: "vertex_ai", Pricing: modeldb.PricingInfo{InputPerToken: 3e-6, OutputPerToken: 1.5e-5}},
+	}, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct {
+		provider string
+		want     float64
+	}{
+		{"vertex_ai", 1000*3e-6 + 500*1.5e-5},
+		{"anthropic", 1000*2e-6 + 500*1e-5},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			rc := endpointRC("chat", "claude-sonnet-5.5")
+			rc.Provider = tc.provider
+			rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 500}}
+			pricedBy(t, p, rc, tc.want)
+		})
+	}
+}
+
+// A Bedrock inference-profile ARN prices as its regional model in either
+// spelling; another provider's path never borrows a final segment's rate.
+func TestChatCostBedrockInferenceProfileARN(t *testing.T) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		"global.anthropic.claude-sonnet-4-5-20250929-v1:0": {Provider: "bedrock", Pricing: modeldb.PricingInfo{InputPerToken: 3.3e-6, OutputPerToken: 1.65e-5}},
+		"claude-sonnet-4-5-20250929":                       {Provider: "anthropic", Pricing: modeldb.PricingInfo{InputPerToken: 3e-6, OutputPerToken: 1.5e-5}},
+	}, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	const arn = "bedrock/arn:aws:bedrock:us-east-1:123:inference-profile/global.anthropic.claude-sonnet-4-%s-20250929-v1:0"
+	for _, tc := range []struct {
+		name, model string
+		want        float64
+	}{
+		{"dashed ARN", fmt.Sprintf(arn, "5"), 1000*3.3e-6 + 500*1.65e-5},
+		{"dotted ARN", strings.Replace(fmt.Sprintf(arn, "5"), "4-5-", "4.5-", 1), 1000*3.3e-6 + 500*1.65e-5},
+		{"other provider path", "custom/models/global.anthropic.claude-sonnet-4.5-20250929-v1:0", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := endpointRC("chat", tc.model)
+			rc.Provider = "bedrock"
+			rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 500}}
+			pricedBy(t, p, rc, tc.want)
+		})
+	}
 }
 
 // The table spells some providers its own way: a Fireworks model is keyed
@@ -179,9 +269,9 @@ func TestChatCostUnderTheNameTheProviderStates(t *testing.T) {
 			db := endpointDB()
 			p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
 			var asked [2]string
-			p.SetPriceTables(func(orgID, providerID string) string {
-				asked = [2]string{orgID, providerID}
-				return tables[providerID]
+			p.SetPriceTables(func(rc *models.RequestContext) string {
+				asked = [2]string{rc.Metadata[tenant.MetadataKeyOrgID], rc.Provider}
+				return tables[rc.Provider]
 			})
 			rc := endpointRC("chat", "gemini-4-argon")
 			rc.Provider = tc.provider

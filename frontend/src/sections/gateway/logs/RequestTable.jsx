@@ -1,27 +1,36 @@
+import EmptyState from "src/components/empty-state";
 import React, { useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import {
-  Card,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  TablePagination,
   TableSortLabel,
   Typography,
-  Chip,
   Skeleton,
   Stack,
   Tooltip,
+  Chip,
   Alert,
   Button,
 } from "@mui/material";
+import { TablePaginationCustom } from "src/components/table";
+import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { statusColors } from "src/utils/runStatus";
 import useRequestLogs from "./hooks/useRequestLogs";
-import { formatCost } from "../utils/formatters";
+import {
+  formatCost,
+  isUnpriced,
+  UNPRICED_LABEL,
+  UNPRICED_TOOLTIP,
+} from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import {
   BUILTIN_COLUMNS,
   CUSTOM_COLUMN_TEXT_WIDTH,
@@ -41,6 +50,16 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+const CHIP_ROLE = {
+  success: "success",
+  warning: "warning",
+  error: "danger",
+  info: "info",
+  primary: "discovery",
+  secondary: "discovery",
+  default: "neutral",
+};
 
 function getStatusChipColor(code) {
   if (code === 246) return "warning"; // guardrail warn
@@ -98,10 +117,11 @@ function renderBuiltinCell(colKey, log, ctx) {
         </TableCell>
       );
     case "provider":
+      // Named as on the provider pages; filters and sorting keep the raw ID.
       return (
         <TableCell>
           <Typography variant="body2" noWrap>
-            {log.provider || "-"}
+            {log.provider ? providerDisplayName({ name: log.provider }) : "-"}
           </Typography>
         </TableCell>
       );
@@ -124,11 +144,10 @@ function renderBuiltinCell(colKey, log, ctx) {
     case "statusCode":
       return (
         <TableCell>
-          <Chip
-            label={log.status_code ?? "-"}
-            size="small"
-            variant="outlined"
-            color={getStatusChipColor(log.status_code)}
+          <StatusBadge
+            status={log.status_code}
+            label={String(log.status_code ?? "-")}
+            role={CHIP_ROLE[getStatusChipColor(log.status_code)]}
           />
         </TableCell>
       );
@@ -150,8 +169,22 @@ function renderBuiltinCell(colKey, log, ctx) {
         </TableCell>
       );
     case "cost":
+      if (isUnpriced(log)) {
+        return (
+          <TableCell>
+            <Tooltip title={UNPRICED_TOOLTIP} placement="top" arrow>
+              <Chip
+                label={UNPRICED_LABEL}
+                size="small"
+                variant="outlined"
+                color="warning"
+              />
+            </Tooltip>
+          </TableCell>
+        );
+      }
       return (
-        <TableCell>
+        <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
           <Typography variant="body2">{formatCost(log.cost)}</Typography>
         </TableCell>
       );
@@ -181,7 +214,7 @@ function renderBuiltinCell(colKey, log, ctx) {
             {log.cache_hit && (
               <Tooltip title="Cache Hit" arrow>
                 <Iconify
-                  icon="mdi:cached"
+                  icon="solar:refresh-linear"
                   width={16}
                   sx={{ color: "info.main" }}
                 />
@@ -190,7 +223,7 @@ function renderBuiltinCell(colKey, log, ctx) {
             {ctx.guardrailTriggered && (
               <Tooltip title="Guardrail Triggered" arrow>
                 <Iconify
-                  icon="mdi:shield-outline"
+                  icon="solar:shield-linear"
                   width={16}
                   sx={{ color: "warning.dark" }}
                 />
@@ -199,7 +232,7 @@ function renderBuiltinCell(colKey, log, ctx) {
             {ctx.fallbackUsed && (
               <Tooltip title="Fallback Used" arrow>
                 <Iconify
-                  icon="mdi:swap-horizontal"
+                  icon="solar:transfer-horizontal-linear"
                   width={16}
                   sx={{ color: "secondary.main" }}
                 />
@@ -232,27 +265,21 @@ const RequestRow = React.memo(function RequestRow({ log, columns, onClick }) {
     <TableRow
       hover
       onClick={() => onClick(log.id)}
-      sx={{
+      sx={(theme) => ({
         cursor: "pointer",
         ...(isErrorRow && {
-          boxShadow: "inset 3px 0 0 0 #FF5630",
+          boxShadow: `inset 3px 0 0 0 ${statusColors(theme, "danger").solid}`,
           "& > td": {
-            backgroundColor: "rgba(255, 86, 48, 0.14) !important",
-          },
-          "&:hover > td": {
-            backgroundColor: "rgba(255, 86, 48, 0.22) !important",
+            backgroundColor: `${statusColors(theme, "danger").bg} !important`,
           },
         }),
         ...(isWarnRow && {
-          boxShadow: "inset 3px 0 0 0 #FFAB00",
+          boxShadow: `inset 3px 0 0 0 ${statusColors(theme, "warning").solid}`,
           "& > td": {
-            backgroundColor: "rgba(255, 171, 0, 0.12) !important",
-          },
-          "&:hover > td": {
-            backgroundColor: "rgba(255, 171, 0, 0.20) !important",
+            backgroundColor: `${statusColors(theme, "warning").bg} !important`,
           },
         }),
-      }}
+      })}
     >
       {columns.map((col) =>
         col.kind === "metadata" ? (
@@ -363,7 +390,7 @@ const RequestTable = ({
   // =========================================================================
 
   return (
-    <Card>
+    <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
       {/* Error state */}
       {error && (
         <Alert
@@ -373,7 +400,6 @@ const RequestTable = ({
               Retry
             </Button>
           }
-          sx={{ borderRadius: 0 }}
         >
           Failed to load request logs: {error.message || "Unknown error"}
         </Alert>
@@ -460,20 +486,12 @@ const RequestTable = ({
             {!isLoading && !error && results.length === 0 && (
               <TableRow>
                 <TableCell colSpan={columns.length}>
-                  <Stack alignItems="center" spacing={1.5} py={6}>
-                    <Iconify
-                      icon="mdi:magnify-remove-outline"
-                      width={48}
-                      sx={{ color: "text.disabled" }}
-                    />
-                    <Typography variant="h6" color="text.secondary">
-                      No requests found
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Try adjusting your filters or check that your gateway is
-                      forwarding logs.
-                    </Typography>
-                  </Stack>
+                  <EmptyState
+                    icon="solar:magnifier-close-linear"
+                    title="No requests found"
+                    description="Try adjusting your filters or check that your gateway is forwarding logs."
+                    sx={{ pt: 6, pb: 6 }}
+                  />
                 </TableCell>
               </TableRow>
             )}
@@ -482,8 +500,7 @@ const RequestTable = ({
       </TableContainer>
 
       {/* ---- Pagination ---- */}
-      <TablePagination
-        component="div"
+      <TablePaginationCustom
         count={totalCount}
         page={page - 1}
         rowsPerPage={pageSize}
@@ -491,7 +508,7 @@ const RequestTable = ({
         onPageChange={handlePageChange}
         onRowsPerPageChange={handleRowsPerPageChange}
       />
-    </Card>
+    </Section>
   );
 };
 

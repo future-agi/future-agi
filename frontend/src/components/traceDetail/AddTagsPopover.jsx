@@ -7,7 +7,7 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { enqueueSnackbar } from "notistack";
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
-import TagInput from "./TagInput";
+import ProjectTagInput from "./ProjectTagInput";
 
 const AddTagsPopover = ({
   anchorEl,
@@ -15,6 +15,7 @@ const AddTagsPopover = ({
   onClose,
   traceId,
   spanId,
+  projectId,
   bulkItems,
   currentTags = [],
   onSuccess,
@@ -120,7 +121,7 @@ const AddTagsPopover = ({
       onClose={onClose}
       anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
       transformOrigin={{ vertical: "top", horizontal: "right" }}
-      slotProps={{ paper: { sx: { width: 300, p: 1.5, mt: 0.5 } } }}
+      slotProps={{ paper: { sx: { width: 320, p: 1.5, mt: 0.5 } } }}
     >
       <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
         {isBulk ? `Add tags to ${items.length} items` : "Tags"}
@@ -141,13 +142,14 @@ const AddTagsPopover = ({
         </Stack>
       )}
 
-      <TagInput
+      <ProjectTagInput
+        projectId={projectId}
         onAdd={handleAdd}
         existingNames={tags.map((t) => t.name)}
         disabled={isPending}
       />
 
-      <Typography sx={{ fontSize: 10, color: "text.disabled", mt: 0.75 }}>
+      <Typography sx={{ fontSize: 12, color: "text.disabled", mt: 0.75 }}>
         {isBulk
           ? "Tags will be added to every selected item"
           : "Double-click name to rename · Click dot to change color"}
@@ -162,6 +164,8 @@ AddTagsPopover.propTypes = {
   onClose: PropTypes.func.isRequired,
   traceId: PropTypes.string,
   spanId: PropTypes.string,
+  // Project whose existing tags are suggested while typing.
+  projectId: PropTypes.string,
   bulkItems: PropTypes.arrayOf(
     PropTypes.shape({
       id: PropTypes.string.isRequired,

@@ -22,7 +22,10 @@ from tracer.selectors.trace_filter_reads import (
     read_bounded_filter_page,
 )
 from tracer.services.clickhouse.page_dedup import paginate_deduped
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _unix_microseconds,
+)
 from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
@@ -55,6 +58,59 @@ from tracer.tests.test_trace_root_physical_replay import (
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 START = datetime(2025, 1, 1)
 END = START + timedelta(days=365)
+_DISPLAY_TRACE_NAME = "coalesce(nullIf(trace_name, ''), name, '')"
+
+
+def _no_simulation_calls(organization: Any, memo: dict | None = None) -> bool:
+    """``organization_has_calls`` of an organization with no simulation call:
+    ``True`` only where the organization is unknown, as the lookup itself
+    answers without asking."""
+    return organization is None
+
+
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The list views ask whether the request's organization has a simulation
+    call, which decides whether a page's traces are read for the recording
+    gate. The organizations here have no database behind them, so the lookup
+    answers as for one with no call."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        _no_simulation_calls,
+    )
+
+
+def _no_evidence_execute(sent: list[tuple[Any, ...]] | None = None) -> Any:
+    """Stands in for ``simulation_recordings.evidence_execute``: the size probe
+    finds one row of each trace it lists, and the evidence statement finds
+    nothing in it, so every trace of the page is served as stored. Each
+    statement is recorded in ``sent`` when given."""
+
+    def execute(
+        sql: str,
+        params: dict[str, Any],
+        statement_settings: dict[str, Any],
+        timeout_ms: int,
+    ) -> list[dict[str, Any]]:
+        if sent is not None:
+            sent.append((sql, params, statement_settings, timeout_ms))
+        keys = [(project, trace) for project, trace in params["ev_pairs"] if trace]
+        if "AS ev_rows" in sql:
+            return [
+                {"ev_project_id": project, "ev_trace_id": trace, "ev_rows": 1}
+                for project, trace in keys
+            ]
+        return [
+            {
+                "ev_project_id": project,
+                "ev_trace_id": trace,
+                "evidence_rows": 0,
+                "evidence": [],
+            }
+            for project, trace in keys
+        ]
+
+    return execute
 
 
 def test_bounded_selector_operational_limits_are_settings_backed():
@@ -105,6 +161,27 @@ def _time_filter(start: datetime = START, end: datetime = END) -> dict[str, Any]
 
 def _short_time_filter() -> dict[str, Any]:
     return _time_filter(start=END - timedelta(minutes=30), end=END)
+
+
+@pytest.mark.parametrize("seconds", [12, 300, 301])
+def test_runtime_cohort_slice_hints_fit_the_bounded_reader(seconds):
+    width = timedelta(seconds=seconds)
+    filters = [
+        _time_filter(start=END - width, end=END),
+        {
+            "column_id": "skill.trace_cohort",
+            "filter_config": {
+                "col_type": "SKILL",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "a" * 64,
+            },
+        },
+    ]
+    builder = TraceListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
+    expected = width if seconds >= 300 else None
+    assert builder.recommended_filter_initial_slice_width() == expected
+    assert builder.recommended_filter_max_slice_width() == expected
 
 
 @pytest.mark.parametrize(
@@ -935,7 +1012,7 @@ def test_structural_end_user_id_candidate_seed_uses_direct_uuid_predicate(
         slice_end=END,
         limit=26,
     )
-    candidate_sql = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    candidate_sql = sql.split("SELECT trace_id, start_time", 1)[0]
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_seed_proves_result_order() is True
@@ -1235,15 +1312,19 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_candidate_seed_proves_result_order() is True
+    # The relation is scoped to the requested root window, so one statement
+    # avoids rereading the same project spans across sparse slices.
     assert builder.recommended_filter_initial_slice_width() == END - START
     assert builder.recommended_filter_max_slice_width() == END - START
     assert config_manager.filter.call_count == 0
     assert not builder.supports_filter_root_time_discovery()
 
-    # Candidate discovery uses the complete latest/live relation with the
-    # endpoint's already-resolved project config set. There is no relation
-    # population LIMIT; only the semantic version collapse and ordered root
-    # page limit remain.
+    # Candidate discovery uses the latest/live relation with the endpoint's
+    # already-resolved project config set, bounded by the seed's own root
+    # slice: spans of that slice only, and evals of traces rooted in it. No
+    # eval date bound: an eval may be written any time relative to its root.
+    # There is no relation population LIMIT; only the semantic version
+    # collapse and ordered root page limit remain.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in seed_sql
     assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in seed_sql
     assert "ORDER BY eval_scan._version DESC" in seed_sql
@@ -1251,6 +1332,24 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     assert "latest_eval.is_deleted = 0" in seed_sql
     assert "sp.project_id = %(project_id)s" in seed_sql
     assert "eval_scan.created_at >=" not in seed_sql
+    assert (
+        "AND eval_scan.trace_id IN (SELECT toUUIDOrZero(eval_root.trace_id) "
+        "FROM spans AS eval_root PREWHERE eval_root.project_id = %(project_id)s "
+        "AND eval_root.is_deleted = 0 "
+        "AND (eval_root.parent_span_id IS NULL OR eval_root.parent_span_id = '') "
+        "AND eval_root.start_time >= "
+        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND eval_root.start_time < "
+        "fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s))"
+    ) in seed_sql
+    assert (
+        "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND sp.start_time < fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s)"
+    ) in seed_sql
+    assert (
+        seed_params["has_eval_root_start_us_2"] == seed_params["filter_slice_start_us"]
+    )
+    assert seed_params["has_eval_root_end_us_3"] == seed_params["filter_slice_end_us"]
     assert "candidate_trace_ids" not in seed_sql
     assert "ORDER BY start_time DESC, trace_id DESC" in seed_sql
     assert "LIMIT 1 BY trace_id" in seed_sql
@@ -1265,6 +1364,8 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     # classifier repeats the same project-safe relation for publication.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in match_sql
     assert "toString(eval_scan.trace_id) IN %(candidate_trace_ids)s" in match_sql
+    assert "AND sp.trace_id IN %(candidate_trace_ids)s" in match_sql
+    assert "has_eval_root_start_us" not in match_sql
     assert "LIMIT 1 BY eval_scan.id" in match_sql
     assert "latest_eval.is_deleted = 0" in match_sql
     assert match_params["project_eval_cfg_1"] == (config_id,)
@@ -3400,7 +3501,7 @@ def test_org_trace_builder_keeps_project_in_seed_classifier_and_page_keys() -> N
         in normalized_anchor_sql
     )
     assert "LIMIT 1 BY project_id, trace_id" in normalized_anchor_sql
-    assert "SELECT project_id, trace_id, id AS root_span_id" in ordered_sql
+    assert "SELECT project_id, trace_id, start_time" in ordered_sql
     assert (
         "ORDER BY start_time DESC, trace_id DESC, toString(project_id) DESC"
         in ordered_sql
@@ -3470,7 +3571,7 @@ def test_span_match_compiles_typed_map_json_and_multi_filter_at_latest_state() -
     assert params["latest_filter_key_2"] == "quality"
     assert params["latest_filter_key_3"] == "reviewed"
     assert "JSONExtractString(span_attributes_raw, 'raw_log', 'type')" in sql
-    assert "argMax(is_deleted, _peerdb_version)" in sql
+    assert "argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted" in sql
     assert "latest_column_value_0" in sql
     assert "latest_attr_exists_1" in sql
     assert "latest_attr_exists_2" in sql
@@ -3798,9 +3899,9 @@ def test_trace_mixed_root_and_any_span_filters_keep_distinct_scopes() -> None:
     )
     match_sql, params = builder.build_filter_match_query(["trace-a"])
 
-    assert "lowerUTF8(toString(trace_name))" not in seed_sql
+    assert "latest_filter_param_0" not in seed_sql
     assert "has(span_attr_str.keys, %(latest_filter_key_1)s)" in seed_sql
-    assert "argMax(trace_name, _peerdb_version)" in match_sql
+    assert f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)" in match_sql
     assert "mapContains(span_attr_str, %(latest_filter_key_1)s)" in match_sql
     assert params["latest_filter_param_0"] == "café"
     assert params["latest_filter_param_1"] == "rejected"
@@ -4771,7 +4872,7 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     match_sql, match_params = builder.build_filter_match_query(["trace-a"])
 
     literal_seed = (
-        "positionUTF8(lowerUTF8(toString(trace_name)), "
+        f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME})), "
         "lowerUTF8(toString(%(latest_filter_param_0)s))) > 0"
     )
     literal_latest = (
@@ -4780,7 +4881,8 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     )
     assert literal_seed in seed_sql
     assert literal_latest in match_sql
-    assert "argMax(trace_name, _peerdb_version) AS latest_column_value_0" in match_sql
+    latest_value = f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)"
+    assert f"{latest_value} AS latest_column_value_0" in match_sql
     assert seed_params["latest_filter_param_0"] == "100%_D"
     assert match_params["latest_filter_param_0"] == "100%_D"
     assert "ILIKE" not in seed_sql + match_sql
@@ -4814,7 +4916,7 @@ def test_trace_search_and_any_span_filter_share_bounded_classifier() -> None:
     # a root predicate, so it belongs in the ordered-root seed and classifier.
     assert "has(span_attr_str.keys, %(latest_filter_key_0)s)" in anchor_sql
     assert "latest_filter_param_1" not in anchor_params
-    assert "positionUTF8(lowerUTF8(toString(trace_name))" in ordered_sql
+    assert f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME}))" in ordered_sql
     assert ordered_params["latest_filter_param_1"] == "SyntheticAgent"
     assert "latest_attr_value_0" in match_sql
     assert "latest_column_value_1" in match_sql
@@ -5063,8 +5165,17 @@ def test_observe_trace_list_uses_v2_builder_when_routing_is_disabled() -> None:
 )
 @pytest.mark.parametrize("row_count", [1, 201])
 def test_trace_list_nonempty_page_enrichments_share_wall_budget(
-    row_count: int,
+    row_count: int, monkeypatch
 ) -> None:
+    _check_page_enrichments(
+        row_count, monkeypatch=monkeypatch, expect_offer=row_count == 1
+    )
+
+
+def _check_page_enrichments(
+    row_count, *, monkeypatch, expect_offer, offer_query=None, time_filters=None
+):
+    from tracer.tests.test_skill_probe_deadline import _record_native_probe
     from tracer.views.trace import (
         TRACE_LIST_CANDIDATE_DEADLINE_MS,
         TRACE_LIST_ENRICHMENT_CHUNK_SIZE,
@@ -5075,6 +5186,15 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
         TraceView,
     )
 
+    # The page's organization below has no database behind it, so its
+    # simulation-call lookup answers as for one with no call; callers in
+    # other modules do not have this module's fixture.
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        _no_simulation_calls,
+    )
+    time_filters = [_short_time_filter()] if time_filters is None else time_filters
+    lower, upper = BaseQueryBuilder.parse_time_range(time_filters, strict=True)
     started = END - timedelta(minutes=1)
     rows = [
         {
@@ -5107,8 +5227,62 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
     )
 
     class RecordingAnalytics:
+        supports_per_query_read_settings = True
+
         def __init__(self):
             self.calls = []
+            self.ch_client = _record_native_probe(
+                monkeypatch, self.send_probe
+            ).ch_client
+            # Record the same caller-side settings and timeout as the ordinary
+            # enrichments; the native client separately clamps the packet cap.
+            dispatch = self.ch_client.execute_read_with_progress
+
+            def record(query, params, **kwargs):
+                self.calls.append((params, kwargs["timeout_ms"], kwargs["settings"]))
+                return dispatch(query, params, **kwargs)
+
+            monkeypatch.setattr(self.ch_client, "execute_read_with_progress", record)
+
+        def send_probe(self, query, params, server_cap_seconds):
+            assert 0 < server_cap_seconds * 1000 <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+            if "skill_page_size" in params:
+                assert params["skill_window_start_us"] == _unix_microseconds(lower)
+                assert params["skill_window_end_us"] == _unix_microseconds(upper)
+                data = (
+                    offer_query(query, params, server_cap_seconds)
+                    if offer_query
+                    else (
+                        [
+                            {
+                                "project_id": PROJECT_ID,
+                                "trace_id": "trace-0",
+                                "id": "load",
+                            }
+                        ]
+                        if expect_offer
+                        else []
+                    )
+                )
+            elif query.startswith("SELECT 1 FROM ("):
+                from tracer.tests.test_skill_filters import assert_skill_span_source
+
+                if "skill_replay_keys" not in params:
+                    assert_skill_span_source(query)
+                else:
+                    assert "skill_load_days AS" in query
+                assert params["project_id"] == PROJECT_ID
+                assert params["skill_window_start_us"] == _unix_microseconds(lower)
+                assert params["skill_window_end_us"] == _unix_microseconds(upper)
+                assert "LIMIT 1" in query
+                data = (
+                    offer_query(query, params, server_cap_seconds)
+                    if offer_query
+                    else ([{"1": 1}] if expect_offer else [])
+                )
+            else:
+                raise AssertionError("Unexpected skill probe statement")
+            return data
 
         def execute_ch_query(self, query, params, *, timeout_ms, settings):
             self.calls.append((params, timeout_ms, settings))
@@ -5163,12 +5337,13 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
             project_id=PROJECT_ID,
             validated_data={
                 "filters": [
-                    _short_time_filter(),
+                    *time_filters,
                     _attribute_filter("final_status", "Rejected"),
                 ],
                 "page_number": 0,
                 "page_size": row_count,
                 "allow_sampled": True,
+                "include_skill_links": True,
             },
             analytics=analytics,
             org_project_ids=None,
@@ -5182,7 +5357,12 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
     expected_chunks = (
         row_count + TRACE_LIST_ENRICHMENT_CHUNK_SIZE - 1
     ) // TRACE_LIST_ENRICHMENT_CHUNK_SIZE
-    assert payload["metadata"]["query_count"] == 2 * expected_chunks + 2
+    probe_calls = sum(
+        "skill_window_start_us" in params for params, _, _ in analytics.calls
+    )
+    assert probe_calls >= 1
+    assert payload["metadata"]["query_count"] == 2 * expected_chunks + 2 + probe_calls
+    assert payload["metadata"]["skill_links_exist"] is expect_offer
     assert 0 <= payload["metadata"]["query_elapsed_ms"] < 3_000
     assert (
         bounded_read.call_args.kwargs["deadline_ms"] <= TRACE_LIST_CANDIDATE_DEADLINE_MS
@@ -5193,7 +5373,7 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
         == settings.INTERACTIVE_READ_DEFAULT_WALL_MS
     )
     assert TRACE_LIST_ENRICHMENT_MAX_WORKERS == 2
-    assert len(analytics.calls) == 2 * expected_chunks + 1
+    assert len(analytics.calls) == 2 * expected_chunks + 1 + probe_calls
     content_chunks = [
         params["content_trace_ids"]
         for params, _timeout_ms, _settings in analytics.calls
@@ -5925,7 +6105,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -5938,9 +6118,7 @@ def test_non_observe_trace_list_uses_v2_builder_without_routing_config() -> None
             return_value=bounded,
         ) as bounded_read,
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         omitted_status, omitted_payload = view._list_traces_clickhouse(
             request,
@@ -6105,7 +6283,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
 
     analytics = CapturingAnalytics()
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6118,9 +6296,7 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
             return_value=bounded,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         status_name, payload = view._list_traces_clickhouse(
             request,
@@ -6184,7 +6360,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -6194,9 +6370,7 @@ def test_eval_task_trace_list_incomplete_page_fails_closed_before_enrichment() -
             return_value=incomplete,
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,
@@ -6454,6 +6628,7 @@ def test_non_observe_span_list_uses_direct_v2_builder_without_dispatch() -> None
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "SPAN_LIST"},
 )
 def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
+    from tracer.services import simulation_recordings
     from tracer.views.observation_span import (
         SPAN_LIST_CANDIDATE_DEADLINE_MS,
         SPAN_LIST_ENRICHMENT_TIMEOUT_MS,
@@ -6526,6 +6701,7 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
         organization=organization,
         user=SimpleNamespace(organization=organization),
     )
+    sent: list[tuple[Any, ...]] = []
 
     with (
         mock.patch("tracer.views.observation_span.CustomEvalConfig") as eval_config,
@@ -6537,6 +6713,16 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded,
         ) as bounded_read,
+        # An organization with simulation calls, so the page's trace is read
+        # for the recording gate; the trace store finds nothing in it.
+        mock.patch(
+            "simulate.utils.recording_visibility.organization_has_calls",
+            return_value=True,
+        ),
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(sent),
+        ),
     ):
         eval_config.objects.filter.return_value.select_related.return_value = []
         status_name, payload = view._list_spans_clickhouse(
@@ -6561,7 +6747,9 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert payload["table"][0]["_version"] == "1"
     assert payload["table"][0]["observation_type"] == "llm"
     assert payload["table"][0]["service_name"] == "test-service"
-    assert payload["metadata"]["query_count"] == 2
+    # The page read, its content, and the evidence read's size probe and
+    # evidence statement.
+    assert payload["metadata"]["query_count"] == 4
     assert 0 <= payload["metadata"]["query_elapsed_ms"] < SPAN_LIST_WALL_DEADLINE_MS
     assert (
         bounded_read.call_args.kwargs["deadline_ms"] <= SPAN_LIST_CANDIDATE_DEADLINE_MS
@@ -6569,9 +6757,26 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert bounded_read.call_args.kwargs.get("retry_wide_read_budget", False) is False
     assert SPAN_LIST_CANDIDATE_DEADLINE_MS <= SPAN_LIST_WALL_DEADLINE_MS
     assert SPAN_LIST_ENRICHMENT_TIMEOUT_MS <= SPAN_LIST_WALL_DEADLINE_MS
-    assert len(analytics.calls) == 1
-    assert 0 < analytics.calls[0][1] <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-    assert analytics.calls[0][2] == SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
+    # The page content, under the list's read deadline and read settings.
+    [content] = analytics.calls
+    assert 0 < content[1] <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+    assert content[2] == SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
+    # The page's trace, read for the recording gate in its own statements: a
+    # size probe, then the evidence statement, each listing the one trace,
+    # with their own settings, under what is left of the list's wall.
+    assert [sql for sql, *_ in sent] == [
+        simulation_recordings.probe_statement(),
+        simulation_recordings.evidence_statement(simulation_recordings.EVIDENCE_CAP),
+    ]
+    own_settings = simulation_recordings.evidence_statement_settings(1)
+    for _sql, params, statement_settings, timeout_ms in sent:
+        assert params == {
+            "ev_projects": (PROJECT_ID,),
+            "ev_traces": ("trace-a",),
+            "ev_pairs": ((PROJECT_ID, "trace-a"), ("", "")),
+        }
+        assert statement_settings == own_settings
+        assert 0 < timeout_ms <= SPAN_LIST_WALL_DEADLINE_MS
 
 
 @override_settings(
@@ -8099,6 +8304,21 @@ def test_numbered_page_budget_can_reserve_a_speculative_anchor_query() -> None:
     )
 
 
+def test_voice_delegate_filters_the_stored_trace_name() -> None:
+    builder = VoiceCallListQueryBuilder(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=30,
+        filters=[_time_filter()],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    )
+
+    delegate = builder._bounded_delegate()
+
+    assert delegate._use_display_trace_name is False
+
+
 def test_voice_numbered_page_ceiling_is_deterministic() -> None:
     builder = VoiceCallListQueryBuilder(
         project_id=PROJECT_ID,
@@ -8652,6 +8872,10 @@ def test_observe_span_long_filter_cursor_reaches_bounded_reader() -> None:
     assert response[0] == "ok"
     bounded_reader.assert_called_once()
     assert bounded_reader.call_args.kwargs["bounded_continuation"] is True
+    assert bounded_reader.call_args.kwargs["carry_continuation_slice_width"] is True
+    assert bounded_reader.call_args.kwargs["carried_slice_width_cap"] == timedelta(
+        hours=4
+    )
     assert bounded_reader.call_args.kwargs.get("retry_wide_read_budget", False) is False
     analytics.execute_ch_query.assert_not_called()
 
@@ -9964,6 +10188,12 @@ def test_voice_first_page_explicit_sample_hydrates_only_proven_rows() -> None:
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded_page,
         ) as bounded_reader,
+        # The request names no organization, so the page's traces are read
+        # for the recording gate; the trace store finds nothing in them.
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(),
+        ),
     ):
         response = view._list_voice_calls_clickhouse(
             SimpleNamespace(query_params={"allow_sampled": "true"}),
@@ -10071,6 +10301,12 @@ def test_voice_page_size_500_hydrates_content_in_bounded_batches() -> None:
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded_page,
+        ),
+        # The request names no organization, so the page's traces are read
+        # for the recording gate; the trace store finds nothing in them.
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            _no_evidence_execute(),
         ),
     ):
         response = view._list_voice_calls_clickhouse(
@@ -10423,6 +10659,226 @@ def test_voice_content_hydration_rejects_equal_count_identity_mismatch(
     assert response[1][0] == 503
     analytics.execute_ch_query.assert_called_once()
     process_raw_logs.assert_not_called()
+
+
+def _trace_list_content(
+    query: str, params: dict[str, Any] | None = None, **_kwargs: Any
+) -> Any:
+    """The content of each trace a trace list hydrates; nothing for its other
+    reads."""
+    params = params or {}
+    identities = params.get("content_root_identities") or ()
+    rows = [
+        {
+            "trace_id": identity[1],
+            "input": "in",
+            "output": "out",
+            "trace_tags": [],
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+            "attributes_extra": "{}",
+            "metadata": "{}",
+        }
+        for identity in identities
+    ]
+    data = mock_content_rows(rows, params) if identities else []
+    return QueryResult(data, len(data), "clickhouse", 0.0)
+
+
+def _trace_list_page(surface: str) -> Any:
+    """One page holding the trace ``trace-gated`` from a trace list: the
+    traces of a session (``list_traces_of_session``) or of a project version
+    (``list_traces``)."""
+    from tracer.views.trace import TraceView
+
+    view = TraceView.__new__(TraceView)
+    view._gm = SimpleNamespace(
+        success_response=lambda payload: ("ok", payload),
+        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+    )
+    organization = SimpleNamespace(id="org-a")
+    request = SimpleNamespace(
+        organization=organization,
+        # An organization Admin: with no workspace selected, the request reads
+        # the project versions of every workspace in its organization.
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda org: True,
+        ),
+        query_params={},
+    )
+    view.request = request
+    page = replace(
+        _complete_empty_page(),
+        rows=[
+            complete_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": "trace-gated",
+                    "root_span_id": "root-gated",
+                    "start_time": END - timedelta(minutes=1),
+                },
+                project_id=PROJECT_ID,
+            )
+        ],
+        rows_returned=1,
+        total_rows_lower_bound=1,
+        query_count=1,
+    )
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.side_effect = _trace_list_content
+    with (
+        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=page,
+        ),
+    ):
+        project_version.objects.get.return_value = SimpleNamespace(
+            project_id=PROJECT_ID
+        )
+        in_scope = project_version.no_workspace_objects.filter.return_value
+        in_scope.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        if surface == "traces_of_session":
+            return view._list_traces_of_session_clickhouse(
+                request,
+                project_id=PROJECT_ID,
+                validated_data={
+                    "filters": [
+                        _short_time_filter(),
+                        _attribute_filter("final_status", "Rejected"),
+                    ],
+                    "page_number": 0,
+                    "page_size": 25,
+                    "allow_sampled": True,
+                },
+                analytics=analytics,
+                org_project_ids=None,
+                org=organization,
+            )
+        return view._list_traces_clickhouse(
+            request,
+            "00000000-0000-4000-8000-000000000099",
+            analytics,
+            {
+                "filters": [
+                    _time_filter(),
+                    _attribute_filter("final_status", "Rejected"),
+                ],
+                "sort_params": [],
+                "page_number": 0,
+                "page_size": 25,
+                "allow_sampled": True,
+            },
+        )
+
+
+@override_settings(
+    CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
+)
+@pytest.mark.parametrize("surface", ["traces_of_session", "project_version"])
+@pytest.mark.parametrize(
+    "lookup", ["organization_has_calls", "resolve_provider_call_ids"]
+)
+def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
+    surface: str, lookup: str, monkeypatch
+) -> None:
+    """A recording lookup of the page's gate that fails (whether the
+    organization has a simulation call, or which calls the page's rows name)
+    leaves the page with no recording verdict: the list answers 503 and
+    serves no row."""
+    from django.db import OperationalError
+
+    asked = []
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        asked.append(lookup)
+        raise OperationalError("recording lookup timed out")
+
+    monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    response = _trace_list_page(surface)
+
+    assert asked == [lookup]
+    assert response[0] == "error"
+    assert response[1][0] == 503
+    assert response[2] == {"code": "service_unavailable"}
+    assert "trace-gated" not in repr(response)
+
+
+@pytest.mark.parametrize(
+    ("lookup", "failing_call"),
+    [
+        ("organization_has_calls", 1),
+        ("resolve_provider_call_ids", 1),
+        ("resolve_provider_call_ids", 2),
+    ],
+    ids=["organization", "trace-gate", "row-gate"],
+)
+def test_voice_list_is_unavailable_where_a_recording_lookup_fails(
+    lookup: str, failing_call: int, monkeypatch
+) -> None:
+    """A recording lookup that fails, the conversation trace gate's or each
+    call's own gate's, leaves the page with no recording verdict: the voice
+    list answers 503 and serves no call."""
+    from django.db import OperationalError
+
+    asked = []
+
+    def lookup_stand_in(*_args: Any, **_kwargs: Any) -> Any:
+        asked.append(lookup)
+        if len(asked) == failing_call:
+            raise OperationalError("recording lookup timed out")
+        return {}
+
+    monkeypatch.setattr(
+        f"simulate.utils.recording_visibility.{lookup}", lookup_stand_in
+    )
+    page_rows = _voice_hydration_rows(2)
+    row_by_span_id = {row["span_id"]: row for row in page_rows}
+
+    def hydrate(_query, params, **_kwargs):
+        rows = [
+            _voice_root_row(
+                {
+                    "project_id": PROJECT_ID,
+                    "trace_id": row_by_span_id[identity[2]]["trace_id"],
+                    "span_id": identity[2],
+                    "start_time": row_by_span_id[identity[2]]["start_time"],
+                    "span_attributes": "{}",
+                    "attrs_string": {},
+                    "attrs_number": {},
+                    "attrs_bool": {},
+                    "provider": "vapi",
+                }
+            )
+            for identity in params["content_root_identities"]
+        ]
+        return QueryResult(
+            data=rows,
+            row_count=len(rows),
+            backend_used="clickhouse",
+            query_time_ms=1.0,
+        )
+
+    response, _analytics, _process_raw_logs = _run_voice_hydration_case(
+        page_rows, hydrate
+    )
+
+    assert asked == [lookup] * failing_call
+    assert response[0] == "error"
+    assert response[1][0] == 503
+    assert response[2] == {"code": "service_unavailable"}
+    assert not any(row["trace_id"] in repr(response) for row in page_rows)
 
 
 def test_voice_content_hydration_does_not_split_a_later_timeout() -> None:
@@ -10778,7 +11234,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
     analytics = mock.MagicMock()
 
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as project_version,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -10788,9 +11244,7 @@ def test_prototype_trace_page_depth_is_typed_422_without_ch_enrichment() -> None
             return_value=_page_depth_exceeded_page(),
         ),
     ):
-        project_version.objects.get.return_value = SimpleNamespace(
-            project_id=PROJECT_ID
-        )
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         response = view._list_traces_clickhouse(
             request,
@@ -11441,6 +11895,79 @@ def test_empty_cursor_carries_adaptive_slice_growth_across_requests() -> None:
     assert second.continuation_slice_start == END - timedelta(hours=7)
     assert second.continuation_slice_end == END - timedelta(hours=3)
     assert second.continuation_before_start_time is None
+
+
+@pytest.mark.parametrize(
+    ("cap", "expected_width"),
+    [(None, timedelta(days=2)), (timedelta(hours=4), timedelta(hours=4))],
+)
+def test_carried_slice_without_a_width_policy_is_capped_when_asked(
+    cap, expected_width
+) -> None:
+    """A builder with no seed width policy replays a carried slice verbatim.
+
+    The caller's cap keeps that first, unmeasured statement within the width a
+    policy lane may read; the older remainder is the next contiguous slice.
+    """
+
+    request_start = END - timedelta(days=365)
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [],
+        start=request_start,
+        end=END,
+        match_rows=[],
+        recommended_batch_size=2,
+        recommended_seed_batch_size=2,
+    )
+    assert getattr(builder, "filter_seed_width_policy", lambda: None)() is None
+    executor = _FakeExecutor(builder)
+    carried_end = END - timedelta(days=3)
+    page = read_bounded_filter_page(
+        builder=builder,
+        analytics=executor,
+        filters=[_time_filter(request_start, END)],
+        key_field="id",
+        page_number=0,
+        page_size=2,
+        deadline_ms=8_000,
+        max_seed_attempts=1,
+        max_candidates=2,
+        max_query_count=50,
+        classify_batch_size=2,
+        include_incomplete_rows=True,
+        bounded_continuation=True,
+        carry_continuation_slice_width=True,
+        carried_slice_width_cap=cap,
+        continuation_slice_start=carried_end - timedelta(days=2),
+        continuation_slice_end=carried_end,
+    )
+
+    first_seed = executor.calls[0][1]
+    assert first_seed["slice_end"] == carried_end
+    assert first_seed["slice_end"] - first_seed["slice_start"] == expected_width
+    # The uncovered older part is not skipped: the next slice starts where this
+    # one ended.
+    assert page.continuation_slice_end == first_seed["slice_start"]
+
+
+def test_carried_slice_width_cap_must_be_positive() -> None:
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [], start=END - timedelta(days=1), end=END, match_rows=[]
+    )
+    with pytest.raises(ValueError, match="carried slice width cap"):
+        read_bounded_filter_page(
+            builder=builder,
+            analytics=_FakeExecutor(builder),
+            filters=[_time_filter(END - timedelta(days=1), END)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=8_000,
+            include_incomplete_rows=True,
+            bounded_continuation=True,
+            carry_continuation_slice_width=True,
+            carried_slice_width_cap=timedelta(0),
+        )
 
 
 def test_cursor_seed_uses_page_sentinel_and_ten_candidate_classify_batches() -> None:

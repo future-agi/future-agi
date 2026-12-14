@@ -18,8 +18,15 @@ class Workspace(BaseModel):
     )
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
+    allow_production_scenarios = models.BooleanField(default=True, db_default=True)
+    # Deleting the account that created a workspace keeps the workspace and
+    # everyone's memberships in it; only this link is cleared.
     created_by = models.ForeignKey(
-        "accounts.User", on_delete=models.CASCADE, related_name="created_workspaces"
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_workspaces",
     )
 
     class Meta:
@@ -43,7 +50,6 @@ class Workspace(BaseModel):
 
 
 class WorkspaceMembership(BaseModel):
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         Workspace, on_delete=models.CASCADE, related_name="memberships"
@@ -85,9 +91,10 @@ class WorkspaceMembership(BaseModel):
     )
     granted_at = models.DateTimeField(auto_now_add=True, null=True)
 
+    # Removing the inviter keeps the membership, like ``granted_by``.
     invited_by = models.ForeignKey(
         "accounts.User",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="invited_workspace_members",

@@ -1,12 +1,12 @@
+import SideDrawer from "src/components/side-drawer";
 import {
+  Alert,
   Box,
   Button,
-  Drawer,
   IconButton,
   Tab,
   Tabs,
   Typography,
-  useTheme,
   Link,
 } from "@mui/material";
 import PropTypes from "prop-types";
@@ -25,6 +25,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import SdkInfoDialog from "./SdkInfoDialog";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDebounce } from "src/hooks/use-debounce";
 import { RESPONSE_CODES } from "src/utils/constants";
@@ -61,10 +62,11 @@ const CreateKnowledgeBaseDrawerChild = ({
   handleClose,
   name,
 }) => {
-  const theme = useTheme();
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   const [showSdkInfo, setShowSdkInfo] = useState(false);
 
@@ -257,7 +259,7 @@ const CreateKnowledgeBaseDrawerChild = ({
                 <Link
                   href="https://docs.futureagi.com/docs/knowledge-base"
                   underline="always"
-                  color="blue.500"
+                  color="status.info.fg"
                   target="_blank"
                   rel="noopener noreferrer"
                   fontWeight="fontWeightMedium"
@@ -279,7 +281,7 @@ const CreateKnowledgeBaseDrawerChild = ({
               onClick={handleConfirmCLose}
               sx={{ position: "absolute", top: "10px", right: "12px" }}
             >
-              <Iconify icon="mingcute:close-line" color="text.primary" />
+              <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
           </Box>
 
@@ -292,6 +294,14 @@ const CreateKnowledgeBaseDrawerChild = ({
               gap: "16px",
             }}
           >
+            {indexingUnavailable && (
+              <Alert
+                severity="warning"
+                data-testid="kb-indexing-readiness-notice"
+              >
+                {readiness.message}
+              </Alert>
+            )}
             <Box sx={{ display: "flex", gap: "16px", flexDirection: "column" }}>
               {!knowledgeId && (
                 // All fields Here
@@ -324,10 +334,7 @@ const CreateKnowledgeBaseDrawerChild = ({
                   onChange={(e, value) => {
                     setCurrentTab(value);
                   }}
-                  TabIndicatorProps={{
-                    style: { backgroundColor: theme.palette.primary.main },
-                  }}
-                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+                  sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider" }}
                 >
                   {tabItems.map((tab) => (
                     <Tab
@@ -335,19 +342,6 @@ const CreateKnowledgeBaseDrawerChild = ({
                       key={tab.value}
                       label={tab.label}
                       value={tab.value}
-                      sx={{
-                        paddingLeft: "24px",
-                        paddingRight: "24px",
-                        ...theme.typography["s1"],
-                        fontWeight: theme.typography["fontWeightSemiBold"],
-                        "&:not(.Mui-selected)": {
-                          color: "text.disabled", // Color for unselected tabs
-                          fontWeight: theme.typography["fontWeightMedium"],
-                        },
-                        ["&:not(:last-of-type)"]: {
-                          marginRight: "4px",
-                        },
-                      }}
                     />
                   ))}
                 </Tabs>
@@ -444,9 +438,6 @@ const CreateKnowledgeBaseDrawerChild = ({
               variant="contained"
               color="primary"
               onClick={handleSubmit(onCreate)}
-              sx={{
-                py: "8px",
-              }}
             >
               <Typography typography="s1" fontWeight={"fontWeightSemiBold"}>
                 {knowledgeId ? "Add" : "Create"}
@@ -544,10 +535,9 @@ const CreateKnowledgeBaseDrawer = ({
       handleClose();
     }
   };
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={handleConfirmCLose}
       PaperProps={{
@@ -555,8 +545,7 @@ const CreateKnowledgeBaseDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "570px",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -581,7 +570,7 @@ const CreateKnowledgeBaseDrawer = ({
         handleConfirmCLose={handleConfirmCLose}
         handleClose={handleClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

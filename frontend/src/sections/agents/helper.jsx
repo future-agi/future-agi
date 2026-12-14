@@ -14,7 +14,12 @@ import axios, { readQuery, endpoints } from "src/utils/axios";
 import { Box, Skeleton } from "@mui/material";
 import EvaluationCell from "src/sections/projects/LLMTracing/Renderers/EvaluationCell";
 import { evalColumnMinWidth } from "src/sections/projects/LLMTracing/evalCellModel";
-import { AGENT_TYPES, isLiveKitProvider, VOICE_TRANSPORT } from "./constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+  isLiveKitProvider,
+  VOICE_TRANSPORT,
+} from "./constants";
 import AnnotationHeaderCellRenderer from "./CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "./NewAnnotationCellRenderer";
 import {
@@ -226,6 +231,32 @@ export const createAgentDefinitionSchema = (options) => {
         }
       }
 
+      // A new LiveKit or phone agent's prompt is never read from the agent
+      // itself: its builds are written from this one. An empty one is refused
+      // above. An "others" agent is a phone agent only when it is reached by
+      // its number, with no assistant ID, as the server reads it. Saving an
+      // existing agent (one with an id) is checked as before.
+      const phoneTarget =
+        data.provider === "others" &&
+        data.voiceTransport === VOICE_TRANSPORT.TELEPHONY &&
+        !!data.contactNumber?.trim() &&
+        !data.assistantId?.trim();
+      const promptError =
+        !agentDefinitionId &&
+        !isSourceAgent &&
+        data.agentType === AGENT_TYPES.VOICE &&
+        (isLiveKitProvider(data.provider) || phoneTarget) &&
+        data.description
+          ? connectPromptError(data.description)
+          : null;
+      if (promptError) {
+        ctx.addIssue({
+          path: ["description"],
+          message: promptError,
+          code: z.ZodIssueCode.custom,
+        });
+      }
+
       if (isLiveKitProvider(data.provider)) {
         // A code agent only carries the word livekit; its credentials are not on this form.
         if (!isSourceAgent) {
@@ -404,7 +435,7 @@ export const defaultAgentDefinitionValues = {
 export const icon = (name) => (
   <SvgColor
     src={`/assets/icons/agent/${name}.svg`}
-    sx={{ width: 20, height: 20 }}
+    sx={{ width: 16, height: 16 }}
   />
 );
 
@@ -551,7 +582,7 @@ const LoadingSkeleton = () => {
       width="80%"
       sx={{
         mx: 1,
-        borderRadius: 0.5,
+        borderRadius: "4px",
       }}
       height={15}
     />
@@ -831,7 +862,8 @@ export const getCallLogsColumnDefs = (
       headerName: voiceColumnLabel("gen_ai.usage.total_tokens"),
       field: "gen_ai.usage.total_tokens",
       flex: 0,
-      minWidth: 220,
+      // Fit input, output, total, and icons without clipping leading digits.
+      minWidth: 300,
       cellRenderer: VoiceTokenCell,
     },
     {
@@ -1092,8 +1124,7 @@ export const useCallLogs = ({
         }
       : {
           retry: (failureCount, queryError) =>
-            !isListCursorContinuationLimitError(queryError) &&
-            failureCount < 1,
+            !isListCursorContinuationLimitError(queryError) && failureCount < 1,
         }),
   });
   return { queryKey, data, isLoading, error };
@@ -1212,17 +1243,20 @@ export const useCallExecutionDetail = (callExecutionId, enabled = false) => {
 // trace id can exist in several projects.
 export const useVoiceCallDetail = (
   traceId,
-  { enabled = false, projectId } = {},
+  { enabled = false, projectId, expectedSpanId } = {},
 ) => {
   return useQuery({
-    queryKey: projectId
-      ? ["voiceCallDetail", traceId, projectId]
-      : ["voiceCallDetail", traceId],
+    queryKey: expectedSpanId
+      ? ["voiceCallDetail", traceId, projectId, expectedSpanId]
+      : projectId
+        ? ["voiceCallDetail", traceId, projectId]
+        : ["voiceCallDetail", traceId],
     queryFn: () =>
       axios.get(endpoints.project.getVoiceCallDetail, {
         params: {
           trace_id: traceId,
           ...(projectId ? { project_id: projectId } : {}),
+          ...(expectedSpanId ? { expected_span_id: expectedSpanId } : {}),
         },
       }),
     enabled: !!traceId && enabled,

@@ -10,12 +10,18 @@ from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.query_builders.trace_usage import (
     USAGE_COLUMNS,
     usage_aggregate_sql,
+    usage_coverage_sql,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
+)
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_ONLY,
+    marked_row_sql,
 )
 
 
@@ -54,10 +60,11 @@ class ObserveUsageFilterBuilderV2(ClickHouseFilterBuilderV2):
         lhs = f"({identity})" if self._org_scoped else identity
         return f"""{lhs} IN (
             SELECT {identity} FROM (
-                SELECT project_id, trace_id, {usage_aggregate_sql()}
+                SELECT project_id, trace_id, {usage_aggregate_sql(coverage="usage_coverage")}
                 FROM (
                     SELECT id, parent_span_id, name, observation_type, project_id,
-                           cost, total_tokens, prompt_tokens, completion_tokens, trace_id
+                           cost, total_tokens, prompt_tokens, completion_tokens, trace_id,
+                           {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage
                     FROM spans FINAL
                     PREWHERE {self._project_scope_predicate()}
                         {self._candidate_filter("trace_id")}
@@ -112,6 +119,21 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         params.update(exclusion_params)
         time_condition = """start_time >= fromUnixTimestamp64Micro(%(usage_start_us)s)
             AND start_time < fromUnixTimestamp64Micro(%(usage_end_us)s)"""
+        sim_select = ""
+        sim_having = ""
+        if self.simulation_filter in (
+            SIMULATION_FILTER_EXCLUDE,
+            SIMULATION_FILTER_ONLY,
+        ):
+            sim_select = (
+                f",\n                        toUInt8({marked_row_sql(map_column='attrs_string')}) "
+                "AS is_sim_marked"
+            )
+            sim_having = (
+                " AND countIf(live.is_sim_marked = 1) = 0"
+                if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+                else " AND countIf(live.is_sim_marked = 1) > 0"
+            )
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""
         fields = [
@@ -151,9 +173,11 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     argMaxIf(tuple({root_fields}),
                         tuple(live.start_time, live.id, live.observation_type, live.service_name),
                         {root_condition}) AS root,
-                    {usage_aggregate_sql(prefix="live.")}
+                    {usage_aggregate_sql(prefix="live.", coverage="live.usage_coverage")}
                 FROM (
-                    SELECT {source_columns} FROM spans FINAL
+                    SELECT {source_columns},
+                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}
+                    FROM spans FINAL
                     PREWHERE {self.project_filter_sql()}
                         AND trace_id IN (
                             SELECT trace_id FROM spans
@@ -164,7 +188,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     WHERE is_deleted = 0
                 ) AS live
                 GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0
+                HAVING countIf({root_condition}) > 0{sim_having}
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """

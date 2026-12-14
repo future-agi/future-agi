@@ -2,9 +2,9 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -16,13 +16,10 @@ import (
 // and conversion/encoding memory, without serializing a second request body.
 // Old-generation attempts never reach conversion and never shrink this lease.
 func (s *Server) pricePreparedExport(ctx context.Context, td ptrace.Traces, held *exportWork) *rejection {
+	normalization.Prepare(td)
 	shape, err := scanPreparedTraces(td)
 	if err != nil {
-		var se *scanError
-		if errors.As(err, &se) {
-			return &rejection{reason: se.reason, tooLarge: se.tooLarge, msg: "prepared request: " + se.msg}
-		}
-		return &rejection{reason: "malformed", msg: err.Error()}
+		return scanRejection(err, "prepared_shape", -1)
 	}
 	if shape.rowJSONBytes > s.limits.maxEncoded {
 		return &rejection{reason: "stored_size", tooLarge: true, msg: fmt.Sprintf("payload too large: final authenticated row JSON is about %d MiB, over the %d MiB limit; send smaller batches", shape.rowJSONBytes>>20, s.limits.maxEncoded>>20)}
@@ -50,7 +47,9 @@ func (s *Server) pricePreparedExport(ctx context.Context, td ptrace.Traces, held
 // scanPreparedTraces uses the same row/curated accounting as the wire scanners
 // on already-leased pdata. No maps, strings or serialized payloads are built.
 // The original scan remains the high-water price for overwritten fields and
-// JSON-decoder temporaries; this pass adds only a larger final shape.
+// JSON-decoder temporaries; this pass adds only a larger final shape. Its span
+// attributes go through the same addKV, so a "metadata" string set or changed
+// before this pass gets the derived typed-entry bound (derivedMetadataBound).
 func scanPreparedTraces(td ptrace.Traces) (otlpShape, error) {
 	var s otlpShape
 	rss := td.ResourceSpans()
@@ -92,7 +91,7 @@ func scanPreparedTraces(td ptrace.Traces) (otlpShape, error) {
 					extra := spanEventJSON(int64(len(ev.Name())))
 					sp.json += extra
 					s.hotCopyBytes += extra
-					if err := s.pdataAttributes(ev.Attributes(), kvOther, nil, nil); err != nil {
+					if err := s.pdataAttributes(ev.Attributes(), kvEvent, nil, &sp); err != nil {
 						return s, err
 					}
 				}

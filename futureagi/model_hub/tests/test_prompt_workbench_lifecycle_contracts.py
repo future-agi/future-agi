@@ -565,6 +565,68 @@ def test_prompt_template_save_prompt_folder_rejects_other_workspace_folder(
 
 
 @pytest.mark.django_db
+def test_prompt_template_create_draft_rejects_other_workspace_folder(
+    auth_client, organization, workspace, user
+):
+    active_folder = PromptFolder.no_workspace_objects.create(
+        name="Prompt create-draft active folder",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    other_workspace = Workspace.objects.create(
+        name="Prompt create-draft other workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    other_folder = PromptFolder.no_workspace_objects.create(
+        name="Prompt create-draft hidden folder",
+        organization=organization,
+        workspace=other_workspace,
+        created_by=user,
+    )
+
+    hidden_folder_response = auth_client.post(
+        "/model-hub/prompt-templates/create-draft/",
+        {
+            "name": "Prompt create-draft hidden folder draft",
+            "prompt_config": [_prompt_config()],
+            "prompt_folder": str(other_folder.id),
+        },
+        format="json",
+    )
+
+    assert hidden_folder_response.status_code == 400
+    assert hidden_folder_response.json()["result"] == "Prompt folder not found"
+    assert not PromptTemplate.all_objects.filter(prompt_folder=other_folder).exists()
+    assert not PromptTemplate.all_objects.filter(
+        name="Prompt create-draft hidden folder draft"
+    ).exists()
+
+    active_folder_response = auth_client.post(
+        "/model-hub/prompt-templates/create-draft/",
+        {
+            "name": "Prompt create-draft active folder draft",
+            "prompt_config": [_prompt_config()],
+            "prompt_folder": str(active_folder.id),
+        },
+        format="json",
+    )
+
+    assert active_folder_response.status_code == 200
+    draft = PromptTemplate.all_objects.get(
+        id=active_folder_response.json()["result"]["id"]
+    )
+    assert draft.prompt_folder_id == active_folder.id
+    assert draft.organization_id == organization.id
+    assert PromptVersion.all_objects.filter(
+        original_template=draft, template_version="v1"
+    ).exists()
+
+
+@pytest.mark.django_db
 def test_prompt_template_stop_streaming_accepts_session_uuid_and_scopes_template(
     auth_client, organization, workspace, user, monkeypatch
 ):
