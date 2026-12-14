@@ -15,17 +15,25 @@ logger = structlog.get_logger(__name__)
 def queue_eval_only_rerun(experiment, eval_template_ids) -> str | None:
     """Show eval cells as loading and queue a rerun after output generation."""
     from model_hub.views.eval_runner import bulk_update_or_create_cells
-    from tfc.temporal.experiments import start_experiment_eval_rerun_workflow
-
-    snapshot = experiment.snapshot_dataset
-    if snapshot is None:
-        logger.warning(
-            "Cannot queue eval-only rerun without experiment snapshot",
-            experiment_id=str(experiment.id),
-        )
-        return None
+    from tfc.temporal.experiments import (
+        start_experiment_eval_rerun_workflow,
+        start_experiment_v2_workflow,
+    )
 
     ids = list(eval_template_ids)
+    snapshot = experiment.snapshot_dataset
+    if snapshot is None:
+        # No snapshot to scope the queued rerun to: fall back to the full V2
+        # workflow so the eval edit is not silently dropped.
+        logger.warning(
+            "No experiment snapshot for eval-only rerun; starting V2 workflow",
+            experiment_id=str(experiment.id),
+        )
+        return start_experiment_v2_workflow(
+            experiment_id=str(experiment.id),
+            rerun_eval_template_ids=[str(eval_id) for eval_id in ids],
+        )
+
     row_ids = list(
         Row.objects.filter(dataset=snapshot, deleted=False).values_list("id", flat=True)
     )

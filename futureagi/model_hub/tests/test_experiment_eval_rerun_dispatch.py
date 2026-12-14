@@ -260,3 +260,31 @@ def test_queue_eval_only_rerun_marks_snapshot_cells_running(
     assert not Cell.objects.filter(column=deleted_column).exists()
     assert not Cell.objects.filter(row=deleted_row).exists()
     _assert_eval_dispatch(experiment, metric.id, workflow_starts)
+
+
+def test_queue_eval_only_rerun_without_snapshot_falls_back_to_v2(
+    experiment, eval_template, workflow_starts, organization, workspace, user
+):
+    from model_hub.services.experiment_utils import queue_eval_only_rerun
+
+    main, eval_rerun = workflow_starts
+    main.return_value = "v2-workflow"
+    metric = UserEvalMetric.objects.create(
+        name="Snapshot-less eval",
+        dataset=experiment.dataset,
+        template=eval_template,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    experiment.snapshot_dataset = None
+    experiment.save(update_fields=["snapshot_dataset"])
+
+    workflow_id = queue_eval_only_rerun(experiment, [metric.id])
+
+    assert workflow_id == "v2-workflow"
+    main.assert_called_once_with(
+        experiment_id=str(experiment.id),
+        rerun_eval_template_ids=[str(metric.id)],
+    )
+    eval_rerun.assert_not_called()
