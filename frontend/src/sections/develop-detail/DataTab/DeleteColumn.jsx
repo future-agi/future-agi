@@ -5,8 +5,8 @@ import {
   DialogTitle,
   DialogActions,
   Button,
-  Typography,
   IconButton,
+  Typography,
   Box,
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";

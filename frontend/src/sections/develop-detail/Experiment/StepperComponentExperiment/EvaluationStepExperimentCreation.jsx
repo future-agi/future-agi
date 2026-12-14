@@ -989,6 +989,12 @@ const EvaluationStepExperimentCreation = ({
     });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const codeParams =
+      evalConfig.params && Object.keys(evalConfig.params).length > 0
+        ? evalConfig.params
+        : templateConfig.params && Object.keys(templateConfig.params).length > 0
+          ? templateConfig.params
+          : undefined;
     // options-truth L2 G8 (P6): the card re-reads what the editor saved
     // (threshold, judge model), and the run scores with the same values.
     const savedThreshold = Number(
@@ -1041,8 +1047,10 @@ const EvaluationStepExperimentCreation = ({
         ...thresholdOf,
         ...knobConfig,
         mapping: translated,
+        ...(codeParams ? { params: codeParams } : {}),
       },
       ...(errorLocalizer ? { errorLocalizer: true } : {}),
+      ...(codeParams ? { params: codeParams } : {}),
       templateDetails: evalConfig.evalTemplate,
       templateType: evalConfig.templateType,
       // L7c g7 (wiz:eval-step): the eval's type, so the one estimator

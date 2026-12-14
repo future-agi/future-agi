@@ -475,6 +475,7 @@ def build_eval_list_queryset(
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -491,14 +492,14 @@ def build_eval_list_queryset(
     elif owner_filter == "user":
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(user_q)
     else:
         # "all" - system evals (no workspace filter) + user evals (workspace filtered)
         system_q = Q(owner=OwnerChoices.SYSTEM.value)
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(system_q | user_q)
 
     # The creator each row shows; Created By filters and sorting read it.

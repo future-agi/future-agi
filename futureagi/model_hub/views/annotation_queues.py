@@ -89,6 +89,7 @@ from model_hub.serializers.annotation_queues import (
     QueueAgreementResponseSerializer,
     QueueAnalyticsResponseSerializer,
     QueueAnnotateDetailResponseSerializer,
+    QueueArchiveResponseSerializer,
     QueueAssignItemsResponseSerializer,
     QueueBulkRemoveItemsResponseSerializer,
     QueueBulkReviewItemsResponseSerializer,
@@ -140,8 +141,11 @@ from model_hub.services.bulk_selection import (
 from model_hub.utils.annotation_queue_helpers import (
     QUEUE_SOURCE_UNAVAILABLE,
     CollectorSourceCache,
+    QueueExportSourceUnavailable,
+    SourceProjectScopeTooLarge,
     SourceRecordingGate,
     SourceRecordingsUnavailable,
+    _queue_item_source_project_ids,
     annotation_answer_unchanged,
     assign_items_to_all_annotators,
     auto_assign_items,
@@ -166,6 +170,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
 )
+from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
@@ -1174,6 +1179,10 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
     if not item.organization_id:
         return
 
+    workspace_id = item.workspace_id
+    if workspace_id is None and item.queue_id:
+        workspace_id = item.queue.workspace_id
+
     payload = {
         "type": "annotation_discussion_updated",
         "data": {
@@ -1191,7 +1200,12 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
 
     def _send():
         try:
-            send_message_to_channel(item.organization_id, payload)
+            send_message_to_channel(
+                item.organization_id,
+                payload,
+                workspace_id=workspace_id,
+                workspace_scoped=True,
+            )
         except Exception:
             logger.exception(
                 "annotation_discussion_websocket_broadcast_failed",
@@ -2076,10 +2090,11 @@ def _serialize_eval_log(log):
     }
 
 
-def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
+def _eval_metrics_for_queue_items(
+    items, *, request=None, ch_cache=None, organization=None, workspace=None
+):
     from collections import defaultdict
 
-    from django.db.models import F
 
     if not items:
         return {}
@@ -2089,7 +2104,15 @@ def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
     span_item_ids = defaultdict(list)
     trace_item_ids = defaultdict(list)
     if ch_cache is None:
-        ch_cache = CollectorSourceCache.for_items(items, request=request)
+        ch_cache = CollectorSourceCache.for_items(
+            items, request=request, organization=organization, workspace=workspace
+        )
+    # A config-backed result is kept for an item only when it names the trace
+    # the item's own source sits on, and no live Trace row places that trace
+    # in another project (an eval config moved between projects keeps its old
+    # results).
+    expected_trace_by_item = {}
+    project_by_item = {}
     for item in items:
         if not queue_item_source_is_available(item, request=request, ch_cache=ch_cache):
             continue
@@ -2101,9 +2124,15 @@ def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
             span_item_ids[
                 (str(source.project_id), str(item.observation_span_id))
             ].append(item.id)
+            project_by_item[item.id] = str(source.project_id)
+            source_trace_id = getattr(source, "trace_id", None)
+            if source_trace_id:
+                expected_trace_by_item[item.id] = str(source_trace_id)
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
             source = ch_cache.trace_root(item.trace_id)
             trace_item_ids[(str(source.project_id), str(item.trace_id))].append(item.id)
+            project_by_item[item.id] = str(source.project_id)
+            expected_trace_by_item[item.id] = str(item.trace_id)
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
             and item.call_execution_id
@@ -2142,21 +2171,41 @@ def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
             trace__deleted=False,
         )
     seen_by_item = {item.id: set() for item in items}
-    eval_logs = list(
+    from django.db.models import OuterRef, Subquery
+
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
+
+    # Read the persisted PG span / trace fields by subquery, never by a join:
+    # a config-backed result on a collector-only span (no PG span row) must
+    # not be dropped by an inner join on the span table.
+    span_row = ObservationSpan.all_objects.filter(pk=OuterRef("observation_span_id"))
+    trace_row = Trace.all_objects.filter(pk=OuterRef("trace_id"))
+    export_fields = {
+        "_export_span_project_id": Subquery(span_row.values("project_id")[:1]),
+        "_export_span_deleted": Subquery(span_row.values("deleted")[:1]),
+        "_export_trace_project_id": Subquery(trace_row.values("project_id")[:1]),
+        "_export_trace_deleted": Subquery(trace_row.values("deleted")[:1]),
+        "_export_span_attributes": Subquery(span_row.values("span_attributes")[:1]),
+    }
+    config_logs = (
+        EvalLogger.no_workspace_objects.filter(eval_filter, config_scope, deleted=False)
+        .select_related("custom_eval_config")
+        .annotate(**export_fields)
+    )
+    configless_logs = (
         EvalLogger.no_workspace_objects.filter(
             eval_filter,
-            config_scope | (Q(custom_eval_config__isnull=True) & pg_source_scope),
+            pg_source_scope,
+            custom_eval_config__isnull=True,
             deleted=False,
         )
         .select_related("custom_eval_config")
-        .annotate(
-            _export_span_project_id=F("observation_span__project_id"),
-            _export_span_deleted=F("observation_span__deleted"),
-            _export_trace_project_id=F("trace__project_id"),
-            _export_trace_deleted=F("trace__deleted"),
-            _export_span_attributes=F("observation_span__span_attributes"),
-        )
-        .order_by("created_at")
+        .annotate(**export_fields)
+    )
+    eval_logs = sorted(
+        {log.id: log for log in (*config_logs, *configless_logs)}.values(),
+        key=lambda log: (log.created_at is None, log.created_at),
     )
     # An evaluation row names a span id and a trace id, and one trace id can be
     # held by several organizations' projects. A trace item keeps a row only
@@ -2171,6 +2220,21 @@ def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
             if log.observation_span_id:
                 span_ids_by_project[project_id].add(str(log.observation_span_id))
     trace_span_keys = ch_span_trace_keys(span_ids_by_project, caller="eval_metrics")
+    config_trace_uuids = set()
+    for log in eval_logs:
+        if log.custom_eval_config_id is not None and log.trace_id:
+            try:
+                config_trace_uuids.add(uuid.UUID(str(log.trace_id)))
+            except (TypeError, ValueError, AttributeError):
+                pass
+    trace_owner_projects = {}
+    if config_trace_uuids:
+        for tid, t_proj_id in (
+            Trace.no_workspace_objects.using("default")
+            .filter(id__in=config_trace_uuids)
+            .values_list("id", "project_id")
+        ):
+            trace_owner_projects[str(tid)] = str(t_proj_id)
     not_assessed_rows = defaultdict(list)
     for log in eval_logs:
         matched_item_ids = []
@@ -2200,7 +2264,15 @@ def _eval_metrics_for_queue_items(items, *, request=None, ch_cache=None):
             if (*trace_key, str(log.observation_span_id)) in trace_span_keys:
                 matched_item_ids.extend(trace_item_ids.get(trace_key, []))
 
+        log_trace_id = str(log.trace_id) if log.trace_id else ""
         for item_id in matched_item_ids:
+            if log.custom_eval_config_id is not None and log_trace_id:
+                expected_trace = expected_trace_by_item.get(item_id)
+                if expected_trace and log_trace_id != expected_trace:
+                    continue
+                pg_owner = trace_owner_projects.get(log_trace_id)
+                if pg_owner is not None and pg_owner != project_by_item.get(item_id):
+                    continue
             if log.id in seen_by_item[item_id]:
                 continue
             seen_by_item[item_id].add(log.id)
@@ -2576,6 +2648,8 @@ def _build_annotation_queue_export_fields(
     ch_cache=None,
     cell_cache=None,
     recording_gate=None,
+    organization=None,
+    workspace=None,
 ):
     fields = []
     used_columns = set()
@@ -2593,6 +2667,8 @@ def _build_annotation_queue_export_fields(
         sample_items = (
             QueueItem.objects.filter(queue=queue, deleted=False)
             .select_related(
+                "organization",
+                "workspace",
                 "project",
                 "dataset_row__dataset",
                 "prototype_run",
@@ -2724,11 +2800,18 @@ def _build_annotation_queue_export_fields(
         "customer_latency_metrics",
     )
     if ch_cache is None:
-        ch_cache = CollectorSourceCache.for_items(sample_items, request=request)
+        ch_cache = CollectorSourceCache.for_items(
+            sample_items,
+            request=request,
+            organization=organization,
+            workspace=workspace,
+        )
     if cell_cache is None:
         cell_cache = dataset_cells_by_row(
             sample_items, request=request, ch_cache=ch_cache
         )
+    # The samples only name the attribute paths: an item whose recording verdict
+    # is not reached is read withheld, so the field list is still built.
     if recording_gate is None:
         recording_gate = SourceRecordingGate(unavailable="withhold")
         recording_gate.prime(sample_items, ch_cache)
@@ -2791,6 +2874,8 @@ def _build_annotation_queue_export_fields(
         sample_items,
         request=request,
         ch_cache=ch_cache,
+        organization=organization,
+        workspace=workspace,
     )
     seen_eval_ids = set()
     for metrics_by_key in eval_metrics_by_item.values():
@@ -3749,6 +3834,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 auto_assign_items(instance, unassigned)
                 QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
 
+    @swagger_auto_schema(
+        responses={200: QueueArchiveResponseSerializer, **ERROR_RESPONSES},
+    )
     def destroy(self, request, *args, **kwargs):
         """Archive a queue (soft delete).
 
@@ -4049,6 +4137,34 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         serializer = self.get_serializer(queue)
         return self._gm.success_response(serializer.data)
 
+    def _export_source_cache(self, items, organization, workspace, request=None):
+        # A successful read with no source is a legitimate miss. A failed
+        # read cannot establish ownership of collector-only eval results.
+        try:
+            return CollectorSourceCache.for_items(
+                items,
+                caller="export",
+                request=request,
+                organization=organization,
+                workspace=workspace,
+                raise_on_error=True,
+                raise_on_scope_too_large=True,
+            )
+        except SourceProjectScopeTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "This queue contains items that cannot be scoped within the "
+                "project limit. Assign those items to a project before exporting.",
+                code=ApiErrorCode.SERVICE_UNAVAILABLE.value,
+            )
+        except QueueExportSourceUnavailable:
+            logger.exception("queue_export_source_read_failed")
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Export is temporarily unavailable. Please retry.",
+                code=ApiErrorCode.SERVICE_UNAVAILABLE.value,
+            )
+
     @validated_request(
         query_serializer=QueueExportQuerySerializer,
         responses={
@@ -4070,8 +4186,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             QueueItem.objects.filter(queue=queue, deleted=False)
             .select_related(
                 "queue",
+                "organization",
+                "workspace",
                 "reviewed_by",
                 "project",
+                "project__workspace",
                 "dataset_row__dataset",
                 "prototype_run",
                 "call_execution__test_execution__run_test__organization",
@@ -4105,7 +4224,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
-        ch_source_cache = CollectorSourceCache.for_items(items_list, request=request)
+        export_workspace = getattr(request, "workspace", None) or queue.workspace
+        ch_source_cache = self._export_source_cache(
+            items_list, request.organization, export_workspace, request=request
+        )
+        if isinstance(ch_source_cache, Response):
+            return ch_source_cache
         cell_cache = dataset_cells_by_row(
             items_list, request=request, ch_cache=ch_source_cache
         )
@@ -4113,9 +4237,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             items_list,
             request=request,
             ch_cache=ch_source_cache,
+            organization=request.organization,
+            workspace=export_workspace,
         )
         recording_gate = SourceRecordingGate()
         recording_gate.prime(items_list, ch_source_cache)
+        call_gate = ScoreRecordingGate.for_request(request)
+        call_gate.prime_targets(
+            call_gate.target_for_queue_item(item)
+            for item in items_list
+            if item.source_type == QueueItemSourceType.CALL_EXECUTION.value
+        )
 
         result = []
         for item in items_list:
@@ -4155,6 +4287,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "source": content,
                 }
             )
+            if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
+                # Both the CSV and JSON renderers consume this same projection.
+                call_gate.serve_queue_fields(
+                    item,
+                    result[-1],
+                    "annotations",
+                    "annotation_metrics",
+                    "review",
+                    "item_notes",
+                    "evals",
+                    "source",
+                )
 
         fmt = query_params.get("export_format") or "json"
         if fmt == "csv":
@@ -4325,26 +4469,29 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
 
         # Label distribution
-        label_dist_raw = (
+        label_dist_rows = list(
             queue_scores_in_their_own_organization(
                 Score.objects.filter(queue_item__queue=queue, deleted=False)
+            ).values(
+                "label__id",
+                "label__name",
+                "label__type",
+                "value",
+                "source_type",
+                "observation_span_id",
+                "trace_id",
+                "call_execution_id",
+                "tracer_project_id",
+                "queue_item__source_type",
+                "queue_item__observation_span_id",
+                "queue_item__trace_id",
+                "queue_item__call_execution_id",
+                "queue_item__project_id",
             )
-            .values("label__id", "label__name", "label__type", "value")
-            .annotate(count=Count("id"))
         )
-        label_dist = {}
-        for row in label_dist_raw:
-            lid = str(row["label__id"])
-            if lid not in label_dist:
-                label_dist[lid] = {
-                    "name": row["label__name"],
-                    "type": row["label__type"],
-                    "values": {},
-                }
-            val_key = (
-                str(row["value"]) if not isinstance(row["value"], str) else row["value"]
-            )
-            label_dist[lid]["values"][val_key] = row["count"]
+        label_dist = ScoreRecordingGate.for_request(request).label_distribution(
+            label_dist_rows
+        )
 
         return self._gm.success_response(
             {
@@ -4380,9 +4527,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def export_fields(self, request, pk=None):
         """Return source/label/attribute fields available for dataset export."""
         queue = self.get_object()
-        return self._gm.success_response(
-            _build_annotation_queue_export_fields(queue, request=request),
+        fields = _build_annotation_queue_export_fields(
+            queue,
+            request=request,
+            organization=request.organization,
+            workspace=getattr(request, "workspace", None) or queue.workspace,
         )
+        return self._gm.success_response(fields)
 
     @validated_request(
         request_serializer=QueueExportToDatasetRequestSerializer,
@@ -4415,13 +4566,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
 
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
@@ -4430,8 +4574,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             QueueItem.objects.filter(queue=queue, deleted=False)
             .select_related(
                 "queue",
+                "organization",
+                "workspace",
                 "reviewed_by",
                 "project",
+                "project__workspace",
                 "dataset_row__dataset",
                 "prototype_run",
                 "call_execution__test_execution__run_test__organization",
@@ -4441,11 +4588,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if status_filter:
             items_qs = items_qs.filter(status=status_filter)
         items_list = list(items_qs.order_by("order", "created_at"))
-        ch_source_cache = CollectorSourceCache.for_items(items_list, request=request)
+        export_workspace = getattr(request, "workspace", None) or queue.workspace
+        ch_source_cache = self._export_source_cache(
+            items_list, request.organization, export_workspace, request=request
+        )
+        if isinstance(ch_source_cache, Response):
+            return ch_source_cache
         cell_cache = dataset_cells_by_row(
             items_list, request=request, ch_cache=ch_source_cache
         )
-
+        # The dataset and its columns are written before the items are read, so
+        # an item whose recording verdict is not reached is exported withheld
+        # rather than stopping the export half way.
         recording_gate = SourceRecordingGate(unavailable="withhold")
         recording_gate.prime(items_list, ch_source_cache)
         export_field_defs = _build_annotation_queue_export_fields(
@@ -4455,6 +4609,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ch_cache=ch_source_cache,
             cell_cache=cell_cache,
             recording_gate=recording_gate,
+            organization=request.organization,
+            workspace=export_workspace,
         )
         fields_by_id = {field["id"]: field for field in export_field_defs["fields"]}
         requested_mapping = data.get("column_mapping") or []
@@ -4498,6 +4654,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
+
+        # Created only after the sources are read and the columns are
+        # checked, so a refused export writes no dataset.
+        if not dataset_id:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         existing_columns = {
             col.name.lower(): col
@@ -4555,6 +4721,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             items_list,
             request=request,
             ch_cache=ch_source_cache,
+            organization=request.organization,
+            workspace=export_workspace,
         )
         for i, item in enumerate(items_list):
             content = resolve_source_content(
@@ -5064,6 +5232,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             .order_by("queue__name", "order")
         )
 
+        score_gate = ScoreRecordingGate.for_request(request)
+        score_gate.prime_targets(
+            score_gate.target_for_queue_item(item) for item in items
+        )
+
         # Helper to build labels list and existing scores for a queue
         def _build_queue_entry(
             queue,
@@ -5171,7 +5344,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     and note.created_by_user_id != request.user.pk
                 )
 
-            return {
+            entry = {
                 "queue": {
                     "id": str(queue.id),
                     "name": queue.name,
@@ -5197,6 +5370,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "span_notes": span_notes,
                 "span_notes_source_id": span_notes_lookup_id,
             }
+            score_gate.serve_queue_fields(
+                item,
+                entry,
+                "existing_scores",
+                "existing_label_notes",
+                "existing_notes",
+                "span_notes",
+            )
+            return entry
 
         # Group by queue and include labels + source info
         results = []
@@ -6757,7 +6939,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.not_found("Queue not found.")
 
         try:
-            item = QueueItem.objects.select_related("queue").get(
+            item = QueueItem.objects.select_related(
+                "queue", "organization", "workspace"
+            ).get(
                 pk=pk,
                 queue_id=queue_id,
                 organization=request.organization,
@@ -6842,10 +7026,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "reviewer requests changes."
             )
 
-        if is_completed_skipped_retry:
-            queue.status = AnnotationQueueStatusChoices.ACTIVE.value
-            queue.save(update_fields=["status", "updated_at"])
-
         assignment_denial_reason = _manual_assignment_denial_reason(
             queue,
             item,
@@ -6868,7 +7048,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         source_id = (
             getattr(item, f"{source_fk_field}_id", None) if source_fk_field else None
         )
-        span_notes_target = _span_notes_target_for_queue_item(item, request=request)
+        # Never stamp a stale project on a submitted score. Check the same
+        # item and caller scopes used for collector-source exports.
+        if item.project_id and not _queue_item_source_project_ids(
+            item,
+            organization=request.organization,
+            workspace=getattr(request, "workspace", None) or queue.workspace,
+        ):
+            return self._gm.bad_request("The item's project is no longer available.")
+        try:
+            span_notes_target = _span_notes_target_for_queue_item(item, request=request)
+        except SourceProjectScopeTooLarge:
+            # A legacy item without a pin can still carry label notes. Keep
+            # genuine collector read failures strict so a retry is possible.
+            span_notes_target = None
         # Older clients sent one top-level `notes` field. For trace/span items that
         # can store whole-item notes, treat that legacy field as the item note so it
         # never gets copied into every label note by accident.
@@ -7146,6 +7339,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if item.status == QueueItemStatus.PENDING.value:
             item.status = QueueItemStatus.IN_PROGRESS.value
             item.save(update_fields=["status", "updated_at"])
+
+        # A refusal or failed notes read must leave a completed queue closed.
+        if is_completed_skipped_retry:
+            queue.status = AnnotationQueueStatusChoices.ACTIVE.value
+            queue.save(update_fields=["status", "updated_at"])
 
         return self._gm.success_response({"submitted": submitted})
 
@@ -7839,6 +8037,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "Item details are temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        score_gate = ScoreRecordingGate.for_request(request)
+        score_gate.serve_queue_fields(
+            item, payload, "annotations", "existing_notes", "span_notes"
+        )
+        score_gate.serve_queue_fields(item, payload["item"], "review_notes")
         return self._gm.success_response(payload)
 
     @validated_request(
@@ -8121,8 +8324,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         )
         if not is_reviewer:
             annotations = annotations.filter(annotator=request.user)
+        annotations = list(annotations)
         serializer = ScoreSerializer(annotations, many=True)
-        return self._gm.success_response(serializer.data)
+        gate = ScoreRecordingGate.for_request(request)
+        served = gate.serve_scores(annotations, list(serializer.data))
+        return self._gm.success_response(served)
 
     def _discussion_item_and_role(self, request, queue_id, pk):
         try:

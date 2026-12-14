@@ -75,7 +75,9 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentMessageResponseSerializer,
     ExperimentNameSuggestionResponseSerializer,
     ExperimentNameValidationResponseSerializer,
+    ExperimentRerunStartResponseSerializer,
     ExperimentRowDiffResponseSerializer,
+    ExperimentRunStartResponseSerializer,
     ExperimentStatsResponseSerializer,
     ExperimentStringResultResponseSerializer,
     ExperimentTableRowsResponseSerializer,
@@ -556,9 +558,37 @@ def _resolve_experiment_eval_entries(
     )
     from model_hub.utils.scoring import validate_choice_score_override
 
+    stored_by_id = existing_metrics or {}
     for entry, (template, _pin) in zip(eval_entries, resolved, strict=True):
         validate_choice_score_override(template, entry.get("config"))
+        # Inline function params are checked against the template's schema
+        # before any write; a stored metric sent back unchanged is left as is.
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        if not _stored_eval_params_unchanged(stored, entry):
+            normalize_eval_runtime_config(template.config, entry.get("config"))
     return resolved
+
+
+def _readable_eval_template_filter(
+    request, organization=None, field_prefix="template__"
+):
+    """Scope related eval templates to built-in or caller-readable org/workspace rows."""
+    built_in_filter = Q(
+        **{
+            f"{field_prefix}owner": OwnerChoices.SYSTEM.value,
+            f"{field_prefix}organization__isnull": True,
+            f"{field_prefix}workspace__isnull": True,
+        }
+    )
+    organization = organization or getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(request.user, "organization", None)
+    if organization is None:
+        return built_in_filter
+    return built_in_filter | (
+        Q(**{f"{field_prefix}organization": organization})
+        & _request_workspace_filter(request, f"{field_prefix}workspace")
+    )
 
 
 def _bounded_experiment_read_error(*, status_code, code, detail):
@@ -955,7 +985,7 @@ class ExperimentsTableView(APIView):
     @validated_request(
         request_serializer=ExperimentsTableSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -2011,7 +2041,11 @@ class DatasetExperimentsView(APIView):
             descriptions = {
                 str(eval.id): eval.template.description
                 for eval in experiment.user_eval_template_ids.select_related("template")
-                .filter(deleted=False, template__deleted=False)
+                .filter(
+                    _readable_eval_template_filter(request),
+                    deleted=False,
+                    template__deleted=False,
+                )
                 .all()
             }
             response_data = {
@@ -4386,7 +4420,7 @@ class ExperimentRerunView(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4429,14 +4463,18 @@ class ExperimentRerunView(APIView):
                     status=StatusType.QUEUED.value
                 )
 
-                workflow_ids = []
+                run_ids: list[str] = []
                 for experiment_id in experiment_ids:
                     try:
                         workflow_id = start_experiment_workflow(
                             experiment_id=str(experiment_id),
                             max_concurrent_rows=max_concurrent_rows,
                         )
-                        workflow_ids.append(workflow_id)
+                        run_ids.append(
+                            workflow_id
+                            if isinstance(workflow_id, str) and workflow_id
+                            else str(experiment_id)
+                        )
                         logger.info(
                             f"Started Temporal workflow {workflow_id} for experiment {experiment_id}"
                         )
@@ -4452,9 +4490,17 @@ class ExperimentRerunView(APIView):
                             status=StatusType.RUNNING.value
                         )
                         process_experiments.apply_async(args=([str(experiment_id)],))
+                        run_ids.append(str(experiment_id))
 
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": run_ids[0] if run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
             else:
                 # Use Celery (legacy)
@@ -4463,7 +4509,14 @@ class ExperimentRerunView(APIView):
                 )
                 process_experiments.apply_async(args=(experiment_ids,))
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": experiment_ids[0] if experiment_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": list(experiment_ids),
+                        "status": StatusType.RUNNING.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except Exception as e:
@@ -4697,7 +4750,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -5896,6 +5949,22 @@ def _validation_text(error):
     return " ".join(parts(detail, ()))
 
 
+def _stored_eval_params_unchanged(stored: Any, entry: dict[str, Any]) -> bool:
+    """True when an existing metric keeps its template and its stored params.
+
+    Rows saved before params were checked may hold no params. Sending such a
+    row back unchanged must neither fail the params check nor re-run the eval.
+    Absent, None and empty params count as equal.
+    """
+    if stored is None:
+        return False
+    if str(stored.template_id) != str(entry.get("template_id")):
+        return False
+    stored_params = (stored.config or {}).get("params") or {}
+    incoming_params = (entry.get("config") or {}).get("params") or {}
+    return stored_params == incoming_params
+
+
 def _check_config_entries_before_write(
     experiment: Any,
     config_entries: list[dict[str, Any]],
@@ -6057,6 +6126,8 @@ def _create_eval_metrics_inline(
                 **config,
                 "mapping": _translate_eval_mapping(config["mapping"], column_mapping),
             }
+
+        config = normalize_eval_runtime_config(template.config, config)
 
         metric = UserEvalMetric.objects.create(
             **prepare_experiment_eval(entry, template, pin, config=config),
@@ -6655,11 +6726,14 @@ def _diff_and_update_configs(
     return rerun_prompt_ids, rerun_agent_ids
 
 
-def _has_eval_changed(metric, entry, translated_mapping, pin=PIN_UNSET):
+def _has_eval_changed(
+    metric, entry, translated_mapping, pin=PIN_UNSET, normalized_config=None
+):
     """Check if any field on an eval metric has changed.
 
     ``pin`` is the entry's resolved version pin (``PIN_UNSET`` when the
-    entry states none, which keeps the stored pin).
+    entry states none, which keeps the stored pin). ``normalized_config`` is
+    the entry's config after its params were checked, when the caller has it.
     """
     if pin is not PIN_UNSET and str(getattr(pin, "id", "") or "") != str(
         metric.pinned_version_id or ""
@@ -6667,7 +6741,14 @@ def _has_eval_changed(metric, entry, translated_mapping, pin=PIN_UNSET):
         return True
     old_mapping = (metric.config or {}).get("mapping", {})
     old_config_inner = (metric.config or {}).get("config", {})
-    new_config_inner = (entry.get("config") or {}).get("config", {})
+    old_params = (metric.config or {}).get("params") or {}
+    incoming_cfg = (
+        normalized_config
+        if normalized_config is not None
+        else (entry.get("config") or {})
+    )
+    new_config_inner = incoming_cfg.get("config", {})
+    new_params = incoming_cfg.get("params") or {}
 
     if str(metric.template_id) != str(entry["template_id"]):
         return True
@@ -6678,6 +6759,8 @@ def _has_eval_changed(metric, entry, translated_mapping, pin=PIN_UNSET):
     if json.dumps(old_config_inner, sort_keys=True) != json.dumps(
         new_config_inner, sort_keys=True
     ):
+        return True
+    if json.dumps(old_params, sort_keys=True) != json.dumps(new_params, sort_keys=True):
         return True
     try:
         from evaluations.engine.instance import choice_score_override
@@ -6851,25 +6934,42 @@ def _diff_and_update_evals(
             _validate_eval_metric_mapping(
                 template, {**(entry.get("config") or {}), "mapping": incoming_mapping}
             )
+            if _stored_eval_params_unchanged(metric, entry):
+                # Unchanged params stay as stored, so a row saved before
+                # params were checked keeps working and does not re-run.
+                normalized_config = _with_default_reason_column(entry["config"])
+            else:
+                normalized_config = normalize_eval_runtime_config(
+                    template.config, _with_default_reason_column(entry["config"])
+                )
+            normalized_config["mapping"] = incoming_mapping
 
             # An omitted pin clears it, and pin changes trigger a re-run.
             if pin is PIN_UNSET:
                 pin = None
 
-            if _has_eval_changed(metric, entry, incoming_mapping, pin=pin):
+            if _has_eval_changed(
+                metric,
+                entry,
+                incoming_mapping,
+                pin=pin,
+                normalized_config=normalized_config,
+            ):
                 # A new name alone changes no score.
                 scores_change = _has_eval_changed(
-                    metric, {**entry, "name": metric.name}, incoming_mapping, pin=pin
+                    metric,
+                    {**entry, "name": metric.name},
+                    incoming_mapping,
+                    pin=pin,
+                    normalized_config=normalized_config,
                 )
                 # Update in-place — same metric ID → same column source_ids → no duplicates
-                new_config = _with_default_reason_column(entry["config"])
-                new_config["mapping"] = incoming_mapping
-                new_config = pinned_config(new_config, pin)
+                normalized_config = pinned_config(normalized_config, pin)
                 metric.name = entry["name"]
                 if str(metric.template_id) != str(entry["template_id"]):
                     metric.pinned_version = None
                 metric.template_id = entry["template_id"]
-                metric.config = new_config
+                metric.config = normalized_config
                 metric.model = entry.get("model", "")
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
@@ -7182,7 +7282,7 @@ class ExperimentRerunV2View(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -7243,19 +7343,27 @@ class ExperimentRerunV2View(APIView):
             from tfc.temporal.experiments import start_experiment_v2_workflow
 
             confirmed_experiment_ids = set()
+            run_ids_by_exp: dict[str, str] = {}
             for experiment in experiments:
+                exp_id_str = str(experiment.id)
                 try:
                     workflow_id = start_experiment_v2_workflow(
-                        experiment_id=str(experiment.id),
+                        experiment_id=exp_id_str,
                         max_concurrent_rows=max_concurrent_rows,
+                    )
+                    run_ids_by_exp[exp_id_str] = (
+                        workflow_id
+                        if isinstance(workflow_id, str) and workflow_id
+                        else exp_id_str
                     )
                     if not isinstance(workflow_id, str) or not workflow_id.strip():
                         continue
-                    confirmed_experiment_ids.add(str(experiment.id))
+                    confirmed_experiment_ids.add(exp_id_str)
                     logger.info(f"Started V2 workflow for experiment {experiment.id}")
                 except target_admission.AgentTargetNotQualified:
                     raise
                 except Exception as e:
+                    run_ids_by_exp[exp_id_str] = exp_id_str
                     logger.exception(
                         f"Failed V2 workflow for experiment {experiment.id}: {e}"
                     )
@@ -7264,8 +7372,18 @@ class ExperimentRerunV2View(APIView):
                 found_experiment_ids
                 and confirmed_experiment_ids == found_experiment_ids
             ):
+                ordered_run_ids = [
+                    run_ids_by_exp.get(exp_id, exp_id) for exp_id in experiment_ids
+                ]
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": ordered_run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except target_admission.AgentTargetNotQualified as error:

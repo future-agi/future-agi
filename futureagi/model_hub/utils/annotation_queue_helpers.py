@@ -1106,10 +1106,132 @@ def _source_passes_tenant_gate(
 _MAX_SOURCE_SCOPE_PROJECTS = 4096
 
 
-def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=None):
+class SourceProjectScopeTooLarge(RuntimeError):
+    """Raised on strict CH source resolution when a tenant exceeds the project cap."""
+
+
+class QueueExportSourceUnavailable(RuntimeError):
+    """A collector batch failed before queue export could verify its sources."""
+
+
+def _parse_uuid_or_none(value):
+    import uuid
+
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _fetch_live_projects_by_id(project_ids):
+    parsed = []
+    for raw in project_ids:
+        uid = _parse_uuid_or_none(raw)
+        if uid is not None:
+            parsed.append(uid)
+    if not parsed:
+        return {}
+    from tracer.models.project import Project
+
+    projects = Project.no_workspace_objects.filter(
+        id__in=parsed, deleted=False
+    ).select_related("workspace")
+    return {str(project.id): project for project in projects}
+
+
+def _fetch_workspaces_by_id(items, *, extra_workspace=None):
+    workspaces_by_id: dict[object, Any] = {}
+    if extra_workspace is not None:
+        workspaces_by_id[extra_workspace.pk] = extra_workspace
+    missing_ids = {
+        ws_id
+        for item in items
+        if (ws_id := getattr(item, "workspace_id", None)) is not None
+        and ws_id not in workspaces_by_id
+    }
+    if missing_ids:
+        from accounts.models.workspace import Workspace
+
+        for ws in Workspace.no_workspace_objects.filter(
+            id__in=missing_ids, deleted=False
+        ):
+            workspaces_by_id[ws.pk] = ws
+    return workspaces_by_id
+
+
+def project_accessible_in_scope(project, *, organization_id=None, workspace=None):
+    """Return True iff *project* is live and accessible in the tenant scope."""
+    if project is None or getattr(project, "deleted", False):
+        return False
+    if organization_id is None:
+        return False
+    org_id_str = str(organization_id)
+    if str(getattr(project, "organization_id", "")) != org_id_str:
+        return False
+    if workspace is not None:
+        workspace_org_id = getattr(workspace, "organization_id", None)
+        if workspace_org_id is not None and str(workspace_org_id) != org_id_str:
+            return False
+        proj_ws_id = getattr(project, "workspace_id", None)
+        if proj_ws_id == getattr(workspace, "pk", None):
+            return True
+        if getattr(workspace, "is_default", False):
+            if proj_ws_id is None:
+                return True
+            proj_ws = getattr(project, "workspace", None)
+            if proj_ws is not None and getattr(proj_ws, "is_default", False):
+                return True
+        return False
+    return True
+
+
+def _item_project_accessible(
+    project, item, *, workspaces_by_id, organization=None, workspace=None
+):
+    """Check *project* against both *item*'s tenant scope and caller scope."""
+    if project is None:
+        return False
+    item_org_id = getattr(item, "organization_id", None)
+    item_ws_id = getattr(item, "workspace_id", None)
+    if item_org_id is not None:
+        item_ws = None
+        if item_ws_id is not None:
+            item_ws = workspaces_by_id.get(item_ws_id)
+            if item_ws is None:
+                return False
+        if not project_accessible_in_scope(
+            project, organization_id=item_org_id, workspace=item_ws
+        ):
+            return False
+    if organization is not None or workspace is not None:
+        caller_org_id = (
+            organization.pk
+            if organization is not None
+            else getattr(workspace, "organization_id", None) or item_org_id
+        )
+        if not project_accessible_in_scope(
+            project, organization_id=caller_org_id, workspace=workspace
+        ):
+            return False
+    return True
+
+
+def _tenant_scoped_project_ids(
+    *,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    raise_on_too_large=False,
+):
     """Projects a CH trace / span id may resolve in, under the same gate as
     :func:`_tenant_scoped_project`: ``[project_id]`` when it passes that gate,
-    otherwise every accessible project. FAIL CLOSED: an empty list denies.
+    otherwise every accessible project. FAIL CLOSED: an empty list denies; when
+    ``raise_on_too_large`` is set, exceeding the cap raises
+    :class:`SourceProjectScopeTooLarge` instead of looking like no source.
     """
     if project_id:
         project = _tenant_scoped_project(
@@ -1120,11 +1242,20 @@ def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=
         return []
     from tracer.models.project import Project
 
-    projects = Project.objects.filter(organization=organization)
+    projects = Project.no_workspace_objects.filter(
+        organization=organization, deleted=False
+    )
     if workspace is not None:
+        workspace_org_id = getattr(workspace, "organization_id", None)
+        org_id_str = str(organization.pk)
+        if workspace_org_id is not None and str(workspace_org_id) != org_id_str:
+            return []
         workspace_q = Q(workspace=workspace)
         if getattr(workspace, "is_default", False):
-            workspace_q |= Q(workspace__isnull=True)
+            workspace_q |= Q(workspace__isnull=True) | Q(
+                workspace__is_default=True,
+                workspace__organization=organization,
+            )
         projects = projects.filter(workspace_q)
     project_ids = [
         str(value)
@@ -1134,6 +1265,11 @@ def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=
     ]
     if len(project_ids) > _MAX_SOURCE_SCOPE_PROJECTS:
         logger.warning("ch_source_scope_too_large", organization=str(organization.pk))
+        if raise_on_too_large:
+            raise SourceProjectScopeTooLarge(
+                f"Organization {organization.pk} exceeds the "
+                f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source scope limit."
+            )
         return []
     return project_ids
 
@@ -1169,18 +1305,22 @@ def _tenant_scoped_project(project_id, *, organization=None, workspace=None):
     """
     if not project_id or organization is None:
         return None
+    uid = _parse_uuid_or_none(project_id)
+    if uid is None:
+        return None
     from tracer.models.project import Project
 
-    project = Project.objects.filter(id=project_id, organization=organization).first()
-    if project is None:
-        return None
-    if workspace is not None:
-        proj_ws = getattr(project, "workspace", None)
-        ws_match = proj_ws == workspace or (
-            proj_ws is None and getattr(workspace, "is_default", False)
+    project = (
+        Project.no_workspace_objects.filter(
+            id=uid, organization=organization, deleted=False
         )
-        if not ws_match:
-            return None
+        .select_related("workspace")
+        .first()
+    )
+    if not project_accessible_in_scope(
+        project, organization_id=organization.pk, workspace=workspace
+    ):
+        return None
     return project
 
 
@@ -1363,28 +1503,59 @@ def _queue_item_workspace_allowed(item, request=None):
     return _queue_item_scope_workspace(item, request) is not None
 
 
-def _queue_item_source_project_ids(item):
-    """Queue-owned projects for CH reads; never trust the item's stamp."""
+def _queue_item_source_project_ids(
+    item, *, organization=None, workspace=None, raise_on_too_large=False
+):
+    """Queue-owned projects a queue item's CH trace / span may render from.
+
+    Never trust the item's stamp: projects come from the queue's organization
+    and live scope workspace, narrowed to the item's own project when it was
+    recorded at add time. With a caller scope (``organization`` /
+    ``workspace``) a project must also be live and accessible in it. A trace /
+    span id can exist in several projects and organizations, so a render read
+    by bare id would show an arbitrary tenant's copy. FAIL CLOSED: ``[]``
+    renders the ``deleted`` sentinel; with ``raise_on_too_large`` an
+    unattributed item whose scope exceeds the project cap raises
+    :class:`SourceProjectScopeTooLarge` instead of looking like no source."""
     from tracer.models.project import Project
 
-    queue = item.queue
-    workspace = _queue_scope_workspace(queue)
-    if workspace is None:
+    if item is None:
+        return []
+    queue = getattr(item, "queue", None)
+    scope_workspace = _queue_scope_workspace(queue)
+    if scope_workspace is None:
+        return []
+    if organization is not None and str(organization.pk) != str(queue.organization_id):
         return []
     projects = Project.no_workspace_objects.filter(
-        _queue_source_workspace_q(workspace),
+        _queue_source_workspace_q(scope_workspace),
         organization_id=queue.organization_id,
         deleted=False,
     )
     if item.project_id:
         projects = projects.filter(pk=item.project_id)
-    ids = [
-        str(pk)
-        for pk in projects.values_list("pk", flat=True)[
-            : _MAX_SOURCE_SCOPE_PROJECTS + 1
+    found = list(projects.select_related("workspace")[: _MAX_SOURCE_SCOPE_PROJECTS + 1])
+    if len(found) > _MAX_SOURCE_SCOPE_PROJECTS:
+        logger.warning(
+            "ch_source_scope_too_large", organization=str(queue.organization_id)
+        )
+        if raise_on_too_large:
+            raise SourceProjectScopeTooLarge(
+                f"Organization {queue.organization_id} exceeds the "
+                f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source scope limit."
+            )
+        return []
+    if workspace is not None:
+        found = [
+            project
+            for project in found
+            if project_accessible_in_scope(
+                project,
+                organization_id=queue.organization_id,
+                workspace=workspace,
+            )
         ]
-    ]
-    return ids if len(ids) <= _MAX_SOURCE_SCOPE_PROJECTS else []
+    return [str(project.pk) for project in found]
 
 
 def queue_project_workspace_ids(queue, project_ids):
@@ -1456,7 +1627,14 @@ class QueueSourceAuthorization:
         )
 
     @classmethod
-    def for_items(cls, items, *, request=None, raise_on_error=False):
+    def for_items(
+        cls,
+        items,
+        *,
+        request=None,
+        raise_on_error=False,
+        raise_on_scope_too_large=False,
+    ):
         from types import SimpleNamespace
 
         from model_hub.models.annotation_queues import AnnotationQueue
@@ -1527,6 +1705,22 @@ class QueueSourceAuthorization:
                         deleted=False,
                     )
                     selection = Q(pk__in=pins)
+                    if unpinned and raise_on_scope_too_large:
+                        # A strict (write / export) read must not mistake an
+                        # oversized scope for a missing source.
+                        candidates = projects.values_list("pk", flat=True)[
+                            : _MAX_SOURCE_SCOPE_PROJECTS + 1
+                        ]
+                        if len(candidates) > _MAX_SOURCE_SCOPE_PROJECTS:
+                            logger.warning(
+                                "ch_source_scope_too_large",
+                                organization=str(queue.organization_id),
+                            )
+                            raise SourceProjectScopeTooLarge(
+                                f"Organization {queue.organization_id} exceeds the "
+                                f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source "
+                                "scope limit."
+                            )
                     if unpinned:
                         # Keep the legacy lookup cap without denying a pinned
                         # project just because the workspace has many projects.
@@ -1705,11 +1899,9 @@ def unavailable_queue_source(item):
         item_id=str(item.pk),
         reason=QUEUE_SOURCE_UNAVAILABLE,
     )
-    return {
-        "type": item.source_type,
-        "deleted": True,
-        "error": QUEUE_SOURCE_UNAVAILABLE,
-    }
+    # Same shape as a deleted source, so an out-of-scope source is not told
+    # apart from a missing one.
+    return {"type": item.source_type, "deleted": True}
 
 
 # Where a score, or a queue item's note, records the project of its source: the
@@ -1929,6 +2121,8 @@ def _ch_batch_read_failed(
     ``except`` block: re-raise it on a write path (``raise_on_error``), else log
     ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN."""
     if raise_on_error:
+        if caller == "export":
+            raise QueueExportSourceUnavailable(source_type) from exc
         raise exc  # the write fails; its request boundary logs it once
     logger.warning(
         "ch_bulk_resolve_failed",
@@ -2168,6 +2362,9 @@ def _newest_ch_source_projects(
     caller="render",
     raise_on_error=False,
     project_ids=None,
+    organization=None,
+    workspace=None,
+    raise_on_scope_too_large=None,
 ):
     """``({span_id: project_id}, {trace_id: project_id})`` for queue items added
     before their project was recorded: the project holding each id's newest copy
@@ -2178,8 +2375,27 @@ def _newest_ch_source_projects(
     ``raise_on_error``."""
     if not span_ids and not trace_ids:
         return {}, {}
+    strict_scope = (
+        raise_on_error if raise_on_scope_too_large is None else raise_on_scope_too_large
+    )
+    scoped_ids = None
+    if organization is not None or workspace is not None or strict_scope:
+        scoped_ids = _queue_item_source_project_ids(
+            item,
+            organization=organization,
+            workspace=workspace,
+            raise_on_too_large=strict_scope,
+        )
     if project_ids is None:
-        project_ids = _queue_item_source_project_ids(item)
+        project_ids = (
+            scoped_ids
+            if scoped_ids is not None
+            else _queue_item_source_project_ids(item)
+        )
+    elif scoped_ids is not None:
+        # A caller-supplied project set is narrowed to the caller scope too.
+        allowed = {str(pid) for pid in scoped_ids}
+        project_ids = [pid for pid in project_ids if str(pid) in allowed]
     if not project_ids:
         return {}, {}
     from tracer.services.clickhouse.v2 import get_reader
@@ -2292,30 +2508,88 @@ class CollectorSourceCache:
         using=None,
         request=None,
         source_authorization=None,
+        organization=None,
+        workspace=None,
+        raise_on_scope_too_large=None,
     ):
         """Collect the tracer source ids across *items* and batch-resolve each kind
         from CH. Traces resolve to their root span (LEAN), spans and sessions by soft id.
 
-        Reads are grouped by the item's denormalized ``project_id`` and scoped to it,
-        so each read prunes the ``spans`` PK prefix to one tenant instead of scanning
-        the whole multi-tenant table. A page's items can legitimately span projects
-        (add-items only tenant-scopes the source), so a single queue-wide scope would
-        drop off-project items and render them ``deleted`` — hence per-item project.
-        A trace / span item whose ``project_id`` is NULL (added before it was
-        recorded) joins the group of the project holding the newest copy of its id
-        in the item's org / workspace (one lean read per kind): a trace / span id can
-        exist in several organizations, and an unscoped read renders whichever copy
-        it meets. Session items keep the unscoped NULL group (a session id is derived
-        from its project). A page spans few distinct projects, so this is a handful
-        of scoped reads, not one per item. Empty id-sets short-circuit.
+        Reads are grouped by the item's denormalized ``project_id`` (rechecked against
+        live project access) and scoped to it, so each read prunes the ``spans`` PK
+        prefix to one tenant instead of scanning the whole multi-tenant table. A page's
+        items can legitimately span projects (add-items only tenant-scopes the source),
+        so a single queue-wide scope would drop off-project items and render them
+        ``deleted`` — hence per-item project. A trace / span item whose ``project_id``
+        is NULL (added before it was recorded) joins the group of the project holding
+        the newest copy of its id in the item's org / workspace (one lean read per
+        kind): a trace / span id can exist in several organizations, and an unscoped
+        read renders whichever copy it meets. Session items keep the unscoped NULL group
+        (a session id is derived from its project) and verify the resolved session's
+        project against live tenant scope. Empty id-sets short-circuit.
 
         ``raise_on_error`` re-raises a CH error from any of these reads (a write
         path); by default the failed kind resolves empty (FAIL OPEN)."""
+        item_list = list(items or [])
+        if not item_list:
+            return cls()
+
+        strict_scope = (
+            raise_on_error
+            if raise_on_scope_too_large is None
+            else raise_on_scope_too_large
+        )
+
+        def _needs_scope_check(item):
+            return (
+                organization is not None
+                or workspace is not None
+                or getattr(item, "organization_id", None) is not None
+                or strict_scope
+            )
+
+        live_projects: dict[str, Any] = {}
+        uncached_pinned_ids: set[str] = set()
+        for item in item_list:
+            pid = getattr(item, "project_id", None)
+            if not pid or not _needs_scope_check(item):
+                continue
+            pid_str = str(pid)
+            if pid_str in live_projects:
+                continue
+            fields_cache = getattr(getattr(item, "_state", None), "fields_cache", None)
+            if isinstance(fields_cache, dict) and "project" in fields_cache:
+                cached = fields_cache["project"]
+                if cached is not None and not getattr(cached, "deleted", False):
+                    live_projects[pid_str] = cached
+            else:
+                uncached_pinned_ids.add(pid_str)
+        missing_pinned_ids = uncached_pinned_ids - set(live_projects)
+        if missing_pinned_ids:
+            live_projects.update(_fetch_live_projects_by_id(missing_pinned_ids))
+        scoped_items = [
+            item
+            for item in item_list
+            if (
+                getattr(item, "project_id", None)
+                or getattr(item, "source_type", None)
+                == QueueItemSourceType.TRACE_SESSION.value
+            )
+            and _needs_scope_check(item)
+        ]
+        workspaces_by_id = (
+            _fetch_workspaces_by_id(scoped_items, extra_workspace=workspace)
+            if scoped_items
+            else {}
+        )
 
         items = list(items or [])
         if source_authorization is None:
             source_authorization = QueueSourceAuthorization.for_items(
-                items, request=request, raise_on_error=raise_on_error
+                items,
+                request=request,
+                raise_on_error=raise_on_error,
+                raise_on_scope_too_large=strict_scope,
             )
 
         def _buckets(groups, key):
@@ -2328,6 +2602,7 @@ class CollectorSourceCache:
         # queue_id -> pre-denorm trace/span ids, plus one item whose live
         # queue scope was resolved by the page authorization batch above.
         unattributed: dict[object, dict] = {}
+        unattributed_session_items: dict[str, list[Any]] = {}
         for item in items:
             source_type = getattr(item, "source_type", None)
             if source_type not in _CH_NATIVE_SOURCE_TYPES:
@@ -2337,8 +2612,22 @@ class CollectorSourceCache:
             pid = getattr(item, "project_id", None)
             if not source_authorization.project_ids(item):
                 continue
-            if pid or source_type == QueueItemSourceType.TRACE_SESSION.value:
-                buckets = _buckets(by_project, str(pid) if pid else None)
+            if pid:
+                if _needs_scope_check(item) and not _item_project_accessible(
+                    live_projects.get(str(pid)),
+                    item,
+                    workspaces_by_id=workspaces_by_id,
+                    organization=organization,
+                    workspace=workspace,
+                ):
+                    continue
+                buckets = _buckets(by_project, str(pid))
+            elif source_type == QueueItemSourceType.TRACE_SESSION.value:
+                buckets = _buckets(by_project, None)
+                if item.trace_session_id and _needs_scope_check(item):
+                    unattributed_session_items.setdefault(
+                        str(item.trace_session_id), []
+                    ).append(item)
             else:
                 buckets = _buckets(unattributed, item.queue_id)
                 buckets.setdefault("item", item)
@@ -2363,6 +2652,9 @@ class CollectorSourceCache:
                 caller=caller,
                 raise_on_error=raise_on_error,
                 project_ids=list(source_authorization.project_ids(buckets["item"])),
+                organization=organization,
+                workspace=workspace,
+                raise_on_scope_too_large=strict_scope,
             )
             # Preserve the newest authorized project selected for each queue's
             # legacy locator; another queue's pinned copy cannot replace it.
@@ -2383,16 +2675,46 @@ class CollectorSourceCache:
                     _batch_ch_spans(buckets["spans"], project_id=pid, **strict)
                 )
             )
-            sessions.update(
-                cls._project_sources(
-                    _batch_ch_session_fields(
-                        buckets["sessions"],
-                        project_id=pid,
-                        **strict,
-                        **({"using": using} if using is not None else {}),
-                    )
-                )
+            raw_sessions = _batch_ch_session_fields(
+                buckets["sessions"],
+                project_id=pid,
+                **strict,
+                **({"using": using} if using is not None else {}),
             )
+            accepted_sessions = {}
+            if pid is None and raw_sessions and unattributed_session_items:
+                session_projects = _fetch_live_projects_by_id(
+                    {
+                        fields.get("project_id")
+                        for fields in raw_sessions.values()
+                        if isinstance(fields, dict) and fields.get("project_id")
+                    }
+                )
+                for sid, fields in raw_sessions.items():
+                    requesting = unattributed_session_items.get(str(sid))
+                    if not requesting:
+                        accepted_sessions[sid] = fields
+                        continue
+                    sess_pid = (
+                        fields.get("project_id") if isinstance(fields, dict) else None
+                    )
+                    sess_project = (
+                        session_projects.get(str(sess_pid)) if sess_pid else None
+                    )
+                    if all(
+                        _item_project_accessible(
+                            sess_project,
+                            req_item,
+                            workspaces_by_id=workspaces_by_id,
+                            organization=organization,
+                            workspace=workspace,
+                        )
+                        for req_item in requesting
+                    ):
+                        accepted_sessions[sid] = fields
+            else:
+                accepted_sessions = raw_sessions
+            sessions.update(cls._project_sources(accepted_sessions))
             trace_roots.update(
                 cls._project_sources(
                     _batch_ch_trace_roots(buckets["traces"], project_id=pid, **strict)

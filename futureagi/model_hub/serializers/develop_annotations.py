@@ -1,4 +1,6 @@
+import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
@@ -15,6 +17,8 @@ from model_hub.utils.workspace_scope import (
     scoped_column_queryset,
     scoped_dataset_queryset,
 )
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import no_workspace_q
 
 try:
     from tfc.utils.tenant_scope import scope_to_caller, set_related_queryset
@@ -395,18 +399,13 @@ class ScopedAnnotationGridField(serializers.PrimaryKeyRelatedField):
         if request_organization(request) is None:
             return self.queryset.none()
         if self.queryset.model is Dataset:
-            return scoped_dataset_queryset(request)
-        return scoped_column_queryset(request)
-
-    def to_internal_value(self, data):
-        try:
-            return super().to_internal_value(data)
-        except serializers.ValidationError as exc:
-            if any(
-                getattr(error, "code", None) == "does_not_exist" for error in exc.detail
-            ):
-                raise NotFound("Dataset or column not found") from exc
-            raise
+            scoped = scoped_dataset_queryset(request)
+        else:
+            scoped = scoped_column_queryset(request)
+        # The serializer narrows ``queryset`` further (columns of the target
+        # dataset only). A foreign, deleted or missing id then fails the same
+        # way: a ``does_not_exist`` field error, never a different status.
+        return scoped.filter(pk__in=self.queryset.values("pk"))
 
 
 class AnnotationsSerializer(serializers.ModelSerializer):
@@ -448,28 +447,103 @@ class AnnotationsSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+
         # Internal callers (onboarding samples) pass no request and keep the
         # field defaults; a request resolves ids among the caller's rows.
+        request = self.context.get("request")
+        if request is not None:
+            if "dataset" in self.fields:
+                set_related_queryset(
+                    self.fields["dataset"],
+                    scope_to_caller(
+                        Dataset.no_workspace_objects.filter(deleted=False), request
+                    ),
+                )
+            if "columns" in self.fields:
+                set_related_queryset(
+                    self.fields["columns"],
+                    scope_to_caller(
+                        Column.no_workspace_objects.filter(deleted=False),
+                        request,
+                        organization_field="dataset__organization",
+                        workspace_field="dataset__workspace",
+                    ),
+                )
+
+        scoped_datasets = self._scoped_datasets_queryset()
+        dataset_field = self.fields.get("dataset")
+        if scoped_datasets is not None and isinstance(
+            dataset_field, serializers.PrimaryKeyRelatedField
+        ):
+            dataset_field.queryset = scoped_datasets
+
+        columns_field = self.fields.get("columns")
+        if isinstance(columns_field, serializers.ManyRelatedField):
+            child_relation = columns_field.child_relation
+            if isinstance(child_relation, serializers.PrimaryKeyRelatedField):
+                child_relation.queryset = self._scoped_columns_queryset(scoped_datasets)
+
+    def _scoped_datasets_queryset(self):
+        view = self.context.get("view")
+        if view is not None and hasattr(view, "_scoped_datasets"):
+            return view._scoped_datasets()
+
+        request = self.context.get("request")
         if request is None:
-            return
-        if "dataset" in self.fields:
-            set_related_queryset(
-                self.fields["dataset"],
-                scope_to_caller(
-                    Dataset.no_workspace_objects.filter(deleted=False), request
-                ),
-            )
-        if "columns" in self.fields:
-            set_related_queryset(
-                self.fields["columns"],
-                scope_to_caller(
-                    Column.no_workspace_objects.filter(deleted=False),
-                    request,
-                    organization_field="dataset__organization",
-                    workspace_field="dataset__workspace",
-                ),
-            )
+            return None
+
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            return Dataset.objects.none()
+
+        organization = get_request_organization(request)
+        if organization is None:
+            return Dataset.objects.none()
+
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(Dataset, workspace)
+        )
+        return Dataset.objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )
+
+    def _target_dataset_id(self):
+        initial_data = getattr(self, "initial_data", None)
+        if isinstance(initial_data, Mapping) and "dataset" in initial_data:
+            raw_dataset = initial_data.get("dataset")
+            if isinstance(raw_dataset, Dataset):
+                return raw_dataset.pk
+            if raw_dataset in (None, ""):
+                return None
+            try:
+                return uuid.UUID(str(raw_dataset))
+            except (TypeError, ValueError):
+                return None
+
+        if isinstance(self.instance, Annotations):
+            return self.instance.dataset_id
+        return None
+
+    def _scoped_columns_queryset(self, scoped_datasets):
+        target_dataset_id = self._target_dataset_id()
+        if target_dataset_id is None:
+            return Column.objects.none()
+
+        queryset = Column.objects.filter(
+            dataset_id=target_dataset_id,
+            deleted=False,
+        )
+        if scoped_datasets is not None:
+            queryset = queryset.filter(dataset__in=scoped_datasets)
+        return queryset
 
     def validate(self, attrs):
         dataset = attrs.get("dataset", getattr(self.instance, "dataset", None))

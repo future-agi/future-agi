@@ -9,6 +9,7 @@ from model_hub.models.error_localizer_model import (
     ErrorLocalizerSource,
     ErrorLocalizerTask,
 )
+from tfc.utils.base_viewset import withholds_workspace_rows
 
 
 class ErrorLocalizerState(TypedDict, total=False):
@@ -92,6 +93,8 @@ def list_error_localizer_tasks_for_call_execution(
     qs = manager.filter(**query_filter)
     if workspace is not None:
         qs = qs.filter(workspace=workspace)
+    elif withholds_workspace_rows():
+        return qs.none()
     if order_latest_first:
         qs = qs.order_by("-created_at")
     return qs

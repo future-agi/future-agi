@@ -15,10 +15,9 @@ import {
   DialogTitle,
   Typography,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import {
   useDevelopFilterStoreShallow,

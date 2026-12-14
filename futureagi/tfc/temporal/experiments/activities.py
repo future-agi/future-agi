@@ -9,7 +9,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from django.db import close_old_connections
 from temporalio import activity
@@ -164,51 +164,76 @@ def _setup_experiment_sync(experiment_id: str, http_admission_id: str = "") -> d
 
     try:
         from model_hub.models.choices import StatusType
+        from model_hub.models.experiments import ExperimentsTable
         from model_hub.views.experiment_runner import ExperimentRunner
 
         runner = ExperimentRunner(uuid.UUID(experiment_id))
         runner.load_experiment()
 
+        experiment: Any = runner.experiment
+        dataset: Any = runner.dataset
+        if experiment is None or dataset is None:
+            raise RuntimeError(f"Failed to load experiment {experiment_id}")
+
         from model_hub.services.http_experiment_source import prepare_http_experiment
 
         if not prepare_http_experiment(runner, http_admission_id):
-            runner.experiment.status = StatusType.RUNNING.value
-            runner.experiment.save(update_fields=["status"])
+            # Set status to RUNNING only if not already CANCELLED.
+            updated = (
+                ExperimentsTable.objects.filter(id=experiment.id)
+                .exclude(status=StatusType.CANCELLED.value)
+                .update(status=StatusType.RUNNING.value)
+            )
+            experiment.refresh_from_db(fields=["status"])
+            if updated == 0 and experiment.status == StatusType.CANCELLED.value:
+                return {
+                    "experiment_id": str(experiment.id),
+                    "dataset_id": str(dataset.id),
+                    "prompt_configs": [],
+                    "eval_template_ids": [],
+                    "agent_configs": [],
+                    "http_sources": [],
+                    "experiment_type": experiment.experiment_type,
+                    "has_base_column": experiment.column_id is not None,
+                    "status": "CANCELLED",
+                }
+            # Prepare evaluation columns (critical for re-runs)
             runner.empty_or_create_evals_column()
+        # An HTTP admission reloads the locked row onto the runner.
+        experiment = runner.experiment
 
         # V2: Get prompt/agent config IDs
-        prompt_config_ids, agent_config_ids = _get_config_ids(runner.experiment)
+        prompt_config_ids, agent_config_ids = _get_config_ids(experiment)
         from model_hub.services.http_experiment_source import http_source_ids
 
-        http_sources = http_source_ids(runner.experiment)
+        http_sources = http_source_ids(experiment)
         from model_hub.services.experiment_submit import state_of
 
-        http_plan = state_of(runner.experiment).get("http_plan")
+        http_plan = state_of(experiment).get("http_plan")
         if http_plan:
             # This admission owns only the captured HTTP source/row plan.
             http_sources = list(http_plan["targets"])
             prompt_config_ids, agent_config_ids = [], []
 
         eval_template_ids = list(
-            runner.experiment.user_eval_template_ids.values_list("id", flat=True)
+            experiment.user_eval_template_ids.values_list("id", flat=True)
         )
 
         activity.logger.info(
             f"Setup experiment {experiment_id}: "
             f"{len(prompt_config_ids)} prompts, {len(agent_config_ids)} agents, "
-            f"{len(eval_template_ids)} evals, dataset {runner.dataset.id}"
+            f"{len(eval_template_ids)} evals, dataset {dataset.id}"
         )
 
         return {
-            "experiment_id": str(runner.experiment.id),
-            "dataset_id": str(runner.dataset.id),
+            "experiment_id": str(experiment.id),
+            "dataset_id": str(dataset.id),
             "prompt_configs": [str(pc_id) for pc_id in prompt_config_ids],
             "eval_template_ids": [str(eid) for eid in eval_template_ids],
             "agent_configs": [str(ac_id) for ac_id in agent_config_ids],
             "http_sources": http_sources,
-            "experiment_type": runner.experiment.experiment_type,
-            "has_base_column": runner.experiment.column_id is not None
-            and not http_plan,
+            "experiment_type": experiment.experiment_type,
+            "has_base_column": experiment.column_id is not None and not http_plan,
             "status": "READY",
         }
     finally:
@@ -253,15 +278,20 @@ def _mark_experiment_running_sync(
         from model_hub.models.experiments import ExperimentsTable
 
         with transaction.atomic():
-            # The Stop writes Cancelled with an update of this same row.
+            # The Stop writes Cancelled with an update of this same row; a
+            # stopped experiment is never turned back to running.
             experiment = ExperimentsTable.objects.select_for_update().get(
                 id=uuid.UUID(experiment_id)
             )
-            if refuse_if_stopped and experiment.status == StatusType.CANCELLED.value:
+            if experiment.status == StatusType.CANCELLED.value:
                 return {
                     "experiment_id": str(experiment.id),
                     "dataset_id": str(experiment.snapshot_dataset_id),
+                    "prompt_configs": [],
+                    "agent_configs": [],
+                    "http_sources": [],
                     "eval_template_ids": [],
+                    "has_base_column": experiment.column_id is not None,
                     "status": "CANCELLED",
                 }
             experiment.status = StatusType.RUNNING.value

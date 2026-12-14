@@ -3,6 +3,8 @@ import re
 import traceback
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.db.models.functions import Lower
 from drf_yasg.utils import swagger_auto_schema
@@ -164,8 +166,29 @@ def _workspace_scoped(queryset, request):
     return queryset.filter(request_workspace_filter(request))
 
 
+def _org_custom_ai_model_queryset(request):
+    return CustomAIModel.no_workspace_objects.filter(
+        organization=get_request_organization(request),
+    )
+
+
 def _custom_ai_model_queryset(request):
     return custom_models_for_request(request)
+
+
+def _org_model_name_exists(request, model_name, *, exclude_id=None):
+    """Check active custom model names across the whole organization.
+
+    Matches ``CustomAIModel``'s unique constraint on
+    ``(organization, user_model_id, deleted)``, which spans all workspaces and
+    providers in the organization.
+    """
+    queryset = _org_custom_ai_model_queryset(request).filter(
+        user_model_id=model_name,
+    )
+    if exclude_id is not None:
+        queryset = queryset.exclude(id=exclude_id)
+    return queryset.exists()
 
 
 def _api_key_queryset(request):
@@ -446,31 +469,32 @@ class CustomAIModelCreateView(APIView):
             if isinstance(res, Exception):
                 return self._gm.bad_request(str(res))
 
-            if (
-                _custom_ai_model_queryset(request)
-                .filter(
-                    user_model_id=model_name,
-                    provider=str(model_provider).strip().lower(),
-                )
-                .exists()
-            ):
+            if _org_model_name_exists(request, model_name):
                 return self._gm.bad_request(
                     get_error_message("MODEL_NAME_ALREADY_EXISTS")
                 )
 
-            model = CustomAIModel.objects.create(
-                user_model_id=model_name,
-                provider=str(model_provider).strip().lower(),
-                input_token_cost=input_token_cost,
-                output_token_cost=output_token_cost,
-                match_pattern=data.get("match_pattern", ""),
-                match_priority=data.get("match_priority", 0),
-                organization=user_organization,
-                workspace=request_workspace(request),
-                key_config=config_copy,
-                user=request.user,
-                deleted=False,
-            )
+            try:
+                with transaction.atomic():
+                    model = CustomAIModel.objects.create(
+                        user_model_id=model_name,
+                        provider=str(model_provider).strip().lower(),
+                        input_token_cost=input_token_cost,
+                        output_token_cost=output_token_cost,
+                        match_pattern=data.get("match_pattern", ""),
+                        match_priority=data.get("match_priority", 0),
+                        organization=user_organization,
+                        workspace=request_workspace(request),
+                        key_config=config_copy,
+                        user=request.user,
+                        deleted=False,
+                    )
+            except (IntegrityError, ValidationError):
+                if _org_model_name_exists(request, model_name):
+                    return self._gm.bad_request(
+                        get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                    )
+                raise
             detail_rates = {
                 field: data[field]
                 for field in (
@@ -530,14 +554,8 @@ class CustomAIModelDetailsView(APIView):
             if not ai_model:
                 return self._gm.not_found("Custom AI model not found")
             new_model_name = data.get("model_name")
-            if (
-                new_model_name
-                and _custom_ai_model_queryset(request)
-                .filter(
-                    user_model_id=new_model_name,
-                )
-                .exclude(id=id)
-                .exists()
+            if new_model_name and _org_model_name_exists(
+                request, new_model_name, exclude_id=ai_model.id
             ):
                 return self._gm.bad_request(get_error_message("MODEL_NAME_IS_USED"))
             if input_token_cost is not None:
@@ -560,7 +578,16 @@ class CustomAIModelDetailsView(APIView):
             for field in ("match_pattern", "match_priority"):
                 if field in data:
                     setattr(ai_model, field, data[field])
-            ai_model.save()
+            try:
+                with transaction.atomic():
+                    ai_model.save()
+            except (IntegrityError, ValidationError):
+                if new_model_name and _org_model_name_exists(
+                    request, new_model_name, exclude_id=ai_model.id
+                ):
+                    msg = get_error_message("MODEL_NAME_IS_USED")
+                    return self._gm.bad_request(msg)
+                raise
 
             ai_model_serializer = CustomAIModelSerializer(ai_model)
 
@@ -861,6 +888,13 @@ class EditCustomModel(APIView):
                 except Exception:
                     return self._gm.bad_request("Model Validation failed.")
 
+            if model_name != model.user_model_id and _org_model_name_exists(
+                request, model_name, exclude_id=model.id
+            ):
+                return self._gm.bad_request(
+                    get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                )
+
             model.user_model_id = model_name if model_name else model.user_model_id
             if input_token_cost is not None:
                 model.input_token_cost = input_token_cost
@@ -873,7 +907,15 @@ class EditCustomModel(APIView):
             for field in ("match_pattern", "match_priority"):
                 if field in data:
                     setattr(model, field, data[field])
-            model.save()
+            try:
+                with transaction.atomic():
+                    model.save()
+            except (IntegrityError, ValidationError):
+                if _org_model_name_exists(request, model_name, exclude_id=model.id):
+                    return self._gm.bad_request(
+                        get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                    )
+                raise
 
             return self._gm.success_response("Model updated Successfully")
 

@@ -33,6 +33,58 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import CancelledError as TemporalCancelledError
+
+
+def _is_cancellation_error(exc: BaseException) -> bool:
+    """Return True if workflow cancellation was requested or the exception chain
+    contains a cancellation error (including wrapped ActivityError/ChildWorkflowError)."""
+    is_cancel_requested = getattr(workflow, "is_cancel_requested", None)
+    if callable(is_cancel_requested):
+        try:
+            if is_cancel_requested():
+                return True
+        except RuntimeError:
+            # Outside an active Temporal workflow event loop (e.g. unit tests).
+            pass
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (asyncio.CancelledError, TemporalCancelledError)):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+async def _run_stop_experiment_cleanup(
+    experiment_id: str,
+    native_runs: dict | None = None,
+    http_admission_id: str = "",
+) -> None:
+    """Best-effort shielded stop cleanup so a cancelled experiment never stays running."""
+    try:
+        await asyncio.shield(
+            workflow.execute_activity(
+                "stop_experiment_cleanup_activity",
+                StopExperimentCleanupInput(
+                    experiment_id=experiment_id,
+                    native_runs=native_runs or {},
+                    http_admission_id=http_admission_id,
+                ),
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=SETUP_RETRY_POLICY,
+            )
+        )
+    except Exception as cleanup_error:  # noqa: BLE001 - best-effort cancellation cleanup
+        workflow.logger.warning(
+            "stop_experiment_cleanup_failed",
+            extra={
+                "experiment_id": experiment_id,
+                "error_type": type(cleanup_error).__name__,
+            },
+        )
+
 
 # Import types from separate module (no Django imports, safe for sandbox)
 with workflow.unsafe.imports_passed_through():
@@ -1365,11 +1417,22 @@ class RunExperimentV2Workflow:
                     retry_policy=SETUP_RETRY_POLICY,
                 )
 
-            if get_result_field(setup_result, "status") != "READY":
-                raise Exception(
-                    f"Failed to setup experiment: "
-                    f"{get_result_field(setup_result, 'status')}"
+            setup_status = get_result_field(setup_result, "status")
+            if setup_status == "CANCELLED":
+                await _run_stop_experiment_cleanup(
+                    input.experiment_id,
+                    native_runs=input.native_runs,
+                    http_admission_id=http_admission_id,
                 )
+                return RunExperimentOutput(
+                    experiment_id=input.experiment_id,
+                    status="CANCELLED",
+                    total_rows_processed=total_rows_processed,
+                    failed_rows=total_failed_rows,
+                )
+
+            if setup_status != "READY":
+                raise Exception(f"Failed to setup experiment: {setup_status}")
 
             prompt_config_ids = get_result_field(setup_result, "prompt_configs", [])
             agent_config_ids = get_result_field(setup_result, "agent_configs", [])
@@ -1825,7 +1888,20 @@ class RunExperimentV2Workflow:
                 failed_rows=total_failed_rows,
             )
 
-        except Exception:
+        except Exception as e:
+            if _is_cancellation_error(e):
+                await _run_stop_experiment_cleanup(
+                    input.experiment_id,
+                    native_runs=input.native_runs,
+                    http_admission_id=http_admission_id,
+                )
+                return RunExperimentOutput(
+                    experiment_id=input.experiment_id,
+                    status="CANCELLED",
+                    total_rows_processed=total_rows_processed,
+                    failed_rows=total_failed_rows,
+                )
+
             # Cleanup: Mark remaining running cells as error
             try:
                 await workflow.execute_activity(
@@ -2278,7 +2354,17 @@ class RerunCellsV2Workflow:
                 failed_rows=total_failed_rows,
             )
 
-        except Exception:
+        except Exception as e:
+            if _is_cancellation_error(e):
+                await _run_stop_experiment_cleanup(
+                    input.experiment_id, native_runs=input.native_runs
+                )
+                return RerunCellsV2WorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    status="CANCELLED",
+                    total_rows_processed=total_rows_processed,
+                    failed_rows=total_failed_rows,
+                )
             if input.native_runs:
                 # Abort unfinished native runs; never report partial evidence
                 # as a successful bridge. An unconfirmed draft stays untouched.

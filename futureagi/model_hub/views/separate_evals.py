@@ -167,13 +167,15 @@ from model_hub.utils.eval_playground_call_context import (
     build_eval_playground_scenario_context,
 )
 from model_hub.utils.eval_playground_span_context import (
-    build_span_context as _build_span_context,
-)
-from model_hub.utils.eval_playground_span_context import (
+    TraceSpansUnavailable,
+    read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
+)
+from model_hub.utils.eval_playground_span_context import (
+    build_span_context as _build_span_context,
 )
 from model_hub.utils.eval_playground_span_context import (
     resolve_span_context_media as _resolve_span_context_media,
@@ -8511,7 +8513,14 @@ class VersionCompareView(APIView):
             return self._gm.bad_request("Evaluation versions could not be compared")
 
 
-def _playground_trace_and_spans(trace_id, org):
+def _playground_trace_and_spans(trace_id, org, projects=None):
+    if projects is not None:
+        # ``projects`` already enforces the request's organization and
+        # workspace; read only within it.
+        from model_hub.services.eval_trace_context import resolve_eval_trace
+
+        return resolve_eval_trace(trace_id, projects=projects)
+
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
@@ -8782,83 +8791,115 @@ class EvalPlayGroundAPIView(APIView):
                             ),
                         )
                 except Exception as _e:  # noqa: BLE001
-                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")  # noqa: G004
+                    logger.warning(
+                        "playground_span_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if trace_context is None and _trace_id:
                 try:
-                    from model_hub.services.eval_trace_context import resolve_eval_trace
                     from tracer.models.project import Project
 
                     # Authorize projects before either storage path reads spans.
                     _projects = Project.no_workspace_objects.filter(
                         _request_workspace_filter(request), organization=org
                     )
-                    _t, _ch_spans = resolve_eval_trace(_trace_id, projects=_projects)
-                    _span_count = len(_ch_spans)
-                    _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                    _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
-                    _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
-                    _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
-                    _start_times = [s.start_time for s in _ch_spans if s.start_time]
-                    _end_times = [s.end_time for s in _ch_spans if s.end_time]
-                    _agg_start = min(_start_times) if _start_times else None
-                    _agg_end = max(_end_times) if _end_times else None
-
-                    # Lightweight summaries retain the existing 200-span cap;
-                    # aggregates cover the complete authorized trace read.
-                    _span_summaries = [
-                        {
-                            "id": s.id,
-                            "name": s.name,
-                            "observation_type": s.observation_type,
-                            "status": s.status,
-                            "status_message": s.status_message,
-                            "latency_ms": s.latency_ms,
-                            "model": s.model,
-                            "total_tokens": s.total_tokens,
-                            "cost": s.cost,
-                            "parent_span_id": s.parent_span_id or None,
-                        }
-                        for s in _ch_spans[:200]
-                    ]
-
-                    _built_trace_context = {
-                        "id": str(_t.id),
-                        "project_id": str(_t.project_id) if _t.project_id else None,
-                        "name": _t.name,
-                        "session_id": str(_t.session_id) if _t.session_id else None,
-                        "metadata": _t.metadata or {},
-                        "tags": _t.tags or [],
-                        "input": _t.input,
-                        "output": _t.output,
-                        "error": _t.error,
-                        "created_at": (
-                            _t.created_at.isoformat() if _t.created_at else None
-                        ),
-                        "span_count": _span_count,
-                        "error_count": _error_count,
-                        "total_tokens": _total_tokens,
-                        "total_cost": (
-                            float(round(_total_cost, 6)) if _total_cost else 0
-                        ),
-                        "total_latency_ms": _total_latency,
-                        "start_time": str(_agg_start) if _agg_start else None,
-                        "end_time": str(_agg_end) if _agg_end else None,
-                        "spans": _span_summaries,
-                    }
-                    # A trace whose spans, or whose trace row's own metadata,
-                    # link a simulation call of this organization whose run
-                    # keeps no recordings is handed over without them.
-                    trace_context = trace_context_for_run(
-                        _built_trace_context,
-                        [_chspan_to_eval_playground_view(s) for s in _ch_spans],
-                        org,
+                    _t, _ch_spans = _playground_trace_and_spans(
+                        _trace_id, org, _projects
                     )
-                except Exception as _e:
+                except Exception as _e:  # noqa: BLE001 - refuse, no trace read
                     logger.warning(
                         "eval_playground_trace_context_unavailable",
                         error_type=type(_e).__name__,
                     )
                     return self._gm.bad_request("The selected trace is unavailable.")
+                try:
+                    if _t:
+                        # Aggregates cover the complete authorized trace read;
+                        # lightweight summaries retain the 200-span cap.
+                        _span_count = len(_ch_spans)
+                        _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
+                        _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
+                        _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
+                        _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
+                        _start_times = [s.start_time for s in _ch_spans if s.start_time]
+                        _end_times = [s.end_time for s in _ch_spans if s.end_time]
+                        _agg_start = min(_start_times) if _start_times else None
+                        _agg_end = max(_end_times) if _end_times else None
+
+                        _span_summaries = [
+                            {
+                                "id": s.id,
+                                "name": s.name,
+                                "observation_type": s.observation_type,
+                                "status": s.status,
+                                "status_message": s.status_message,
+                                "latency_ms": s.latency_ms,
+                                "model": s.model,
+                                "total_tokens": s.total_tokens,
+                                "cost": s.cost,
+                                "parent_span_id": s.parent_span_id or None,
+                            }
+                            for s in _ch_spans[:200]
+                        ]
+
+                        _built_trace_context = {
+                            "id": str(_t.id),
+                            "project_id": (
+                                str(_t.project_id) if _t.project_id else None
+                            ),
+                            "name": _t.name,
+                            "session_id": (
+                                str(_t.session_id) if _t.session_id else None
+                            ),
+                            "metadata": _t.metadata or {},
+                            "tags": _t.tags or [],
+                            "input": _t.input,
+                            "output": _t.output,
+                            "error": _t.error,
+                            "created_at": (
+                                _t.created_at.isoformat() if _t.created_at else None
+                            ),
+                            "span_count": _span_count,
+                            "error_count": _error_count,
+                            "total_tokens": _total_tokens,
+                            "total_cost": (
+                                float(round(_total_cost, 6)) if _total_cost else 0
+                            ),
+                            "total_latency_ms": _total_latency,
+                            "start_time": (str(_agg_start) if _agg_start else None),
+                            "end_time": (str(_agg_end) if _agg_end else None),
+                            "spans": _span_summaries,
+                        }
+                        # A trace whose spans, or whose trace row's own
+                        # metadata, link a simulation call of this
+                        # organization whose run keeps no recordings is
+                        # handed over without them, as its spans are. Set
+                        # only once checked, so a failed check hands over no
+                        # trace context at all.
+                        _trace_span_views = [
+                            _chspan_to_eval_playground_view(s) for s in _ch_spans
+                        ]
+                        _trace_memo: dict = {}
+                        _trace_evidence = read_trace_context_evidence(
+                            _t.id,
+                            _t.project_id,
+                            org,
+                            spans=_trace_span_views,
+                            trace_metadata=_built_trace_context.get("metadata"),
+                            memo=_trace_memo,
+                        )
+                        trace_context = trace_context_for_run(
+                            _built_trace_context,
+                            _trace_span_views,
+                            org,
+                            memo=_trace_memo,
+                            span_evidence=_trace_evidence,
+                        )
+                except Exception as _e:  # noqa: BLE001 - no trace context then
+                    logger.warning(
+                        "playground_trace_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -9016,8 +9057,17 @@ class EvalPlayGroundAPIView(APIView):
                     project_id=_map_project_id,
                 )
                 try:
-                    # Match online tasks and withhold simulation recordings
-                    # where the run keeps none.
+                    # Spans linked to a simulation call of this organization
+                    # whose run keeps no recordings, or of a trace another span
+                    # of which is, are read without them and with no URL at
+                    # all: a path to one of their recordings reads as not
+                    # found. Each trace is decided by its spans, by every
+                    # stored row of it (superseded and deleted versions
+                    # included) and by the trace row's own metadata, as the
+                    # trace id path above decides its trace context; the
+                    # trace row's own fields are served as they are. A failed
+                    # evidence read hands nothing over. Online tasks match
+                    # through the lean-first ClickHouse path.
                     with eval_read_source("clickhouse"), span_recordings_withheld(org):
                         resolved_session_mapping = resolve_session_mapping_lean_first(
                             dict(mapping_paths),
@@ -9026,6 +9076,14 @@ class EvalPlayGroundAPIView(APIView):
                         )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except TraceSpansUnavailable as _unavailable:
+                    logger.warning(
+                        "playground_session_mapping_recordings_unavailable",
+                        error_type=type(_unavailable).__name__,
+                    )
+                    return self._gm.bad_request(
+                        f"Session {_session_id} could not be read"
+                    )
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={

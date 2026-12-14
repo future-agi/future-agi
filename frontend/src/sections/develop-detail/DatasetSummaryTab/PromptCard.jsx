@@ -162,11 +162,13 @@ const PromptCard = ({
                     typography={"l1"}
                     fontWeight={"fontWeightSemiBold"}
                   >
-                    {value == null
-                      ? "—"
+                    {value == null ||
+                    value === "" ||
+                    (typeof value === "number" && !Number.isFinite(value))
+                      ? "unknown"
                       : item.unit === "$"
                         ? `$${value}`
-                        : `${value}${item.unit}`}
+                        : `${value}${item.unit || ""}`}
                   </Typography>
                 </Box>
               </Box>

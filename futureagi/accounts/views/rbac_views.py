@@ -1686,7 +1686,7 @@ class MemberReactivateAPIView(APIView):
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
             return self._restore_in_managed_workspaces(
-                gm, organization, user_id, managed_ws_ids
+                gm, organization, user_id, managed_ws_ids, actor=request.user
             )
 
         try:
@@ -1762,7 +1762,11 @@ class MemberReactivateAPIView(APIView):
                 user_id=user_id,
                 workspace__organization=organization,
                 is_active=False,
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=request.user,
+                updated_at=timezone.now(),
+            )
 
             if ws_restored == 0:
                 default_ws = Workspace.objects.filter(
@@ -1815,7 +1819,9 @@ class MemberReactivateAPIView(APIView):
             }
         )
 
-    def _restore_in_managed_workspaces(self, gm, organization, user_id, managed_ws_ids):
+    def _restore_in_managed_workspaces(
+        self, gm, organization, user_id, managed_ws_ids, *, actor=None
+    ):
         """Reactivate by an actor below org Admin, who administers only some
         workspaces. Turning an org membership or an account back on takes an
         org Admin or Owner, so this only turns back on the memberships, in
@@ -1862,7 +1868,11 @@ class MemberReactivateAPIView(APIView):
                 return gm.bad_request(get_error_message("NO_DEACTIVATED_MEMBERSHIP"))
             restored = WorkspaceMembership._base_manager.filter(
                 id__in=restorable_ids
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=actor,
+                updated_at=timezone.now(),
+            )
 
             from accounts.views.workspace_management import clear_user_redis_cache
 

@@ -28,6 +28,7 @@ from model_hub.utils.composite_aggregation import (
     aggregate_scores,
     aggregate_summaries,
 )
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -160,17 +161,20 @@ def resolve_child_binding(
     # pins are ignored only when building from saved versions is enabled.
     live_pin = _live_pinned_version(link)
     if live_pin is not None:
-        if live_pin.config_snapshot:
-            runtime_config.update(live_pin.config_snapshot)
+        if isinstance(live_pin.config_snapshot, dict) and live_pin.config_snapshot:
+            runtime_config.update(without_call_context_urls(live_pin.config_snapshot))
         if live_pin.criteria:
             runtime_config["criteria"] = live_pin.criteria
         if live_pin.model:
             runtime_config["model"] = live_pin.model
 
     link_config = link.config or {}
-    if link_config:
-        link_params = link_config.get("params")
-        runtime_config.update({k: v for k, v in link_config.items() if k != "params"})
+    if isinstance(link_config, dict) and link_config:
+        cleaned_link_config = without_call_context_urls(link_config)
+        link_params = cleaned_link_config.get("params")
+        runtime_config.update(
+            {k: v for k, v in cleaned_link_config.items() if k != "params"}
+        )
         if isinstance(link_params, dict):
             existing_params = runtime_config.get("params")
             runtime_config["params"] = {

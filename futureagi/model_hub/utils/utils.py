@@ -41,6 +41,7 @@ from model_hub.utils.custom_model_credentials import (
     custom_model_credential_error,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
 )
 from sockets.targets import relay_delivery
 from tfc.utils.clickhouse import ClickHouseClientSingleton
@@ -508,6 +509,9 @@ def validate_model_working(model_name, api_key, provider):
             return response.choices[0].message.content
 
     except Exception as e:
+        token_exchange_error = vertex_token_exchange_error(e)
+        if token_exchange_error:
+            return Exception(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
@@ -527,11 +531,22 @@ def validate_model_working(model_name, api_key, provider):
                 return Exception(str(e))
 
 
-async def send_message_to_channel_async(organization_id, message):
+async def send_message_to_channel_async(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name, event = relay_delivery(organization_id, message)
+    channel_name, event = relay_delivery(
+        organization_id,
+        message,
+        workspace_id=workspace_id,
+        workspace_scoped=workspace_scoped,
+    )
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -579,13 +594,24 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     )
 
 
-def send_message_to_channel(organization_id, message):
+def send_message_to_channel(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     """
     Synchronous wrapper for send_message_to_channel_async
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(send_message_to_channel_async)(organization_id, message)
+        async_to_sync(send_message_to_channel_async)(
+            organization_id,
+            message,
+            workspace_id=workspace_id,
+            workspace_scoped=workspace_scoped,
+        )
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -596,7 +622,12 @@ def send_message_to_channel(organization_id, message):
 
         try:
             new_loop.run_until_complete(
-                send_message_to_channel_async(organization_id, message)
+                send_message_to_channel_async(
+                    organization_id,
+                    message,
+                    workspace_id=workspace_id,
+                    workspace_scoped=workspace_scoped,
+                )
             )
         finally:
             # Clean up
