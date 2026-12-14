@@ -46,7 +46,7 @@ export async function mintRlTrainerKey(params: {
     {
       key_name: params.keyName,
       type: "rl_trainer",
-      environment_id: params.environmentId,
+      simulation_environment_id: params.environmentId,
     },
   );
   const result = (data && (data.result ?? data)) || {};
