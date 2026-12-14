@@ -3032,7 +3032,7 @@ def _emit_episode_usage(session: RlSession, record: Any) -> None:
 
     The record's amount is still the sandbox's own count above that floor.
     Platform-side metering of the simulator's gateway usage is tracked separately
-    (OME-1938 follow-up).
+    (OME-2660).
     """
     valid = _valid_usage_record(session, record) if record is not None else None
     if valid is None:
