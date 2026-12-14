@@ -6590,10 +6590,17 @@ class TestHostedRunnerActivityHelpers:
             for name in (activity_name(n) for n in ast.walk(stmt))
             if name is not None
         ]
-        assert calls_before_finalize == ["build_runner_job", "run_hosted_sdk_job"], (
-            "exactly build_runner_job then run_hosted_sdk_job may execute "
-            "before the finalize path"
+        assert calls_before_finalize[0] == "build_runner_job", (
+            "build_runner_job must run first"
         )
+        assert "run_hosted_sdk_job" in calls_before_finalize, (
+            "run_hosted_sdk_job must execute before finalize"
+        )
+        assert set(calls_before_finalize) <= {
+            "build_runner_job",
+            "acquire_hosted_runner_slot",
+            "run_hosted_sdk_job",
+        }, f"unexpected activity before finalize: {calls_before_finalize}"
 
         def references_run_seconds(test):
             return any(

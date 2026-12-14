@@ -735,6 +735,109 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 	}
 }
 
+// A complete, empty pull clears control-plane keys from both indexes,
+// including an entry present in only one of them, and leaves config.yaml keys
+// alone. The minted key here was added well before the pull started, past the
+// new-key grace, so nothing keeps it.
+func TestApplyCompleteEmptyPull_ClearsBothIndexesAndKeepsConfig(t *testing.T) {
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config-key"}))
+	clock := withFakeClock(ks, 5*time.Second)
+	ks.SyncFromHashes([]SyncedKey{{ID: "key_a", Name: "synced-a", KeyHash: HashKey("sk-agentcc-synced-a")}})
+	_, minted := ks.Create("minted", "", nil, nil, nil)
+	ks.mu.Lock()
+	ks.byID["key_id_only"] = &APIKey{keyUsage: &keyUsage{}, ID: "key_id_only", Status: "active", Source: "sync",
+		KeyHash: HashKey("sk-agentcc-id-only")}
+	ks.byHash[HashKey("sk-agentcc-hash-only")] = &APIKey{keyUsage: &keyUsage{}, ID: "key_hash_only", Status: "active",
+		Source: "sync", KeyHash: HashKey("sk-agentcc-hash-only")}
+	ks.mu.Unlock()
+	clock.advance(time.Minute)
+
+	removed, kept, ok := ks.ApplyCompleteEmptyPull(ks.BeginKeySyncPull())
+	if !ok {
+		t.Fatal("ApplyCompleteEmptyPull: the only pull was not applied")
+	}
+	if removed != 3 || kept != 0 {
+		t.Errorf("ApplyCompleteEmptyPull() removed %d, kept %d; want 3 (synced, minted, ID-only) and 0", removed, kept)
+	}
+
+	ks.mu.RLock()
+	for hash, key := range ks.byHash {
+		if key.Source == "sync" {
+			t.Errorf("hash index still holds synced key %s (%s)", key.ID, hash)
+		}
+	}
+	for id, key := range ks.byID {
+		if key.Source == "sync" {
+			t.Errorf("ID index still holds synced key %s", id)
+		}
+	}
+	ks.mu.RUnlock()
+
+	for _, raw := range []string{"sk-agentcc-synced-a", minted, "sk-agentcc-hash-only"} {
+		if ks.Authenticate(raw) != nil {
+			t.Error("a synced key still authenticates")
+		}
+	}
+	if k := ks.Authenticate("sk-agentcc-config-key"); k == nil || k.Source != "config" || ks.Get(k.ID) != k {
+		t.Fatalf("config key = %+v, want it untouched in both indexes", k)
+	}
+	if n := ks.Count(); n != 1 {
+		t.Errorf("Count() = %d, want only the config key", n)
+	}
+}
+
+// An empty set without the complete marker keeps synced keys while one of them
+// is not revoked. Revoked keys do not count: they cannot authenticate, so
+// clearing them cannot lock anyone out.
+func TestSyncFromHashes_EmptySetGuardIgnoresRevokedKeys(t *testing.T) {
+	cfg := authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config-key"})
+	seed := []SyncedKey{
+		{ID: "key_a", Name: "synced-a", KeyHash: HashKey("sk-agentcc-synced-a")},
+		{ID: "key_b", Name: "synced-b", KeyHash: HashKey("sk-agentcc-synced-b")},
+	}
+
+	t.Run("a key not revoked keeps the set", func(t *testing.T) {
+		ks := NewKeyStore(cfg)
+		ks.SyncFromHashes(seed)
+		ks.Revoke("key_b")
+
+		if loaded := ks.SyncFromHashes(nil); loaded != 0 {
+			t.Errorf("SyncFromHashes(nil) = %d, want 0", loaded)
+		}
+		if k := ks.Authenticate("sk-agentcc-synced-a"); k == nil || k.ID != "key_a" {
+			t.Errorf("key_a = %+v, want it kept", k)
+		}
+		if k := ks.Get("key_b"); k == nil || k.Status != "revoked" {
+			t.Errorf("key_b = %+v, want it kept as revoked", k)
+		}
+		if n := ks.Count(); n != 3 {
+			t.Errorf("Count() = %d, want 3", n)
+		}
+	})
+
+	t.Run("only revoked keys are cleared", func(t *testing.T) {
+		ks := NewKeyStore(cfg)
+		ks.SyncFromHashes(seed)
+		ks.Revoke("key_a")
+		ks.Revoke("key_b")
+
+		ks.SyncFromHashes(nil)
+
+		if ks.Get("key_a") != nil || ks.Get("key_b") != nil {
+			t.Error("revoked synced keys survived an empty set")
+		}
+		if ks.Lookup("sk-agentcc-synced-a") != nil || ks.Lookup("sk-agentcc-synced-b") != nil {
+			t.Error("revoked synced keys are still in the hash index")
+		}
+		if k := ks.Authenticate("sk-agentcc-config-key"); k == nil || k.Source != "config" || ks.Get(k.ID) != k {
+			t.Errorf("config key = %+v, want it untouched in both indexes", k)
+		}
+		if n := ks.Count(); n != 1 {
+			t.Errorf("Count() = %d, want only the config key", n)
+		}
+	})
+}
+
 // ========== Managed Keys & Credits Tests ==========
 
 // ---------- USDToMicros ----------
