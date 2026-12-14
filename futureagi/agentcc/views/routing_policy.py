@@ -6,7 +6,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.routing_policy import AgentccRoutingPolicy
-from agentcc.org_admin import IsOrgAdminForGatewayWrites
 from agentcc.serializers.routing_policy import AgentccRoutingPolicySerializer
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -33,7 +32,7 @@ _NO_ACTIVE_CONFIG = object()
 class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """Routing policy management with version history. Org-scoped."""
 
-    permission_classes = [IsAuthenticated, IsOrgAdminForGatewayWrites]
+    permission_classes = [IsAuthenticated]
     serializer_class = AgentccRoutingPolicySerializer
     queryset = AgentccRoutingPolicy.no_workspace_objects.all()
     _gm = GeneralMethods()

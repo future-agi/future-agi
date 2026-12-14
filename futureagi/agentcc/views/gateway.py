@@ -38,7 +38,6 @@ from agentcc.mcp_settings import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
-from agentcc.org_admin import GATEWAY_ADMIN_REQUIRED, is_org_admin
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
@@ -611,12 +610,6 @@ class AgentccGatewayViewSet(ViewSet):
         """
         return failure_response(self._gm, logger, event, error, message)
 
-    def _require_org_admin(self, request, org):
-        """Forbidden unless the caller is Admin or Owner of the resolved ``org``."""
-        if is_org_admin(getattr(request, "user", None), org):
-            return None
-        return self._gm.forbidden_response(GATEWAY_ADMIN_REQUIRED)
-
     # ------------------------------------------------------------------
     # list / retrieve — virtual gateway with live health
     # ------------------------------------------------------------------
@@ -880,9 +873,6 @@ class AgentccGatewayViewSet(ViewSet):
         """Re-push this org's config to the gateway."""
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             synced = self._push_current_config(org)
             data = {"status": "ok", "gateway_synced": synced}
             if not synced:
@@ -904,9 +894,6 @@ class AgentccGatewayViewSet(ViewSet):
         """Patch one or more JSON fields on the org's active config and push."""
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             config_patch = request.validated_data
             if not config_patch or not isinstance(config_patch, dict):
                 return self._gm.bad_request("Config patch must be a JSON object")
@@ -1070,9 +1057,8 @@ class AgentccGatewayViewSet(ViewSet):
         """Add or update a provider credential for the org, then push config."""
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
             provider_name = request.validated_data.get("name")
             provider_config = request.validated_data.get("config")
             if not provider_name or not provider_config:
@@ -1442,16 +1428,13 @@ class AgentccGatewayViewSet(ViewSet):
 
                 before = measure_org_payload(org.id)
                 if cred is not None:
-                    update_fields = list(defaults.keys())
                     for k, v in defaults.items():
                         setattr(cred, k, v)
                     if new_cred_values or migrated:
                         cred.encrypted_credentials = CredentialManager.encrypt(
                             credentials
                         )
-                        update_fields.append("encrypted_credentials")
-                    update_fields.append("updated_at")
-                    cred.save(update_fields=update_fields)
+                    cred.save()
                 else:
                     # Encrypt even an empty dict: config push decrypts every
                     # provider row, including a keyless Generic endpoint.
@@ -1500,9 +1483,8 @@ class AgentccGatewayViewSet(ViewSet):
         """Soft-delete a provider credential and push config."""
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
             provider_name = request.validated_data.get("name")
             if not provider_name:
                 return self._gm.bad_request("name is required")
@@ -1517,8 +1499,6 @@ class AgentccGatewayViewSet(ViewSet):
                     deleted=False,
                 ),
             )
-            if not providers.exists():
-                return self._gm.not_found(f"Provider '{provider_name}' not found")
             deleted_count = providers.update(deleted=True, deleted_at=timezone.now())
 
             if not deleted_count:
@@ -1553,9 +1533,6 @@ class AgentccGatewayViewSet(ViewSet):
     def toggle_guardrail(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             guardrail_name = request.validated_data.get("name")
             enabled = request.validated_data.get("enabled")
             if not guardrail_name or enabled is None:
@@ -1705,9 +1682,6 @@ class AgentccGatewayViewSet(ViewSet):
     def update_guardrail(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             guardrail_name = request.validated_data.get("name")
             guardrail_config = request.validated_data.get("config")
             if not guardrail_name or not guardrail_config:
@@ -1967,9 +1941,6 @@ class AgentccGatewayViewSet(ViewSet):
     def set_budget(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             level = request.validated_data.get("level")
             budget_config = request.validated_data.get("config")
             if not level or not budget_config:
@@ -2012,9 +1983,6 @@ class AgentccGatewayViewSet(ViewSet):
     def remove_budget(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             level = request.validated_data.get("level")
             if not level:
                 return self._gm.bad_request("level is required")
@@ -2284,9 +2252,6 @@ class AgentccGatewayViewSet(ViewSet):
     def update_mcp_server(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
             if not server_id or not server_config:
@@ -2345,9 +2310,6 @@ class AgentccGatewayViewSet(ViewSet):
     def remove_mcp_server(self, request, pk=None):
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             server_id = request.validated_data.get("server_id")
             if not server_id:
                 return self._gm.bad_request("server_id is required")
@@ -2400,9 +2362,6 @@ class AgentccGatewayViewSet(ViewSet):
         """
         try:
             org = self._current_org(request)
-            forbidden = self._require_org_admin(request, org)
-            if forbidden is not None:
-                return forbidden
             guardrail_config = request.validated_data.get("config")
             if not guardrail_config:
                 return self._gm.bad_request("config is required")

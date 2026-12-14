@@ -20,7 +20,6 @@ from agentcc.mcp_settings import (
 )
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
-from agentcc.org_admin import IsOrgAdminForGatewayWrites
 from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
@@ -83,7 +82,7 @@ _SAVE_WORDED_ERRORS = (*WORDED_ERRORS, DRFValidationError)
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
-    permission_classes = [IsAuthenticated, IsOrgAdminForGatewayWrites]
+    permission_classes = [IsAuthenticated]
     serializer_class = AgentccOrgConfigSerializer
     queryset = AgentccOrgConfig.no_workspace_objects.all()
     # One version sequence and one active config per organization; ``active``
