@@ -41,6 +41,7 @@ PRODUCTION_ENV = {
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }
@@ -216,6 +217,11 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_python_job(job, ["python", "-m", module])
                     self.assertEqual(job["image"], services["backend"]["image"])
                     self.assertEqual("--apply" in argv(job), variant in ("root", "e2e"))
+                native_args = ["--phase", "native"]
+                if variant in ("root", "e2e"):
+                    native_args.append("--apply")
+                native_job = services[self.phase_job(services, "native")]
+                self.assertEqual(argv(native_job)[3:], native_args)
                 cdc_command = argv(services[self.phase_job(services, "cdc")])
                 self.assertIn("--wait-for-mirrors", cdc_command)
                 self.assertIn("--timeout", cdc_command)
@@ -724,7 +730,9 @@ function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
             check=False,
         )
 

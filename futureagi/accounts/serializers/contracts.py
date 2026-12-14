@@ -96,13 +96,6 @@ class TokenRefreshRequestSerializer(serializers.Serializer):
     localhost_bypass = serializers.BooleanField(required=False, default=False)
 
 
-class RedisKeyRequestSerializer(serializers.Serializer):
-    access_token_id = serializers.CharField()
-    key = serializers.CharField()
-    value = serializers.JSONField(required=False)
-    expiry = serializers.IntegerField(required=False, min_value=1)
-
-
 class TimezoneRequestSerializer(serializers.Serializer):
     timezone = serializers.CharField(max_length=64)
 
@@ -198,27 +191,6 @@ class AccountsBulkUserMutationItemSerializer(serializers.Serializer):
     error = serializers.CharField(required=False)
 
 
-class AccountsRedisSetResultSerializer(serializers.Serializer):
-    message = serializers.CharField()
-    key = serializers.CharField()
-    value = serializers.JSONField()
-
-
-class AccountsRedisSetResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = AccountsRedisSetResultSerializer()
-
-
-class AccountsRedisDeleteResultSerializer(serializers.Serializer):
-    message = serializers.CharField()
-    key = serializers.CharField()
-
-
-class AccountsRedisDeleteResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = AccountsRedisDeleteResultSerializer()
-
-
 class PublicRegionConfigSerializer(serializers.Serializer):
     code = serializers.CharField()
     label = serializers.CharField()
@@ -289,6 +261,7 @@ class WorkspaceSummarySerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     is_default = serializers.BooleanField(required=False)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class OrganizationSelectionItemSerializer(serializers.Serializer):
@@ -390,6 +363,16 @@ class AWSMarketplaceSignupResponseSerializer(serializers.Serializer):
     result = AWSMarketplaceSignupResultSerializer()
 
 
+class AWSMarketplaceLaunchClaimResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    linked = serializers.BooleanField()
+
+
+class AWSMarketplaceLaunchClaimResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AWSMarketplaceLaunchClaimResultSerializer()
+
+
 class GCPMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_email = serializers.EmailField()
@@ -474,6 +457,7 @@ class WorkspaceUpdateRequestSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
     display_name = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
+    allow_production_scenarios = serializers.BooleanField(required=False)
 
 
 class WorkspaceMembersRequestSerializer(serializers.Serializer):
@@ -494,6 +478,10 @@ class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
 
 class AWSMarketplaceLaunchRequestSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
+
+
+class AWSMarketplaceLaunchClaimRequestSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, trim_whitespace=True)
 
 
 class GCPMarketplaceTokenFormSerializer(serializers.Serializer):
@@ -758,27 +746,6 @@ class AccountUserItemResponseSerializer(serializers.Serializer):
     goals = serializers.ListField(child=serializers.CharField(), required=False)
 
 
-class AccountsPaginatedUserResponseSerializer(serializers.Serializer):
-    count = serializers.IntegerField()
-    next = serializers.CharField(allow_null=True)
-    previous = serializers.CharField(allow_null=True)
-    results = AccountUserItemResponseSerializer(many=True)
-    total_pages = serializers.IntegerField()
-    current_page = serializers.IntegerField()
-    total_queries = serializers.IntegerField(required=False)
-
-
-class AppsmithUserCreateResponseSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    password = serializers.CharField()
-    organization_name = serializers.CharField()
-    send_credential = serializers.BooleanField()
-
-
-class AppsmithPasswordUpdateResponseSerializer(serializers.Serializer):
-    password = serializers.CharField()
-
-
 class WorkspaceAdminSummarySerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True, allow_null=True)
     id = serializers.UUIDField()
@@ -1017,6 +984,7 @@ class WorkspaceManagementItemSerializer(serializers.Serializer):
     display_name = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
     is_default = serializers.BooleanField()
+    allow_production_scenarios = serializers.BooleanField()
     member_count = serializers.IntegerField()
     created_at = serializers.CharField()
     created_by = serializers.CharField(allow_blank=True, allow_null=True)

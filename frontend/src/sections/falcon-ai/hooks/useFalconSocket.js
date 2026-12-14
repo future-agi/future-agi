@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { useAuthContext } from "src/auth/hooks";
-import { HOST_API } from "src/config-global";
+import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
   AUTH_REJECTED_CLOSE_CODE,
@@ -13,9 +13,18 @@ import useFalconStore from "../store/useFalconStore";
 const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
 
+// The server refused the connection itself (signed out, no organization,
+// feature not available, organization mismatch, no workspace access,
+// policy). Reconnecting gets the same answer, so stop until the hook
+// reconnects for a new token or workspace. 4003 is a rejected token and has
+// its own refresh path below.
+const FALCON_NO_RETRY_CLOSE_CODES = new Set([
+  4001, 4002, 4401, 4402, 4403, 4404, 1008,
+]);
+
 // Exponential backoff, capped. Token rejections back off on their own count:
-// the server accepts the handshake before it rejects the token, so the open
-// handler resets the ordinary retry count.
+// only a server frame other than the upgrade-required notice establishes that
+// the connection was usable.
 const backoffDelay = (attempt) =>
   Math.min(RECONNECT_BASE_DELAY * 2 ** attempt, MAX_RECONNECT_DELAY);
 
@@ -25,8 +34,12 @@ const backoffDelay = (attempt) =>
  *
  * Usage:
  *   const { sendChat, sendStop, sendFeedback } = useFalconSocket();
+ *
+ * `onWidgetRender(data)` receives Imagine widget events. Replies come back on
+ * the socket that sent the request, so only the Imagine chat that asked gets
+ * them; a socket without the callback ignores them.
  */
-export const useFalconSocket = () => {
+export const useFalconSocket = ({ onWidgetRender } = {}) => {
   const { user } = useAuthContext();
   const { currentWorkspaceId } = useWorkspace();
   const socketRef = useRef(null);
@@ -41,6 +54,11 @@ export const useFalconSocket = () => {
   // rejection started it, and only while no newer socket has been opened.
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
+  // Held in a ref so a new callback each render does not reopen the socket.
+  const onWidgetRenderRef = useRef(onWidgetRender);
+  useEffect(() => {
+    onWidgetRenderRef.current = onWidgetRender;
+  }, [onWidgetRender]);
 
   const {
     appendTextDelta,
@@ -72,6 +90,8 @@ export const useFalconSocket = () => {
         canRetry = await refreshRejectedSocketToken(
           rejectedToken,
           contextTokenRef.current,
+          () => mountedRef.current && socketIdRef.current === socketId,
+          timerRef,
         );
       } finally {
         if (refreshingRef.current === socketId) refreshingRef.current = null;
@@ -118,23 +138,16 @@ export const useFalconSocket = () => {
       return;
     }
 
-    const isSecure = HOST_API.includes("https");
-    const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    const protocol = isSecure ? "wss" : "ws";
-    const wsParams = new URLSearchParams({ token });
-    if (currentWorkspaceId) {
-      wsParams.set("workspace_id", currentWorkspaceId);
-    }
-    const url = `${protocol}://${wsHost}/ws/falcon-ai/?${wsParams.toString()}`;
-
-    const ws = new WebSocket(url);
+    const ws = openAuthenticatedSocket(
+      "/ws/falcon-ai/",
+      token,
+      currentWorkspaceId,
+    );
     socketIdRef.current += 1;
     const socketId = socketIdRef.current;
     socketRef.current = ws;
 
     ws.onopen = () => {
-      retriesRef.current = 0;
-
       // Keep connection alive — proxies/load balancers drop idle WebSockets after ~100s
       clearInterval(pingRef.current);
       pingRef.current = setInterval(() => {
@@ -156,11 +169,23 @@ export const useFalconSocket = () => {
     };
 
     ws.onmessage = (event) => {
-      // Any server frame (including the ping's pong) means the token was
-      // accepted; "open" alone does not, as the server accepts first.
+      let parsed = null;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        // Not JSON; it still counts as a server frame below.
+      }
+
+      // The upgrade-required notice is sent just before the server closes the
+      // connection, so it does not show the connection is usable and leaves
+      // the back-off as it is.
+      if (parsed?.upgrade_required === true) return;
+
+      // Any other server frame (including the ping's pong) means the token
+      // was accepted; "open" alone does not, as the server accepts first.
+      retriesRef.current = 0;
       authFailuresRef.current = 0;
       try {
-        const parsed = JSON.parse(event.data);
         const { type, data } = parsed;
 
         // Filter: ignore events from a different conversation
@@ -304,34 +329,16 @@ export const useFalconSocket = () => {
             }
             break;
 
-          case "widget_render": {
-            import("src/components/imagine/useImagineStore").then(
-              ({ default: useImagineStore }) => {
-                const store = useImagineStore.getState();
-                const action = data.action || "add";
-                if (action === "add" && data.widget) {
-                  store.addWidget(data.widget);
-                } else if (action === "update" && data.widget) {
-                  store.updateWidget(data.widget.id, data.widget);
-                } else if (action === "replace_all") {
-                  store.replaceAll(
-                    data.widgets || (data.widget ? [data.widget] : []),
-                  );
-                } else if (action === "remove" && data.widget?.id) {
-                  store.removeWidget(data.widget.id);
-                } else if (data.widget) {
-                  store.addWidget(data.widget);
-                }
-              },
-            );
+          case "widget_render":
+            // Not after unmount: the tab that asked has moved on.
+            if (mountedRef.current) onWidgetRenderRef.current?.(data);
             break;
-          }
 
           default:
             break;
         }
       } catch {
-        // ignore non-JSON
+        // ignore non-JSON and frames without an object payload
       }
     };
 
@@ -344,8 +351,8 @@ export const useFalconSocket = () => {
       if (socketRef.current !== ws) return;
       socketRef.current = null;
 
-      // Auth-related errors - do NOT retry
-      if ([4001, 4401, 4403, 1008].includes(event.code)) {
+      // Refusals - do NOT retry
+      if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
         return;
       }
 
@@ -414,7 +421,10 @@ export const useFalconSocket = () => {
       }
 
       socketRef.current.send(JSON.stringify(payload));
+      return true;
     }
+    // Not connected: nothing was sent.
+    return false;
   }, []);
 
   const sendActivateSkill = useCallback((skillId) => {

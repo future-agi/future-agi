@@ -18,7 +18,7 @@ const TEMPLATE_PAGES = [
 
 // The Simulate menu of an org created after the cutoff, the ordinary actor
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const NEW_ORG_MENU = ['Environment'];
+const NEW_ORG_MENU = ['Environment', 'Epochs'];
 
 // Pages the router does not register for that org (any agent id will do), and a
 // template id link, which no org has.
@@ -33,7 +33,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-001', area: 'simulate',
-    userGoal: 'A developer opening Simulate lands on Environments, old Harness, Simulator Agent, Personas and template links go somewhere sensible, Personas opens as a tab on Environments, and a new org sees only Environment in the menu and gets not found from direct Scenarios, Run Simulation and Agent Definition links',
+    userGoal: 'A developer opening Simulate lands on Environments, old Harness, Simulator Agent, Personas and template links go somewhere sensible, Personas opens as a tab on Environments, and a new org sees only Environment and Epochs in the menu and gets not found from direct Scenarios, Run Simulation and Agent Definition links',
     steps: ['open /dashboard/simulate', 'open the old Harness list, new and job links',
             'open the old Simulator Agent link', 'open the old Personas link', 'open the Personas tab',
             'open the Prebuilt list', 'read the Simulate menu',
@@ -46,7 +46,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
                     'the Personas tab is selected and shows the persona search',
                     'the Prebuilt list stays on its URL and opens its page by title',
                     'agent-definitions lands on Connected agents',
-                    'the Simulate menu is exactly Environment',
+                    'the Simulate menu is exactly Environment and Epochs',
                     '/dashboard/simulate/scenarios, /test, /agent-definitions/<id> and environments/templates/<id> land on /404'],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -83,7 +83,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
     await page.goto(`${ENVIRONMENTS}?tab=build`);
     await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?tab=my-environments&build=`), { timeout: UI_READY });
     // BuildEnvironmentDrawer's header line.
-    await expect(page.getByText('Every environment belongs to one agent.', { exact: false }))
+    await expect(page.getByText('Connect an agent or design an environment from scratch.', { exact: true }))
       .toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
@@ -104,7 +104,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
   }
 
   const menu = page.locator('nav a[href^="/dashboard/simulate/"]');
-  await test.step('ui: the Simulate menu is Environment only', async () => {
+  await test.step('ui: the Simulate menu is Environment and Epochs only', async () => {
     await page.goto(ENVIRONMENTS);
     await expect(menu).toHaveText(NEW_ORG_MENU, { timeout: UI_READY });
   }, { timeout: UI_READY });

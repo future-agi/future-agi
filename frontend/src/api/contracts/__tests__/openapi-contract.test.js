@@ -915,6 +915,71 @@ describe("OpenAPI runtime contract", () => {
       validateContractedResponse({
         status: 200,
         config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: null,
+            has_traces: null,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: {
+              id: "1cc2c8c8-58ee-4369-8f79-547c71de25cb",
+              name: "Billing Agent",
+            },
+            has_traces: true,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
           url: "/tracer/dashboard/metrics/?sources=traces",
           method: "get",
         },
@@ -1259,5 +1324,32 @@ describe("OpenAPI runtime contract", () => {
         queueItemsResponse({ ...unassignedItem, comment_count: "0" }),
       ),
     ).toMatchObject({ ok: false });
+  });
+});
+
+describe("scenario list query contract", () => {
+  const list = (params) =>
+    validateContractedRequestConfig({
+      url: "/simulate/api/harness-jobs/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/scenarios/",
+      method: "get",
+      params,
+    });
+
+  it("sends the filter panel's FIELD and FIELD_not filters with the page and search", () => {
+    expect(
+      list({
+        page: 2,
+        limit: 25,
+        search: "refund",
+        group_by: "goal",
+        "coverage.task": ["cancel order"],
+        "persona.accent_not": ["Scottish", "Welsh"],
+        status_not: ["failed"],
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("still refuses a key the list does not filter on", () => {
+    expect(list({ "persona.shoe_size": ["9"] })).toMatchObject({ ok: false });
   });
 });

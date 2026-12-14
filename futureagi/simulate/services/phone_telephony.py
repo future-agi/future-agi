@@ -9,16 +9,34 @@ for another trunk or caller ID.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import jwt
 import requests
+import structlog
 from django.conf import settings
 
+logger = structlog.get_logger(__name__)
+
+# Single source of truth for E.164 format across platform phone validation lanes
+# (mirrors ALK src/fi/simulate/agent/definition.py).
+E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
+
+PHONE_DESTINATION_NOT_ALLOWED = "phone_destination_not_allowed"
+PHONE_CALL_CAP_EXCEEDED = "phone_call_cap_exceeded"
+
 _LIVEKIT_CLEANUP_TIMEOUT_SECONDS = 10
+# The platform LiveKit project's address and signing pair. The simulated caller of a
+# phone target, or of a provider-hosted voice target (Vapi, Retell), joins a room there.
+PLATFORM_LIVEKIT_NAMES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+# The outbound trunk and its caller ID: only a job that dials a number uses them.
+PLATFORM_DIALER_NAMES = ("SIP_OUTBOUND_TRUNK_ID", "SIP_OUTBOUND_FROM_NUMBER")
+_PLATFORM_LIVEKIT_CONNECTORS = frozenset({"phone", "vapi", "retell"})
 
 
 def platform_phone_telephony() -> dict[str, str]:
@@ -55,10 +73,235 @@ def uses_platform_phone_telephony(payload: Mapping[str, Any]) -> bool:
     config = agent.get("config")
     config = config if isinstance(config, Mapping) else {}
     return connector == "phone" or (
-        connector in {"vapi", "retell"}
+        connector in {"vapi", "retell", "livekit"}
         and mode == "connect_only"
         and bool(str(config.get("phone_number") or "").strip())
     )
+
+
+def _normalize_prefixes(raw: Any) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    items = raw.split(",") if isinstance(raw, str) else raw
+    prefixes: list[str] = []
+    for item in items:
+        cleaned = re.sub(r"[\s()-]+", "", str(item or ""))
+        if not cleaned:
+            continue
+        if cleaned.startswith("+"):
+            digits = cleaned[1:]
+        elif cleaned.startswith("00"):
+            digits = cleaned[2:]
+        else:
+            digits = cleaned
+        if not digits or not digits.isdigit():
+            logger.warning("malformed_dial_prefix_ignored", raw_prefix=str(item))
+            continue
+        prefixes.append(f"+{digits}")
+    return tuple(prefixes)
+
+
+@lru_cache(maxsize=1)
+def _warn_unset_dial_policy_once() -> None:
+    logger.warning(
+        "outbound_dial_destination_policy_unset",
+        detail=(
+            "PLATFORM_DIAL_ALLOWED_PREFIXES and PLATFORM_DIAL_BLOCKED_PREFIXES "
+            "are empty; allowing destination without prefix restriction."
+        ),
+    )
+
+
+def dial_destination_error(number: str) -> str | None:
+    """Return the refusal reason when ``number`` violates platform dial policy, else None.
+
+    Reads ``PLATFORM_DIAL_ALLOWED_PREFIXES`` and ``PLATFORM_DIAL_BLOCKED_PREFIXES``
+    from Django settings dynamically. Longest matching prefix wins, and a blocked
+    prefix wins ties. When both lists are empty, every valid number is allowed and a
+    warning is logged (OSS-safe default; Cloud sets explicit prefix lists).
+    """
+    # shortcut: prefix lists rather than phonenumbers.number_type() to avoid pulling
+    # phonenumbers into the base OSS image; carrier geo permissions remain the primary backstop.
+    allowed = _normalize_prefixes(
+        getattr(settings, "PLATFORM_DIAL_ALLOWED_PREFIXES", ())
+    )
+    blocked = _normalize_prefixes(
+        getattr(settings, "PLATFORM_DIAL_BLOCKED_PREFIXES", ())
+    )
+    if not allowed and not blocked:
+        _warn_unset_dial_policy_once()
+        return None
+
+    cleaned = str(number or "").strip()
+    best_allowed = max(
+        (len(prefix) for prefix in allowed if cleaned.startswith(prefix)),
+        default=0,
+    )
+    best_blocked = max(
+        (len(prefix) for prefix in blocked if cleaned.startswith(prefix)),
+        default=0,
+    )
+    if best_blocked > 0 and best_blocked >= best_allowed:
+        return (
+            "Outbound calling to this phone number prefix is blocked by "
+            "platform dial policy."
+        )
+    if allowed and best_allowed == 0:
+        return (
+            "Outbound calling to this phone number's country or prefix is not "
+            "allowed by platform dial policy."
+        )
+    return None
+
+
+def _destination_phone_number(payload: Mapping[str, Any]) -> str:
+    agent = payload.get("agent")
+    if not isinstance(agent, Mapping):
+        return ""
+    config = agent.get("config")
+    if not isinstance(config, Mapping):
+        return ""
+    return str(config.get("phone_number") or "").strip()
+
+
+def refuse_disallowed_destination(payload: Mapping[str, Any]) -> None:
+    """Refuse a hosted job whose PSTN destination violates platform dial policy."""
+    if not uses_platform_phone_telephony(payload):
+        return
+    error = dial_destination_error(_destination_phone_number(payload))
+    if error:
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        raise HostedHarnessError(
+            PHONE_DESTINATION_NOT_ALLOWED,
+            error,
+            status_code=422,
+        )
+
+
+def _planned_dial_calls(payload: Mapping[str, Any]) -> int:
+    metadata = payload.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    manifest = metadata.get("execution_manifest")
+    if isinstance(manifest, list):
+        return len(manifest)
+    try:
+        scenario_count = int(payload.get("scenario_count") or 0)
+    except (TypeError, ValueError):
+        scenario_count = 0
+    try:
+        trials = int(metadata.get("trials") or payload.get("trials") or 1)
+    except (TypeError, ValueError):
+        trials = 1
+    return max(scenario_count, 0) * max(trials, 1)
+
+
+def refuse_excessive_dial_calls(
+    payload: Mapping[str, Any], *, planned_calls: int | None = None
+) -> None:
+    """Refuse a hosted PSTN job whose planned call count exceeds the per-run cap."""
+    raw_cap = getattr(settings, "PLATFORM_DIAL_MAX_CALLS_PER_RUN", None)
+    if raw_cap is None:
+        return
+    try:
+        cap = int(raw_cap)
+    except (TypeError, ValueError):
+        return
+    if cap <= 0:
+        return
+    if not uses_platform_phone_telephony(payload):
+        return
+    calls = (
+        _planned_dial_calls(payload)
+        if planned_calls is None
+        else max(int(planned_calls), 0)
+    )
+    if calls > cap:
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        raise HostedHarnessError(
+            PHONE_CALL_CAP_EXCEEDED,
+            f"Phone simulation requests {calls} outbound calls, which exceeds the "
+            f"per-run limit of {cap}.",
+            status_code=422,
+        )
+
+
+# Connectors whose simulated caller joins the platform LiveKit project: a phone target
+# is dialled over its SIP trunk, and a Vapi or Retell voice agent is reached from a
+# room on it. A LiveKit target brings its own server; chat connectors place no call.
+_PLATFORM_TELEPHONY_CONNECTORS = frozenset({"phone", "vapi", "retell"})
+PLATFORM_TELEPHONY_PAUSED = "platform_telephony_paused"
+PLATFORM_TELEPHONY_PAUSED_MESSAGE = (
+    "Phone and voice-provider simulations are paused for maintenance; try again later."
+)
+
+
+def needs_platform_telephony(
+    payload: Mapping[str, Any], connector: str | None = None
+) -> bool:
+    """Return whether a hosted job's calls would use the platform LiveKit project.
+
+    ``connector`` is the job's resolved connector (``auto`` already resolved from its
+    credential names); without one, the payload's own connector is read.
+    """
+
+    if connector is None:
+        agent = payload.get("agent")
+        connector = agent.get("connector") if isinstance(agent, Mapping) else None
+    if str(connector or "").strip().lower() in _PLATFORM_TELEPHONY_CONNECTORS:
+        return True
+    # A Vapi or Retell number is dialled like a phone target; covered above by its
+    # connector, and kept here so the two rules cannot drift apart.
+    return uses_platform_phone_telephony(payload)
+
+
+def refuse_while_platform_telephony_paused(
+    payload: Mapping[str, Any], connector: str | None = None
+) -> None:
+    """Refuse a job that needs platform telephony while the operator has paused it."""
+
+    if not getattr(settings, "HARNESS_PLATFORM_TELEPHONY_PAUSED", False):
+        return
+    if not needs_platform_telephony(payload, connector):
+        return
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    raise HostedHarnessError(
+        PLATFORM_TELEPHONY_PAUSED,
+        PLATFORM_TELEPHONY_PAUSED_MESSAGE,
+        status_code=503,
+    )
+
+
+def sandbox_phone_telephony(payload: Mapping[str, Any]) -> dict[str, str]:
+    """The platform telephony values one hosted job's sandbox needs, and no others.
+
+    Send only the credentials each job needs. The LiveKit values go to a job whose
+    simulated caller joins the platform LiveKit project: a phone target, or a Vapi or
+    Retell voice target. The trunk and caller ID go only to a job that dials a number.
+    A LiveKit target brings its own project, and a text target needs none of them.
+
+    Only the job's stored connector counts. Admission stores Vapi or Retell for an
+    ``auto`` job whose source scan found that provider; a job still on ``auto`` gets
+    none of these, whatever its credentials are named.
+    """
+    # Interim, all of it: the phone and Vapi/Retell voice jobs get the platform LiveKit
+    # pair, and a dialling job the trunk and caller ID, because the runtime's call
+    # runner needs them to place those calls. They go away once calls are brokered by
+    # the backend.
+    agent = payload.get("agent")
+    agent = agent if isinstance(agent, Mapping) else {}
+    resolved = str(agent.get("connector") or "").strip().lower()
+    names: list[str] = []
+    if resolved in _PLATFORM_LIVEKIT_CONNECTORS:
+        names.extend(PLATFORM_LIVEKIT_NAMES)
+    if uses_platform_phone_telephony(payload):
+        names.extend(PLATFORM_DIALER_NAMES)
+    if not names:
+        return {}
+    telephony = platform_phone_telephony()
+    return {name: telephony[name] for name in names if telephony.get(name)}
 
 
 @dataclass(frozen=True)

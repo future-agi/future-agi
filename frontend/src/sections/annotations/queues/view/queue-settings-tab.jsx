@@ -26,8 +26,10 @@ import { LoadingButton } from "@mui/lab";
 import { Controller, useForm, FormProvider } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import {
+  useAddLabelToQueue,
   useArchiveAnnotationQueue,
   useHardDeleteAnnotationQueue,
+  useRemoveLabelFromQueue,
   useUpdateAnnotationQueue,
   useUpdateAnnotationQueueStatus,
 } from "src/api/annotation-queues/annotation-queues";
@@ -81,13 +83,12 @@ const RESERVATION_TIMEOUT_OPTIONS = [
 
 export default function QueueSettingsTab({ queue, queueId, creatorId }) {
   const navigate = useNavigate();
-  const { mutate: updateQueue, isPending: isUpdating } =
-    useUpdateAnnotationQueue();
-  const { mutate: updateStatus, isPending: isStatusUpdating } =
-    useUpdateAnnotationQueueStatus();
+  const { mutateAsync: updateQueue } = useUpdateAnnotationQueue();
+  const { mutateAsync: updateStatus } = useUpdateAnnotationQueueStatus();
+  const { mutateAsync: addLabel } = useAddLabelToQueue();
+  const { mutateAsync: removeLabel } = useRemoveLabelFromQueue();
   const { mutate: archiveQueue, isPending: isArchiving } =
     useArchiveAnnotationQueue();
-  const isPending = isUpdating || isStatusUpdating;
 
   const handleArchive = () => {
     navigate("/dashboard/annotations/queues");
@@ -117,11 +118,14 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
   const autoAssign = watch("autoAssign");
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
   const hasInitializedRef = useRef(false);
+  const savedLabelsRef = useRef(new Set());
+  const isPending = methods.formState.isSubmitting;
 
   useEffect(() => {
     if (queue && !hasInitializedRef.current) {
       hasInitializedRef.current = true;
       const qLabels = queue.labels?.map((l) => l.label_id || l.id) || [];
+      savedLabelsRef.current = new Set(qLabels);
       const qAnnotators =
         queue.annotators?.map((a) => ({
           userId: a.user_id,
@@ -144,7 +148,7 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
     }
   }, [queue, reset]);
 
-  const onSubmit = (formData) => {
+  const onSubmit = async (formData) => {
     const queuePayload = {
       id: queueId,
       name: formData.name,
@@ -155,7 +159,6 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
       reservation_timeout_minutes: formData.reservation_timeout_minutes,
       requires_review: formData.requires_review,
       auto_assign: formData.autoAssign,
-      label_ids: formData.label_ids,
       annotator_ids: formData.annotators.map((a) => a.userId),
       annotator_roles: Object.fromEntries(
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
@@ -165,22 +168,35 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
     const currentStatus = queue?.status || "draft";
     const statusChanged = formData.status !== currentStatus;
 
-    // Save queue settings first, then update status if changed
-    updateQueue(queuePayload, {
-      onSuccess: () => {
-        hasInitializedRef.current = false;
-        if (statusChanged) {
-          updateStatus(
-            { id: queueId, status: formData.status },
-            {
-              onSuccess: () => {
-                hasInitializedRef.current = false;
-              },
-            },
-          );
+    // The form may predate a restore or another manager's edits. Only write
+    // membership changes relative to what the user actually saw.
+    const saved = savedLabelsRef.current;
+    const selected = new Set(formData.label_ids);
+    try {
+      const { data } = await updateQueue(queuePayload);
+      const current = new Set(
+        (data.result ?? data).labels.map((label) => label.label_id),
+      );
+      for (const labelId of selected) {
+        if (!saved.has(labelId)) {
+          if (!current.has(labelId)) await addLabel({ queueId, labelId });
+          saved.add(labelId);
         }
-      },
-    });
+      }
+      for (const labelId of saved) {
+        if (!selected.has(labelId)) {
+          if (current.has(labelId)) await removeLabel({ queueId, labelId });
+          saved.delete(labelId);
+        }
+      }
+      if (statusChanged) {
+        await updateStatus({ id: queueId, status: formData.status });
+      }
+      hasInitializedRef.current = false;
+    } catch {
+      // The failed mutation reports its error. Keep the form and confirmed
+      // changes so retrying does not repeat already-saved membership edits.
+    }
   };
 
   return (

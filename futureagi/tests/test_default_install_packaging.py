@@ -13,8 +13,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -134,7 +138,12 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -349,8 +358,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
@@ -532,8 +542,20 @@ def test_installer_build_args_are_declared_in_the_standalone_dockerfile(
     passed = set(re.findall(build_arg, standalone))
     assert {"BACKEND_IMAGE", "FI_COLLECTOR_IMAGE", "AGENTCC_GATEWAY_IMAGE"} <= passed
     assert passed <= _dockerfile_args()
+    # The frontend build takes only arguments frontend/Dockerfile declares.
+    frontend = set(
+        re.findall(
+            build_arg,
+            "\n".join(
+                re.findall(
+                    r"^(?!.*FRONTEND_IMAGE=).*futureagi/frontend:.*$", text, re.M
+                )
+            ),
+        )
+    )
+    assert frontend <= _dockerfile_args(ROOT / "frontend" / "Dockerfile")
     # The rest go to the backend build (futureagi/Dockerfile.oss).
-    backend = set(re.findall(build_arg, text)) - passed
+    backend = set(re.findall(build_arg, text)) - passed - frontend
     assert backend == {"IMAGE_VARIANT"}
     assert backend <= _dockerfile_args(ROOT / "futureagi" / "Dockerfile.oss")
 
@@ -790,6 +812,9 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 
@@ -881,6 +906,119 @@ def test_every_setup_resolves_with_an_empty_env(files) -> None:
     assert backend["FI_COLLECTOR_PUBLIC_URL"] == "http://localhost:4318"
 
 
+# The parallel scenario keys reach the API and the simulation runner only from
+# the service `.env` (env_file), as deploy/env-reference.toml documents.
+# Synthetic, non-default values.
+PARALLEL_KEYS_IN_SERVICE_ENV = {
+    "HARNESS_PARALLELISM_ENABLED": "true",
+    "HARNESS_MAX_WORLD_SLOTS": "3",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:synthetic-one,sha256:synthetic-two",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"synthetic","max_parallelism":3}]',
+}
+# What the shell and a separate `--env-file` say instead.
+PARALLEL_KEYS_ELSEWHERE = {
+    "HARNESS_PARALLELISM_ENABLED": "yes",
+    "HARNESS_MAX_WORLD_SLOTS": "5",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:elsewhere",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"elsewhere"}]',
+}
+SERVICE_ENV_MARKER = ("PACKAGING_TEST_SERVICE_ENV_MARKER", "from-service-env")
+
+
+def _resolved_env(
+    tmp_path: Path, compose: Path, service_env: dict[str, str]
+) -> dict[str, dict]:
+    """Each service's environment as `docker compose config` resolves the
+    checkout's `compose` file for a project whose `.env` holds `service_env`,
+    run with PARALLEL_KEYS_ELSEWHERE in the shell and in `--env-file`."""
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is unavailable")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "".join(f"{key}={value}\n" for key, value in service_env.items()),
+        encoding="utf-8",
+    )
+    elsewhere = tmp_path / "interpolation.env"
+    elsewhere.write_text(
+        "".join(f"{key}={value}\n" for key, value in PARALLEL_KEYS_ELSEWHERE.items()),
+        encoding="utf-8",
+    )
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(project),
+            "--env-file",
+            str(elsewhere),
+            "-f",
+            str(compose),
+            "--profile",
+            "workers",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=project,
+        env={**env, **PARALLEL_KEYS_ELSEWHERE},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    return {
+        name: service.get("environment") or {} for name, service in services.items()
+    }
+
+
+PARALLEL_KEY_READERS = pytest.mark.parametrize(
+    ("compose", "readers"),
+    [
+        (DISTRIBUTED_COMPOSE, ("backend", "worker-simulation-runner")),
+        (STANDALONE_COMPOSE, ("app",)),
+    ],
+    ids=["distributed", "standalone"],
+)
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_reach_the_api_and_runner_from_the_service_env(
+    tmp_path, compose, readers
+) -> None:
+    resolved = _resolved_env(
+        tmp_path,
+        compose,
+        {**PARALLEL_KEYS_IN_SERVICE_ENV, **dict([SERVICE_ENV_MARKER])},
+    )
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key, value in PARALLEL_KEYS_IN_SERVICE_ENV.items():
+            assert env.get(key) == value, f"{name}: {key}={env.get(key)!r}"
+    for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+        assert len({resolved[name][key] for name in readers}) == 1, key
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_left_out_of_the_service_env_keep_the_app_defaults(
+    tmp_path, compose, readers
+) -> None:
+    """Neither the shell nor `--env-file` sets them, and no empty value
+    replaces settings.py's defaults (off, 8, no image, `[]`)."""
+    resolved = _resolved_env(tmp_path, compose, dict([SERVICE_ENV_MARKER]))
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+            assert key not in env, f"{name}: {key}={env[key]!r}"
+
+
 def test_cdc_defaults_cover_schedules_and_an_adopted_peerdb() -> None:
     """The bootstrap passes no options: the outbox module's defaults must sync
     the schedules and take over from a stopped PeerDB (an adopted Distributed
@@ -928,21 +1066,6 @@ def _landlock_abi() -> int:
     return libc.syscall(ctypes.c_long(444), None, ctypes.c_long(0), ctypes.c_long(1))
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie is dead for our purposes.
-    try:
-        with open(f"/proc/{pid}/stat") as stat:
-            return stat.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
-        return True
-
-
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
     code = (
         "import os, resource\n"
@@ -965,48 +1088,118 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
     assert not os.path.exists(cwd)
 
 
+# The eval starts a child that connects back to the test and waits. Asked
+# after the run, a child that is still running answers; one the run's kill
+# reached never does, and its socket ends when it exits, however long that
+# takes on a busy machine. No clock decides either way.
+_CHILD = (
+    "import os, socket, sys\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect(sys.argv[1])\n"
+    "os.write(int(sys.argv[2]), b'1')\n"
+    "s.recv(1)\n"
+    "s.sendall(b'alive')\n"
+)
+
+
+def _eval_starting_a_child(address: str, ready: Path, then: str) -> str:
+    """User code whose evaluate() starts _CHILD, waits until it has connected,
+    creates `ready` and then runs `then`."""
+    return (
+        "import os, subprocess, sys, time\n"
+        "def evaluate(**kwargs):\n"
+        "    r, w = os.pipe()\n"
+        f"    subprocess.Popen([sys.executable, '-c', {_CHILD!r}, {address!r}, str(w)], pass_fds=(w,))\n"
+        "    os.close(w)\n"
+        "    if os.read(r, 1) != b'1':\n"
+        "        raise RuntimeError('the child did not connect')\n"
+        f"    open({str(ready)!r}, 'w').close()\n"
+        f"    {then}\n"
+    )
+
+
+@pytest.fixture()
+def child_listener():
+    # AF_UNIX paths are short (104 bytes on macOS), so not under tmp_path.
+    directory = tempfile.mkdtemp(prefix="fb-", dir="/tmp")
+    address = os.path.join(directory, "s")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(address)
+    listener.listen(1)
+    try:
+        yield address, listener
+    finally:
+        listener.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _child_answers(listener: socket.socket) -> bool:
+    """Whether the eval's child is still running. Its connection was queued
+    before the eval went on, so accept() does not wait."""
+    conn, _ = listener.accept()
+    with conn:
+        try:
+            conn.sendall(b"?")
+        except OSError:
+            return False  # Already gone.
+        try:
+            return conn.recv(16) != b""
+        except ConnectionResetError:
+            return False
+
+
+def _untimed_popen(executor, monkeypatch, *, time_out_once_ready: Path | None):
+    """Take the clock out of the run: wait(timeout=...) never times out on a
+    slow machine. With `time_out_once_ready` it times out exactly once that
+    file exists, so the timeout path runs after the eval's child is up."""
+    started = []
+
+    class Untimed(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            if time_out_once_ready is None:
+                return super().wait()
+            while not time_out_once_ready.exists():
+                if self.poll() is not None:
+                    return self.returncode
+                time.sleep(0.01)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(executor.subprocess, "Popen", Untimed)
+    return started
+
+
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys, time\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    time.sleep(60)\n"
-    )
-    started = time.monotonic()
+    address, listener = child_listener
+    ready = tmp_path / "ready"
+    started = _untimed_popen(executor, monkeypatch, time_out_once_ready=ready)
+    code = _eval_starting_a_child(address, ready, "time.sleep(60)")
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
-    assert time.monotonic() - started < 20
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    # The eval was killed, not left to finish its sleep.
+    [run] = started
+    assert run.returncode == -signal.SIGKILL
+    assert not _child_answers(listener)
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    return True\n"
-    )
+    address, listener = child_listener
+    _untimed_popen(executor, monkeypatch, time_out_once_ready=None)
+    code = _eval_starting_a_child(address, tmp_path / "ready", "return True")
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert not _child_answers(listener)
 
 
 def test_fallback_caps_output(executor) -> None:

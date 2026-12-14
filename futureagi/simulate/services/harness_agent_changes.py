@@ -46,6 +46,7 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     queue_check,
     requested_here,
+    uploaded_fingerprint,
 )
 from simulate.services.harness_github import (
     GitHubResponse,
@@ -99,6 +100,9 @@ _PROMPT_KINDS = (SourceKind.PROVIDER, SourceKind.PHONE, SourceKind.LIVEKIT)
 _SEEN_KEY = "agent_source_seen"
 # Environment metadata: GitHub's id for a source whose version doesn't record one.
 _REPOSITORY_ID_KEY = "agent_source_repository_id"
+# Environment metadata: the caller supplied a commit SHA, so branch pushes must not
+# move this environment's default even when its source ref is a branch.
+_EXPLICIT_COMMIT_KEY = "agent_source_explicit_commit"
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,9 @@ def watched_sources(
         if facts is None or facts.source_kind != SourceKind.GITHUB:
             continue
         source = facts.source or {}
+        metadata = (job.payload or {}).get("metadata") or {}
+        if metadata.get(_EXPLICIT_COMMIT_KEY) is True:
+            continue
         built = (job.payload or {}).get("source") or {}
         access = (facts.agent_payload or {}).get("source_access") or {}
         visibility = access.get("visibility") or built.get("visibility")
@@ -182,16 +189,12 @@ def watched_sources(
         if not safe_repository(name) or _PINNED_REF.fullmatch(stored_ref):
             # A ref that is a commit never moves.
             continue
-        # TODO: an API request that sent commit_sha with a branch ref is watched: the
-        # pin can't be told from the resolved baseline; record it at creation.
         if repository is not None and name.lower() != repository.lower():
             continue
         ref = short_ref(stored_ref)
         if ref is not None and not safe_ref(ref):
             continue
-        recorded = ((job.payload or {}).get("metadata") or {}).get(
-            _REPOSITORY_ID_KEY
-        ) or {}
+        recorded = metadata.get(_REPOSITORY_ID_KEY) or {}
         if str(recorded.get("repository") or "").lower() != name.lower():
             recorded = {}
         found.append(
@@ -698,14 +701,11 @@ def _observe_one(
     # The GitHub App installation the repository was connected through: a private
     # source is read through it, and without it a fix on the new version cannot open
     # a pull request.
-    access = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .values_list("agent_payload__source_access", flat=True)
-        .first()
-    ) or {}
+    access = _parent_source_access(environment, parent)
     installation_id = access.get("installation_id")
+    # Only the revision moves with a push: everything else the parent's source names
+    # (the folder of a repository holding several agents, say) is kept.
+    inherited = _parent_github_source(environment, parent, watched.repository)
     # No transaction or lock around it: its activation takes the environment's lock
     # after releasing the definition's.
     version = create_agent_version(
@@ -713,6 +713,7 @@ def _observe_one(
         parent=parent,
         env=environment,
         source={
+            **inherited,
             "kind": "github",
             "repository": watched.repository,
             "ref": watched.ref,
@@ -728,6 +729,44 @@ def _observe_one(
         explicit_reuse=False,
     )
     return ("created" if version.version_number >= first_new else "reused"), version
+
+
+def _parent_facts(environment: HostedHarnessJob, parent: AgentVersion | None) -> Any:
+    """The facts ``parent`` stands for in ``environment``'s runs, or None. A shared
+    legacy row records the first environment's facts: this reads the environment's
+    own."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if parent is None:
+        return None
+    return effective_runtime(environment, _side_row(parent.id), version=parent)
+
+
+def _parent_source_access(
+    environment: HostedHarnessJob, parent: AgentVersion | None
+) -> dict[str, Any]:
+    """How ``parent``'s source is reached in ``environment``'s runs (visibility and
+    the app installation), read from the same facts as its source; empty when they
+    record none, so another environment's access is never taken."""
+    facts = _parent_facts(environment, parent)
+    if facts is None:
+        return {}
+    return dict((facts.agent_payload or {}).get("source_access") or {})
+
+
+def _parent_github_source(
+    environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
+) -> dict[str, Any]:
+    """The source facts ``parent`` stands for in ``environment``'s runs, when it is
+    a GitHub source on ``repository``; empty otherwise, so nothing of another
+    repository's source is carried over."""
+    facts = _parent_facts(environment, parent)
+    if facts is None or facts.source_kind != SourceKind.GITHUB:
+        return {}
+    source = dict(facts.source or {})
+    if str(source.get("repository") or "").lower() != repository.lower():
+        return {}
+    return source
 
 
 def _observe_connected(
@@ -980,8 +1019,7 @@ def validate_github_source(
 ) -> int | None:
     """Refuse a new environment on a GitHub repository the watcher could not read:
     a private one needs its installation, and a public one must exist. A public
-    repository is read with the workspace's credential, a private one through its
-    installation. GitHub not answering never blocks a public creation, unless
+    repository can be read anonymously, a private one through its installation. GitHub not answering never blocks a public creation, unless
     ``required``: then an unchecked repository is refused, saying why. Without
     ``lookup`` only what the payload says is checked. Returns GitHub's id for the
     repository when it was looked up."""
@@ -1013,14 +1051,17 @@ def validate_github_source(
         return None
     found = None
     if safe_repository(repository):
-        with read_credential(organization_id, workspace_id) as credential:
+        with read_credential(
+            organization_id, workspace_id, allow_public=True
+        ) as credential:
             found = github_repository(
                 repository, credential=credential, purpose="create"
             )
     if found is None or found.status == "not_found":
         raise HostedHarnessError(
             "github_repository_not_found",
-            "That GitHub repository wasn't found; check its name and that it's public",
+            "That GitHub repository wasn't found. Check the name, and for private"
+            " repositories confirm the Future AGI GitHub App has access to it.",
             status_code=422,
         )
     if found.status != "ok":
@@ -1127,7 +1168,11 @@ def change_agent_source(
     checked next, then made this environment's default. Without ``make_default`` it
     is only checked: a run can pick it once it passes, and a move makes it the
     default."""
-    from simulate.services.harness_versioning.archives import archive_exists
+    from simulate.services.harness_versioning.archives import (
+        archive_exists,
+        get_archive,
+        sha256_hex,
+    )
     from simulate.services.harness_versioning.assembly import certify_enabled
     from simulate.services.harness_versioning.versions import versioning_enabled
     from simulate.services.hosted_harness_gateway import _source_object_key
@@ -1162,7 +1207,10 @@ def change_agent_source(
     if parent is None:
         raise _agent_versions_unavailable()
     environment.agent_version = parent
-    facts = _facts(environment)
+    parent = _outstanding_request(environment, parent) or parent
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
     kind = facts.source_kind
     current = copy.deepcopy(facts.agent_payload or {})
     env_source = dict((environment.payload or {}).get("source") or {})
@@ -1183,10 +1231,6 @@ def change_agent_source(
     if archive_artifact_id is not None:
         if kind != SourceKind.ARCHIVE:
             raise _unsupported("archive_artifact_id")
-        if str(archive_artifact_id) == str(
-            (facts.source or {}).get("archive_artifact_id") or ""
-        ):
-            raise _unchanged()
         if not archive_exists(
             _source_object_key(environment.organization_id, str(archive_artifact_id))
         ):
@@ -1196,13 +1240,51 @@ def change_agent_source(
                 status_code=422,
                 details={"piece": "agent"},
             )
+        if make_default:
+            # Imported here: the Epoch's services import this module.
+            from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+
+            refuse_outside_the_epoch(
+                organization_id=environment.organization_id,
+                archive_artifact_id=archive_artifact_id,
+            )
+        previous_id = (facts.source or {}).get("archive_artifact_id")
+        previous_key = _source_object_key(environment.organization_id, str(previous_id))
+        source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
+        fingerprint = uploaded_fingerprint(environment.organization_id, source)
+        previous_fingerprint = facts.source_fingerprint or uploaded_fingerprint(
+            environment.organization_id,
+            {"kind": "archive", "archive_artifact_id": previous_id},
+        )
+        # Uploads inherit this parent's entire credential set. Matching archive
+        # bytes therefore mean the source and credentials are both unchanged,
+        # even when a fresh upload has a different artifact ID. Return before
+        # _made so an outstanding check is neither restarted nor queued again.
+        if str(archive_artifact_id) == str(previous_id) or (
+            previous_id
+            and (
+                fingerprint == previous_fingerprint
+                if fingerprint and previous_fingerprint
+                else archive_exists(previous_key)
+                and sha256_hex(get_archive(previous_key))
+                == sha256_hex(
+                    get_archive(
+                        _source_object_key(
+                            environment.organization_id, str(archive_artifact_id)
+                        )
+                    )
+                )
+            )
+        ):
+            return parent
         return _made(
             parent,
             environment,
             user,
             make_default=make_default,
-            source={"kind": "archive", "archive_artifact_id": str(archive_artifact_id)},
+            source=source,
             trigger=Trigger.UPLOAD,
+            source_fingerprint=fingerprint,
         )
 
     edit = edit_agent_config(

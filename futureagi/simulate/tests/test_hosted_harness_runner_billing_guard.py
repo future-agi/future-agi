@@ -21,6 +21,7 @@ from simulate.models import (
     HostedHarnessAttempt,
     HostedHarnessCleanupReceipt,
     HostedHarnessJob,
+    HostedHarnessScenario,
 )
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import (
@@ -36,6 +37,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.tasks import hosted_harness_usage as usage_tasks
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_harness_usage import (
     _provision,
     _record,
@@ -219,6 +221,40 @@ def test_cleanup_finalizes_without_any_billing_import(
 
 
 @pytest.mark.django_db
+def test_cleanup_keeps_a_durable_reviewed_source_build_completed(
+    cleanup_ready, seal_requests, django_capture_on_commit_callbacks
+):
+    attempt = cleanup_ready
+    job = _job(attempt)
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **job.payload["metadata"],
+            "build_source_selection": {"document_ids": [str(uuid4())]},
+            "authoring_object_key": "harness-authoring/reviewed.tar.gz",
+        },
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    HostedHarnessScenario.objects.bulk_create(
+        [
+            HostedHarnessScenario(
+                job=job,
+                scenario_key=f"reviewed-{index}",
+            )
+            for index in range(job.scenario_count)
+        ]
+    )
+    attempt.terminal_stage = "completed"
+    attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        record_cleanup(attempt.id, provider_ref="", verified_absent=True)
+
+    assert _job(attempt).state == HostedHarnessJob.State.COMPLETED
+    assert [args for args, _ in seal_requests] == [[str(attempt.id)]]
+
+
+@pytest.mark.django_db
 @pytest.mark.requires_ee
 def test_cleanup_finalizes_when_billing_config_is_unavailable(
     cleanup_ready, seal_requests, monkeypatch, django_capture_on_commit_callbacks
@@ -343,11 +379,8 @@ def test_recovered_usage_journal_is_stored_without_emitting(
 ):
     attempt = cleanup_ready
     record = _record("voice_call", amount=2)
-    sandbox = SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=lambda path, timeout=None: json.dumps(_report([record]))
-        )
-    )
+    files = {"/work/usage.json": json.dumps(_report([record]))}
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
     with django_capture_on_commit_callbacks() as callbacks:
         _read_harness_usage(attempt, sandbox)
@@ -492,10 +525,8 @@ def _poll_with_complete_priced_authoring(attempt, monkeypatch):
         "/tmp/authoring-rerun.tar.gz": b"frozen-authoring",
     }
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        fs=SimpleNamespace(download_file_stream=lambda path, timeout: (files[path],)),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     with (

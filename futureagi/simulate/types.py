@@ -4,7 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal, NotRequired, Required, TypedDict
+
+
+class BundleJobMetadata(TypedDict):
+    """Server-owned provenance attached after admitting an uploaded bundle."""
+
+    provided_bundle: Literal[True]
+    bundle_digest: str
+    generator_version: str
+    bundle_source_digest: str
+
 
 WorkerEventType = Literal["delegated", "transferred", "tool_call", "returned"]
 WorkerStatus = Literal["ok", "error"]
@@ -220,14 +231,23 @@ class TurnSummary(TypedDict):
 SubGoalUnscored = Literal["not_applicable", "inconclusive", "unmeasured"]
 
 
+class SubGoalVerdict(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    PENDING = "pending"
+
+
 class SubGoalEntry(TypedDict):
     """One sub-goal of a call as the results list it; `worker_id` names the worker whose own check it is."""
 
     name: str
     passed: bool | None
+    verdict: NotRequired[SubGoalVerdict]
     result: NotRequired[SubGoalUnscored]
     reason: NotRequired[str]
     evidence: NotRequired[list[str]]
+    cited_turn: NotRequired[int]
     subject: NotRequired[str]
     subject_kind: SubjectKind
     worker_id: NotRequired[str]
@@ -482,17 +502,21 @@ TrialRoute = Literal[
     "no_evidence",
 ]
 # Who took a step's part: a worker, the coordinator, or unknown when the record does not say.
-RouteParty = Literal["worker", "coordinator", "unknown"]
-# A trial's step in a column: answered, failed, never answered, cut short with the record, taken more than once, or
-# not taken.
-RouteCellState = Literal["step", "failed", "no_answer", "cut_off", "repeated", "absent"]
+RouteParty = Literal["worker", "coordinator", "unknown", "caller"]
+# A column's step: a hand-off, a tool call, or, when two trials are compared, the caller's message and the reply to it.
+RouteColumnKind = Literal["handoff", "tool_call", "said", "reply"]
+# A trial's step in a column: answered, failed, refused by the world, never answered, cut short with the record, taken
+# more than once, or not taken.
+RouteCellState = Literal[
+    "step", "failed", "refused", "no_answer", "cut_off", "repeated", "absent"
+]
 
 
 class RouteColumn(TypedDict):
     """One who-asked-whom step, matched across trials by who and what: the worker asked, or the tool called."""
 
     key: str
-    kind: WorkerStepKind
+    kind: RouteColumnKind
     from_kind: RouteParty
     # A worker's id within the run; null for the coordinator or an unknown party.
     from_id: str | None
@@ -513,6 +537,8 @@ class RouteCell(TypedDict):
     count: int
     # Each occurrence's own state, in the order the trial took them.
     states: list[RouteCellState]
+    # Each occurrence's tool input as a digest, in order; null on a hand-off or when the input was not kept.
+    inputs: list[str | None]
 
 
 class RouteTrial(TypedDict):
@@ -537,6 +563,25 @@ class RouteSplit(TypedDict):
     groups: list[RouteSplitGroup]
 
 
+# What went differently in a compared row: how it ended, or only the tool input.
+RouteDifference = Literal["end", "input"]
+
+
+class RouteComparisonRow(TypedDict):
+    column: int
+    # Null when it can't be told: a tool input was not kept in either trial.
+    same: bool | None
+    # Null unless `same` is false.
+    differs: RouteDifference | None
+
+
+class RouteComparison(TypedDict):
+    """Two trials side by side: each column either took, and whether they went the same way there."""
+
+    trials: list[int]
+    rows: list[RouteComparisonRow]
+
+
 class TrialRoutes(TypedDict):
     """One scenario's trials in a run lined up by route."""
 
@@ -547,6 +592,8 @@ class TrialRoutes(TypedDict):
     # Null when every trial took the same route.
     split: RouteSplit | None
     same_route: bool
+    # Null unless two trials were asked to be compared.
+    comparison: RouteComparison | None
 
 
 class CallActorTrigger(TypedDict, total=False):

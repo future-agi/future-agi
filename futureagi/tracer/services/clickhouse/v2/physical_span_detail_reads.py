@@ -30,10 +30,21 @@ def _microseconds(value):
 
 def build_physical_span_detail_query(*, span_id, reference):
     """The caller has validated this complete selector; no mutable bind exists."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        is_trajectory_store_read_enabled,
+    )
+
+    traj_select = (
+        """,
+            input_item_hashes, output_item_hashes, tool_def_hashes,
+            item_scope_id, payload_encoding, payload_envelope"""
+        if is_trajectory_store_read_enabled()
+        else ""
+    )
     return (
-        """
+        f"""
         SELECT
-            toString(project_id) AS project_id, trace_id, id,
+            toString(project_id) AS project_id_str, trace_id, id,
             observation_type, service_name, start_time,
             toStartOfHour(start_time) AS start_hour, toString(_version) AS _version,
             is_deleted, parent_span_id, name, end_time, input, output, model,
@@ -43,7 +54,7 @@ def build_physical_span_detail_query(*, span_id, reference):
             custom_eval_config_id, toString(trace_session_id) AS trace_session_id,
             toJSONString(metadata) AS metadata_json,
             toJSONString(resource_attrs) AS resource_attrs,
-            attrs_string, attrs_number, attrs_bool
+            attrs_string, attrs_number, attrs_bool{traj_select}
         FROM spans FINAL
         PREWHERE project_id = %(physical_project_id)s
           AND observation_type = %(physical_observation_type)s
@@ -91,6 +102,8 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     if len(rows) != 1 or not isinstance(rows[0], dict):
         raise PhysicalSpanDetailError("span_reference_unavailable")
     row = dict(rows[0])
+    if "project_id_str" in row and "project_id" not in row:
+        row["project_id"] = row.pop("project_id_str")
     try:
         actual = (
             str(row["project_id"]),
@@ -131,4 +144,20 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     ):
         raise PhysicalSpanDetailError("span_reference_changed")
     row.update(start_time=_utc(row["start_time"]), start_hour=actual[3])
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
+
+    hydrate_span_dicts(
+        [row],
+        lambda traj_sql, traj_params: list(
+            analytics.execute_ch_query(
+                traj_sql,
+                traj_params,
+                settings=application_read_settings({"max_threads": 1}),
+            ).data
+            or []
+        ),
+        project_id_fallback=str(row["project_id"]),
+        attr_key="span_attributes",
+    )
     return row

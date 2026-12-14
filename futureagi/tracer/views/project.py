@@ -1,25 +1,34 @@
+from collections.abc import Iterable
 from datetime import timedelta
 from functools import wraps
 
 import structlog
-from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
+from django.http import Http404
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.user import User
+from accounts.services.organization_access import is_organization_admin
 from accounts.utils import get_request_organization
-from tfc.ee_loader import is_cloud_env
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
+from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
@@ -27,12 +36,16 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.models.trace_scan import TraceScanConfig
-from tracer.queries.projects import apply_project_list_filters
+from tracer.queries.projects import (
+    annotate_linked_agent,
+    apply_project_list_filters,
+)
 from tracer.serializers.filters import (
     ObserveGraphDataQuerySerializer,
     ObserveGraphDataResponseSerializer,
 )
 from tracer.serializers.project import (
+    ProjectDetailQuerySerializer,
     ProjectDetailResponseSerializer,
     ProjectGraphDataQuerySerializer,
     ProjectGraphDataResponseSerializer,
@@ -48,6 +61,7 @@ from tracer.serializers.project import (
     ProjectUsersAggregateGraphDataRequestSerializer,
     ProjectViewSetListQuerySerializer,
 )
+from tracer.services import project_deletion
 from tracer.services.clickhouse.graph_action_deadline import (
     GraphActionUnavailable,
     finish_graph_action_response,
@@ -96,7 +110,6 @@ from tracer.utils.constants import (
     INSTRUMENTORS,
     OBSERVE_CODEBLOCK,
     ORG_KEYS,
-    ORG_SELF_HOSTED_URLS,
     PROTOTYPE_CODEBLOCK,
 )
 from tracer.utils.graphs_optimized import (
@@ -108,7 +121,11 @@ from tracer.utils.helper import (
     get_default_project_version_config,
     get_sort_query,
 )
+from tracer.utils.parsers import NestingSafeJSONParser
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
+from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -116,21 +133,13 @@ logger = structlog.get_logger(__name__)
 def sdk_key_snippets():
     """The keys block of the in-app SDK snippet, per language, with placeholder
     keys. Off Future AGI Cloud it also sets FI_BASE_URL to this install's API
-    (FI_API_PUBLIC_URL) and FI_TRACES_URL to its trace collector
-    (FI_COLLECTOR_PUBLIC_URL): the SDKs default to Cloud, and without them the
-    spans (prompts and completions included) would leave for
-    api.futureagi.com."""
-    snippets = {
-        lang: code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
-        for lang, code in ORG_KEYS.items()
-    }
-    if not is_cloud_env(settings.CLOUD_DEPLOYMENT):
-        urls = {
-            "api_url": settings.FI_API_PUBLIC_URL.rstrip("/"),
-            "traces_url": settings.FI_COLLECTOR_PUBLIC_URL.rstrip("/"),
-        }
-        for lang, lines in ORG_SELF_HOSTED_URLS.items():
-            snippets[lang] += lines.format(**urls)
+    and FI_TRACES_URL to its trace collector, both from ``sdk_urls()``: the
+    SDKs default to Cloud, and without them the spans (prompts and completions
+    included) would leave for api.futureagi.com."""
+    snippets = {}
+    for lang, code in ORG_KEYS.items():
+        keys = code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
+        snippets[lang] = keys + sdk_url_lines(lang)
     return snippets
 
 
@@ -182,6 +191,59 @@ _PROJECT_USER_GRAPH_READ_SETTINGS = {
 # ClickHouse, so a PostgreSQL count misses them; that count is kept only as a
 # fallback when the rollup cannot be read.
 _PROJECT_TRACE_COUNT_WINDOW_DAYS = 30
+
+_PROJECT_HAS_TRACES_TIMEOUT_MS = 2_000
+_PROJECT_HAS_TRACES_READ_SETTINGS = {
+    "max_threads": 1,
+    "max_memory_usage": 256 * 1024 * 1024,
+    "max_bytes_to_read": 256 * 1024 * 1024,
+    "max_result_rows": 1,
+    "read_overflow_mode": "throw",
+    "result_overflow_mode": "throw",
+    "timeout_overflow_mode": "throw",
+}
+
+
+def _project_has_traces(project_id: str) -> bool | None:
+    """Bounded ClickHouse presence check for a single Observe project's traces.
+
+    Reads the lightweight ``trace_count_rollup`` first and falls back to
+    ``spans`` for projects predating the rollup. Fails open to ``None`` on
+    ClickHouse errors or budget exhaustion so callers render a neutral state.
+    """
+    try:
+        service = V2AnalyticsQueryService()
+        if not service.supports_per_query_read_settings:
+            raise RuntimeError("has_traces check requires enforced per-query limits")
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        remaining = deadline.remaining_ms()
+        rollup = service.execute_ch_query(
+            "SELECT 1 AS present FROM trace_count_rollup "
+            "PREWHERE project_id = %(pid)s LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        if rollup.data:
+            return True
+        remaining = deadline.remaining_ms()
+        fallback = service.execute_ch_query(
+            "SELECT 1 AS present FROM spans "
+            "PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        return bool(fallback.data)
+    except Exception:
+        logger.warning(
+            "project_has_traces_unavailable",
+            project_id=project_id,
+            exc_info=True,
+        )
+        return None
 
 
 def _project_trace_counts(project_ids):
@@ -263,6 +325,8 @@ def _bounded_project_user_action(*, log_event: str, unavailable_message: str):
 
 class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
+    # The default parsers, with a too-deeply nested JSON body reported as a 400.
+    parser_classes = [NestingSafeJSONParser, MultiPartParser]
     _gm = GeneralMethods()
     serializer_class = ProjectSerializer
 
@@ -272,6 +336,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads no project; otherwise
+            # the organization filter is the whole scope.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return models.Q()
 
         if getattr(workspace, "is_default", False):
@@ -300,6 +368,39 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
+    def _can_delete_observe_projects(self) -> bool:
+        """Org admins, or admins of the request's own workspace, as in the UI role matrix."""
+        workspace = getattr(self.request, "workspace", None)
+        user = self.request.user
+        if workspace is None:
+            return isinstance(user, User) and is_organization_admin(
+                user, self._request_organization()
+            )
+        return is_workspace_admin(user, workspace)
+
+    def _ensure_can_delete(self, projects: models.QuerySet) -> None:
+        if (
+            projects.filter(trace_type="observe").exists()
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can delete Observe projects.")
+
+    def _invalidate_pii_cache(self, project: Project, names: Iterable[str]) -> None:
+        """Clear the PII setting cached for each name of *project* on commit."""
+        try:
+            org_id = str(project.organization_id)
+            identities = [(org_id, name, project.workspace_id) for name in names]
+            invalidate_pii_cache_on_commit(identities)
+        except Exception:  # noqa: BLE001 - the saved project stands either way
+            logger.warning("pii_cache_invalidation_failed", exc_info=True)
+
+    def get_object(self):
+        try:
+            return super().get_object()
+        except Http404:
+            # Django's default detail names the model; keep the product copy.
+            raise NotFound(get_error_message("PROJECT_NOT_FOUND")) from None
+
     def get_queryset(self):
         # Request scope is authoritative here.  ``Project.objects`` also applies
         # the ambient ContextVar workspace, so starting through the generic
@@ -307,12 +408,23 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         # project.  The explicit no-workspace manager keeps authorization bound
         # to the authenticated request while avoiding inherited worker/request
         # context from changing the result.
+        #
+        # The viewset mixin's rule still holds: no workspace for a caller below
+        # organization Admin, or a request authentication marked, reads no
+        # project. Admins and Owners without one read the organization's.
+        if reads_no_workspace_rows(getattr(self, "request", None)):
+            return Project.no_workspace_objects.none()
         queryset = self._project_scope_queryset()
 
         project_id = self.kwargs.get("pk")
 
         if project_id:
-            return queryset.filter(id=project_id)
+            # Validate before ORM filtering, which raises a non-DRF ValidationError.
+            project_id = serializers.UUIDField().run_validation(project_id)
+            qs = queryset.filter(id=project_id)
+            if getattr(self, "action", None) == "retrieve":
+                qs = annotate_linked_agent(qs)
+            return qs
 
         # Apply filters
         search_name = self.request.query_params.get("name")
@@ -331,17 +443,37 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return queryset.order_by(sort_query)
 
     def perform_update(self, serializer):
-        """Refuse a reserved name; invalidate the PII cache on a metadata change."""
+        """Refuse a reserved name; invalidate the PII cache on a metadata change
+        and the collector's project cache on a trace_type change."""
         if (
             agent_id_in_simulation_project_name(serializer.validated_data.get("name"))
             is not None
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
+        previous_trace_type = serializer.instance.trace_type
+        next_trace_type = serializer.validated_data.get(
+            "trace_type", previous_trace_type
+        )
+        if (
+            previous_trace_type == "observe"
+            and next_trace_type != "observe"
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can change an Observe project's type.")
         instance = serializer.save()
+        if instance.trace_type != previous_trace_type:
+            # The collector caches each project's trace_type; drop it on commit,
+            # the same way a delete does, so the next ingest reads the new one.
+            project_ids = [str(instance.id)]
+            transaction.on_commit(
+                lambda: project_deletion.publish_project_invalidation(project_ids)
+            )
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
-            invalidate_pii_cache(str(instance.organization_id), instance.name)
+            invalidate_pii_cache(
+                str(instance.organization_id), instance.name, instance.workspace_id
+            )
         except Exception:
             logger.warning("pii_cache_invalidation_failed", exc_info=True)
 
@@ -428,12 +560,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     is not None
                 ):
                     return self._gm.bad_request(RESERVED_PROJECT_NAME_MESSAGE)
-                serializer.save(
+                project = serializer.save(
                     organization=getattr(self.request, "organization", None)
                     or self.request.user.organization,
                     workspace=getattr(self.request, "workspace", None),
                     config=get_default_project_version_config(),
                 )
+                self._invalidate_pii_cache(project, [project.name])
+                if serializer.validated_data.get("trace_type") == "experiment":
+                    # The collector briefly caches that a name has no Experiment
+                    # project; drop that on commit so the new one is seen at once.
+                    project_ids = [str(project.id)]
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids
+                        )
+                    )
 
                 return self._gm.success_response(
                     {
@@ -447,29 +589,39 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception(f"Error in creating the project: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
 
-    @validated_request(responses={200: ProjectDetailResponseSerializer})
+    @validated_request(
+        query_serializer=ProjectDetailQuerySerializer,
+        responses={
+            200: ProjectDetailResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
     def retrieve(self, request, *args, **kwargs):
         """
         Get a single project by ID with sampling rate.
         """
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        data = serializer.data
+        if instance.trace_type == "experiment" and not data.get("config"):
+            data["config"] = get_default_project_version_config()
+
         try:
-            instance = self.get_object()
-            serializer = self.get_serializer(instance)
-            data = serializer.data
-            if instance.trace_type == "experiment" and not data.get("config"):
-                data["config"] = get_default_project_version_config()
+            scan_config = TraceScanConfig.objects.get(project=instance)
+            data["sampling_rate"] = scan_config.sampling_rate
+        except TraceScanConfig.DoesNotExist:
+            data["sampling_rate"] = 0
 
-            try:
-                scan_config = TraceScanConfig.objects.get(project=instance)
-                data["sampling_rate"] = scan_config.sampling_rate
-            except TraceScanConfig.DoesNotExist:
-                data["sampling_rate"] = 0
+        data["linked_agent"] = getattr(instance, "linked_agent_payload", None)
+        if (
+            instance.trace_type == "observe"
+            and request.validated_query_data["include_has_traces"]
+        ):
+            data["has_traces"] = _project_has_traces(str(instance.id))
 
-            return self._gm.success_response(data)
-
-        except Exception as e:
-            logger.exception(f"Error in retrieving the project: {str(e)}")
-            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+        return self._gm.success_response(data)
 
     def delete(self, request, *args, **kwargs):
         """
@@ -481,6 +633,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project_ids:
                 return self._gm.bad_request(get_error_message("PROJECT_ID_REQUIRED"))
             projects = self._project_scope_queryset().filter(id__in=project_ids)
+            self._ensure_can_delete(projects)
             if projects.exists():
                 self._soft_delete_projects(projects, project_type)
 
@@ -491,22 +644,27 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the project: {str(e)}")
 
             return self._gm.bad_request(get_error_message("FAILED_TO_DELETE_PROJECT"))
 
+    @validated_request(
+        responses={
+            400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        }
+    )
     def destroy(self, request, *args, **kwargs):
-        try:
-            project = self.get_object()
-            self._soft_delete_projects(
-                self._project_scope_queryset().filter(id=project.id),
-                project.trace_type,
-            )
-            return self._gm.success_response("Successfully deleted the project")
-        except Exception as e:
-            logger.exception(f"Error in deleting the project: {str(e)}")
-            return self._gm.bad_request(get_error_message("FAILED_TO_DELETE_PROJECT"))
+        project = self.get_object()
+        projects = self._project_scope_queryset().filter(id=project.id)
+        self._ensure_can_delete(projects)
+        self._soft_delete_projects(projects, project.trace_type)
+        return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
     def update_project_config(self, request, *args, **kwargs):
@@ -556,6 +714,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
                 # Update project name
+                old_name = project.name
                 project.name = new_name
                 update_fields = ["name"]
                 if "sampling_contact_attribute" in validated_data:
@@ -564,6 +723,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ]
                     update_fields.append("sampling_contact_attribute")
                 project.save(update_fields=update_fields)
+                self._invalidate_pii_cache(project, [old_name, new_name])
 
                 response_message = "Project name updated successfully"
                 response_data = {
@@ -713,13 +873,18 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            paginated_queryset = queryset[start:end]
-
-            projects_data = list(
-                paginated_queryset.values(
-                    "id", "name", "created_at", "updated_at", "tags"
-                )
+            include_linked_agent = (
+                self.request.query_params.get("project_type") == "observe"
             )
+            page_source = (
+                annotate_linked_agent(queryset) if include_linked_agent else queryset
+            )
+            paginated_queryset = page_source[start:end]
+
+            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            if include_linked_agent:
+                value_fields.append("linked_agent_payload")
+            projects_data = list(paginated_queryset.values(*value_fields))
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}
@@ -763,20 +928,27 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                                         max(hour) AS day_last_active
                                     FROM trace_count_rollup
                                     PREWHERE project_id IN %(pids)s
-                                      AND hour >= toDateTime(
-                                          %(activity_start)s, 'UTC'
-                                      )
-                                      AND hour < toDateTime(
-                                          %(activity_end)s, 'UTC'
-                                      )
+                                      AND hour >= toDateTime(%(volume_start)s, 'UTC')
+                                      AND hour < toDateTime(%(activity_end)s, 'UTC')
                                     GROUP BY project_id, day
+
+                                    UNION ALL
+
+                                    -- Older hours contribute only to last_active.
+                                    SELECT
+                                        project_id,
+                                        toDate(max(hour)) AS day,
+                                        toUInt64(0) AS day_volume,
+                                        max(hour) AS day_last_active
+                                    FROM trace_count_rollup
+                                    PREWHERE project_id IN %(pids)s
+                                      AND hour >= toDateTime(%(activity_start)s, 'UTC')
+                                      AND hour < toDateTime(%(volume_start)s, 'UTC')
+                                    GROUP BY project_id
                                 )
                                 SELECT
                                     toString(project_id) AS project_id_text,
-                                    sumIf(
-                                        day_volume,
-                                        day >= toDate(%(volume_start)s)
-                                    ) AS volume,
+                                    sum(day_volume) AS volume,
                                     max(day_last_active) AS last_active,
                                     arraySort(
                                         item -> item.1,
@@ -809,7 +981,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                                 ),
                             },
                             timeout_ms=activity_deadline.remaining_ms(),
-                            settings=_PROJECT_ACTIVITY_READ_SETTINGS,
+                            # Reuse the small result for this page and UTC date
+                            # window instead of re-merging its hourly trace sets.
+                            settings={
+                                **_PROJECT_ACTIVITY_READ_SETTINGS,
+                                "use_query_cache": 1,
+                                "query_cache_ttl": 30,
+                                # CH25 rejects cached reads if any overflow mode
+                                # allows partial results, including profile defaults.
+                                "read_overflow_mode_leaf": "throw",
+                                "group_by_overflow_mode": "throw",
+                                "sort_overflow_mode": "throw",
+                                "set_overflow_mode": "throw",
+                                "join_overflow_mode": "throw",
+                                "transfer_overflow_mode": "throw",
+                                "distinct_overflow_mode": "throw",
+                            },
                         )
                         for row in activity_result.data:
                             required_columns = {
@@ -921,6 +1108,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "run_count": run_count_map.get(str(project["id"]), 0),
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
+                    "linked_agent": project.get("linked_agent_payload"),
                     "id": project["id"],
                 }
                 for project in projects_data
@@ -945,24 +1133,36 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 get_error_message("ERROR_FETCHING_PROJECT_LISTS")
             )
 
+    @validated_request(
+        responses={
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        }
+    )
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
         """Update tags for a project."""
+        project = self.get_object()
+        if not isinstance(request.data, dict):
+            return self._gm.bad_request("Request body must be an object")
+        tags = request.data.get("tags")
+        if tags is None:
+            return self._gm.bad_request("tags field is required")
+        if not isinstance(tags, list):
+            return self._gm.bad_request("tags must be a list")
+        error = tag_validation_error(tags)
+        if error:
+            return self._gm.bad_request(error)
+        project.tags = tags
         try:
-            project = self.get_object()
-            tags = request.data.get("tags")
-            if tags is None:
-                return self._gm.bad_request("tags field is required")
-            if not isinstance(tags, list):
-                return self._gm.bad_request("tags must be a list")
-            project.tags = tags
             project.save(update_fields=["tags", "updated_at"])
-            return self._gm.success_response(
-                {"id": str(project.id), "tags": project.tags}
-            )
-        except Exception as e:
-            logger.exception(f"Error updating project tags: {e}")
-            return self._gm.bad_request("Error updating tags")
+        except RecursionError:
+            # Defensive: the nesting limit keeps accepted tags far below the
+            # depth where the database adapter's JSON encoder runs out of
+            # stack. If it does, it fails before any query is sent.
+            return self._gm.bad_request(TAGS_TOO_DEEP_TO_STORE)
+        return self._gm.success_response({"id": str(project.id), "tags": project.tags})
 
     @validated_request(
         query_serializer=ProjectGraphDataQuerySerializer,
@@ -1233,6 +1433,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            # A request that resolved no workspace queues no graph refresh.
+            graph_organization_id: str | None = (
+                str(project.organization_id) if workspace_id else None
+            )
 
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
@@ -1260,7 +1464,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         metric_id=metric_id,
                         timeout_ms=graph_action_remaining_ms(deadline),
                         refresh=refresh,
-                        organization_id=str(project.organization_id),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                     )
                     graph_data = enforce_exact_graph_data_contract(graph_data)
@@ -1304,7 +1508,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
@@ -1326,7 +1530,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
@@ -1567,6 +1771,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "project_add_code": sdk_code,
             "keys": sdk_key_snippets(),
             "instruments": INSTRUMENTORS,
+            # The same URLs as plain fields, for hints built in the frontend.
+            "sdk_urls": sdk_urls(),
         }
         return self._gm.success_response(response)
 

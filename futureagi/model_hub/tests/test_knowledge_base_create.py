@@ -258,6 +258,26 @@ class TestLegacyKbCreateHappyPath:
         assert kb.organization_id == organization.id
         assert kb.size == 0
 
+    def test_sdk_create_reports_kb_id_in_analytics_properties(
+        self, mocker, auth_client, allow_entitlements, stub_upload_pipeline
+    ):
+        track = mocker.patch(f"{MODULE}.track_mixpanel_event")
+
+        response = auth_client.post(
+            KB_URL,
+            {"name": "sdk-kb", "file": _upload()},
+            format="multipart",
+            HTTP_X_API_KEY="sdk-client",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        track.assert_called_once()
+        event, properties = track.call_args.args
+        assert event == "SDK_kb_create"
+        assert properties.get("kb_id") == str(result["kb_id"])
+        assert properties.get("file_ids") == result["file_ids"]
+
 
 @pytest.mark.integration
 @pytest.mark.api

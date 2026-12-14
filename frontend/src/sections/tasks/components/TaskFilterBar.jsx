@@ -13,6 +13,7 @@ import { getRandomId } from "src/utils/utils";
 import TraceFilterPanel, {
   findTraceFilterProperty,
   parseMapFilterValue,
+  serializeFilterSet,
   useTraceFilterProperties,
 } from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import {
@@ -120,11 +121,70 @@ const OP_DISPLAY = {
 // Panel filter → form row(s). List/range ops keep array `filterValue`;
 // no-value ops drop it; other ops explode into one scalar row per value.
 // eslint-disable-next-line react-refresh/only-export-components
-export function convertNewToOld(newFilters, { rowType } = {}) {
+export function convertNewToOld(
+  newFilters,
+  { rowType, previousRows = [] } = {},
+) {
+  // Display hydration turns legacy string equals into a multi-select "in".
+  // Applying a change to a *different* chip must not rewrite that clause.
+  // The text editor can reconstruct chips without their source slot: match
+  // identical clauses first and consume each occurrence only once.
+  const filters = (newFilters || []).filter((f) => f?.field);
+  const originals = previousRows
+    .filter((row) => row?.storedFilterList)
+    .map((row) => ({
+      row,
+      panel: convertOldToNew([row], { rowType })[0],
+    }))
+    .filter(({ panel }) => panel);
+  const remaining = new Set(originals);
+  const matches = new Map();
+  for (const f of filters) {
+    const original = originals.find(
+      ({ row }) =>
+        f.storedFilterList === row.storedFilterList &&
+        f.storedFilterIndex === row.storedFilterIndex,
+    );
+    if (original) {
+      matches.set(f, original);
+      remaining.delete(original);
+    }
+  }
+  for (const f of filters) {
+    if (matches.has(f)) continue;
+    const original = [...remaining].find(
+      ({ panel }) => serializeFilterSet([panel]) === serializeFilterSet([f]),
+    );
+    if (original) {
+      matches.set(f, original);
+      remaining.delete(original);
+    }
+  }
   const isVoiceCalls = String(rowType || "").toLowerCase() === "voicecalls";
   const out = [];
-  (newFilters || []).forEach((f) => {
-    if (!f?.field) return;
+  filters.forEach((f) => {
+    let slot = f;
+    const previous = matches.get(f);
+    if (
+      previous &&
+      serializeFilterSet([previous.panel]) === serializeFilterSet([f])
+    ) {
+      out.push(previous.row);
+      return;
+    }
+    // If a text edit lost slot metadata but still refers to one unambiguous
+    // existing field, keep the edited restriction in its original list.
+    if (!previous && !f.storedFilterList) {
+      const candidates = [...remaining].filter(
+        ({ panel }) =>
+          panel.field === f.field && panel.apiColType === f.apiColType,
+      );
+      if (candidates.length === 1) {
+        const [{ row }] = candidates;
+        slot = row;
+        remaining.delete(candidates[0]);
+      }
+    }
     // A simulator project still exposes raw span attributes. Matching an
     // attribute named `call.status` must not turn it into the normalized
     // lifecycle SYSTEM_METRIC merely because the row type is voiceCalls.
@@ -149,6 +209,10 @@ export function convertNewToOld(newFilters, { rowType } = {}) {
       voiceField ? toVoiceCallApiValue(canonicalField, value) : value;
 
     const base = {
+      ...(slot.storedFilterList && {
+        storedFilterList: slot.storedFilterList,
+        storedFilterIndex: slot.storedFilterIndex,
+      }),
       property: isAttribute ? "attributes" : canonicalField,
       propertyId: canonicalField,
       ...(f.registryId || f.property_id
@@ -299,6 +363,10 @@ export function convertOldToNew(oldFilters, { rowType } = {}) {
     }
 
     const entry = {
+      ...(f.storedFilterList && {
+        storedFilterList: f.storedFilterList,
+        storedFilterIndex: f.storedFilterIndex,
+      }),
       field,
       ...(registryId ? { registryId } : {}),
       fieldLabel: voiceField?.label || f.fieldLabel || field,
@@ -542,12 +610,16 @@ const TaskFilterBar = ({
     (next) => {
       setPanelFilters(next || []);
       suppressNextSync.current = true;
-      setValue("filters", convertNewToOld(next, { rowType }), {
-        shouldDirty: true,
-        shouldValidate: false,
-      });
+      setValue(
+        "filters",
+        convertNewToOld(next, { rowType, previousRows: formFilters || [] }),
+        {
+          shouldDirty: true,
+          shouldValidate: false,
+        },
+      );
     },
-    [setValue, rowType],
+    [setValue, rowType, formFilters],
   );
 
   const handleRemove = useCallback(

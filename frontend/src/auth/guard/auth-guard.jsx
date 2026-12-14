@@ -9,20 +9,25 @@ import { SplashScreen } from "src/components/loading-screen";
 
 import { useAuthContext } from "../hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
-// Ad-platform signup conversions are disabled; Google Analytics runs through
-// Google Tag Manager. To restore them, uncomment these imports and the calls
-// below (see src/utils/googleAds.js).
+// Ad-platform signup conversions are disabled; Google Analytics loads from
+// src/utils/googleAnalytics.js. To restore them, uncomment these imports and
+// the calls below (see src/utils/googleAds.js).
 // import { trackSignupConversion } from "src/utils/googleAds";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
+import { useSnackbar } from "src/components/snackbar";
+import { safeInAppPath } from "src/utils/safeInAppPath";
+import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
 
 // ----------------------------------------------------------------------
 
 const loginPaths = {
   jwt: paths.auth.jwt.login,
 };
+
+const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
 
 // ----------------------------------------------------------------------
 
@@ -43,6 +48,7 @@ function Container({ children }) {
 
   const { authenticated, method, user, initialize } = useAuthContext();
   const postLoginPath = usePostLoginPath();
+  const { enqueueSnackbar } = useSnackbar();
 
   const [checked, setChecked] = useState(false);
   const hydrateAttempted = useRef(false);
@@ -55,17 +61,14 @@ function Container({ children }) {
 
   const check = useCallback(() => {
     const queryParams = new URLSearchParams(location.search);
-    const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
+    // AWS Marketplace launches no longer put access/refresh tokens in the
+    // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
+    const sso_token = queryParams.get("sso_token");
     const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = localStorage.getItem("redirectUrl");
+    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
     if (!authenticated) {
       if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
         localStorage.setItem("accessToken", sso_token);
 
         if (isNewOAuthUser) {
@@ -76,9 +79,7 @@ function Container({ children }) {
         //   // redirect to onboarding page
         //   window.location.href = "/auth/jwt/setup-org";
         // } else {
-        const isRelativePath =
-          returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//");
-        if (isRelativePath) {
+        if (returnTo) {
           localStorage.setItem("initial-render", "done");
           localStorage.removeItem("redirectUrl");
           window.location.href = returnTo;
@@ -97,7 +98,15 @@ function Container({ children }) {
         return;
       }
 
-      const parameters = window.location.search;
+      // An old marketplace link can still carry access/refresh tokens; they
+      // are never copied into the return path that sign-in stores.
+      const returnParams = new URLSearchParams(window.location.search);
+      let parameters = window.location.search;
+      if (LEGACY_TOKEN_PARAMS.some((name) => returnParams.has(name))) {
+        LEGACY_TOKEN_PARAMS.forEach((name) => returnParams.delete(name));
+        const rest = returnParams.toString();
+        parameters = rest ? `?${rest}` : "";
+      }
       const searchParams = new URLSearchParams({
         returnTo: window.location.pathname + parameters,
       }).toString();
@@ -108,11 +117,14 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
-      const samlNext = sessionStorage.getItem("fai_saml_next");
-      if (samlNext) {
+      const storedSamlNext = sessionStorage.getItem("fai_saml_next");
+      if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
-        router.replace(samlNext);
-        return;
+        const samlNext = safeInAppPath(storedSamlNext);
+        if (samlNext) {
+          router.replace(samlNext);
+          return;
+        }
       }
       setChecked(true);
     }
@@ -121,6 +133,25 @@ function Container({ children }) {
   useEffect(() => {
     check();
   }, [check]);
+
+  // Once signed in, link an AWS Marketplace subscription the user launched
+  // before signing in. The server accepts the code once, and only from an
+  // Owner of the organization.
+  useEffect(() => {
+    if (!authenticated || !user) return;
+    claimPendingAwsMarketplaceLink().then((outcome) => {
+      if (outcome === "linked") {
+        enqueueSnackbar("AWS Marketplace subscription linked.", {
+          variant: "success",
+        });
+      } else if (outcome === "refused") {
+        enqueueSnackbar(
+          "Could not link the AWS Marketplace subscription. Sign in as an Owner of the organization and launch it again from AWS Marketplace.",
+          { variant: "error" },
+        );
+      }
+    });
+  }, [authenticated, user, enqueueSnackbar]);
 
   // Handle initial-render redirect (get-started vs develop) — runs once
   // when user data first becomes available. The ad-platform signup

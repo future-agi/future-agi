@@ -136,12 +136,15 @@ vi.mock("../states", async () => {
 vi.mock("../TraceGrid", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef(({ compareType, enabled }, _ref) => (
-      <div
-        data-testid={`${compareType}-trace-grid`}
-        data-enabled={String(enabled)}
-      />
-    )),
+    default: ReactModule.forwardRef(({ compareType, enabled }, ref) => {
+      ReactModule.useImperativeHandle(ref, () => ({ api: harness.gridApi }));
+      return (
+        <div
+          data-testid={`${compareType}-trace-grid`}
+          data-enabled={String(enabled)}
+        />
+      );
+    }),
   };
 });
 
@@ -308,6 +311,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  harness.gridApi = null;
+  vi.unstubAllGlobals();
   queryClient?.clear();
 });
 
@@ -404,6 +409,42 @@ describe("LLMTracingView rendered compare-pane labels", () => {
 });
 
 describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
+  it("saves configured visibility rather than the 390px grid projection", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: 390 <= Number(/max-width:\s*([\d.]+)px/.exec(query)?.[1]),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    harness.gridApi = {
+      sizeColumnsToFit: vi.fn(),
+      getDisplayedRowCount: () => 0,
+      getFirstDisplayedRowIndex: () => 0,
+      getLastDisplayedRowIndex: () => -1,
+      isDestroyed: () => false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getColumnState: () => [
+        { colId: "input", hide: true, width: 204 },
+        { colId: "output", hide: true },
+        { colId: "trace_id", hide: true },
+      ],
+    };
+    await mountView();
+    const expected = [
+      { colId: "input", hide: false, width: 204 },
+      { colId: "output", hide: false },
+      { colId: "trace_id", hide: true },
+    ];
+    expect(viewConfig().display.columnState).toEqual(expected);
+    await editCustomRange();
+    fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
+    expect(
+      harness.updateSavedView.mock.calls.at(-1)[0].config.display.columnState,
+    ).toEqual(expected);
+  });
+
   it("keeps Save view hidden for an untouched hydrated custom range", async () => {
     await mountView();
     expect(viewConfig().display.dateFilter.dateFilter).toEqual(originalRange);

@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
   within,
 } from "src/utils/test-utils";
@@ -393,5 +394,143 @@ describe("Escalation settings dialog", () => {
     rerender(<EscalationSettingsDialog {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocked.refetch).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Escalation settings dialog shell", () => {
+  const form = () => document.getElementById("escalation-settings-form");
+  const closeButton = () =>
+    screen.getByRole("button", { name: "Close escalation settings" });
+
+  it("opens as one labelled dialog with a single close button", () => {
+    render(<EscalationSettingsDialog {...props} />);
+    expect(
+      screen.getByRole("dialog", { name: "Escalation settings" }),
+    ).toBeVisible();
+    expect(
+      screen.getAllByRole("button", { name: "Close escalation settings" }),
+    ).toHaveLength(1);
+  });
+
+  it("renders nothing while closed", () => {
+    render(<EscalationSettingsDialog {...props} open={false} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes a clean dialog from the close button without saving", () => {
+    render(<EscalationSettingsDialog {...props} />);
+    fireEvent.click(closeButton());
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(mocked.save).not.toHaveBeenCalled();
+  });
+
+  it("closes a clean dialog on Escape without a discard prompt", () => {
+    render(<EscalationSettingsDialog {...props} />);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("dialog", { name: "Discard changes?" }),
+    ).not.toBeInTheDocument();
+    expect(mocked.save).not.toHaveBeenCalled();
+  });
+
+  it("closes a clean dialog on a backdrop click without a discard prompt", async () => {
+    const user = userEvent.setup();
+    render(<EscalationSettingsDialog {...props} />);
+    await user.click(document.querySelector(".MuiDialog-container"));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("dialog", { name: "Discard changes?" }),
+    ).not.toBeInTheDocument();
+    expect(mocked.save).not.toHaveBeenCalled();
+  });
+
+  it("offers no Save while settings load or after they fail to load", () => {
+    mocked.query.mockReturnValue({ isLoading: true });
+    const { rerender } = render(<EscalationSettingsDialog {...props} />);
+    expect(
+      screen.getByRole("progressbar", { name: "Loading escalation settings" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+    expect(form()).toBeNull();
+    mocked.query.mockReturnValue({ isError: true, refetch: mocked.refetch });
+    rerender(<EscalationSettingsDialog {...props} />);
+    expect(
+      screen.getByText("Could not load escalation settings."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+    expect(form()).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it("asks before discarding a dirty draft from the close button", () => {
+    render(<EscalationSettingsDialog {...props} />);
+    fireEvent.click(preset("Calm"));
+    fireEvent.click(closeButton());
+    expect(
+      screen.getByRole("dialog", { name: "Discard changes?" }),
+    ).toBeVisible();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("makes Save the form's submit button and submits the same payload from the form", async () => {
+    render(<EscalationSettingsDialog {...props} />);
+    openFineTune();
+    change("Escalate", "Findings", "25");
+    const save = screen.getByRole("button", { name: "Save" });
+    // Save sits in the footer, outside the form, and is the form's submit
+    // button through its form attribute. jsdom and user-event do not submit
+    // through a submit button outside the form on Enter, so this checks the
+    // wiring and then submits the form directly.
+    expect(save).toHaveAttribute("type", "submit");
+    expect(save).toHaveAttribute("form", "escalation-settings-form");
+    expect(save.form).toBe(form());
+    expect(field("Escalate", "Findings").form).toBe(form());
+    fireEvent.submit(form());
+    await waitFor(() =>
+      expect(mocked.save).toHaveBeenCalledWith({
+        organizationId: "org-a",
+        workspaceId: "workspace-a",
+        revision: 7,
+        values: { ...values, min_findings: 25 },
+      }),
+    );
+    expect(mocked.save).toHaveBeenCalledOnce();
+    await waitFor(() => expect(props.onClose).toHaveBeenCalledOnce());
+  });
+
+  it("does not submit invalid values and reopens Fine-tune on the error", async () => {
+    render(<EscalationSettingsDialog {...props} />);
+    openFineTune();
+    change("Escalate", "Hold for", "7");
+    openFineTune();
+    expect(screen.getByText("1 to fix")).toBeVisible();
+    fireEvent.submit(form());
+    await waitFor(() =>
+      expect(screen.getByText("Use steps of 5.")).toBeVisible(),
+    );
+    expect(mocked.save).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("ignores close requests while a save is pending", async () => {
+    const user = userEvent.setup();
+    mocked.mutation.mockReturnValue({
+      mutateAsync: mocked.save,
+      isPending: true,
+    });
+    render(<EscalationSettingsDialog {...props} />);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.click(closeButton());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await user.click(document.querySelector(".MuiDialog-container"));
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: "Discard changes?" }),
+    ).not.toBeInTheDocument();
   });
 });

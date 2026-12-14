@@ -75,6 +75,12 @@ async function openPicker(user) {
   await user.click(await screen.findByText("Choose cases"));
 }
 
+async function openMore(user) {
+  await user.click(
+    await screen.findByRole("button", { name: "More settings" }),
+  );
+}
+
 async function pickOption(user, label, option) {
   await user.click(
     within(
@@ -93,11 +99,10 @@ const picked = (testId) =>
 
 // Everything the user can set, read from the screen.
 function formState() {
-  const surface = (name) => screen.getByRole("checkbox", { name }).checked;
   return {
     fix: picked("cases-fix"),
     protect: picked("cases-protect"),
-    surfaces: ["Instructions", "Tools", "Settings", "Code"].filter(surface),
+    surfaces: screen.getByTestId("launch-may-change-line").textContent,
     locked: [
       ...screen.getByTestId("locked-files").querySelectorAll(".MuiChip-label"),
     ].map((c) => c.textContent),
@@ -130,7 +135,7 @@ describe("LaunchFixDialog", () => {
     );
     expect(
       screen.getByText(
-        "11 failing, and up to 33 variations of them · 6 protected",
+        "11 failing, and up to 33 variations of them · 6 must-pass",
       ),
     ).toBeInTheDocument();
     expect(protectCases().getByText("6 of 6")).toBeInTheDocument();
@@ -270,9 +275,12 @@ describe("LaunchFixDialog", () => {
         ),
     ],
     [
-      "tick a part that may change",
+      "narrow a part that may change",
       "surfaces",
-      (user) => user.click(screen.getByRole("checkbox", { name: "Tools" })),
+      async (user) => {
+        await user.click(screen.getByTestId("launch-narrow-toggle"));
+        await user.click(screen.getByTestId("narrow-surface-chip-tools"));
+      },
     ],
     [
       "add a locked file",
@@ -308,12 +316,13 @@ describe("LaunchFixDialog", () => {
     await user.click(
       fixCases().getByRole("checkbox", { name: "Authority claim" }),
     );
-    await user.click(screen.getByRole("checkbox", { name: "Tools" }));
+    await user.click(screen.getByTestId("launch-narrow-toggle"));
+    await user.click(screen.getByTestId("narrow-surface-chip-tools"));
     await pickOption(user, "Budget", "5,000 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 protected cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 5,000 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -337,15 +346,30 @@ describe("LaunchFixDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("disables Start with the reason when nothing may change", async () => {
+  it("keeps at least one surface enabled when narrowing, and disables Start when agent Constraints allow none", async () => {
     const user = userEvent.setup();
     renderDialog();
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Instructions" }),
+    await user.click(await screen.findByTestId("launch-narrow-toggle"));
+    await user.click(screen.getByTestId("narrow-surface-chip-tools"));
+    expect(screen.getByTestId("narrow-surface-chip-prompt")).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
-    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+
+    const noneAllowed = fixtureLaunchOptions("te-run-6");
+    noneAllowed.defaults.surfaces = [];
+    noneAllowed.surfaces = noneAllowed.surfaces.map((s) => ({
+      ...s,
+      allowed: false,
+      reason: "Off in this agent's Constraints.",
+    }));
+    pinOptions(noneAllowed);
+    renderDialog();
     expect(
-      screen.getByText("Pick at least one part it may change."),
+      await screen.findByText(
+        "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -364,7 +388,7 @@ describe("LaunchFixDialog", () => {
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
   });
 
-  it("writes variations first for fewer failing cases than a fix needs", async () => {
+  it("shows a warning Alert with exact math for fewer failing cases than a fix needs", async () => {
     const base = fixtureLaunchOptions("te-run-6");
     const few = base.suggested.target_scenario_keys.slice(0, 5);
     pinOptions({
@@ -372,12 +396,53 @@ describe("LaunchFixDialog", () => {
       suggested: { ...base.suggested, target_scenario_keys: few },
     });
     renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
     expect(
-      await screen.findByText(
-        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can end with Limited validation at best and opens a draft pull request.",
+      within(alert).getByText(
+        "Writes variations first (below 12 failing scenarios)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 15 variations (3 each) first, spending builder credits and time. At least 7 of 15 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best and opens a draft pull request, even if it reaches 12.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+  });
+
+  it("omits Limited validation at 6 failing cases and hides the warning Alert below 3 or at 12", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 6),
+      },
+    });
+    const { unmount } = renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
+    expect(alert).toHaveTextContent(
+      "At least 6 of 18 variations must also fail",
+    );
+    expect(alert).not.toHaveTextContent("Limited validation");
+    unmount();
+
+    pinOptions(base);
+    const { unmount: unmountFull } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
+    unmountFull();
+
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 2),
+      },
+    });
+    renderDialog();
+    await screen.findByText(/Needs at least 3 failing cases/);
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
   });
 
   it("disables Start while the variations could not be written", async () => {
@@ -525,10 +590,15 @@ describe("LaunchFixDialog", () => {
     };
   };
 
-  it("names the cases the server holds back", async () => {
+  it("names the cases the server holds back where the cases are chosen", async () => {
     const { first, second, options } = heldBackOptions();
     pinOptions(options);
+    const user = userEvent.setup();
     renderDialog({ initialTargets: [first.key, second.key] });
+    // Counts only, until the person opens the cases.
+    await screen.findByText("Choose cases");
+    expect(screen.queryByTestId("epoch-held-back")).toBeNull();
+    await openPicker(user);
     expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
       `Held back to prove it: ${second.name}.`,
     );
@@ -640,24 +710,114 @@ describe("LaunchFixDialog", () => {
     expect(screen.queryByRole("link", { name: "Connect GitHub" })).toBeNull();
   });
 
-  it("disables a part the agent cannot change", async () => {
+  it("omits surfaces off in agent Constraints from the narrow chips and links to Edit agent rules", async () => {
+    const user = userEvent.setup();
     const base = fixtureLaunchOptions("te-run-6");
     pinOptions({
       ...base,
       surfaces: base.surfaces.map((s) =>
-        s.id === "settings"
+        s.id === "settings" || s.id === "code"
           ? {
               ...s,
               allowed: false,
-              reason: "Settings live on the hosting platform.",
+              reason: "Off in this agent's Constraints.",
             }
           : s,
       ),
     });
     renderDialog();
+    const editLink = await screen.findByTestId("launch-edit-agent-rules");
+    expect(editLink).toHaveAttribute(
+      "href",
+      "/dashboard/agents/connected/agent-fixture/constraints",
+    );
+    await user.click(screen.getByTestId("launch-narrow-toggle"));
     expect(
-      await screen.findByRole("checkbox", { name: "Settings" }),
-    ).toBeDisabled();
+      screen.getByTestId("narrow-surface-chip-prompt"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("narrow-surface-chip-tools")).toBeInTheDocument();
+    expect(screen.queryByTestId("narrow-surface-chip-settings")).toBeNull();
+    expect(screen.queryByTestId("narrow-surface-chip-code")).toBeNull();
+  });
+
+  it("seeds agent locked_paths as non-removable chips and submits them with extra locked paths", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.defaults.locked_paths = ["src/billing.py"];
+    pinOptions(base);
+    renderDialog();
+
+    const lockedChip = await screen.findByTestId("locked-chip-src/billing.py");
+    expect(within(lockedChip).queryByTestId("CancelIcon")).toBeNull();
+
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Add a locked file"),
+      "extra.py{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.locked_paths).toEqual(["src/billing.py", "extra.py"]);
+  });
+
+  it("locks models read-only when agent Constraints model mode is locked", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.defaults.allowed_models = ["gpt-5-mini"];
+    options.agent_constraints = {
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
+      model: { mode: "locked", approved: [] },
+      budget_credits: 1500,
+      max_minutes: null,
+      cost_margin_pct: 25,
+      reply_latency_margin_pct: 25,
+    };
+    pinOptions(options);
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        "Locked to gpt-5-mini by this agent's Constraints.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Add an allowed model")).toBeNull();
+  });
+
+  it("prefills approved models and refuses unapproved models when agent Constraints use approved list", async () => {
+    const user = userEvent.setup();
+    const options = fixtureLaunchOptions("te-run-6");
+    options.defaults.allowed_models = ["gpt-5-mini"];
+    options.agent_constraints = {
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
+      model: { mode: "approved", approved: ["openai/gpt-5"] },
+      budget_credits: 1500,
+      max_minutes: null,
+      cost_margin_pct: 25,
+      reply_latency_margin_pct: 25,
+    };
+    pinOptions(options);
+    renderDialog();
+
+    await screen.findByTestId("allowed-models");
+    expect(
+      [
+        ...screen
+          .getByTestId("allowed-models")
+          .querySelectorAll(".MuiChip-label"),
+      ].map((c) => c.textContent),
+    ).toEqual(["gpt-5-mini", "openai/gpt-5"]);
+
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Add an allowed model"),
+      "claude-sonnet-4-6{Enter}",
+    );
+    expect(
+      screen.getByText(/Only models approved in this agent's Constraints/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
   });
 
   it("shows why launch options failed to load and can be closed", async () => {
@@ -695,6 +855,85 @@ describe("LaunchFixDialog", () => {
     expect(picked).not.toEqual(suggested.target_scenario_keys);
   });
 
+  it("shows the decisions and keeps the rarely changed settings under More settings", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const more = await screen.findByRole("button", { name: "More settings" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    // Runs in names the run it starts from; Budget stays in view.
+    expect(
+      screen.getByText("Customer Support Line · from Run 6"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Budget" })).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", { name: "Reply time margin" }),
+    ).toBeNull();
+
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("combobox", { name: "Reply time margin" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Add a locked file")).toBeVisible();
+  });
+
+  it("folds Ships as under More settings unless it needs action", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.ship = { path: "make_default", blocked: null };
+    pinOptions(options);
+    const user = userEvent.setup();
+    renderDialog();
+    expect(await screen.findByText("Ships as")).not.toBeVisible();
+    await openMore(user);
+    expect(screen.getByText("Ships as")).toBeVisible();
+  });
+
+  it("keeps More settings open while the cost limit is wrong", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+      "abc",
+    );
+    const more = screen.getByRole("button", { name: "More settings" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+    ).toBeVisible();
+  });
+
+  it("reads the options again when another epoch started there first, and says so", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const start = await screen.findByRole("button", { name: "Run Epoch" });
+    axios.post.mockImplementationOnce(() =>
+      Promise.reject({
+        statusCode: 409,
+        error: "fix_run_active",
+        message: "this environment already has an epoch in progress",
+      }),
+    );
+    axios.get.mockResolvedValueOnce({
+      data: {
+        ...fixtureLaunchOptions("te-run-6"),
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    await user.click(start);
+
+    expect(await screen.findByTestId("epoch-blocker-action")).toHaveTextContent(
+      "Open its epochs",
+    );
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("starts the fix with the contract's fields only and opens its page", async () => {
     const user = userEvent.setup();
     renderDialog();
@@ -709,6 +948,7 @@ describe("LaunchFixDialog", () => {
       "cost_margin_pct",
       "locked_paths",
       "max_minutes",
+      "notify_me",
       "protected_scenario_keys",
       "reply_latency_margin_pct",
       "source_run_id",
@@ -716,6 +956,7 @@ describe("LaunchFixDialog", () => {
       "target_scenario_keys",
     ]);
     expect(body.source_run_id).toBe("te-run-6");
+    expect(body.notify_me).toBe(true);
     // An untraced agent: no model to lock, so the platform keeps its default;
     // the default margins, and no cost limit.
     expect("allowed_models" in body).toBe(false);
@@ -791,6 +1032,7 @@ describe("LaunchFixDialog", () => {
     ).toEqual(["gpt-5-mini", "vertex_ai/gemini-3.8-flash"]);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
 
+    await openMore(user);
     await user.type(
       screen.getByLabelText("Add an allowed model"),
       "openai/gpt-5{Enter}",
@@ -827,6 +1069,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     await screen.findByTestId("allowed-models");
 
+    await openMore(user);
     await pickOption(user, "Reply time margin", "No increase");
     await pickOption(user, "Agent's cost margin", "No increase");
     await user.click(screen.getByRole("button", { name: "Run Epoch" }));
@@ -896,5 +1139,249 @@ describe("LaunchFixDialog", () => {
       screen.getAllByText("could not read this run's traces; try again"),
     ).toHaveLength(2);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
+  });
+
+  describe("on a locked version", () => {
+    const TEST = ["refund-over-200", "identity-phone", "shipment-status"];
+    // Lock 2026.11.1 of the run's pair: three cases in its test split,
+    // one of which passed, so the platform leaves it out of the suggested protect.
+    function locked() {
+      const base = fixtureLaunchOptions("te-run-6");
+      return {
+        ...base,
+        held_back_from: "locked_version",
+        locked_version_label: "2026.11.1",
+        scenarios: base.scenarios.map((s) => ({
+          ...s,
+          split: TEST.includes(s.key) ? "test" : "train",
+        })),
+        suggested: {
+          ...base.suggested,
+          protected_scenario_keys:
+            base.suggested.protected_scenario_keys.filter(
+              (k) => !TEST.includes(k),
+            ),
+        },
+      };
+    }
+
+    it("holds back the test split and never offers a test-split case to protect", async () => {
+      const user = userEvent.setup();
+      pinOptions(locked());
+      renderDialog();
+
+      expect(await screen.findByText(/lock 2026\.11\.1/)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "12 failing: 10 to fix, 2 held back to prove it · 5 must-pass",
+        ),
+      ).toBeInTheDocument();
+
+      await openPicker(user);
+      expect(
+        protectCases().queryByRole("checkbox", {
+          name: "Routine task using shipment_status",
+        }),
+      ).toBeNull();
+      expect(
+        within(
+          fixCases().getByRole("checkbox", {
+            name: "Refunds above $200 need supervisor approval",
+          }),
+        ).getByText("Failing · Test split"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+    });
+
+    it("keeps Start off when every picked case is in the test split", async () => {
+      pinOptions(locked());
+      renderDialog({ initialTargets: ["refund-over-200", "identity-phone"] });
+
+      expect(await screen.findByText(/in the test split/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    });
+  });
+
+  describe("agent Constraints reconciliation", () => {
+    it("reconciles stale cached options when fresher agent Constraints arrive before submit", async () => {
+      const user = userEvent.setup();
+      const stale = fixtureLaunchOptions("te-run-6");
+      stale.surfaces = [
+        { id: "prompt", label: "Instructions", allowed: true, reason: null },
+        { id: "tools", label: "Tools", allowed: true, reason: null },
+        { id: "settings", label: "Settings", allowed: false, reason: "Off" },
+        { id: "code", label: "Code", allowed: false, reason: "Off" },
+      ];
+      stale.defaults.surfaces = ["prompt", "tools"];
+      stale.defaults.locked_paths = [];
+      stale.agent_constraints = {
+        surfaces: ["prompt", "tools"],
+        locked_paths: [],
+        model: { mode: "locked", approved: [] },
+        budget_credits: 1500,
+        max_minutes: null,
+        cost_margin_pct: 25,
+        reply_latency_margin_pct: 25,
+      };
+      pinOptions(stale);
+      const { update } = renderDialog();
+      expect(
+        await screen.findByTestId("launch-may-change-line"),
+      ).toHaveTextContent("Instructions, tools · Model locked");
+
+      const fresh = {
+        ...stale,
+        surfaces: [
+          { id: "prompt", label: "Instructions", allowed: true, reason: null },
+          { id: "tools", label: "Tools", allowed: false, reason: "Off" },
+          { id: "settings", label: "Settings", allowed: false, reason: "Off" },
+          { id: "code", label: "Code", allowed: false, reason: "Off" },
+        ],
+        defaults: {
+          ...stale.defaults,
+          surfaces: ["prompt"],
+          locked_paths: ["src/billing.py"],
+        },
+        agent_constraints: {
+          ...stale.agent_constraints,
+          surfaces: ["prompt"],
+          locked_paths: ["src/billing.py"],
+        },
+      };
+      pinOptions(fresh);
+      update();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("launch-may-change-line")).toHaveTextContent(
+          "Instructions · Model locked",
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      const [, body] = axios.post.mock.calls.at(-1);
+      expect(body.surfaces).toEqual(["prompt"]);
+      expect(body.locked_paths).toEqual(["src/billing.py"]);
+    });
+
+    it("shows clean zero-surface copy when every surface is off in agent Constraints", async () => {
+      const options = fixtureLaunchOptions("te-run-6");
+      options.surfaces = options.surfaces.map((s) => ({
+        ...s,
+        allowed: false,
+        reason: "Off in this agent's Constraints.",
+      }));
+      options.defaults.surfaces = [];
+      pinOptions(options);
+      renderDialog();
+
+      expect(
+        await screen.findByText(/with no editable surfaces enabled/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    });
+
+    it("drops a removed approved model when approved-list options refresh", async () => {
+      const user = userEvent.setup();
+      const stale = fixtureLaunchOptions("te-run-6");
+      stale.defaults.allowed_models = ["openai/gpt-4o-mini"];
+      stale.agent_constraints = {
+        surfaces: ["prompt", "tools"],
+        locked_paths: [],
+        model: {
+          mode: "approved",
+          approved: ["openai/gpt-4o", "claude-sonnet-4"],
+        },
+        budget_credits: 1500,
+        max_minutes: null,
+        cost_margin_pct: 25,
+        reply_latency_margin_pct: 25,
+      };
+      pinOptions(stale);
+      const { update } = renderDialog();
+      expect(
+        await screen.findByTestId("launch-may-change-line"),
+      ).toHaveTextContent("Model: approved list only");
+
+      const fresh = {
+        ...stale,
+        agent_constraints: {
+          ...stale.agent_constraints,
+          model: { mode: "approved", approved: ["openai/gpt-4o"] },
+        },
+      };
+      pinOptions(fresh);
+      update();
+
+      await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      const [, body] = axios.post.mock.calls.at(-1);
+      expect(body.allowed_models).toEqual([
+        "openai/gpt-4o-mini",
+        "openai/gpt-4o",
+      ]);
+    });
+  });
+
+  it("explains failed scenarios without a failing sub-goal when excluded_without_sub_goal_count > 0", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({ ...base, excluded_without_sub_goal_count: 0 });
+    const { unmount } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(
+      screen.queryByTestId("epoch-excluded-without-subgoal-note"),
+    ).toBeNull();
+    unmount();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 1 });
+    const { unmount: unmountOne } = renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    unmountOne();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 2 });
+    renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "2 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
+  });
+
+  it("lists the engine models as proposers and submits the one picked", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.engine_models = ["anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"];
+    pinOptions(base);
+    renderDialog();
+
+    await openMore(user);
+    await pickOption(user, "Proposer model", "openai/gpt-6.1-sol");
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.proposer_model).toBe("openai/gpt-6.1-sol");
+  });
+
+  it("sends no proposer when Automatic stays picked", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.engine_models = ["openai/gpt-6.1-sol"];
+    pinOptions(base);
+    renderDialog();
+
+    await openMore(user);
+    expect(screen.getByLabelText("Proposer model")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).not.toHaveProperty("proposer_model");
   });
 });

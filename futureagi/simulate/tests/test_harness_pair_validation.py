@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -32,6 +33,7 @@ from simulate.services.hosted_harness import (
     record_cleanup,
 )
 from simulate.tests.harness_validation import running_validations, settle_validations
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_harness_affected_scenarios import PROVED
 from simulate.tests.test_harness_agent_versions import (
     _a1,
@@ -333,6 +335,17 @@ class TestStart:
 
         assert assembly.certify_scenario_count(job) == 3
 
+    def test_job_without_suite_certifies_with_its_own_count(
+        self, user, workspace, storage
+    ):
+        # An uploaded bundle on a new environment has no pinned suite yet.
+        environment = _pending(user, workspace, storage, "pv-no-suite")
+        job = _start(environment).job
+        job.suite_version_id = None
+        job.scenario_count = 4
+
+        assert assembly.certify_scenario_count(job) == 4
+
 
 class TestDispatch:
     def test_the_workflow_starts_on_commit(
@@ -425,12 +438,8 @@ def _exit(gateway, monkeypatch, code, files=None):
         "inspect",
         lambda _: {"exit_code": code, "logs": "", "process_logs": ""},
     )
-    files = files or {}
-    monkeypatch.setattr(
-        gateway.client.sandbox.fs,
-        "download_file",
-        lambda path, timeout=None: files[path],
-    )
+    process = gateway.client.sandbox.process
+    monkeypatch.setattr(process, "exec", reading_exec(files or {}, process.exec))
     monkeypatch.setattr(
         gateway,
         "_delete_and_record",
@@ -1342,7 +1351,7 @@ class TestNotUserRuns:
             user_executions,
             user_runs,
         )
-        from simulate.services.harness_environment import annotate_for_list
+        from simulate.services.harness_environment import environment_run_counts
 
         environment = _pending(user, workspace, storage, "pv-not-a-run")
         executions = user_executions().count()
@@ -1353,10 +1362,7 @@ class TestNotUserRuns:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), id=job.id
         ).exists()
-        listed = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-        assert listed.simulation_run_count == 0
+        assert environment_run_counts([environment.id]) == {}
         assert user_executions().count() == executions
 
 
@@ -1867,6 +1873,7 @@ def _template(settings, build):
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted"
     settings.ALK_E2B_TEMPLATE_BUILD_ID = build
+    settings.ALK_E2B_MAX_TTL_SECONDS = 7200
 
 
 def _checks(environment):
@@ -2298,9 +2305,9 @@ class TestFailureRecord:
         )
         files = {assembly.FAILURE_RECORD_PATH: json.dumps(record).encode()}
         monkeypatch.setattr(
-            gateway.client.sandbox.fs,
-            "download_file",
-            lambda path, timeout=None: files[path],
+            gateway.client.sandbox.process,
+            "exec",
+            reading_exec(files, gateway.client.sandbox.process.exec),
         )
         monkeypatch.setattr(
             gateway,
@@ -2323,14 +2330,28 @@ class TestFailureRecord:
         assert assembly.reported_excerpt(failure).startswith(assembly.REPORTED_PREFIX)
 
     def test_an_unreadable_record_is_none(self):
-        class Files:
-            def download_file(self, path, timeout=None):
-                return b'{"domain": "ours"}'
-
         class Sandbox:
-            fs = Files()
+            process = SimpleNamespace(
+                exec=reading_exec({assembly.FAILURE_RECORD_PATH: b'{"domain": "ours"}'})
+            )
 
         assert assembly.failure_record(Sandbox()) is None
+
+    def test_a_record_reads_as_before_and_an_oversized_one_is_none(self):
+        record = _recorded("world", process="world-db", message="seed failed")
+        reads = []
+
+        def _sandbox(body):
+            files = {assembly.FAILURE_RECORD_PATH: body}
+            return SimpleNamespace(
+                process=SimpleNamespace(exec=reading_exec(files, reads=reads))
+            )
+
+        assert assembly.failure_record(_sandbox(json.dumps(record).encode())) == record
+        assert assembly.failure_record(_sandbox(Oversized(200 * 1024 * 1024))) is None
+        assert {(one.kind, one.count) for one in reads} == {
+            ("head", assembly._FAILURE_RECORD_MAX_BYTES + 1)
+        }
 
     def test_a_failed_pairing_shows_alks_line_and_never_the_agents_output(
         self, user, workspace, storage
@@ -2383,6 +2404,26 @@ class TestFailureRecord:
         assert row.error["excerpt"] == (
             "Reported by the sandbox's failure record: spawn/spawn_failed (agent): exited 1"
         )
+
+    def test_unsupported_chat_ingress_settles_pairing_as_failed_not_unavailable(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness_gateway import FailureCause
+
+        environment = _pending(user, workspace, storage, "pv-chat-ingress-unsupported")
+        job = _start(environment).job
+        failure = _failure(
+            "runtime validation: environment: unsupported_chat_ingress: "
+            "interactive console REPL detected"
+        )
+        failure["cause"] = FailureCause.CHAT_INGRESS_UNSUPPORTED
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state="failed", failure=failure
+        )
+
+        assert validation.platform_failure(failure) is None
+        assert validation.finish_validation(job.id) == "failed"
+        assert _row(environment).state == "failed"
 
 
 class TestToolRoutingKept:

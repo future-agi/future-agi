@@ -106,6 +106,13 @@ from tracer.views.trace_severity import (
     ReserveSeverityView,
     SettleSeverityView,
 )
+from tracer.views.trace_skills import TraceSkillsView
+from tracer.views.why import (
+    WhyChangePointsView,
+    WhyCompareView,
+    WhyEventsView,
+    WhySeriesView,
+)
 
 router = DefaultRouter()
 
@@ -141,6 +148,11 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "trace/skill-projection/",
+        TraceSkillsView.as_view(),
+        name="trace-skill-projection",
+    ),
     path("alerts/", AlertView.as_view(), name="alerts"),
     path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),
     path(
@@ -498,5 +510,13 @@ urlpatterns = [
         DashboardWidgetViewSet.as_view({"post": "duplicate_widget"}),
         name="dashboard-widget-duplicate",
     ),
+    path("why/events/", WhyEventsView.as_view(), name="why-events"),
+    path("why/series/", WhySeriesView.as_view(), name="why-series"),
+    path(
+        "why/change-points/",
+        WhyChangePointsView.as_view(),
+        name="why-change-points",
+    ),
+    path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
     *router.urls,
 ]

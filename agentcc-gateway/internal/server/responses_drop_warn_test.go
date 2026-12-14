@@ -243,7 +243,7 @@ func TestResponsesDecisionBRateAndBudgetErrorsRemainErrors(t *testing.T) {
 				if kind == "rate_limit_exceeded" {
 					limiter := ratelimit.NewRateLimiter()
 					t.Cleanup(limiter.Stop)
-					limiter.Allow("global", 1)
+					limiter.Allow("key:global", 1)
 					gate = ratelimit.New(config.RateLimitConfig{Enabled: true, GlobalRPM: 1}, nil, limiter)
 				} else {
 					tracker := budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", Org: &config.BudgetLevelConfig{Limit: 1}})

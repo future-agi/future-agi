@@ -153,7 +153,11 @@ def test_the_cases_alk_holds_are_held_back_and_every_refusal_names_the_worker(
     # Only a worker holds cases back: no readiness area is named as blocking them.
     assert report["selection"]["blocking_area"] is None
     reason = held["worker:refund"]["reason"]
-    assert reason
+    assert reason == (
+        "the agent's tool service does not run behind the test's tool gateway; run it in"
+        " the agent's source as a service named tools-api, or declare it as its runtime's"
+        " tool service, then save an agent version and rebuild the environment"
+    )
 
     # 2. A run of only the refund cases is refused, naming the worker and why.
     refused = _run(auth_client, environment, REFUND_KEYS, "worker-hold-refunds")

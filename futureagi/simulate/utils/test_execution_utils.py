@@ -9,13 +9,16 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 import structlog
-from django.db import connection, models
-from django.db.models import F
+from django.core.exceptions import EmptyResultSet
+from django.db import connection, models, transaction
+from django.db.models import Case, DateTimeField, F, Value, When
 from django.db.models.functions import Cast
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Column, Row
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
 from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.utils.persona_filtering import (
@@ -32,7 +35,7 @@ logger = structlog.get_logger(__name__)
 def is_fix_check_run(test_execution_id: uuid.UUID) -> bool:
     """Whether a fix started this run to check one of its versions. A check run is graded
     only once its fix has a winner, and never by the error localizer. A deleted job is still
-    its fix's check run, as accrue_check_run_eval_cost counts it."""
+    its fix's check run, as accrue_run_eval_cost counts it."""
     return HostedHarnessJob.all_objects.filter(
         test_execution_id=test_execution_id, fix_run__isnull=False
     ).exists()
@@ -43,21 +46,86 @@ def eval_source(test_execution_id: uuid.UUID, default: str = "simulate") -> str:
     return FIX_CHECK_RUN_EVAL_SOURCE if is_fix_check_run(test_execution_id) else default
 
 
-def accrue_check_run_eval_cost(test_execution_id, credits) -> None:
-    """Add what one platform eval of a fix's check run billed to that run, in billed US
-    dollars (a credit is $0.01). The eval has billed the organization already, so a failure
-    here is logged and the eval goes on."""
+def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None:
+    """Add what one platform eval billed to its run, in US dollars (a credit is $0.01).
+
+    Applies to every hosted run (ordinary runs and fix check runs alike) as well as native
+    runs that track ``run_budget`` in ``TestExecution.execution_metadata``. If the run's cost
+    was already finalized, ``cost_adjusted_at`` is stamped so late usage is visible. The eval
+    has billed the organization already, so a failure here is logged and the eval goes on.
+
+    ``top_up_for`` names the fix whose winner queued this eval on a check run another fix
+    claimed (``AgentFixEvalTopUp``): the run still counts it, and that fix pays for it.
+    """
     usd = (Decimal(str(credits or 0)) * Decimal("0.01")).quantize(Decimal("0.0001"))
     if usd <= 0:
         return
     try:
-        HostedHarnessJob.all_objects.filter(
-            test_execution_id=test_execution_id, fix_run__isnull=False
-        ).update(fix_eval_cost_usd=F("fix_eval_cost_usd") + usd)
+        now = timezone.now()
+        # The run's count and its payer's top-up move together, or neither does.
+        with transaction.atomic():
+            updated = HostedHarnessJob._base_manager.filter(
+                test_execution_id=test_execution_id
+            ).update(
+                fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
+                cost_adjusted_at=Case(
+                    When(cost_final_at__isnull=False, then=Value(now)),
+                    default=F("cost_adjusted_at"),
+                    output_field=DateTimeField(),
+                ),
+            )
+            if updated and top_up_for:
+                _accrue_top_up(test_execution_id, top_up_for, usd)
+        if not updated:
+            from simulate.models.test_execution import TestExecution
+            from simulate.services.harness_usage import (
+                NATIVE_RUN_BUDGET_KEY,
+                is_cloud_billing_active,
+            )
+
+            with transaction.atomic():
+                execution = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if execution is None:
+                    return
+                metadata = dict(execution.execution_metadata or {})
+                budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if not isinstance(budget, dict):
+                    if not is_cloud_billing_active():
+                        return
+                    budget = {}
+                else:
+                    budget = dict(budget)
+                prev = Decimal(str(budget.get("eval_cost_usd") or "0"))
+                budget["eval_cost_usd"] = str((prev + usd).quantize(Decimal("0.0001")))
+                if budget.get("cost_final_at"):
+                    budget["cost_adjusted_at"] = now.isoformat()
+                metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                execution.execution_metadata = metadata
+                execution.save(update_fields=["execution_metadata", "updated_at"])
     except Exception:
         logger.exception(
-            "agent_fix_eval_cost_not_counted",
+            "run_eval_cost_not_counted",
             test_execution_id=str(test_execution_id),
+            usd=str(usd),
+        )
+
+
+def _accrue_top_up(test_execution_id, fix_run_id, usd: Decimal) -> None:
+    """Charge a top-up eval to the fix that queued it. The fix's row exists from the moment
+    its winner's grading queued the top-up; without it the run's owner pays, as it did before
+    the top-up was tracked, and the miss is logged."""
+    charged = AgentFixEvalTopUp.no_workspace_objects.filter(
+        fix_run_id=fix_run_id, run__test_execution_id=test_execution_id
+    ).update(eval_cost_usd=F("eval_cost_usd") + usd)
+    if not charged:
+        logger.error(
+            "agent_fix_top_up_not_charged",
+            test_execution_id=str(test_execution_id),
+            fix_run=str(fix_run_id),
             usd=str(usd),
         )
 
@@ -161,6 +229,8 @@ class TestExecutionUtils:
             return queryset
 
         def apply_number_filter(queryset, field, op, value, transform=lambda v: v):
+            if op in ("is_null", "is_not_null"):
+                return queryset.filter(**{f"{field}__isnull": op == "is_null"})
             values = as_list(value)
             if op == "equals":
                 return queryset.filter(**{field: transform(values[0])})
@@ -192,8 +262,6 @@ class TestExecutionUtils:
         def apply_number_any_field_filter(
             queryset, fields, op, value, transform=lambda v: v
         ):
-            values = as_list(value)
-
             def q_for(field, lookup, val):
                 key = field if lookup is None else f"{field}__{lookup}"
                 return models.Q(**{key: val})
@@ -204,6 +272,13 @@ class TestExecutionUtils:
                     condition |= q_for(field, lookup, val)
                 return condition
 
+            if op == "is_null":
+                # A value in either cost field makes the column non-null.
+                return queryset.filter(**{f"{field}__isnull": True for field in fields})
+            if op == "is_not_null":
+                return queryset.filter(any_field_q("isnull", False))
+
+            values = as_list(value)
             if op == "equals":
                 return queryset.filter(any_field_q(None, transform(values[0])))
             if op == "not_equals":
@@ -494,6 +569,11 @@ class TestExecutionUtils:
                 elif column_id in ["responseTime", "response_time"]:
                     # Filter by response time (convert to milliseconds for database comparison)
                     if filter_type == "number":
+                        if filter_op in ("is_null", "is_not_null"):
+                            call_executions = call_executions.filter(
+                                response_time_ms__isnull=filter_op == "is_null"
+                            )
+                            continue
                         filter_value = float(filter_value)
                         # Convert seconds to milliseconds for database comparison
                         filter_value_ms = filter_value * 1000
@@ -526,25 +606,36 @@ class TestExecutionUtils:
                         )
 
                 elif column_id in ["callType", "call_type"]:
-                    # Filter by call type (Inbound/Outbound)
+                    # Filter by derived call type ("Inbound" / "Outbound"),
+                    # matching CallExecutionSerializer.get_call_type.
                     if filter_type in ["text", "string", "categorical"]:
-                        # Map frontend values to database values
-                        def map_call_type(value):
-                            normalized = str(value).lower()
-                            if normalized == "inbound":
-                                return "inboundPhoneCall"
-                            if normalized == "outbound":
-                                return "outboundPhoneCall"
-                            return normalized
+
+                        def normalize_call_type(value):
+                            normalized = str(value).strip().lower()
+                            if normalized in ("inbound", "inboundphonecall"):
+                                return "Inbound"
+                            if normalized in ("outbound", "outboundphonecall"):
+                                return "Outbound"
+                            return str(value).strip()
 
                         mapped_value = (
-                            [map_call_type(value) for value in filter_value]
+                            [normalize_call_type(value) for value in filter_value]
                             if isinstance(filter_value, list)
-                            else map_call_type(filter_value)
+                            else normalize_call_type(filter_value)
+                        )
+                        call_executions = call_executions.annotate(
+                            _effective_call_type=Case(
+                                When(
+                                    call_metadata__call_direction="outbound",
+                                    then=Value("Outbound"),
+                                ),
+                                default=Value("Inbound"),
+                                output_field=models.CharField(),
+                            )
                         )
                         call_executions = apply_text_filter(
                             call_executions,
-                            "call_type",
+                            "_effective_call_type",
                             filter_op,
                             mapped_value,
                         )
@@ -1138,7 +1229,7 @@ class TestExecutionUtils:
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = {escaped_scenario_id})
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
                                 AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
@@ -1149,7 +1240,7 @@ class TestExecutionUtils:
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = {escaped_scenario_id})
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
                                 AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
@@ -1164,10 +1255,27 @@ class TestExecutionUtils:
         select_clause = ", ".join(select_fields)
         group_by_clause = ", ".join(group_by_fields)
 
-        # TODO: the call_executions queryset is ignored, so this groups every
-        # non-deleted CallExecution in the table, not just the ones passed in.
+        # Group only the executions passed in: the caller's queryset holds
+        # this test execution's calls, already filtered and searched.
+        try:
+            # No ordering: with a search, the queryset is DISTINCT, and an
+            # ordered DISTINCT would add the order column to the subquery.
+            ids_sql, ids_params = (
+                call_executions.order_by().values("id").query.sql_with_params()
+            )
+        except EmptyResultSet:
+            # A filter that can match nothing (an empty "in" list) leaves no
+            # calls to group.
+            return []
+        with connection.cursor() as cursor:
+            own_ids = cursor.mogrify(ids_sql, ids_params)
+        if isinstance(own_ids, bytes):
+            own_ids = own_ids.decode("utf-8")
+        where_conditions = [
+            "simulate_call_execution.deleted = false",
+            f"simulate_call_execution.id IN ({own_ids})",
+        ]
         # Add group_keys filtering if provided
-        where_conditions = ["simulate_call_execution.deleted = false"]
         if group_keys:
             cursor = connection.cursor()
             try:

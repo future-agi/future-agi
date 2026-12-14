@@ -207,7 +207,7 @@ def _applied(
         "suite": {"digest": row.digest, "name": row.name, "object_key": row.object_key},
         "trajectories": trajectories if isinstance(trajectories, dict) else {},
     }
-    if binding["mode"] == "tool_routed":
+    if isinstance(proof, dict) and binding["mode"] == "tool_routed":
         updated["binding_proof"] = proof
         updated["alignment"] = {
             **(composition.get("alignment") or {}),
@@ -233,8 +233,14 @@ def promote_composition_checkpoint(
     stale.
     """
     from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_versioning.release_versions import (
+        land_release_pair,
+    )
     from simulate.services.hosted_harness_conversation import _bind_added_scenarios
     from simulate.services.hosted_harness_gateway import authoring_basis
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     basis = authoring_basis(checkpoint) or expected_revision
     stale = None
@@ -265,11 +271,12 @@ def promote_composition_checkpoint(
             if basis != current:
                 stale = current
             else:
-                suite = personas = None
+                changed_suite = None
                 if change is not None:
                     composition, suite, personas = _applied(
                         environment, composition, change
                     )
+                    changed_suite = suite, personas, change / "suite"
                 checkpoints[conversation_id] = {
                     "digest": digest,
                     "sequence": sequence,
@@ -281,13 +288,13 @@ def promote_composition_checkpoint(
                 payload["metadata"] = metadata
                 environment.payload = payload
                 fields = ["payload", "updated_at"]
-                if suite is not None:
-                    environment.scenario_count = len(suite["scenarios"])
+                if changed_suite is not None:
+                    environment.scenario_count = len(changed_suite[0]["scenarios"])
                     environment.content_updated_at = timezone.now()
                     fields += ["scenario_count", "content_updated_at"]
                 environment.save(update_fields=fields)
-                if suite is not None and change is not None:
-                    suite_dir = change / "suite"
+                if changed_suite is not None:
+                    suite, personas, suite_dir = changed_suite
                     index_scenarios(
                         environment,
                         scenario_documents(
@@ -296,6 +303,9 @@ def promote_composition_checkpoint(
                         prune=True,
                         strict_keys=True,
                     )
+                    # The new suite release as a version, a child of the one it was
+                    # sealed from; this save moves the pair a lock reads.
+                    land_release_pair(environment, parent_suite_digest=current)
                     _bind_added_scenarios(
                         environment,
                         personas={
