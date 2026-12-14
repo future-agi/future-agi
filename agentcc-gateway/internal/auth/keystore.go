@@ -52,6 +52,13 @@ type APIKey struct {
 
 	// Requests using different configuration snapshots still account to the same key.
 	*keyUsage `json:"-"`
+
+	// addedSeq and addedAt mark a key this process added with Create or
+	// LoadFromHashes: the store's add sequence and its monotonic clock at the
+	// insert. Both are zero for a key from config.yaml or from a full key
+	// sync. Unlike CreatedAt, a sync never resets them.
+	addedSeq uint64
+	addedAt  time.Duration
 }
 
 type keyUsage struct {
@@ -162,6 +169,20 @@ type KeyStore struct {
 	byID    map[string]*APIKey // key ID → key
 	counter int
 
+	// Key sync ordering, guarded by mu. addSeq counts the keys added with
+	// Create or LoadFromHashes; pullSeq numbers key sync pulls as they start;
+	// appliedPullSeq is the latest pull whose response was applied.
+	addSeq         uint64
+	pullSeq        uint64
+	appliedPullSeq uint64
+
+	// newKeyGrace is how long a key added before a pull started is kept
+	// through that pull's complete, empty response.
+	newKeyGrace time.Duration
+
+	// monoNow reads the store's monotonic clock. Tests replace it.
+	monoNow func() time.Duration
+
 	// legacyConfigIDs holds the key_N id each managed config key had before
 	// config keys moved to cfg_N. It is fixed once NewKeyStore returns.
 	legacyConfigIDs map[string]bool
@@ -172,31 +193,14 @@ type KeyStore struct {
 	// (see keyVersion). Guarded by mu, as the maps above are.
 	versions map[string]*keyVersion
 	// notices counts the notices (creates, updates, revokes and imports)
-	// applied to synced keys. A walk records it as it begins (see beginWalk),
-	// and tells by it which keys a notice reached after that (see
-	// applyWalkLocked). Guarded by mu.
+	// applied to synced keys. A pull records it as it begins (see
+	// BeginKeySyncPull), and tells by it which keys a notice reached after
+	// that. Guarded by mu.
 	notices uint64
-	// walks counts the walks begun: each walk takes the next count as its
-	// place in the order walks began (see beginWalk). Two walks can begin at
-	// the same notice count; their places differ. Guarded by mu.
-	walks uint64
-	// walkLoaded is the place of the latest-begun walk whose set has loaded,
-	// or whose versioned set was empty, 0 before any has. The set of a walk
-	// that began before it does not load (see applyWalkLocked). Guarded by mu.
-	walkLoaded uint64
 }
 
-// walkStart is what a walk records as it begins, before it reads its first
-// page (see beginWalk), and passes to loadWalk with the set it read.
-type walkStart struct {
-	// notices is the notice count (KeyStore.notices) as the walk began. The
-	// load tells by it which keys a notice reached after that.
-	notices uint64
-	// seq is the walk's place in the order walks began (KeyStore.walks),
-	// from 1. The load tells by it whether a walk that began after this one
-	// has loaded its set first.
-	seq uint64
-}
+// walkStart is an internal alias for KeySyncPull used by package tests.
+type walkStart = KeySyncPull
 
 // keyVersion is what the store keeps of the control plane's version of one
 // synced key. The control plane raises a key's version with every change to
@@ -241,9 +245,12 @@ type keyVersion struct {
 
 // NewKeyStore creates a KeyStore from config.
 func NewKeyStore(cfg config.AuthConfig) *KeyStore {
+	start := time.Now()
 	ks := &KeyStore{
-		byHash: make(map[string]*APIKey),
-		byID:   make(map[string]*APIKey),
+		byHash:      make(map[string]*APIKey),
+		byID:        make(map[string]*APIKey),
+		newKeyGrace: keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		monoNow:     func() time.Duration { return time.Since(start) },
 	}
 
 	for _, keyCfg := range cfg.Keys {
@@ -397,6 +404,7 @@ func (ks *KeyStore) CreateVersioned(version int64, name, owner string, models, p
 		CreatedAt:        time.Now(),
 		UpdatedAt:        time.Now(),
 	}
+	ks.markAddedLocked(key)
 
 	ks.byHash[hash] = key
 	ks.byID[id] = key
@@ -404,6 +412,30 @@ func (ks *KeyStore) CreateVersioned(version int64, name, owner string, models, p
 	ks.versions[id].created = ks.notices
 
 	return key, rawKey
+}
+
+// markAddedLocked gives a key being added with Create or LoadFromHashes the
+// next add sequence and the current monotonic time. The caller holds ks.mu.
+func (ks *KeyStore) markAddedLocked(key *APIKey) {
+	ks.addSeq++
+	key.addedSeq = ks.addSeq
+	key.addedAt = ks.monoNow()
+}
+
+// keySyncNewKeyGrace converts the configured new-key grace. Config validation
+// refuses an out-of-range value; a config built in code that skips it gets
+// no grace rather than one nobody chose.
+func keySyncNewKeyGrace(seconds *int) time.Duration {
+	if seconds == nil {
+		return config.DefaultKeySyncNewKeyGraceSeconds * time.Second
+	}
+	if *seconds < 0 || *seconds > config.MaxKeySyncNewKeyGraceSeconds {
+		slog.Warn("key sync: new-key grace is out of range, using none",
+			"setting", config.EnvKeySyncNewKeyGraceSeconds,
+			"max_seconds", config.MaxKeySyncNewKeyGraceSeconds)
+		return 0
+	}
+	return time.Duration(*seconds) * time.Second
 }
 
 // clone copies the configuration but shares the live usage counters.
@@ -710,6 +742,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		ks.markAddedLocked(key)
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
@@ -720,129 +753,123 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 	return added
 }
 
-// SyncFromHashes loads the given set as the whole of the control-plane-sourced
-// keys, as a legacy walk does: whatever versions its rows carry, it loads as
-// a set from a control plane that predates versions (see
-// applyLegacySetLocked). Keys loaded from config.yaml (Source="config") are
-// preserved. Keys from a previous sync that are no longer present in the
+// SyncFromHashes replaces all control-plane-sourced keys with the given set,
+// as an unversioned pull does. Keys loaded from config.yaml (Source="config")
+// are preserved. Keys from a previous sync that are no longer present in the
 // incoming set are removed, ensuring revoked keys in Django don't persist in
-// the Go gateway forever. An empty set changes nothing. Returns the number of
-// keys loaded from the incoming set. It begins a walk as it loads (see
-// beginWalk); a walk that reads pages loads through loadWalk instead, with
-// what it recorded as it began.
+// the Go gateway forever. Returns the number of keys loaded from the incoming
+// set. A key sync pull applies its response with ApplyPulledKeys or
+// ApplyPulledKeysVersioned instead.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
-	return ks.loadWalk(keys, ks.beginWalk(), false)
+	loaded, _ := ks.ApplyPulledKeys(ks.BeginKeySyncPull(), keys)
+	return loaded
 }
 
-// beginWalk records that a walk begins, before it reads its first page, and
-// returns what the walk passes to loadWalk with the set it read: the notice
-// count, and the walk's place in the order walks began.
+// beginWalk is an internal helper for package tests, equivalent to
+// BeginKeySyncPull.
 func (ks *KeyStore) beginWalk() walkStart {
+	return ks.BeginKeySyncPull()
+}
+
+// loadWalk is an internal helper for package tests, equivalent to
+// ApplyPulledKeysVersioned.
+func (ks *KeyStore) loadWalk(keys []SyncedKey, start walkStart, versioned bool) int {
+	loaded, _ := ks.ApplyPulledKeysVersioned(start, keys, versioned)
+	return loaded
+}
+
+// KeySyncPull is what a key sync pull records when it starts, before its
+// request is sent. The pull hands it back with its response, so the store
+// can tell which keys were added or noticed while the request was out and
+// which pulls started after it.
+type KeySyncPull struct {
+	seq     uint64        // the pull's place in start order
+	addSeq  uint64        // the store's add sequence when the pull started
+	started time.Duration // the store's monotonic clock when the pull started
+	notices uint64        // the store's notice count when the pull started
+}
+
+// BeginKeySyncPull starts a key sync pull. Call it before the request is
+// sent, and pass the result to ApplyPulledKeys, ApplyPulledKeysVersioned, or
+// ApplyCompleteEmptyPull.
+func (ks *KeyStore) BeginKeySyncPull() KeySyncPull {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
-	ks.walks++
-	return walkStart{notices: ks.notices, seq: ks.walks}
+
+	ks.pullSeq++
+	return KeySyncPull{
+		seq:     ks.pullSeq,
+		addSeq:  ks.addSeq,
+		started: ks.monoNow(),
+		notices: ks.notices,
+	}
 }
 
-// loadWalk loads keys, the whole set a walk that began at start (beginWalk)
-// read, versioned when every page of it said so (see applyWalkLocked).
-// Returns the number of rows loaded: 0 for a set that does not load because a
-// walk that began later has loaded first.
-func (ks *KeyStore) loadWalk(keys []SyncedKey, start walkStart, versioned bool) int {
+// pullSupersededLocked reports whether a pull that started after p has
+// already been applied, or p was never started. The caller holds ks.mu.
+func (ks *KeyStore) pullSupersededLocked(p KeySyncPull) bool {
+	return p.seq == 0 || p.seq <= ks.appliedPullSeq
+}
+
+// ApplyPulledKeys applies an unversioned pull's key set under the same lock as
+// the check that no later pull has been applied. ok is false when one has, and
+// then the store is left as it is. An empty set the guard refuses does not
+// count as applied.
+func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int, ok bool) {
+	return ks.ApplyPulledKeysVersioned(p, keys, false)
+}
+
+// ApplyPulledKeysVersioned applies a pull's key set (versioned when every page
+// carried versioned=true) under the same lock as the check that no later pull
+// has been applied. ok is false when a later pull has already been applied.
+func (ks *KeyStore) ApplyPulledKeysVersioned(p KeySyncPull, keys []SyncedKey, versioned bool) (loaded int, ok bool) {
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
-	return ks.applyWalkLocked(keys, refused, start, versioned)
-}
 
-// applyWalkLocked loads keys, a whole key set, as a walk that began at start
-// read it, and returns the number of rows loaded.
-//
-// An empty set, versioned or not, changes no key and no record: no key is
-// dropped and no record is cleared. An empty set can come from a transient
-// error (DB timeout, partial response), and loading it would cause a full
-// blackout. A versioned empty set still counts as a walk that has loaded, for
-// the order only: the set of a walk that began before it does not load, as
-// that set can serve a key revoked since, the last one the control plane
-// served included. An empty set that is not versioned leaves the order as it
-// is.
-//
-// Walks load in the order they began, whatever order they finish in. A
-// non-empty set does not load at all when a walk that began after this one
-// has loaded its set first (start.seq below ks.walkLoaded): the later walk
-// read every change the control plane stored before it began, and this one
-// can have read a key's page before such a change. A key the later set left
-// out and dropped with its record, as a revoked key whose disable never
-// reached this replica is left out, would otherwise load again from this set.
-// Walks overlap as the startup walk, the periodic walk and the walk after a
-// (re)subscribe run side by side.
-//
-// The walk can have read its pages before the control plane stored a change
-// that reached the store as a notice after start. In either kind of set, a
-// key created after start is never dropped, and a revoke or an update applied
-// after start is never undone by the walk's load:
-//   - a versioned set orders a versioned notice against the key's row by
-//     version (see rowLoadsLocked). It does not load the row of a key a
-//     notice with no version reached after start, which the version rule
-//     cannot order, and leaves that key as the store has it.
-//   - a set that is not versioned carries no versions, so it does not load
-//     the row of a key any notice reached after start, and keeps that key as
-//     the store has it while the set serves it.
-//
-// A key the set leaves out is dropped whatever notices reached it, unless it
-// was created after start: the control plane served the set without it, as
-// it does once the key is revoked or deleted. The next walk that begins after
-// the notices loads the key as usual.
-//
-// A set that is not versioned is loaded by applyLegacySetLocked. A versioned
-// set:
-//   - drops a synced key the set leaves out, unless it was created after
-//     start. A row refused for a legacy config balance, or whose hash is a
-//     config.yaml key's, leaves its key out. A disable record stays after the
-//     drop (see dropLocked).
-//   - forgets a pending floor of a key the set leaves out, recorded before
-//     start: the control plane no longer serves that key.
-//   - loads a row in place of its key, whole, when rowLoadsLocked allows it:
-//     at the version the store keeps or above, unless the key is disabled at
-//     the row's version or above. The row at the kept version loads, since a
-//     notice carries only the update contract's fields and the row carries
-//     the rest of the key at that version. A loaded row clears a pending
-//     floor and a disable below it.
-//
-// Config.yaml keys are never dropped or replaced. Callers lock mu.
-func (ks *KeyStore) applyWalkLocked(keys []SyncedKey, refused map[string]bool, start walkStart, versioned bool) int {
+	if ks.pullSupersededLocked(p) {
+		slog.Info("key sync: a pull that began later has loaded its key set first, leaving this pull's set unloaded",
+			"pull", p.seq, "applied_pull", ks.appliedPullSeq)
+		return 0, false
+	}
+
 	if len(keys) == 0 {
-		if versioned && start.seq > ks.walkLoaded {
-			ks.walkLoaded = start.seq
-		}
-		for _, key := range ks.byHash {
-			if key.Source == "sync" {
+		if versioned {
+			ks.appliedPullSeq = p.seq
+			if ks.hasUnrevokedSyncedLocked() {
 				slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-				break
 			}
+			return 0, true
 		}
-		return 0
+		if ks.hasUnrevokedSyncedLocked() {
+			slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
+			return 0, true
+		}
+		inSet := ks.servedLocked(keys, refused)
+		loaded = ks.applyLegacySetLocked(keys, refused, p.notices, inSet)
+		return loaded, true
 	}
-	if start.seq < ks.walkLoaded {
-		slog.Info("key sync: a walk that began later has loaded its key set first, leaving this walk's set unloaded",
-			"walk", start.seq, "loaded_walk", ks.walkLoaded)
-		return 0
-	}
-	ks.walkLoaded = start.seq
+
+	ks.appliedPullSeq = p.seq
 	inSet := ks.servedLocked(keys, refused)
 	if !versioned {
-		return ks.applyLegacySetLocked(keys, refused, start.notices, inSet)
+		return ks.applyLegacySetLocked(keys, refused, p.notices, inSet), true
 	}
+	return ks.applyVersionedSetLocked(keys, refused, p.notices, inSet), true
+}
 
+// applyVersionedSetLocked loads a non-empty versioned key set read by a pull
+// that started at startNotices. Callers lock mu.
+func (ks *KeyStore) applyVersionedSetLocked(keys []SyncedKey, refused map[string]bool, startNotices uint64, inSet map[string]bool) int {
 	for id, key := range ks.byID {
-		if key.Source != "sync" || inSet[id] || ks.createdAfterLocked(id, start.notices) {
+		if key.Source != "sync" || inSet[id] || ks.createdAfterLocked(id, startNotices) {
 			continue
 		}
 		ks.dropLocked(key)
 	}
 	for id, kv := range ks.versions {
-		if kv.pending && !inSet[id] && kv.notice <= start.notices && ks.byID[id] == nil {
+		if kv.pending && !inSet[id] && kv.notice <= startNotices && ks.byID[id] == nil {
 			delete(ks.versions, id)
 		}
 	}
@@ -862,7 +889,7 @@ func (ks *KeyStore) applyWalkLocked(keys []SyncedKey, refused map[string]bool, s
 		if id == "" {
 			id = newKeyID()
 		}
-		if refused[id] || ks.unversionedAfterLocked(id, start.notices) {
+		if refused[id] || ks.unversionedAfterLocked(id, startNotices) {
 			continue
 		}
 		held := ks.byID[id]
@@ -898,25 +925,10 @@ func (ks *KeyStore) applyWalkLocked(keys []SyncedKey, refused map[string]bool, s
 	return loaded
 }
 
-// applyLegacySetLocked loads keys, a non-empty set that is not versioned, as
-// the store loaded every set before versions existed: every synced key is
-// removed, and the set loads whole in their place. Such a set comes from a
-// control plane that predates versions, as after the control plane is rolled
-// back, and it is authoritative for the keys it serves: each row that loads
-// forgets its key's version record, so a key revoked by a versioned notice
-// loads again, active, when the set serves it so. The records of the keys it
-// leaves out stay: a disable keeps refusing older rows and imports, and a
-// pending floor keeps refusing imports, as before the set loaded.
-//
-// start is the notice count the walk recorded as it began (walkStart.notices).
-// The set's rows carry no version to order against a notice, so a key any
-// notice reached after start is left as the store has it while the set serves
-// it (inSet, see servedLocked): it is neither removed nor loaded from its row.
-// A key the set leaves out is removed unless it was created after start (see
-// applyWalkLocked). Returns the number of keys loaded. Callers lock mu.
+// applyLegacySetLocked loads keys from an unversioned pull. Callers lock mu.
 func (ks *KeyStore) applyLegacySetLocked(keys []SyncedKey, refused map[string]bool, start uint64, inSet map[string]bool) int {
-	// Remove the previously synced keys (not from config), but for those the
-	// walk-start rule keeps.
+	// Remove previously synced keys (not from config), except those kept by
+	// the pull-start notice/create rules.
 	keeps := func(id string) bool {
 		return ks.createdAfterLocked(id, start) || (inSet[id] && ks.noticedAfterLocked(id, start))
 	}
@@ -934,8 +946,8 @@ func (ks *KeyStore) applyLegacySetLocked(keys []SyncedKey, refused map[string]bo
 		}
 	}
 
-	// Load the new set from the control plane.
 	loaded := 0
+	// Load the new set from the control plane.
 	for _, sk := range keys {
 		if sk.KeyHash == "" {
 			continue
@@ -967,6 +979,69 @@ func (ks *KeyStore) applyLegacySetLocked(keys []SyncedKey, refused map[string]bo
 	}
 
 	return loaded
+}
+
+// hasUnrevokedSyncedLocked reports whether a control-plane key that is not
+// revoked is in the store. The caller holds ks.mu.
+func (ks *KeyStore) hasUnrevokedSyncedLocked() bool {
+	for _, key := range ks.byHash {
+		if key.Source == "sync" && key.Status != "revoked" {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyCompleteEmptyPull applies pull p's response saying the control plane
+// holds no keys at all; an empty set that does not say so goes through
+// ApplyPulledKeys and its guard. Under one lock it checks that no later pull
+// has been applied (ok is false, and nothing changes, when one has), then
+// drops control-plane keys (Source="sync") from both indexes and keeps
+// config.yaml keys. A synced key that is not revoked stays when it was added
+// with Create or LoadFromHashes after p started, or within the new-key grace
+// before p started: the control plane may not have stored it yet. A revoked
+// key always goes. Each index entry is judged by itself, so an entry of
+// another source is never removed through a shared hash or ID. Returns the
+// number of synced keys removed and kept, counted in the ID index.
+func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	if ks.pullSupersededLocked(p) {
+		return 0, 0, false
+	}
+	ks.appliedPullSeq = p.seq
+
+	for hash, key := range ks.byHash {
+		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {
+			delete(ks.byHash, hash)
+		}
+	}
+	for id, key := range ks.byID {
+		if key.Source != "sync" {
+			continue
+		}
+		if ks.keptThroughEmptyPullLocked(key, p) {
+			kept++
+			continue
+		}
+		delete(ks.byID, id)
+		removed++
+	}
+	return removed, kept, true
+}
+
+// keptThroughEmptyPullLocked reports whether a synced key stays through pull
+// p's complete, empty response. A key with no add mark came from the control
+// plane, which no longer lists it. The caller holds ks.mu.
+func (ks *KeyStore) keptThroughEmptyPullLocked(key *APIKey, p KeySyncPull) bool {
+	if key.Status == "revoked" || key.addedSeq == 0 {
+		return false
+	}
+	if key.addedSeq > p.addSeq {
+		return true // added while the pull's request was out
+	}
+	return p.started-key.addedAt < ks.newKeyGrace
 }
 
 // takesLocked reports whether a notice at version v applies to the synced key

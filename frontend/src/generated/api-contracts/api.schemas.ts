@@ -2560,13 +2560,12 @@ export interface APIKeyBulkItemApi {
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
-  /** Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it. */
+  /** Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it. */
   versioned: boolean;
-  /**
-   * Sent when the request asked for a page: the cursor of the next page, or null on the last one.
-   * @minLength 1
-   */
-  next_cursor?: string;
+  /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
+  complete?: boolean;
+  /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
+  next_after_id?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -63946,14 +63945,13 @@ export type AgentccApiKeysList200 = {
 
 export type AgentccApiKeysBulkListParams = {
   /**
-   * Keys per page; a value over the endpoint's page limit reads as that limit. With neither page_size nor cursor, every key comes in one response.
-   * @minimum 1
+   * Optional page size (1 to 5000) for keyset pagination.
    */
-  page_size?: number;
+  limit?: number;
   /**
-   * The next_cursor of the previous page; absent for the first.
+   * Optional UUID cursor returning keys with id strictly greater than after_id.
    */
-  cursor?: string;
+  after_id?: string;
 };
 
 export type AgentccBlocklistsListParams = {
@@ -66971,6 +66969,7 @@ export type Saml2AuthIdpUploadsUpdateBodyTwo = {
 export type Saml2AuthLoginListParams = {
   provider: Saml2AuthLoginListProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthLoginListProvider =
@@ -66985,6 +66984,7 @@ export const Saml2AuthLoginListProvider = {
 export type Saml2AuthReadParams = {
   provider: Saml2AuthReadProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthReadProvider =

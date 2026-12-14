@@ -9,25 +9,19 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
 
-// keySyncHTTPClient is a shared, reusable HTTP client for key sync. Its
-// timeout is one page's, as keySyncPageTimeout is.
-var keySyncHTTPClient = &http.Client{Timeout: 15 * time.Second}
-
 const (
-	// keySyncPageSize is how many keys one page asks for. The control plane
-	// sends at most this many, none over syncedKeyMaxBytes, so a page of the
-	// largest keys (8 MiB) fits in keySyncPageMaxBytes.
-	keySyncPageSize = 256
-
+	// keySyncPageLimit bounds each bulk sync HTTP response well under the
+	// 10 MiB per-page decode limit while keeping page counts small.
+	keySyncPageLimit = 5000
 	// keySyncPageMaxBytes is the most of one page's response that is read; a
 	// longer page fails the sync.
 	keySyncPageMaxBytes = 10 << 20
-
 	// syncedKeyMaxBytes is the most one key may take in a page. The control
 	// plane leaves out a larger key, and so does the gateway.
 	syncedKeyMaxBytes = 32 << 10
@@ -37,34 +31,36 @@ const (
 // set larger than a sync may keep in memory, fails it. Variables so tests can
 // lower them.
 var (
+	maxKeySyncPages = 200
 	keySyncMaxPages = 4096
 	keySyncMaxBytes = 256 << 20
 )
 
-// Time limits on one sync, which sets its own instead of taking them from its
-// caller. Each page has keySyncPageTimeout, the same as keySyncHTTPClient's,
-// so a control plane that predates paging and sends every key in one response
-// has as long as before. The whole walk has keySyncTimeout. A periodic walk
-// runs in line with the periodic org sync, so a long walk delays the next one.
-// Variables so tests can lower them.
+// Time limits on one sync. Each page has keySyncPageTimeout; the whole walk
+// has keySyncTimeout. Variables so tests can lower them.
 var (
 	keySyncPageTimeout = 15 * time.Second
 	keySyncTimeout     = 2 * time.Minute
 )
 
+// keySyncHTTPClient is a shared, reusable HTTP client for key sync. It does
+// not follow redirects: a redirect is not a key set, so it fails the sync as
+// any status other than 200 does, and the request goes nowhere else.
+var keySyncHTTPClient = &http.Client{
+	Timeout: 15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 // keySyncPage is one page of the control plane's key set:
-// {"status": true, "result": [...], "next_cursor": "...", "versioned": true}.
-// Fields the gateway does not know are ignored: refusing them would leave an
-// older gateway with no synced keys behind a newer control plane. A control
-// plane that predates paging ignores the page parameters and sends every key
-// with no next_cursor, which reads as a single, last page.
+// {"status": true, "result": [...], "complete": true, "next_after_id": "...", "versioned": true}.
 type keySyncPage struct {
-	Status     bool              `json:"status"`
-	Result     []json.RawMessage `json:"result"`
-	NextCursor *string           `json:"next_cursor"`
+	Status      bool               `json:"status"`
+	Result      *[]json.RawMessage `json:"result"`
+	Complete    *bool              `json:"complete"`
+	NextAfterID *string            `json:"next_after_id"`
 	// Versioned is true when every row of the page carries its sync_version.
-	// It is the only sign of a versioned walk: a control plane that predates
-	// versions sends no flag, and the values of the rows never decide it.
 	Versioned *bool `json:"versioned"`
 }
 
@@ -74,9 +70,7 @@ func (p *keySyncPage) versioned() bool {
 }
 
 // syncedKeyRow is one key as a page carries it: the contract's SyncedKey, and
-// sync_version, the control plane's version of the key. A versioned page
-// carries it on every row, a whole number of 1 or more; in a page that is not
-// versioned it is not read (see rowVersion).
+// sync_version, the control plane's version of the key.
 type syncedKeyRow struct {
 	gatewayadmin.SyncedKey
 	SyncVersion json.RawMessage `json:"sync_version"`
@@ -96,26 +90,12 @@ func (r *syncedKeyRow) rowVersion() (int64, bool) {
 }
 
 // SyncKeysFromControlPlane fetches all active API key hashes from the Django
-// control plane, a page at a time, and loads them into the KeyStore once the
-// last page has arrived, as one set (see KeyStore.loadWalk). The walk is
-// versioned when every page says so ("versioned": true): each key comes with
-// the control plane's version of it, and a row loads only at the version the
-// store keeps for the key or above, and never for a key disabled at its
-// version or above. A walk whose pages all lack the flag is a legacy walk,
-// from a control plane that predates versions, and loads as before versions
-// existed; pages that disagree on the flag fail the walk, and nothing loads.
-// Either way, a revoke or an update applied while the pages are read is
-// never undone by the load, and a key created meanwhile is never dropped (see
-// KeyStore.applyWalkLocked). Walks that overlap, as the startup, periodic and
-// after-subscribe walks can, load in the order they began: when a walk that
-// began after this one has already loaded its set, this walk's set does not
-// load, and it returns nil, since that later walk read the control plane
-// after this one began. It times
-// each page and the whole walk itself (keySyncPageTimeout, keySyncTimeout), so
-// ctx is for ending it early, as on shutdown: a short timeout on ctx would be
-// spent across every page. A failure on any page leaves the store as it was
-// (config.yaml seed keys only, on a fresh start) and is returned for the
-// caller to log.
+// control plane using limit/after_id keyset pagination and loads them into the
+// KeyStore. A failure leaves the store as it was (config.yaml seed keys only,
+// on a fresh start) and is returned for the caller to log. Pulls may overlap:
+// a response is applied only if no pull that started after it has been applied
+// already. When every page carries "versioned": true, rows are applied with
+// per-key sync_version ordering; otherwise the pull applies as a legacy set.
 func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, ks *KeyStore) error {
 	if baseURL == "" {
 		slog.Info("key sync skipped: no control plane URL configured")
@@ -126,156 +106,198 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	walkCtx, endWalk := context.WithTimeout(ctx, keySyncTimeout)
 	defer endWalk()
 
-	// Recorded before the first page is read. A page can be read before the
-	// control plane stores a change that reaches this gateway as a notice
-	// while the walk goes on; the load tells by it which keys such a notice
-	// reached after this point, and whether a walk that began after this one
-	// has loaded first.
-	start := ks.beginWalk()
+	// Recorded before the first request is sent and never after: a key added
+	// or noticed while the pull is out is tracked against this snapshot.
+	pull := ks.BeginKeySyncPull()
 
-	// Every page is read before any key is loaded: the load drops the synced
-	// keys the set leaves out, so loading part of the set would drop the keys
-	// on the pages that did not arrive.
-	var keys []SyncedKey
-	received, setBytes, pages := 0, 0, 0
-	versioned := false
-	cursor := ""
-	for {
-		if pages == keySyncMaxPages {
-			return fmt.Errorf("key sync: %s sent more than %d pages", endpoint, keySyncMaxPages)
+	pageLimitCap := min(maxKeySyncPages, keySyncMaxPages)
+	var (
+		allKeys       []SyncedKey
+		totalReceived int
+		rejected      int
+		setBytes      int
+		allComplete   = true
+		versioned     = false
+		afterID       string
+	)
+
+	for page := 0; ; page++ {
+		if page >= pageLimitCap {
+			return fmt.Errorf("key sync exceeded max page limit (%d)", pageLimitCap)
 		}
-		page, err := fetchKeySyncPage(walkCtx, endpoint, adminToken, cursor)
+
+		pageURL := endpoint + "?limit=" + strconv.Itoa(keySyncPageLimit)
+		if afterID != "" {
+			pageURL += "&after_id=" + url.QueryEscape(afterID)
+		}
+
+		pageCtx, endPage := context.WithTimeout(walkCtx, keySyncPageTimeout)
+		req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, pageURL, nil)
 		if err != nil {
+			endPage()
+			return fmt.Errorf("building key sync request: %w", err)
+		}
+		if adminToken != "" {
+			req.Header.Set("Authorization", "Bearer "+adminToken)
+		}
+
+		resp, err := keySyncHTTPClient.Do(req)
+		if err != nil {
+			endPage()
 			if ctx.Err() == nil && walkCtx.Err() != nil {
 				return fmt.Errorf("key sync: %s did not send its last page within %s (%d pages read): %w",
-					endpoint, keySyncTimeout, pages, err)
+					endpoint, keySyncTimeout, page, err)
 			}
-			return err
+			return fmt.Errorf("key sync unreachable: %w", err)
 		}
-		if pages == 0 {
-			versioned = page.versioned()
-		} else if page.versioned() != versioned {
-			// Pages from control planes of different releases, as during a
-			// rolling deploy. The next walk reads the set again.
-			return fmt.Errorf("key sync: the pages from %s disagree on whether the key set is versioned (page %d)",
-				endpoint, pages+1)
-		}
-		pages++
 
-		for _, raw := range page.Result {
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			resp.Body.Close()
+			endPage()
+			return fmt.Errorf("key sync returned status %d from %s: %s", resp.StatusCode, endpoint, body)
+		}
+
+		var envelope keySyncPage
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, keySyncPageMaxBytes)).Decode(&envelope)
+		resp.Body.Close()
+		endPage()
+		if decodeErr != nil {
+			return fmt.Errorf("parsing key sync response: %w", decodeErr)
+		}
+
+		if !envelope.Status {
+			return fmt.Errorf("key sync: status=false")
+		}
+
+		// A null or missing result is not a key set: the store is left as it is.
+		if envelope.Result == nil {
+			if page == 0 {
+				slog.Warn("key sync: response has no result list, keeping current keys", "url", endpoint)
+				return nil
+			}
+			return fmt.Errorf("key sync: page %d response has no result list", page)
+		}
+
+		if page == 0 {
+			versioned = envelope.versioned()
+		} else if envelope.versioned() != versioned {
+			return fmt.Errorf("key sync: the pages from %s disagree on whether the key set is versioned (page %d)",
+				endpoint, page+1)
+		}
+
+		result := *envelope.Result
+		for _, raw := range result {
 			setBytes += len(raw)
 		}
 		if setBytes > keySyncMaxBytes {
 			return fmt.Errorf("key sync: the key set from %s is over %d bytes", endpoint, keySyncMaxBytes)
 		}
-		keys = appendSyncedKeys(keys, page.Result, received, versioned)
-		received += len(page.Result)
 
-		if page.NextCursor == nil || *page.NextCursor == "" {
+		var pageRejected int
+		allKeys, pageRejected = appendSyncedKeys(allKeys, result, totalReceived, versioned)
+		rejected += pageRejected
+		totalReceived += len(result)
+
+		if envelope.Complete == nil || !*envelope.Complete {
+			allComplete = false
+		}
+
+		nextAfter := ""
+		if envelope.NextAfterID != nil {
+			nextAfter = strings.TrimSpace(*envelope.NextAfterID)
+		}
+		if nextAfter == "" {
 			break
 		}
-		if *page.NextCursor == cursor {
-			return fmt.Errorf("key sync: the page cursor from %s did not advance", endpoint)
+		if nextAfter == afterID {
+			return fmt.Errorf("key sync: non-advancing cursor %q", nextAfter)
 		}
-		cursor = *page.NextCursor
+		afterID = nextAfter
+	}
+
+	// Keys were sent but none could be read: that is not an empty key set.
+	if len(allKeys) == 0 && rejected > 0 {
+		slog.Warn("key sync: every key in the response was malformed, keeping current keys",
+			"keys_received", totalReceived,
+		)
+		return nil
+	}
+
+	// The control plane says it holds no keys at all: synced keys go, keys
+	// from config.yaml stay, and so do keys added while the request was out
+	// or shortly before it (see ApplyCompleteEmptyPull).
+	if allComplete && totalReceived == 0 {
+		removed, kept, ok := ks.ApplyCompleteEmptyPull(pull)
+		if !ok {
+			slog.Info("key sync: a later key sync was applied first, leaving this response out")
+			return nil
+		}
+		slog.Info("key sync from control plane completed: control plane holds no keys",
+			"keys_removed", removed,
+			"new_keys_kept", kept,
+		)
+		return nil
 	}
 
 	// No keys is normal until the first one is created, and every periodic
-	// sync sees it. An empty set changes no key and no record (a versioned
-	// one still orders the walks, see applyWalkLocked); the load warns if
-	// synced keys are held.
-	if received == 0 {
+	// sync sees it. Without complete, the guard keeps keys synced earlier.
+	if totalReceived == 0 {
 		slog.Debug("key sync: control plane returned empty key set",
 			"url", endpoint,
 		)
 	}
 
-	loaded := ks.loadWalk(keys, start, versioned)
+	loaded, ok := ks.ApplyPulledKeysVersioned(pull, allKeys, versioned)
+	if !ok {
+		slog.Info("key sync: a later key sync was applied first, leaving this response out",
+			"keys_received", totalReceived,
+		)
+		return nil
+	}
 	slog.Info("key sync from control plane completed",
-		"keys_received", received,
+		"keys_received", totalReceived,
 		"keys_synced", loaded,
-		"pages", pages,
 		"versioned", versioned,
 	)
 	return nil
 }
 
-// fetchKeySyncPage reads the page after cursor ("" for the first page), at
-// most keySyncPageMaxBytes of it, within keySyncPageTimeout.
-func fetchKeySyncPage(ctx context.Context, endpoint, adminToken, cursor string) (*keySyncPage, error) {
-	query := url.Values{}
-	query.Set("page_size", strconv.Itoa(keySyncPageSize))
-	if cursor != "" {
-		query.Set("cursor", cursor)
-	}
-
-	// The body is read before this returns, so the page's deadline covers
-	// reading it as well as the request.
-	pageCtx, endPage := context.WithTimeout(ctx, keySyncPageTimeout)
-	defer endPage()
-
-	req, err := http.NewRequestWithContext(pageCtx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("building key sync request: %w", err)
-	}
-	if adminToken != "" {
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-	}
-
-	resp, err := keySyncHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("key sync unreachable: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("key sync returned status %d from %s: %s", resp.StatusCode, endpoint, body)
-	}
-
-	var page keySyncPage
-	if err := json.NewDecoder(io.LimitReader(resp.Body, keySyncPageMaxBytes)).Decode(&page); err != nil {
-		return nil, fmt.Errorf("parsing key sync response: %w", err)
-	}
-	if !page.Status {
-		return nil, fmt.Errorf("key sync: status=false")
-	}
-	return &page, nil
-}
-
 // appendSyncedKeys appends the keys of one page that the store can load. A key
 // over syncedKeyMaxBytes or a malformed one is left out rather than failing
-// the sync: it could not authenticate anyway, and every other key would go
-// with it. In a versioned walk each key takes the sync_version its row
-// carries, and a row without one, or with one below 1, is malformed; in a
-// legacy walk the field is not read. first is the position of the page's
-// first key in the whole set.
-func appendSyncedKeys(keys []SyncedKey, page []json.RawMessage, first int, versioned bool) []SyncedKey {
+// the sync. In a versioned pull each key takes the sync_version its row
+// carries, and a row without one, or with one below 1, is malformed.
+func appendSyncedKeys(keys []SyncedKey, page []json.RawMessage, first int, versioned bool) ([]SyncedKey, int) {
+	rejected := 0
 	for i, raw := range page {
 		if len(raw) > syncedKeyMaxBytes {
 			slog.Warn("key sync: leaving out a key over the size limit",
 				"index", first+i, "bytes", len(raw), "limit", syncedKeyMaxBytes)
+			rejected++
 			continue
 		}
 		var row syncedKeyRow
 		if err := json.Unmarshal(raw, &row); err != nil {
 			slog.Warn("key sync: leaving out a malformed key", "index", first+i, "error", err)
+			rejected++
 			continue
 		}
 		key, err := SyncedKeyFromContract(&row.SyncedKey)
 		if err != nil {
 			slog.Warn("key sync: leaving out a malformed key", "index", first+i, "error", err)
+			rejected++
 			continue
 		}
 		if versioned {
 			v, ok := row.rowVersion()
 			if !ok {
 				slog.Warn("key sync: leaving out a key without a sync_version of 1 or more", "index", first+i)
+				rejected++
 				continue
 			}
 			key.Version = v
 		}
 		keys = append(keys, key)
 	}
-	return keys
+	return keys, rejected
 }

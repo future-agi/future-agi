@@ -360,7 +360,7 @@ class TestAgentccAPIKeyWorkspaceScope:
         )
         key = scoped_keys["key_a"]
         detail_url = f"{API_KEYS_URL}{key.id}/"
-        mock_bridge.update_key.return_value = key
+        mock_bridge.update_key.return_value = (key, False)
         mock_bridge.revoke_key.return_value = (key, False)
 
         patch_resp = _call(
@@ -651,7 +651,7 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
 
         own_key = scoped_keys["key_a"]
         own_url = f"{API_KEYS_URL}{own_key.id}/"
-        mock_bridge.update_key.return_value = own_key
+        mock_bridge.update_key.return_value = (own_key, False)
         mock_bridge.revoke_key.return_value = (own_key, False)
 
         patch_resp = client.patch(own_url, {"name": "updated_name"}, format="json")

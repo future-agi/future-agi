@@ -5148,18 +5148,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/agentcc/api-keys/bulk/": {
       get: {
         operationId: "agentcc_api-keys_bulk_list",
-        runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
         requestBody: null,
         queryParameters: {
-          page_size: {
+          limit: {
             required: false,
             schema: {
               type: "integer",
-              minimum: 1,
             },
           },
-          cursor: {
+          after_id: {
             required: false,
             schema: {
               type: "string",
@@ -37046,6 +37045,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
         },
         responses: {
           200: {
@@ -37078,6 +37084,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
+            },
+          },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
             },
           },
         },
@@ -60687,6 +60700,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -65251,15 +65267,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         versioned: {
           title: "Versioned",
           description:
-            "Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it.",
+            "Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it.",
           type: "boolean",
         },
-        next_cursor: {
-          title: "Next cursor",
+        complete: {
+          title: "Complete",
           description:
-            "Sent when the request asked for a page: the cursor of the next page, or null on the last one.",
+            "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+          type: "boolean",
+        },
+        next_after_id: {
+          title: "Next after id",
+          description:
+            "Primary-key cursor for the next page when limit is provided and more live keys remain.",
           type: "string",
-          minLength: 1,
+          format: "uuid",
           "x-nullable": true,
         },
       },

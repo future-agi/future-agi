@@ -4311,31 +4311,34 @@ its in-memory KeyStore on restart and keep it in step after.
 Every response carries ``"versioned": true`` and each key its
 ``sync_version`` (1 or more): the gateway loads a key row only when its
 version is at or above the one it has for the key, unless it has the key
-disabled at or above that version. A gateway reads a walk as versioned
+disabled at or above that version. A gateway reads a pull as versioned
 only when every page says so.
 
-With ``page_size`` (and ``cursor`` after the first page) the keys come a
-page at a time in a fixed order, and ``next_cursor`` names the next page,
-null on the last. With neither, every key comes in one response, as
-gateways that predate paging read it. A key over the per-key size limit
-is left out of both. Both read the writer (see _walk_keys).
+With ``limit`` (and ``after_id`` after the first page) the keys come a
+page at a time in primary-key order, and ``next_after_id`` names the next
+page when more rows remain. With neither, every key comes in one response.
+A key over the per-key size limit is left out of both.
+
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds in this slice, so an empty list means it holds
+none. While a live key has no stored hash (or is omitted for size) the
+marker is left out; an error response never carries it. The payload and
+completeness marker use the same primary-database rows.
 
 Authenticated by admin token (not user JWT).
  */
-
 export const AgentccApiKeysBulkListQueryParams = zod.object({
-  page_size: zod
+  limit: zod
     .number()
-    .min(1)
     .optional()
-    .describe(
-      "Keys per page; a value over the endpoint's page limit reads as that limit. With neither page_size nor cursor, every key comes in one response.",
-    ),
-  cursor: zod
+    .describe("Optional page size (1 to 5000) for keyset pagination."),
+  after_id: zod
     .string()
     .uuid()
     .optional()
-    .describe("The next_cursor of the previous page; absent for the first."),
+    .describe(
+      "Optional UUID cursor returning keys with id strictly greater than after_id.",
+    ),
 });
 
 export const AgentccApiKeysBulkListResponse = zod.object({
@@ -4362,14 +4365,20 @@ export const AgentccApiKeysBulkListResponse = zod.object({
   versioned: zod
     .boolean()
     .describe(
-      "Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it.",
+      "Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it.",
     ),
-  next_cursor: zod
-    .string()
-    .min(1)
+  complete: zod
+    .boolean()
     .optional()
     .describe(
-      "Sent when the request asked for a page: the cursor of the next page, or null on the last one.",
+      "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+    ),
+  next_after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Primary-key cursor for the next page when limit is provided and more live keys remain.",
     ),
 });
 
@@ -54759,9 +54768,14 @@ export const Saml2AuthIdpUploadsDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const saml2AuthLoginListQuerySelectAccountDefault = false;
+
 export const Saml2AuthLoginListQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod
+    .boolean()
+    .default(saml2AuthLoginListQuerySelectAccountDefault),
 });
 
 export const Saml2AuthLoginListResponse = zod.object({
@@ -54775,9 +54789,12 @@ export const Saml2AuthReadParams = zod.object({
   format: zod.string(),
 });
 
+export const saml2AuthReadQuerySelectAccountDefault = false;
+
 export const Saml2AuthReadQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod.boolean().default(saml2AuthReadQuerySelectAccountDefault),
 });
 
 export const Saml2AuthReadResponse = zod.object({

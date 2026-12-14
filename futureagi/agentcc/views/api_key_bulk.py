@@ -1,42 +1,30 @@
+import uuid
+
 import structlog
+from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
-    APIKeyBulkQuerySerializer,
     APIKeyBulkResponseSerializer,
 )
 from agentcc.services.auth_bridge import (
-    GATEWAY_KEY_PAGE_MAX,
-    gateway_key_payloads,
-    gateway_loadable_keys,
+    BULK_KEY_VALUE_FIELDS,
+    GATEWAY_KEY_MAX_BYTES,
+    BulkKeyRow,
+    _live_keys,
+    _rendered_size,
+    gateway_key_payload,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-BAD_PAGE_MESSAGE = (
-    "page_size must be a whole number of 1 or more, and cursor the "
-    "next_cursor of a page from this endpoint."
-)
-
-
-def _bad_page(_errors):
-    """The 400 for a page_size or cursor that does not validate. Fixed text:
-    the field errors can repeat the value sent."""
-    return GeneralMethods().bad_request(BAD_PAGE_MESSAGE)
-
-
-def _walk_keys():
-    """The keys the gateway loads, read on the writer whatever the replica
-    routing: a replica behind the writer can lack a key just created, or
-    serve a key's row from before a change the gateway was already told of.
-    The gateway refuses a row older than the version it has, but a key it
-    does not have yet loads from whatever row it is sent first."""
-    return gateway_loadable_keys().using("default")
+MAX_BULK_PAGE_SIZE = 5000
 
 
 class APIKeyBulkView(APIView):
@@ -48,14 +36,19 @@ class APIKeyBulkView(APIView):
     Every response carries ``"versioned": true`` and each key its
     ``sync_version`` (1 or more): the gateway loads a key row only when its
     version is at or above the one it has for the key, unless it has the key
-    disabled at or above that version. A gateway reads a walk as versioned
+    disabled at or above that version. A gateway reads a pull as versioned
     only when every page says so.
 
-    With ``page_size`` (and ``cursor`` after the first page) the keys come a
-    page at a time in a fixed order, and ``next_cursor`` names the next page,
-    null on the last. With neither, every key comes in one response, as
-    gateways that predate paging read it. A key over the per-key size limit
-    is left out of both. Both read the writer (see _walk_keys).
+    With ``limit`` (and ``after_id`` after the first page) the keys come a
+    page at a time in primary-key order, and ``next_after_id`` names the next
+    page when more rows remain. With neither, every key comes in one response.
+    A key over the per-key size limit is left out of both.
+
+    A successful response carries ``complete: true`` when ``result`` is every
+    key the control plane holds in this slice, so an empty list means it holds
+    none. While a live key has no stored hash (or is omitted for size) the
+    marker is left out; an error response never carries it. The payload and
+    completeness marker use the same primary-database rows.
 
     Authenticated by admin token (not user JWT).
     """
@@ -65,49 +58,95 @@ class APIKeyBulkView(APIView):
     renderer_classes = [JSONRenderer]  # bypass camelCase — Go expects snake_case
     _gm = GeneralMethods()
 
-    @validated_request(
-        query_serializer=APIKeyBulkQuerySerializer,
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "limit",
+                openapi.IN_QUERY,
+                description=f"Optional page size (1 to {MAX_BULK_PAGE_SIZE}) for keyset pagination.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+            ),
+            openapi.Parameter(
+                "after_id",
+                openapi.IN_QUERY,
+                description="Optional UUID cursor returning keys with id strictly greater than after_id.",
+                type=openapi.TYPE_STRING,
+                format=openapi.FORMAT_UUID,
+                required=False,
+            ),
+        ],
         responses={
             200: APIKeyBulkResponseSerializer,
             400: AgentccErrorResponseSerializer,
         },
-        validation_error_response=_bad_page,
     )
     def get(self, request):
-        query = request.validated_query_data
+        raw_limit = request.query_params.get("limit")
+        limit = None
+        if raw_limit is not None and raw_limit != "":
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                return self._gm.bad_request("limit must be a positive integer")
+            if limit < 1 or limit > MAX_BULK_PAGE_SIZE:
+                return self._gm.bad_request(
+                    f"limit must be between 1 and {MAX_BULK_PAGE_SIZE}"
+                )
+
+        raw_after_id = request.query_params.get("after_id")
+        after_id = None
+        if raw_after_id is not None and raw_after_id != "":
+            try:
+                after_id = uuid.UUID(str(raw_after_id))
+            except (TypeError, ValueError):
+                return self._gm.bad_request("after_id must be a valid UUID")
+
         try:
-            if not query:
-                response = self._gm.success_response(gateway_key_payloads(_walk_keys()))
-            else:
-                response = self._page(query)
+            with force_primary():
+                # Walk active non-deleted rows in primary-key order via the partial
+                # index, projecting only the columns needed for SyncedKey payloads.
+                qs = _live_keys().order_by("id")
+                if after_id is not None:
+                    qs = qs.filter(id__gt=after_id)
+                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS)
+                if limit is not None:
+                    rows = list(values_qs[: limit + 1])
+                    has_more = len(rows) > limit
+                    page_rows = rows[:limit]
+                else:
+                    page_rows = list(values_qs)
+                    has_more = False
+
+                result = []
+                for row in page_rows:
+                    if not row["key_hash"]:
+                        continue
+                    key_row = BulkKeyRow(**row)
+                    payload = gateway_key_payload(key_row)
+                    size = _rendered_size(payload)
+                    if size is None or size > GATEWAY_KEY_MAX_BYTES:
+                        logger.warning(
+                            "gateway_key_over_size_limit",
+                            gateway_key_id=key_row.gateway_key_id,
+                            bytes=size,
+                            limit=GATEWAY_KEY_MAX_BYTES,
+                        )
+                        continue
+                    result.append(payload)
+                complete = all(row["key_hash"] for row in page_rows) and len(
+                    result
+                ) == len(page_rows)
+
+            response = self._gm.success_response(result)
+            response.data["versioned"] = True
+            if has_more:
+                response.data["next_after_id"] = str(page_rows[-1]["id"])
+            # Set only once every loadable key in this slice is in result: a key
+            # that fails to build raises before this line and the response is an error.
+            if complete:
+                response.data["complete"] = True
+            return response
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")
-        response.data["versioned"] = True
-        return response
-
-    def _page(self, query):
-        """One page of keys, ordered by primary key, after ``cursor``.
-
-        A page is the keys after the last row the previous page read, so a
-        key created or removed during a walk shifts no other key to another
-        page. One created then whose ID sorts before the cursor comes with
-        the next sync.
-        """
-        page_size = min(
-            query.get("page_size", GATEWAY_KEY_PAGE_MAX),
-            GATEWAY_KEY_PAGE_MAX,
-        )
-        keys = _walk_keys().order_by("pk")
-        if query.get("cursor") is not None:
-            keys = keys.filter(pk__gt=query["cursor"])
-        # One row past the page says whether another page follows.
-        rows = list(keys[: page_size + 1])
-        has_next = len(rows) > page_size
-        rows = rows[:page_size]
-        # The cursor is the last row read, not the last key sent: a key over
-        # the size limit is left out of the page but still moves the cursor.
-        next_cursor = str(rows[-1].pk) if has_next else None
-        response = self._gm.success_response(gateway_key_payloads(rows))
-        response.data["next_cursor"] = next_cursor
-        return response

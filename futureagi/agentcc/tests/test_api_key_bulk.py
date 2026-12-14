@@ -8,12 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import structlog
-from django.db import router
+from django.db import connection, router
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.renderers import JSONRenderer
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory
 
+from accounts.models.organization import Organization
 from agentcc.models import AgentccAPIKey
 from agentcc.serializers.api_key import (
     GATEWAY_KEY_TOO_LARGE_MESSAGE,
@@ -25,7 +26,8 @@ from agentcc.serializers.contracts import (
     APIKeyBulkResponseSerializer,
 )
 from agentcc.services import auth_bridge
-from agentcc.views.api_key_bulk import BAD_PAGE_MESSAGE
+from agentcc.views.api_key_bulk import APIKeyBulkView
+from tfc import routers
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
 ADMIN_TOKEN = "agentcc-admin-secret"
@@ -122,6 +124,7 @@ class TestAPIKeyBulkPayload:
 
         for item in body["result"]:
             assert set(item) == set(APIKeyBulkItemSerializer().fields)
+        assert set(body) <= set(APIKeyBulkResponseSerializer().fields)
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
 
@@ -131,7 +134,7 @@ class TestAPIKeyBulkPayload:
         key = _make_key(organization, workspace, "key_v", "9" * 64, None)
         AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(sync_version=7)
 
-        paged = admin_client.get(BULK_URL, {"page_size": 10}).json()
+        paged = admin_client.get(BULK_URL, {"limit": 10}).json()
         unpaged = admin_client.get(BULK_URL).json()
 
         for body in (paged, unpaged):
@@ -144,10 +147,10 @@ class TestAPIKeyBulkPayload:
         _make_key(organization, workspace, "key_flag", "8" * 64, None)
 
         unpaged = admin_client.get(BULK_URL).json()
-        first = admin_client.get(BULK_URL, {"page_size": 1}).json()
+        first = admin_client.get(BULK_URL, {"limit": 1}).json()
         last = first
-        while last["next_cursor"] is not None:
-            params = {"page_size": 1, "cursor": last["next_cursor"]}
+        while last.get("next_after_id") is not None:
+            params = {"limit": 1, "after_id": last["next_after_id"]}
             last = admin_client.get(BULK_URL, params).json()
 
         for body in (unpaged, first, last):
@@ -157,7 +160,7 @@ class TestAPIKeyBulkPayload:
 
     def test_an_empty_walk_still_carries_the_flag(self, db, admin_client):
         unpaged = admin_client.get(BULK_URL).json()
-        paged = admin_client.get(BULK_URL, {"page_size": 5}).json()
+        paged = admin_client.get(BULK_URL, {"limit": 5}).json()
 
         for body in (unpaged, paged):
             assert _numbered(_ids(body)) == []
@@ -195,77 +198,22 @@ def _ids(body):
     return [item["id"] for item in body["result"]]
 
 
-def _walk(client, page_size):
-    """Every page from the first, following next_cursor; the bodies in order."""
+def _walk(client, limit):
+    """Every page from the first, following next_after_id; the bodies in order."""
     bodies = []
-    params = {"page_size": page_size}
+    params = {"limit": limit}
     for _ in range(50):
         response = client.get(BULK_URL, params)
         assert response.status_code == status.HTTP_200_OK, response.json()
         body = response.json()
         bodies.append(body)
-        if body["next_cursor"] is None:
+        if not body.get("next_after_id"):
             return bodies
-        params = {"page_size": page_size, "cursor": body["next_cursor"]}
-    pytest.fail("next_cursor never reached the last page")
+        params = {"limit": limit, "after_id": body["next_after_id"]}
+    pytest.fail("next_after_id never reached the last page")
 
 
-class TestAPIKeyBulkPaging:
-    def test_without_paging_parameters_every_key_comes_in_one_response(
-        self, admin_client, organization, workspace
-    ):
-        for n in range(1, 4):
-            _numbered_key(organization, workspace, n)
-
-        body = admin_client.get(BULK_URL).json()
-
-        assert sorted(_numbered(_ids(body))) == ["gw-page-1", "gw-page-2", "gw-page-3"]
-        # Gateways that predate paging read this response as it was; they
-        # ignore the versioned flag.
-        assert set(body) == {"status", "result", "versioned"}
-
-    def test_pages_carry_every_key_exactly_once(
-        self, admin_client, organization, workspace
-    ):
-        for n in range(1, 6):
-            _numbered_key(organization, workspace, n)
-
-        bodies = _walk(admin_client, page_size=2)
-
-        ids = [key_id for body in bodies for key_id in _ids(body)]
-        assert _numbered(ids) == [f"gw-page-{n}" for n in range(1, 6)]
-        assert all(len(body["result"]) <= 2 for body in bodies)
-        assert len(bodies) >= 3
-        for body in bodies:
-            response = APIKeyBulkResponseSerializer(data=body)
-            assert response.is_valid(), response.errors
-
-    def test_a_walk_serves_the_keys_the_unpaged_read_serves(
-        self, admin_client, organization, workspace
-    ):
-        for n in range(1, 4):
-            _numbered_key(organization, workspace, n)
-        _numbered_key(
-            organization,
-            workspace,
-            4,
-            expires_at=timezone.now() - timedelta(days=1),
-        )
-        _numbered_key(organization, workspace, 5, key_hash="")
-        _numbered_key(organization, workspace, 6, status=AgentccAPIKey.REVOKED)
-
-        paged = {
-            item["id"]: item
-            for body in _walk(admin_client, page_size=2)
-            for item in body["result"]
-        }
-        unpaged = {
-            item["id"]: item for item in admin_client.get(BULK_URL).json()["result"]
-        }
-
-        assert sorted(_numbered(paged)) == ["gw-page-1", "gw-page-2", "gw-page-3"]
-        assert paged == unpaged
-
+class TestAPIKeyBulkOversizedAndReplica:
     def test_an_oversized_key_is_left_out_and_the_walk_moves_past_it(
         self, admin_client, organization, workspace
     ):
@@ -275,7 +223,7 @@ class TestAPIKeyBulkPaging:
         _numbered_key(organization, workspace, 3)
 
         with structlog.testing.capture_logs() as logs:
-            bodies = _walk(admin_client, page_size=1)
+            bodies = _walk(admin_client, limit=1)
             unpaged = admin_client.get(BULK_URL).json()
 
         assert len(bodies) >= 3
@@ -284,7 +232,8 @@ class TestAPIKeyBulkPaging:
         # The page read only the oversized key: it sends nothing, and its
         # cursor still names the page after it.
         assert second["result"] == []
-        assert second["next_cursor"] is not None
+        assert second.get("next_after_id") is not None
+        assert "complete" not in second
         assert _ids(third) == ["gw-page-3"]
         paged_ids = [key_id for body in bodies for key_id in _ids(body)]
         assert _numbered(paged_ids) == ["gw-page-1", "gw-page-3"]
@@ -295,52 +244,6 @@ class TestAPIKeyBulkPaging:
         assert {log["gateway_key_id"] for log in left_out} == {"gw-page-2"}
         # Logged by ID and size only, never a value from the key.
         assert all("xxxxxxxx" not in str(log) for log in left_out)
-
-    def test_page_size_over_the_limit_reads_as_the_limit(
-        self, admin_client, organization, workspace
-    ):
-        for n in range(1, 4):
-            _numbered_key(organization, workspace, n)
-
-        with patch("agentcc.views.api_key_bulk.GATEWAY_KEY_PAGE_MAX", 2):
-            body = admin_client.get(BULK_URL, {"page_size": 1000}).json()
-
-        assert len(body["result"]) == 2
-        assert body["next_cursor"] is not None
-
-    @pytest.mark.parametrize(
-        "params",
-        [
-            {"page_size": 0},
-            {"page_size": "lots-of-keys"},
-            {"cursor": "not-a-cursor"},
-            {"page_size": 2, "cursor": "12"},
-        ],
-    )
-    def test_bad_paging_parameters_get_a_fixed_400(self, db, admin_client, params):
-        response = admin_client.get(BULK_URL, params)
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        text = response.content.decode()
-        assert BAD_PAGE_MESSAGE in text
-        assert "lots-of-keys" not in text
-        assert "not-a-cursor" not in text
-
-    @pytest.mark.parametrize(
-        "authorization", [None, "Bearer wrong-token", f"Token {ADMIN_TOKEN}"]
-    )
-    def test_a_page_is_refused_without_the_admin_token(
-        self, authorization, organization, workspace
-    ):
-        _numbered_key(organization, workspace, 1)
-        client = APIClient()
-        if authorization:
-            client.credentials(HTTP_AUTHORIZATION=authorization)
-
-        response = client.get(BULK_URL, {"page_size": 1})
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert f"{1:064x}" not in response.content.decode()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -359,7 +262,7 @@ def test_the_walk_reads_the_writer_with_keys_opted_in_to_the_replica(
     key = _numbered_key(organization, workspace, 1, sync_version=4)
 
     with lagging_replica.capture() as replica_queries:
-        page = admin_client.get(BULK_URL, {"page_size": 10}).json()
+        page = admin_client.get(BULK_URL, {"limit": 10}).json()
         unpaged = admin_client.get(BULK_URL).json()
 
     assert replica_queries.captured_queries == []
@@ -497,3 +400,275 @@ class TestAPIKeyUpdateViewSize:
         client.update_key.assert_not_called()
         key.refresh_from_db()
         assert key.allowed_models == ["gpt-4o"]
+
+
+class TestAPIKeyBulkComplete:
+    """The gateway may drop every synced key only on a complete, empty list."""
+
+    def test_full_list_is_marked_complete(self, admin_client, organization, workspace):
+        _make_key(organization, workspace, "key_complete", "1" * 64, None)
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["status"] is True
+        assert body["complete"] is True
+        assert "key_complete" in {item["id"] for item in body["result"]}
+
+    def test_no_keys_is_an_empty_list_marked_complete(self, admin_client, db):
+        assert not AgentccAPIKey.no_workspace_objects.exists()
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == []
+        assert body["complete"] is True
+        assert APIKeyBulkResponseSerializer(data=body).is_valid()
+
+    def test_live_key_without_a_hash_leaves_the_marker_out(
+        self, admin_client, organization, workspace
+    ):
+        # The gateway loads keys by hash only, so a live key with no stored
+        # hash is not in the list, and the list is then not every key the
+        # control plane holds. The keys with a hash are still served.
+        _make_key(organization, workspace, "key_no_hash", "", None)
+        _make_key(organization, workspace, "key_hashed", "3" * 64, None)
+
+        response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["status"] is True
+        ids = {item["id"] for item in body["result"]}
+        assert "key_no_hash" not in ids
+        assert "key_hashed" in ids
+        assert "complete" not in body
+        assert APIKeyBulkResponseSerializer(data=body).is_valid()
+
+    def test_live_key_without_a_hash_in_another_org_leaves_the_marker_out(
+        self, admin_client, organization, workspace
+    ):
+        # The export covers every organization, so a hashless key anywhere
+        # counts.
+        other_org = Organization.objects.create(name="Other Bulk Org")
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="key_other_no_hash",
+            name="key_other_no_hash",
+            organization=other_org,
+            key_hash="",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        assert "key_other_no_hash" not in {item["id"] for item in body["result"]}
+        assert "complete" not in body
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            {"status": AgentccAPIKey.REVOKED},
+            {"deleted": True},
+            {"expires_at_offset": timedelta(days=-1)},
+        ],
+        ids=["revoked", "deleted", "expired"],
+    )
+    def test_hashless_key_that_is_not_live_keeps_the_marker(
+        self, admin_client, organization, workspace, row
+    ):
+        # Only a live key counts: a revoked, deleted or expired one is not a
+        # key the gateway should hold, with or without a hash.
+        offset = row.get("expires_at_offset")
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="key_not_live_no_hash",
+            name="key_not_live_no_hash",
+            organization=organization,
+            workspace=workspace,
+            key_hash="",
+            status=row.get("status", AgentccAPIKey.ACTIVE),
+            deleted=row.get("deleted", False),
+            expires_at=timezone.now() + offset if offset else None,
+        )
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        assert "key_not_live_no_hash" not in {item["id"] for item in body["result"]}
+        assert body["complete"] is True
+
+    def test_export_and_eligibility_queries_read_the_primary(
+        self, organization, workspace
+    ):
+        # Every query the view runs on the key table runs inside
+        # force_primary, so neither the list nor the check for hashless keys
+        # can read a lagging replica. The view is called without middleware,
+        # so every such query is the view's own; the router has no replica in
+        # tests, so the pin is checked while each query runs.
+        _make_key(organization, workspace, "key_primary", "4" * 64, None)
+        key_table = AgentccAPIKey._meta.db_table
+        seen = []
+
+        def record(execute, sql, params, many, context):
+            if key_table in sql:
+                seen.append((sql, routers._is_force_primary()))
+            return execute(sql, params, many, context)
+
+        request = APIRequestFactory().get(
+            "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {ADMIN_TOKEN}"
+        )
+        with connection.execute_wrapper(record):
+            response = APIKeyBulkView.as_view()(request)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["complete"] is True
+        assert len(seen) == 1  # payload and marker derive from the same rows
+        assert all(pinned for _, pinned in seen), [
+            sql for sql, pinned in seen if not pinned
+        ]
+        assert not routers._is_force_primary()  # the pin ends with the view
+
+    def test_hash_added_after_snapshot_cannot_mark_an_omitted_key_complete(
+        self, admin_client, organization, workspace
+    ):
+        from agentcc.services.auth_bridge import gateway_key_payload
+
+        _make_key(organization, workspace, "key_late_hash", "", None)
+        _make_key(organization, workspace, "key_in_snapshot", "5" * 64, None)
+        changed = []
+
+        def populate_hash_after_read(key):
+            # Deterministic interleaving: both implementations have read their
+            # export rows, but the old second eligibility query has not run.
+            changed.append(
+                AgentccAPIKey.no_workspace_objects.filter(
+                    gateway_key_id="key_late_hash", key_hash=""
+                ).update(key_hash="6" * 64)
+            )
+            return gateway_key_payload(key)
+
+        with patch(
+            "agentcc.views.api_key_bulk.gateway_key_payload",
+            side_effect=populate_hash_after_read,
+        ):
+            response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert changed == [1]
+        body = response.json()
+        assert {item["id"] for item in body["result"]} == {"key_in_snapshot"}
+        assert "complete" not in body
+        # A subsequent coherent export includes both keys and is complete.
+        fresh = admin_client.get("/agentcc/api-keys/bulk/").json()
+        assert {item["id"] for item in fresh["result"]} == {
+            "key_in_snapshot",
+            "key_late_hash",
+        }
+        assert fresh["complete"] is True
+
+    def test_failed_export_is_never_marked_complete(
+        self, admin_client, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_unbuildable", "2" * 64, None)
+
+        with patch(
+            "agentcc.views.api_key_bulk.gateway_key_payload",
+            side_effect=RuntimeError("synthetic failure"),
+        ):
+            response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert "complete" not in response.json()
+
+
+class TestAPIKeyBulkPaginationAndQueryShape:
+    def test_bulk_export_orders_by_id_and_projects_values(
+        self, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_shape_1", "7" * 64, None)
+        key_table = AgentccAPIKey._meta.db_table
+        seen = []
+
+        def record(execute, sql, params, many, context):
+            if key_table in sql:
+                seen.append(sql)
+            return execute(sql, params, many, context)
+
+        request = APIRequestFactory().get(
+            "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {ADMIN_TOKEN}"
+        )
+        with connection.execute_wrapper(record):
+            response = APIKeyBulkView.as_view()(request)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(seen) == 1
+        sql_lower = seen[0].lower()
+        assert 'order by "agentcc_api_key"."id" asc' in sql_lower
+        assert "created_at" not in sql_lower
+        assert '"last_used_at"' not in sql_lower
+
+    def test_keyset_pagination_traverses_all_live_keys_without_gaps_or_dupes(
+        self, admin_client, organization, workspace
+    ):
+        created_ids = {f"key_page_{i}" for i in range(5)}
+        for gid in sorted(created_ids):
+            _make_key(organization, workspace, gid, (gid[-1]) * 64, None)
+
+        seen_ids = []
+        after_id = None
+        pages = 0
+        while True:
+            url = "/agentcc/api-keys/bulk/?limit=2"
+            if after_id:
+                url += f"&after_id={after_id}"
+            resp = admin_client.get(url)
+            assert resp.status_code == status.HTTP_200_OK
+            body = resp.json()
+            assert APIKeyBulkResponseSerializer(data=body).is_valid()
+            assert body["complete"] is True
+            seen_ids.extend(item["id"] for item in body["result"])
+            pages += 1
+            after_id = body.get("next_after_id")
+            if not after_id:
+                break
+
+        assert pages == 3
+        assert len(seen_ids) == len(set(seen_ids))
+        assert created_ids <= set(seen_ids)
+
+    def test_keyset_page_with_hashless_key_omits_complete_marker(
+        self, admin_client, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_pg_hash", "8" * 64, None)
+        _make_key(organization, workspace, "key_pg_no_hash", "", None)
+
+        complete_flags = []
+        after_id = None
+        while True:
+            url = "/agentcc/api-keys/bulk/?limit=1"
+            if after_id:
+                url += f"&after_id={after_id}"
+            resp = admin_client.get(url)
+            assert resp.status_code == status.HTTP_200_OK
+            body = resp.json()
+            complete_flags.append(body.get("complete") is True)
+            after_id = body.get("next_after_id")
+            if not after_id:
+                break
+
+        assert any(flag is False for flag in complete_flags)
+        assert any(flag is True for flag in complete_flags)
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "limit=0",
+            "limit=-5",
+            "limit=5001",
+            "limit=abc",
+            "after_id=not-a-uuid",
+        ],
+    )
+    def test_invalid_pagination_params_return_400(self, admin_client, query):
+        resp = admin_client.get(f"/agentcc/api-keys/bulk/?{query}")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST

@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0030_guardrail_policy_runs_on_gateway"),
+        ("prism", "0031_agentcc_api_key_live_partial_index"),
     ]
 
     operations = [

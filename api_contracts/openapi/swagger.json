@@ -9303,20 +9303,19 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway key sync.\nReturns the active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart and keep it in step after.\n\nEvery response carries ``\"versioned\": true`` and each key its\n``sync_version`` (1 or more): the gateway loads a key row only when its\nversion is at or above the one it has for the key, unless it has the key\ndisabled at or above that version. A gateway reads a walk as versioned\nonly when every page says so.\n\nWith ``page_size`` (and ``cursor`` after the first page) the keys come a\npage at a time in a fixed order, and ``next_cursor`` names the next page,\nnull on the last. With neither, every key comes in one response, as\ngateways that predate paging read it. A key over the per-key size limit\nis left out of both. Both read the writer (see _walk_keys).\n\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway key sync.\nReturns the active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart and keep it in step after.\n\nEvery response carries ``\"versioned\": true`` and each key its\n``sync_version`` (1 or more): the gateway loads a key row only when its\nversion is at or above the one it has for the key, unless it has the key\ndisabled at or above that version. A gateway reads a pull as versioned\nonly when every page says so.\n\nWith ``limit`` (and ``after_id`` after the first page) the keys come a\npage at a time in primary-key order, and ``next_after_id`` names the next\npage when more rows remain. With neither, every key comes in one response.\nA key over the per-key size limit is left out of both.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds in this slice, so an empty list means it holds\nnone. While a live key has no stored hash (or is omitted for size) the\nmarker is left out; an error response never carries it. The payload and\ncompleteness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
                 "parameters": [
                     {
-                        "name": "page_size",
+                        "name": "limit",
                         "in": "query",
-                        "description": "Keys per page; a value over the endpoint's page limit reads as that limit. With neither page_size nor cursor, every key comes in one response.",
+                        "description": "Optional page size (1 to 5000) for keyset pagination.",
                         "required": false,
-                        "type": "integer",
-                        "minimum": 1
+                        "type": "integer"
                     },
                     {
-                        "name": "cursor",
+                        "name": "after_id",
                         "in": "query",
-                        "description": "The next_cursor of the previous page; absent for the first.",
+                        "description": "Optional UUID cursor returning keys with id strictly greater than after_id.",
                         "required": false,
                         "type": "string",
                         "format": "uuid"
@@ -9344,9 +9343,7 @@
                 },
                 "tags": [
                     "agentcc"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                ]
             },
             "parameters": []
         },
@@ -69249,6 +69246,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -69300,6 +69304,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -110233,6 +110244,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {
@@ -124663,14 +124680,19 @@
                 },
                 "versioned": {
                     "title": "Versioned",
-                    "description": "Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it.",
+                    "description": "Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it.",
                     "type": "boolean"
                 },
-                "next_cursor": {
-                    "title": "Next cursor",
-                    "description": "Sent when the request asked for a page: the cursor of the next page, or null on the last one.",
+                "complete": {
+                    "title": "Complete",
+                    "description": "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+                    "type": "boolean"
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "Primary-key cursor for the next page when limit is provided and more live keys remain.",
                     "type": "string",
-                    "minLength": 1,
+                    "format": "uuid",
                     "x-nullable": true
                 }
             }

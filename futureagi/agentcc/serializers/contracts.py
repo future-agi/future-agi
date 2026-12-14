@@ -588,32 +588,23 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     )
 
 
-class APIKeyBulkQuerySerializer(serializers.Serializer):
-    page_size = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Keys per page; a value over the endpoint's page limit reads "
-        "as that limit. With neither page_size nor cursor, every key comes in "
-        "one response.",
-    )
-    cursor = serializers.UUIDField(
-        required=False,
-        help_text="The next_cursor of the previous page; absent for the first.",
-    )
-
-
 class APIKeyBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = APIKeyBulkItemSerializer(many=True)
     versioned = serializers.BooleanField(
-        help_text="Always true: every key carries its sync_version. A walk is "
+        help_text="Always true: every key carries its sync_version. A sync pull is "
         "read as versioned only when every page carries it.",
     )
-    next_cursor = serializers.CharField(
+    complete = serializers.BooleanField(
+        required=False,
+        help_text="True after a successful full export with no live hashless keys. "
+        "An explicit empty result then represents an empty control-plane key set. "
+        "Omitted while live hashless keys exist or by older control planes.",
+    )
+    next_after_id = serializers.UUIDField(
         required=False,
         allow_null=True,
-        help_text="Sent when the request asked for a page: the cursor of the "
-        "next page, or null on the last one.",
+        help_text="Primary-key cursor for the next page when limit is provided and more live keys remain.",
     )
 
 

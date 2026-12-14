@@ -26,7 +26,7 @@ from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.services import auth_bridge
 
 guard_migration = importlib.import_module(
-    "agentcc.migrations.0032_agentccapikey_version_guard"
+    "agentcc.migrations.0033_agentccapikey_version_guard"
 )
 
 # The longest a thread or lock wait in these tests may take. Each is joined,
