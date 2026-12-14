@@ -124,6 +124,27 @@ def test_unrelated_voice_id_is_passed_through_unchanged():
     assert _resolved_voice_id({"voice_id": custom_id}) == custom_id
 
 
+CUSTOM_VOICE_NAMES = sorted(
+    {new for _, new, _ in RETIRED_TO_REPLACEMENT.values()} | {"Alice", "eddie"}
+)
+
+
+@pytest.mark.parametrize(
+    "custom_id", ["myCustomVoiceId00001", "customVoiceIdFromLibrary1"]
+)
+@pytest.mark.parametrize("name", CUSTOM_VOICE_NAMES)
+def test_custom_voice_named_like_a_stock_voice_keeps_its_id(name, custom_id):
+    # The frontend and experiment runner send the custom voice's display name
+    # in `voice` and its provider ID in `voice_id`.
+    assert _resolved_voice_id({"voice": name, "voice_id": custom_id}) == custom_id
+
+
+@pytest.mark.parametrize("name", sorted(RETIRED_TO_REPLACEMENT))
+def test_retired_voice_id_with_display_name_resolves_to_its_replacement(name):
+    retired_id, _, replacement_id = RETIRED_TO_REPLACEMENT[name]
+    assert _resolved_voice_id({"voice": name, "voice_id": retired_id}) == replacement_id
+
+
 @pytest.mark.parametrize("model", ELEVENLABS_TTS_MODELS, ids=lambda m: m["model_name"])
 def test_model_voice_list_offers_no_retired_voices(model):
     offered = set(model["supported_voices"])

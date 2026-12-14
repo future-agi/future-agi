@@ -16,7 +16,10 @@ from agent_playground.serializers.node_connection import (
     NodeConnectionReadSerializer,
 )
 from agent_playground.services.dataset_bridge import sync_dataset_columns
-from agent_playground.services.node_crud import cascade_soft_delete_node_connection
+from agent_playground.services.node_crud import (
+    cascade_soft_delete_node_connection,
+    lock_owner_for_granular_write,
+)
 from agent_playground.utils.graph import get_graph_and_version, require_draft
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -62,17 +65,26 @@ class NodeConnectionCrudViewSet(ModelViewSet):
 
             data = serializer.validated_data
             node_ids = {data["source_node_id"], data["target_node_id"]}
-            # A node outside this version answers exactly like a missing one.
-            in_version = Node.no_workspace_objects.filter(
-                id__in=node_ids, graph_version=version
-            ).count()
-            if in_version != len(node_ids):
-                raise Node.DoesNotExist
 
             with transaction.atomic():
+                _, locked_version = lock_owner_for_granular_write(
+                    version,
+                    request.organization,
+                    request.workspace,
+                    require_draft_version=True,
+                )
+                # A node outside this version answers exactly like a missing one.
+                in_version = (
+                    Node.no_workspace_objects.using("default")
+                    .filter(id__in=node_ids, graph_version=locked_version)
+                    .count()
+                )
+                if in_version != len(node_ids):
+                    raise Node.DoesNotExist
+
                 nc = NodeConnection(
                     id=data["id"],
-                    graph_version=version,
+                    graph_version=locked_version,
                     source_node_id=data["source_node_id"],
                     target_node_id=data["target_node_id"],
                 )
@@ -85,7 +97,7 @@ class NodeConnectionCrudViewSet(ModelViewSet):
                     "Column sync failed after connection create", exc_info=True
                 )
 
-            nc = self.get_queryset().get(id=nc.id)
+            nc = self.get_queryset().using("default").filter(id=nc.id).first() or nc
             response_serializer = NodeConnectionReadSerializer(nc)
             return self._gm.create_response(response_serializer.data)
 
@@ -95,8 +107,16 @@ class NodeConnectionCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except Node.DoesNotExist:
             return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
-        except (ValidationError, IntegrityError) as e:
-            return self._gm.bad_request(str(e))
+        except ValidationError as e:
+            return self._gm.bad_request(
+                " ".join(e.messages)
+                if e.messages
+                else get_error_message("FAILED_TO_CREATE_NODE_CONNECTION")
+            )
+        except IntegrityError:
+            return self._gm.bad_request(
+                get_error_message("FAILED_TO_CREATE_NODE_CONNECTION")
+            )
         except Exception as e:
             logger.exception("Error creating node connection", error=str(e))
             return self._gm.internal_server_error_response(
@@ -117,6 +137,15 @@ class NodeConnectionCrudViewSet(ModelViewSet):
             )
 
             with transaction.atomic():
+                _, locked_version = lock_owner_for_granular_write(
+                    version,
+                    request.organization,
+                    request.workspace,
+                    require_draft_version=True,
+                )
+                nc = NodeConnection.no_workspace_objects.using("default").get(
+                    id=nc_id, graph_version=locked_version
+                )
                 cascade_soft_delete_node_connection(nc)
 
             try:
@@ -136,6 +165,10 @@ class NodeConnectionCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except NodeConnection.DoesNotExist:
             return self._gm.not_found(get_error_message("NODE_CONNECTION_NOT_FOUND"))
+        except ValidationError:
+            return self._gm.bad_request(
+                get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+            )
         except Exception as e:
             logger.exception("Error deleting node connection", error=str(e))
             return self._gm.internal_server_error_response(

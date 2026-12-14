@@ -88,6 +88,19 @@ VOICE_ID_MAP = {
 }
 
 
+def _provider_voice_id(value):
+    """Return ``value`` if it is a provider voice ID rather than a voice name.
+
+    ElevenLabs voice IDs are 20 characters long; no voice name in
+    VOICE_ID_MAP is that long.
+    """
+    if not isinstance(value, str) or len(value) < 20:
+        return None
+    if any(name.lower() == value.lower() for name in VOICE_ID_MAP):
+        return None
+    return value
+
+
 def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
     """Handles Text-to-Speech generation using the ElevenLabs SDK."""
     from tfc.utils.lazy_extras import load_extra
@@ -122,10 +135,19 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
     )
 
     # Determine the final voice_id
-    # Priority: 1) voice name mapped to ID, 2) voice_id field (check if it's a name or UUID)
+    # Priority: 1) provider voice ID in the voice_id field, 2) voice name mapped
+    # to ID, 3) voice_id field holding a voice name
     voice_id = None
 
-    if voice_val:
+    # A provider voice ID (e.g. a cloned voice) wins over the display name, so a
+    # custom voice named like a stock voice ("Jade") keeps its own ID.
+    provider_voice_id = _provider_voice_id(voice_id_raw)
+    if provider_voice_id:
+        voice_id = RETIRED_VOICE_ID_REPLACEMENTS.get(
+            provider_voice_id, provider_voice_id
+        )
+
+    if voice_val and not voice_id:
         # A retired Default voice ID gets its replacement
         voice_id = RETIRED_VOICE_ID_REPLACEMENTS.get(voice_val)
         # Try exact match first, then case-insensitive
@@ -154,14 +176,8 @@ def elevenlabs_speech_response(run_prompt_instance, start_time, api_key):
         if not voice_id:
             voice_id = VOICE_ID_MAP.get(voice_id_raw.lower())
         if not voice_id:
-            # Already a provider voice ID (ElevenLabs IDs are 20 ASCII letters
-            # and digits); a 20-character name with spaces or punctuation is not
-            looks_like_voice_id = (
-                len(voice_id_raw) == 20
-                and voice_id_raw.isascii()
-                and voice_id_raw.isalnum()
-            )
-            if len(voice_id_raw) > 20 or looks_like_voice_id:
+            # Check if it's already a valid UUID (skip mapping)
+            if voice_id_raw and len(voice_id_raw) > 20:
                 voice_id = voice_id_raw
             else:
                 # Last resort: search for case-insensitive match
