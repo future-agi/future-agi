@@ -1809,6 +1809,9 @@ def _build_call_execution(
     )
 
 
+_BOUND_LIVEKIT_KEYS = ("workflow_id", "bridge_room_sid")
+
+
 def _apply_payload(
     call_execution: CallExecution, payload: dict[str, Any], *, sdk_caller: bool = False
 ) -> None:
@@ -1871,9 +1874,33 @@ def _apply_payload(
 
     provider_data = payload.get("provider_call_data")
     if provider_data is not None:
-        existing = call_execution.provider_call_data or {}
+        existing = dict(call_execution.provider_call_data or {})
+        existing_lk = existing.get("livekit")
+        # The bound workflow and SIP bridge room SID belong to the dispatch, not
+        # to the result payload, so they survive the livekit bucket's replacement.
+        bound_lk = (
+            {k: existing_lk[k] for k in _BOUND_LIVEKIT_KEYS if existing_lk.get(k)}
+            if isinstance(existing_lk, dict)
+            else {}
+        )
         if provider_data and set(provider_data.keys()).issubset(SupportedProviders):
-            existing.update(provider_data)
+            for provider_key, provider_val in provider_data.items():
+                if provider_key == "livekit" and isinstance(provider_val, dict):
+                    sanitized_lk = {
+                        k: v
+                        for k, v in provider_val.items()
+                        if k not in _BOUND_LIVEKIT_KEYS
+                    }
+                    sanitized_lk.update(bound_lk)
+                    existing["livekit"] = sanitized_lk
+                else:
+                    existing[provider_key] = provider_val
+        elif isinstance(provider_data, dict):
+            sanitized_lk = {
+                k: v for k, v in provider_data.items() if k not in _BOUND_LIVEKIT_KEYS
+            }
+            sanitized_lk.update(bound_lk)
+            existing["livekit"] = sanitized_lk
         else:
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing

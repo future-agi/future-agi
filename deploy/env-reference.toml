@@ -1020,7 +1020,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and the API refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and every Django process (API and workers) refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_PHONE_RESOLUTION_SECRET"]
