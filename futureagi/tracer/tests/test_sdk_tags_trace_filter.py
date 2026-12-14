@@ -20,11 +20,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
 from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS, _trace_to_row
 from tracer.utils.trace_ingestion import (
+    _bulk_update_traces,
     _merge_trace_tags,
     _normalize_trace_tags,
     _prepare_trace_update_data,
@@ -63,6 +67,41 @@ def test_prepare_trace_update_data_propagates_sdk_tags_from_root_and_child_spans
     )
 
     assert traces_to_update[trace_id]["tags"] == ["prod", "canary", "team:core"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_bulk_update_traces_merges_sdk_tags_only_into_live_batch_project_traces(
+    observe_project,
+):
+    """SDK tags merge into the stored tags of the batch project's live trace;
+    a trace of another project and a soft-deleted trace keep their tags."""
+    other_project = Project.objects.create(
+        name="SDK Tags Other Project",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    live_trace = Trace.objects.create(project=observe_project, tags=["manual-tag"])
+    foreign_trace = Trace.objects.create(project=other_project, tags=["foreign-tag"])
+    deleted_trace = Trace.objects.create(project=observe_project, tags=["old-tag"])
+    deleted_trace.delete()
+    deleted_row = Trace.all_objects.using("default").get(id=deleted_trace.id)
+
+    incoming = ["prod", "manual-tag", "canary"]
+    traces_to_update = {
+        str(trace.id): {"tags": list(incoming)}
+        for trace in (live_trace, foreign_trace, deleted_row)
+    }
+    all_traces = {trace.id: trace for trace in (live_trace, foreign_trace, deleted_row)}
+
+    _bulk_update_traces(traces_to_update, all_traces, observe_project.id)
+
+    stored = Trace.all_objects.using("default")
+    assert stored.get(id=live_trace.id).tags == ["manual-tag", "prod", "canary"]
+    assert stored.get(id=foreign_trace.id).tags == ["foreign-tag"]
+    assert stored.get(id=deleted_row.id).tags == ["old-tag"]
 
 
 def test_trace_writer_serializes_sdk_tags_for_clickhouse_traces_table():
