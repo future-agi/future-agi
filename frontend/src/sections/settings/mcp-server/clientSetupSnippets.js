@@ -8,7 +8,8 @@ export function buildMcpClientConfigs(mcpUrl) {
       2,
     ),
     claudeCode: `claude mcp add futureagi --transport http ${mcpUrl}`,
-    omegaCli: `omega mcp add futureagi --transport http ${mcpUrl}`,
+    // Omega CLI 1.0.1: `--transport` needs `--url`; `--url` alone is http.
+    omegaCli: `omega mcp add futureagi --url ${mcpUrl}`,
     opencode: JSON.stringify(
       { mcp: { futureagi: { type: "remote", url: mcpUrl } } },
       null,

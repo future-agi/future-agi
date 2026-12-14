@@ -37,6 +37,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { snippetBaseUrl } from "../utils/snippetBaseUrl";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
+import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
 import { usePendingApprovalCount } from "../mcp/hooks/usePendingApprovalCount";
 import {
   InnerPillSwitch,
@@ -523,6 +524,10 @@ export default function IntegrationsSection() {
     isPending: statusPending,
     isError: statusError,
   } = statusRead;
+  const universalMcpClientOAuth = mcpStatus?.features?.oauth === true;
+  const universalMcpOAuthMetadataQuery = useMCPOAuthServerMetadata({
+    enabled: universalMcpOpen && universalMcpClientOAuth,
+  });
   const pendingApprovals = usePendingApprovalCount(
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
@@ -2149,7 +2154,11 @@ export default function IntegrationsSection() {
         mcpConfig={universalMcpConfigQuery.data?.mcp || null}
         mcpConfigLoading={universalMcpConfigQuery.isPending}
         mcpConfigError={universalMcpConfigQuery.isError}
-        clientOAuthEnabled={mcpStatus?.features?.oauth === true}
+        clientOAuthEnabled={universalMcpClientOAuth}
+        oauthMetadata={universalMcpOAuthMetadataQuery.data || null}
+        oauthMetadataLoading={
+          universalMcpClientOAuth && universalMcpOAuthMetadataQuery.isPending
+        }
         gatewayKeys={universalMcpKeysQuery.data || []}
         connectedApps={connectedSummary.connectedApps}
         virtualServersEnabled={

@@ -34,17 +34,15 @@ describe("MCP client installs", () => {
     expect(JSON.parse(rows.responses.snippet).tools[0].server_url).toBe(
       endpoint,
     );
-    expect(JSON.parse(rows.omega.snippet).mcpServers.futureagi.url).toBe(
-      endpoint,
+    // OME-1889: the copy button copies the Omega CLI command, not an
+    // omega.json object the CLI does not load.
+    expect(rows.omega.format).toBe("shell");
+    expect(rows.omega.snippet).toBe(
+      `omega mcp add futureagi --url '${endpoint}' --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi`,
     );
-    expect(JSON.parse(rows.omega.snippet).mcpServers.futureagi.transport).toBe(
-      "http",
-    );
-    expect(rows.omega.note).toContain(
-      `omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY`,
-    );
-    expect(rows.omega.note).toContain("omega mcp test futureagi");
-    expect(rows.omega.note).not.toContain("omega mcp connect");
+    expect(rows.omega.snippet).not.toContain("--transport");
+    expect(rows.omega.note).toContain("FUTUREAGI_KEY");
+    expect(rows.omega.note).not.toContain("omega.json");
     expect(JSON.parse(rows.opencode.snippet).mcp.futureagi.type).toBe("remote");
     expect(JSON.parse(rows.opencode.snippet).mcp.futureagi.url).toBe(endpoint);
     expect(JSON.parse(rows.windsurf.snippet).mcpServers.futureagi.serverUrl).toBe(
@@ -73,10 +71,9 @@ describe("MCP client installs", () => {
       { input: rows.codex.snippet, encoding: "utf8", timeout: 10000 },
     );
     expect(JSON.parse(parsed).mcp_servers.futureagi.url).toBe(endpoint);
-    execFileSync("bash", ["-n"], {
-      input: rows["claude-code"].snippet,
-      timeout: 10000,
-    });
+    for (const id of ["claude-code", "omega"]) {
+      execFileSync("bash", ["-n"], { input: rows[id].snippet, timeout: 10000 });
+    }
     for (const row of Object.values(rows).filter(
       (item) => item.format === "url",
     )) {

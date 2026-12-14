@@ -129,17 +129,10 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
       id: "omega",
       name: "Omega CLI & SDK",
       endpoint,
-      format: "json",
-      snippet: json({
-        mcpServers: {
-          futureagi: {
-            transport: "http",
-            url: endpoint,
-            headers,
-          },
-        },
-      }),
-      note: `Add to omega.json or run \`omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi\` after exporting FUTUREAGI_KEY. Credentials stay sealed in the vault.`,
+      format: "shell",
+      // Omega CLI 1.0.1: `--transport` needs `--url`; `--url` alone is http.
+      snippet: `omega mcp add futureagi --url '${endpoint.replaceAll("'", "'\\''")}' --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi`,
+      note: "Export FUTUREAGI_KEY in your shell first, then run the command. Omega CLI reads the key from the environment when it connects; it is not stored in the server entry.",
       docs: null,
     },
     {
