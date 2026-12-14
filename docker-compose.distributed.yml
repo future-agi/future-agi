@@ -63,7 +63,7 @@ x-backend-env: &backend-env
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
   # x-release-please-start-version
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
   # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}

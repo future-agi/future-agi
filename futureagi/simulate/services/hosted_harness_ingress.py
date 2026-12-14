@@ -204,7 +204,7 @@ def _trusted_self_hosted_https_fallback() -> str:
 def _public_base_url(
     request: object = None,
     *,
-    status_code: int = 500,
+    status_code: int = 400,
     error_status: int | None = None,
     raw: str | None = None,
 ) -> str:
@@ -250,7 +250,19 @@ def _hostname(url: str) -> str:
         return ""
 
 
-public_base_url = _public_base_url
+def public_base_url(
+    request: object = None,
+    *,
+    status_code: int = 500,
+    error_status: int | None = None,
+    raw: str | None = None,
+) -> str:
+    return _public_base_url(
+        request,
+        status_code=status_code,
+        error_status=error_status,
+        raw=raw,
+    )
 
 
 def create_ingress_proxy_url(
