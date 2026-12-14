@@ -615,9 +615,9 @@ def process_spans_chunk_task(
         # dataset cells; hydrating full CHSpan rows reads fat payload columns
         # and can exceed CH memory limits on large exports.
         mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-        if needs_metrics:
-            # A metric is matched to the trace of the row it is copied to.
-            mapped_span_fields.add("trace_id")
+        # Every row records its source trace (Row.source_trace_id), and a
+        # metric is matched to the trace of the row it is copied to.
+        mapped_span_fields.add("trace_id")
         with get_reader() as reader:
             by_id = {}
             for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -693,7 +693,13 @@ def process_spans_chunk_task(
 
         # Create all Row objects for this chunk (in memory - no DB operation)
         for i, observation_span in enumerate(observation_spans):
-            row = Row(id=uuid.uuid4(), dataset_id=dataset_id, order=rows_count + i)
+            row = Row(
+                id=uuid.uuid4(),
+                dataset_id=dataset_id,
+                order=rows_count + i,
+                source_trace_id=_canonical_trace_id(observation_span.get("trace_id")),
+                source_span_id=str(observation_span["id"]),
+            )
             rows_to_create.append(row)
 
         # Create all Rows and Cells in a single transaction for atomicity
