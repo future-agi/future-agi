@@ -464,6 +464,27 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _default_log_storage_mode() -> str:
+    """The mode for an organization that never chose one.
+
+    On Future AGI Cloud, stored gateway logs are billed per GB, so an
+    organization stores nothing until it turns storage on: ``"off"``. A
+    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
+    never bills storage, keeps the logs on the operator's own database and has
+    no screen to change the mode, so it keeps storing them as it did before
+    modes existed. Any error while detecting the deployment answers ``"off"``.
+    """
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return "raw_050"
+    try:
+        return "off" if DeploymentMode.is_cloud() else "raw_050"
+    except Exception:
+        logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
+        return "off"
+
+
 def _gateway_log_storage_mode(org) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
 
@@ -472,7 +493,8 @@ def _gateway_log_storage_mode(org) -> str:
     2. ``PlanEntitlement`` per-org override on the dev line
        (``gateway_log_storage_mode`` / ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
     """
     if org is None:
@@ -553,7 +575,7 @@ def _gateway_log_storage_mode(org) -> str:
                     return normalized
                 return "off"
 
-        return "raw_050"
+        return _default_log_storage_mode()
     except Exception:
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",

@@ -187,6 +187,20 @@ STRIPE_V2_RETENTION_METERS: dict[str, str] = {
 }
 
 
+def _default_gateway_log_storage_mode(*, self_hosted: bool) -> str:
+    """Mode of an organization with no gateway_logs row (it never chose one).
+
+    Cloud bills stored gateway logs, so nothing is stored until the
+    organization turns storage on. A self-hosted install never bills storage
+    and keeps storing, as agentcc's ingestion does
+    (``agentcc.services.log_ingestion._default_log_storage_mode``). Changing
+    the retention window of a stream never turns paid storage on.
+    """
+    if self_hosted:
+        return GatewayLogStorageModeChoices.RAW_050
+    return GatewayLogStorageModeChoices.OFF
+
+
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(TWO_DP, rounding=ROUND_HALF_UP)
 
@@ -503,7 +517,45 @@ def _resolve_stream_included_days(
         )
         if contract_days is not None:
             return contract_days
+        grandfathered = _grandfathered_included_days(org_id, data_type)
+        if grandfathered is not None and grandfathered > plan_cfg.included_days:
+            # An organization that existed before the pricing change keeps its
+            # old window as included days: no extension charge for it.
+            return grandfathered
     return plan_cfg.included_days
+
+
+_ENTITLEMENT_RETENTION_STREAM: dict[str, str] = {
+    RetentionDataTypeChoices.TRACES: "traces",
+    RetentionDataTypeChoices.GATEWAY_LOGS: "gateway_logs",
+    RetentionDataTypeChoices.EVAL_RESULTS: "eval_results",
+    RetentionDataTypeChoices.SIMULATION_RECORDINGS: "sim_recordings",
+}
+
+
+def _grandfathered_included_days(org_id: str, data_type: str) -> int | None:
+    """Days from the org's ``grandfathered`` retention row (usage migration 0044)."""
+    stream = _ENTITLEMENT_RETENTION_STREAM.get(str(data_type))
+    if stream is None:
+        return None
+    try:
+        from ee.usage.models.usage import PlanEntitlement
+        from ee.usage.services.entitlements import GRANDFATHERED_PLAN
+
+        days = (
+            PlanEntitlement.objects.filter(
+                organization_id=org_id,
+                feature=f"retention_{stream}_days",
+                plan=GRANDFATHERED_PLAN,
+                deleted=False,
+            )
+            .values_list("value_int", flat=True)
+            .first()
+        )
+    except Exception:  # noqa: BLE001 - best-effort grandfather lookup
+        logger.debug("retention_grandfather_lookup_failed", exc_info=True)
+        return None
+    return int(days) if isinstance(days, int) and days > 0 else None
 
 
 def _effective_days_for_row(
@@ -533,7 +585,7 @@ def _effective_days_for_row(
         days = policy.retention_days
     if days < base_included and not plan_cfg.allow_custom_days:
         return base_included
-    return min(days, _max_allowed_days(plan_cfg))
+    return min(days, max(_max_allowed_days(plan_cfg), base_included))
 
 
 def _serialize_pending_change(
@@ -589,7 +641,7 @@ def get_org_retention_summary(
     gw_mode = (
         gw_policy.gateway_log_storage_mode
         if gw_policy is not None
-        else GatewayLogStorageModeChoices.RAW_050
+        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
     )
     gw_rate = (
         Decimal("0.00")
@@ -835,7 +887,7 @@ def preview_retention_change(
     current_gw_mode = (
         gw_policy.gateway_log_storage_mode
         if gw_policy is not None
-        else GatewayLogStorageModeChoices.RAW_050
+        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
     )
     effective_gw_mode = (
         proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
@@ -1080,7 +1132,7 @@ def apply_retention_change(
                             dt == RetentionDataTypeChoices.GATEWAY_LOGS
                             and proposed_gw_mode is not None
                         )
-                        else GatewayLogStorageModeChoices.RAW_050
+                        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
                     ),
                     pending_days=target_days if is_shortening else None,
                     pending_effective_at=grace_at if is_shortening else None,
