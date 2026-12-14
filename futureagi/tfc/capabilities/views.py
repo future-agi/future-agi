@@ -16,6 +16,7 @@ from tfc.licensing.types import (
     LicenseState,
     derive_display_mode,
 )
+from tfc.utils.base_viewset import has_no_workspace_access
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
 logger = structlog.get_logger(__name__)
@@ -59,8 +60,13 @@ class CapabilitiesView(APIView):
             ),
         }
 
-        is_admin_view = location == DeploymentLocation.SELF_HOSTED and self._is_admin(
-            request
+        # A caller marked ``no_workspace_access`` (a member below organization
+        # Admin with no workspace seat) gets the feature flags only, never the
+        # license or instance details.
+        is_admin_view = (
+            location == DeploymentLocation.SELF_HOSTED
+            and not has_no_workspace_access(request)
+            and self._is_admin(request)
         )
         if is_admin_view:
             response_data["license"] = self._get_license_details()

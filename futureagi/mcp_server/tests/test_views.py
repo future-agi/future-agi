@@ -1,11 +1,16 @@
 import json
 import uuid
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
+from mcp_server.session_manager import STALE_SESSION_HOURS
+from mcp_server.usage_helpers import get_or_create_session
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -103,6 +108,25 @@ class TestMCPToolCallView:
             "total_pages": 0,
             "total_count": 0,
         }
+
+    def test_disabled_tool_preserves_quota(
+        self, auth_client, mcp_connection, seed_call_counts
+    ):
+        config = mcp_connection.tool_config
+        config.enabled_groups.remove("datasets")
+        config.save(update_fields=["enabled_groups"])
+        minute_key, day_key = seed_call_counts(4999)
+
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+
+        assert response.status_code == 403
+        assert "disabled" in response.json()["error"].lower()
+        assert cache.get(day_key) == 4999
+        assert cache.get(minute_key) is None
 
     def test_tool_call_unauthenticated(self, db):
         client = APIClient()
@@ -238,6 +262,42 @@ class TestMCPConfigView:
         assert response.status_code == 200
         assert response.data["result"]["connection_mode"] == "stdio"
 
+    def test_self_hosted_mcp_url_is_the_api_public_url(
+        self, auth_client, user, workspace, settings
+    ):
+        """BASE_URL keeps its in-container default while ./bin/install can
+        move the published port; the hint names the URL users reach."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.BASE_URL = "http://localhost:8000"
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010/"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "http://localhost:8010/mcp"
+
+    def test_cloud_mcp_url_is_base_url(self, auth_client, user, workspace, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
+        settings.BASE_URL = "https://api.futureagi.com"
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "https://api.futureagi.com/mcp"
+
+    def test_mcp_server_host_overrides_the_api_url(
+        self, auth_client, user, workspace, settings
+    ):
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "http://localhost:8010"
+        settings.MCP_SERVER_HOST = "https://mcp.acme.test"
+
+        response = auth_client.get("/mcp/config/")
+
+        assert response.status_code == 200
+        assert response.data["result"]["mcp_url"] == "https://mcp.acme.test/mcp"
+
 
 class TestMCPToolGroupsView:
     def test_get_default_groups(self, auth_client):
@@ -287,6 +347,25 @@ class TestMCPSessionListView:
         assert len(response.data["result"]) >= 1
         assert all(row["status"] == "active" for row in response.data["result"])
 
+    @pytest.mark.parametrize(
+        ("seconds_past_cutoff", "expected_count"), [(0, 1), (1, 0)]
+    )
+    def test_active_session_cutoff(
+        self, auth_client, mcp_session, seconds_past_cutoff, expected_count
+    ):
+        now = mcp_session.last_activity_at + timedelta(
+            hours=STALE_SESSION_HOURS, seconds=seconds_past_cutoff
+        )
+        with patch("django.utils.timezone.now", return_value=now):
+            listed = auth_client.get("/mcp/sessions/?status=active")
+            summary = auth_client.get("/mcp/analytics/summary/")
+
+        assert listed.status_code == summary.status_code == 200
+        assert [row["id"] for row in listed.data["result"]] == (
+            [str(mcp_session.pk)] if expected_count else []
+        )
+        assert summary.data["result"]["active_sessions"] == expected_count
+
     def test_revoke_session(self, auth_client, mcp_session):
         response = auth_client.delete(f"/mcp/sessions/{mcp_session.id}/")
         assert response.status_code == 200
@@ -300,6 +379,36 @@ class TestMCPAnalyticsViews:
         response = auth_client.get("/mcp/analytics/summary/")
         assert response.status_code == 200
         assert "total_calls" in response.data["result"]
+
+    def test_stale_http_session_is_hidden_then_closed_on_return(
+        self, auth_client, mcp_connection
+    ):
+        old = get_or_create_session(mcp_connection, transport="streamable_http")
+        after_cutoff = old.last_activity_at + timedelta(
+            hours=STALE_SESSION_HOURS, seconds=1
+        )
+        with patch("django.utils.timezone.now", return_value=after_cutoff):
+            summary = auth_client.get("/mcp/analytics/summary/")
+            listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+            assert summary.status_code == 200
+            assert summary.data["result"]["total_sessions"] == 1
+            assert summary.data["result"]["active_sessions"] == 0
+            assert listed.status_code == 200
+            assert listed.data["result"] == []
+
+            replacement = get_or_create_session(
+                mcp_connection, transport="streamable_http"
+            )
+            summary = auth_client.get("/mcp/analytics/summary/")
+            listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+
+        old.refresh_from_db()
+        assert (old.status, old.ended_at) == ("disconnected", after_cutoff)
+        assert summary.status_code == 200
+        assert summary.data["result"]["total_sessions"] == 2
+        assert summary.data["result"]["active_sessions"] == 1
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.data["result"]] == [str(replacement.pk)]
 
     def test_analytics_tools(self, auth_client):
         response = auth_client.get("/mcp/analytics/tools/")

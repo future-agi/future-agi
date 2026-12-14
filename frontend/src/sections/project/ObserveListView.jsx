@@ -13,6 +13,7 @@ import React, {
 import { useNavigate } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import PropTypes from "prop-types";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyState from "src/components/empty-state";
@@ -83,6 +84,7 @@ const ObserveListView = forwardRef(
   ) => {
     const navigate = useNavigate();
     const theme = useTheme();
+    const sdkUrls = useSdkUrls();
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -222,10 +224,16 @@ const ObserveListView = forwardRef(
           enableSorting: false,
           // The list row already carries the project's tags; passing them
           // stops each row from reading /tracer/project/:id/ on its own.
+          // A failed list refresh keeps the last rows, so their tags may be
+          // out of date: the cell says so and pauses edits.
           cell: ({ row }) => (
             <TagEditor
               projectId={row.original.id}
+              projectName={row.original.name}
               tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+              variant="list"
+              listRefreshFailed={isError}
+              onRetryList={() => refetch()}
             />
           ),
         },
@@ -274,7 +282,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme],
+      [theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */
@@ -300,7 +308,7 @@ const ObserveListView = forwardRef(
           title="No traces yet"
           description="Instrument your app once and every LLM call, tool call and agent step shows up here as a trace, grouped by project."
           docsHref="https://docs.futureagi.com/docs/observe"
-          quickstart={quickstartTracing("my-project")}
+          quickstart={quickstartTracing("my-project", sdkUrls)}
         />
       );
     }

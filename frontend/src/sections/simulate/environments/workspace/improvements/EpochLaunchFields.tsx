@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
-import LaunchLimits, { SurfacesRow } from "./LaunchLimits";
+import LaunchLimits from "./LaunchLimits";
+import MayChangeRow from "./MayChangeRow";
 import type { LaunchDefaults, useLaunchForm } from "./useLaunchForm";
 import { sheetSx } from "./launchFormView";
 
@@ -23,10 +24,11 @@ export default function EpochLaunchFields({
   const f = form.fields;
   return (
     <Box sx={sheetSx} data-testid="epoch-launch-form">
-      <SurfacesRow
+      <MayChangeRow
         surfaces={defaults.surfaces}
         value={f.surfaces}
-        onChange={f.setSurfaces}
+        onChange={(next) => f.setSurfaces(next as typeof f.surfaces)}
+        modelMode="locked"
       />
       <LaunchLimits
         limits={defaults}

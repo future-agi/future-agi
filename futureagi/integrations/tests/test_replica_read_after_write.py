@@ -59,3 +59,43 @@ def test_sync_does_not_backfill_a_trace_repaired_in_the_current_page(
         == 1
     )
     assert ObservationSpan.objects.using("default").filter(trace=trace).count() == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sync_now_claim_is_seen_by_the_worker_through_a_lagging_replica(
+    lagging_replica,  # noqa: F811
+    integration_connection,
+    settings,
+    monkeypatch,
+):
+    """Sync Now on an ERROR row: the claim reaches primary just before the
+    workflow starts, while a lagging replica still shows ERROR. The worker
+    must decide on the primary row, or it returns early as "not syncable"
+    and the row is left SYNCING with nothing running.
+    """
+    from integrations.models import ConnectionStatus, IntegrationConnection
+    from tfc.tests.lagging_replica import OPTED_IN_MODELS
+
+    settings.READ_REPLICA_OPT_IN = [*OPTED_IN_MODELS, "IntegrationConnection"]
+    connection = integration_connection
+    IntegrationConnection.no_workspace_objects.filter(id=connection.id).update(
+        status=ConnectionStatus.ERROR, status_message="Auth failed"
+    )
+    service = MagicMock()
+    service.fetch_traces.return_value = {"traces": [], "has_more": False}
+    monkeypatch.setattr(
+        "integrations.services.base.get_integration_service", lambda _: service
+    )
+    monkeypatch.setattr("integrations.temporal.activities.time.sleep", lambda _: None)
+    lagging_replica.freeze()
+    IntegrationConnection.no_workspace_objects.filter(id=connection.id).update(
+        status=ConnectionStatus.SYNCING
+    )
+
+    sync_integration_connection(str(connection.id))
+
+    service.fetch_traces.assert_called_once()
+    primary = IntegrationConnection.no_workspace_objects.using("default").get(
+        id=connection.id
+    )
+    assert primary.status == ConnectionStatus.ACTIVE

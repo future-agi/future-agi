@@ -9,13 +9,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
     push_org_config,
     validate_org_config,
 )
-from agentcc.services.guardrail_sync import sync_guardrail_policies
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    push_active_org_config,
+    sync_guardrail_policies,
+)
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import Lookups
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -23,12 +29,12 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
-class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccGuardrailPolicyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for reusable guardrail policies. Org-scoped."""
 
     permission_classes = [IsAuthenticated]
@@ -65,7 +71,19 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 sync_guardrail_policies(org, push=False)
                 config.refresh_from_db()
             validate_org_config(config)
-        return policy, push_org_config(str(org.id), config)
+        try:
+            # Deliver the active version as read under its lock, so a newer
+            # version committed after this save is what the gateway keeps.
+            synced, pushed = push_active_org_config(org, push_org_config)
+        except ActiveVersionConflictError:
+            # The save is committed. A newer version replaced it before
+            # delivery, and that version's own save delivers it.
+            synced = False
+        else:
+            # A newer version delivered in this save's place is reported as
+            # not synced; that version's own save reports its delivery.
+            synced = synced and pushed == config.version
+        return policy, synced
 
     def _serializer_context(self, request, org):
         # Every outbound address check of one save shares one deadline and
@@ -198,6 +216,20 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             else:
                 if not isinstance(project_ids, list):
                     return self._gm.bad_request({"project_ids": ["Must be a list"]})
+                # Project assignment clears the key list. Validate that transition
+                # exactly as a partial update before replacing either list.
+                if instance.applied_keys:
+                    transition = AgentccGuardrailPolicySerializer(
+                        instance,
+                        data={
+                            "scope": AgentccGuardrailPolicy.SCOPE_PROJECT,
+                            "applied_keys": [],
+                        },
+                        partial=True,
+                        context=self._serializer_context(request, org),
+                    )
+                    if not transition.is_valid():
+                        return self._gm.bad_request(transition.errors)
                 from agentcc.models.project import AgentccProject
 
                 valid_projects = {
@@ -247,6 +279,9 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except OrgConfigRejected as e:
+            # Fixed text from validate_org_config; nothing was saved.
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("guardrail_policy_sync_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -255,6 +290,8 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
             return sync_guardrail_policies(org, user=user)
+        except OrgConfigRejected:
+            raise
         except Exception as e:
             logger.warning(
                 "guardrail_policy_sync_failed",

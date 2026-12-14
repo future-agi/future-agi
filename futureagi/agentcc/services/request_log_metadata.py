@@ -1,7 +1,8 @@
-"""Options for the request-log Application, Service and Custom Tags filters."""
+"""Filter options from recent gateway request logs."""
 
 from dataclasses import dataclass
 
+from django.db.models import F
 from django.db.models.fields.json import KeyTextTransform
 
 from agentcc.models import AgentccRequestLog
@@ -17,18 +18,25 @@ METADATA_VALUES_LIMIT = 100
 
 @dataclass(frozen=True)
 class MetadataValues:
+    provider: list[str]
+    model: list[str]
     application: list[str]
     service: list[str]
     tags: list[str]
 
 
-def _distinct_values(queryset, key):
-    """Values with a comma are skipped: the filter params are comma-separated."""
+def _distinct_values(queryset, expression):
+    """Values the comma-separated filter params cannot round-trip are skipped.
+
+    That is a comma, or leading or trailing whitespace, which the list filter
+    strips before matching.
+    """
     return list(
-        queryset.annotate(value=KeyTextTransform(key, "metadata"))
+        queryset.annotate(value=expression)
         .exclude(value__isnull=True)
         .exclude(value="")
         .exclude(value__contains=",")
+        .exclude(value__regex=r"^\s|\s$")
         .order_by("value")
         .values_list("value", flat=True)
         .distinct()[:METADATA_VALUES_LIMIT]
@@ -36,17 +44,23 @@ def _distinct_values(queryset, key):
 
 
 def get_metadata_values(queryset, tag_keys):
-    """Tag values in the latest requests of an already org-scoped queryset."""
+    """Read filter options from logs already scoped to the org and workspace."""
     recent_ids = queryset.order_by("-started_at").values("id")[
         :METADATA_VALUES_SAMPLE_SIZE
     ]
     recent = AgentccRequestLog.no_workspace_objects.filter(id__in=recent_ids)
+
+    def tag_values(key):
+        return _distinct_values(recent, KeyTextTransform(key, "metadata"))
+
     return MetadataValues(
-        application=_distinct_values(recent, RequestLogTag.APPLICATION.value),
-        service=_distinct_values(recent, RequestLogTag.SERVICE.value),
+        provider=_distinct_values(recent, F("provider")),
+        model=_distinct_values(recent, F("model")),
+        application=tag_values(RequestLogTag.APPLICATION.value),
+        service=tag_values(RequestLogTag.SERVICE.value),
         tags=[
             f"{key}{TAG_SEPARATOR}{value}"
             for key in tag_keys
-            for value in _distinct_values(recent, key)
+            for value in tag_values(key)
         ],
     )

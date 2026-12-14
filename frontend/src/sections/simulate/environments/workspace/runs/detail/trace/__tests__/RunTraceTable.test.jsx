@@ -5,6 +5,12 @@ import { act, within } from "@testing-library/react";
 
 // The wrapper owns the network hook; feed it a fixed set of mapped tasks.
 const useRunCalls = vi.fn();
+// These tests read which groups are open; a group's rows fade in the app.
+vi.mock("@mui/material", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Fade: ({ in: shown, children }) => (shown ? children : null),
+}));
+
 vi.mock("src/api/simulate-environments/runDetail", () => ({
   useRunCalls: (...args) => useRunCalls(...args),
 }));
@@ -408,7 +414,7 @@ describe("RunTraceTable", () => {
 
       loading = true;
       await user.click(screen.getByRole("button", { name: "Failed" }));
-      expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
       loading = false;
       rerender(
         <RunTraceTable
@@ -497,6 +503,7 @@ describe("RunTraceTable", () => {
       search: "",
       filters: {},
       groupBy: "goal",
+      unit: "scenario",
     };
     expect(onQueryChange).toHaveBeenLastCalledWith(base);
     // What it reports is what it asked the list for — the drawer reads the
@@ -670,7 +677,7 @@ describe("RunTraceTable", () => {
     );
   });
 
-  // A status chip the list hasn't fetched yet shows "Loading calls…" in the
+  // A status chip the list hasn't fetched yet shows the loading rows in the
   // table's place, so the table unmounts. The groups the user opened must
   // survive that. A row's persona name only shows while its group is open.
   it("keeps a group the user expanded open while a filter loads", async () => {
@@ -689,7 +696,7 @@ describe("RunTraceTable", () => {
 
     loading = true;
     await user.click(screen.getByRole("button", { name: "Failed" }));
-    expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
 
     loading = false;
     rerender(<RunTraceTable executionId="ex1" onOpenCall={vi.fn()} />);
@@ -719,8 +726,10 @@ describe("RunTraceTable", () => {
     expect(screen.queryByText("The Hungry Customer in a Rush")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /Inconclusive/ }));
-    expect(screen.getByText("No calls match that filter")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^All/ }));
+    expect(
+      screen.getByText("No scenarios match that filter"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filter" }));
 
     expect(screen.queryByText("The Hungry Customer in a Rush")).toBeNull();
     expect(screen.getByText("Angry caller")).toBeInTheDocument();
@@ -907,7 +916,7 @@ describe("RunTraceTable", () => {
 
       loading = true;
       await user.click(chip("Failed"));
-      expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
 
       loading = false;
       rerender(<RunTraceTable {...props} />);
@@ -1120,18 +1129,47 @@ describe("RunTraceTable", () => {
     expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
   });
 
-  it("shows every status chip, greyed, until the counts load", () => {
+  // Before the first response there are no counts or eval columns, so the
+  // status chips, the Columns count and the rows all wait as placeholders
+  // instead of showing every status at 0 and then swapping.
+  it("holds the status chips, columns and rows as placeholders until the first load", () => {
     const base = useRunCalls.getMockImplementation();
     useRunCalls.mockImplementation((...args) => ({
       ...base(...args),
+      tasks: [],
+      groups: [],
       statusCounts: {},
       isLoading: true,
       isFirstLoad: true,
     }));
     renderTable();
 
-    expect(screen.getByRole("button", { name: "Queued" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Failed" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Loading calls" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Filter by status" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /Columns/ })).toBeNull();
+    expect(screen.queryByText("Loading calls…")).toBeNull();
+  });
+
+  it("keeps the status chips through a reload after the first load", () => {
+    const base = useRunCalls.getMockImplementation();
+    useRunCalls.mockImplementation((...args) => ({
+      ...base(...args),
+      tasks: [],
+      groups: [],
+      isLoading: true,
+      isFirstLoad: false,
+    }));
+    renderTable();
+
+    expect(
+      screen.getByRole("group", { name: "Filter by status" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading calls" })).toBeNull();
   });
 
   it("lets a status chip replace the panel's status filter", async () => {
@@ -1642,7 +1680,11 @@ describe("RunTraceTable", () => {
       isLoading: false,
     });
     renderTable();
-    expect(screen.getByText(/No calls match that filter/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/No scenarios match that filter/),
+    ).toBeInTheDocument();
+    // Nothing to clear.
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
   });
 
   it("shows an error state, not the empty filter state, when the calls request fails", () => {
@@ -1656,9 +1698,16 @@ describe("RunTraceTable", () => {
       isLoading: false,
       error: new Error("boom"),
     });
-    renderTable();
+    const onLoadErrorChange = vi.fn();
+    const { unmount } = renderTable({ onLoadErrorChange });
     expect(screen.getByText(/Couldn't load calls/i)).toBeInTheDocument();
-    expect(screen.queryByText(/No calls match that filter/)).toBeNull();
+    expect(screen.queryByText(/No scenarios match that filter/)).toBeNull();
+    // The run header reads this table's response, so it hears the failure too.
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: "boom" }),
+    );
+    unmount();
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
   it("adds no column menu without eval actions", () => {

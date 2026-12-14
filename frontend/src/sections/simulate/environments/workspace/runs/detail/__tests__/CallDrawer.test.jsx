@@ -44,9 +44,13 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
     leftPanelTab,
     onLeftPanelTabChange,
     wide,
+    isLoading,
+    headerLeading,
   }) => (
     <div
       data-testid="voice-drawer"
+      data-status={data?.status}
+      data-loading={String(!!isLoading)}
       data-wide={String(!!wide)}
       data-left-tabs={(leftPanelTabs ?? []).map((tab) => tab.label).join(",")}
       data-hide-path-tabs={String(!!hidePathTabs)}
@@ -61,6 +65,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
         ),
       )}
     >
+      {headerLeading}
       voice:{data?.id}:{data?.transcript?.map((turn) => turn.content).join("|")}
       <button type="button" onClick={() => onLeftPanelTabChange("workers")}>
         choose participants
@@ -252,7 +257,8 @@ describe("CallDrawer — chat branch", () => {
     // The reason shows once in the failed-eval banner already.
     expect(screen.getAllByText("wrong amount")).toHaveLength(1);
     await user.click(screen.getByRole("tab", { name: /Evals \(2\)/ }));
-    expect(screen.getAllByText("Failed")).toHaveLength(3);
+    // The header's outcome, the status chip and the two failed evals.
+    expect(screen.getAllByText("Failed")).toHaveLength(4);
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
     expect(screen.queryByText("Fix with AI")).not.toBeInTheDocument();
     expect(screen.queryByText("Add Evals")).not.toBeInTheDocument();
@@ -712,6 +718,29 @@ describe("CallDrawer — voice branch", () => {
     expect(screen.getByTestId("voice-drawer")).toBeInTheDocument();
   });
 
+  it("shows a call the usage limit refused as Not started, not Error or failed", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: { id: "voice-refused", status: "failed", transcript: [] },
+      isPending: false,
+    });
+    render(
+      <CallDrawer
+        task={{
+          id: "voice-refused",
+          simulationCallType: "voice",
+          status: "error",
+          failureCode: "usage_exhausted",
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    const drawer = screen.getByTestId("voice-drawer");
+    expect(drawer).toHaveAttribute("data-status", "Not started");
+    expect(drawer).toHaveTextContent("Not started · Not charged");
+    expect(drawer).not.toHaveTextContent("Error");
+  });
+
   it("hands the voice drawer each unscored eval's status", () => {
     useCallExecutionV3Detail.mockReturnValue({
       data: {
@@ -911,7 +940,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces",
+      "Traces,Agent logs",
     );
   });
 
@@ -947,7 +976,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,World state",
+      "Traces,Agent logs,World state",
     );
   });
 
@@ -969,7 +998,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces",
+      "Traces,Agent logs",
     );
   });
 
@@ -996,7 +1025,7 @@ describe("CallDrawer — the call's traces", () => {
     expect(useCallTraces).toHaveBeenLastCalledWith("exec-1", "voice-1");
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1022,7 +1051,7 @@ describe("CallDrawer — the call's traces", () => {
 
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1043,7 +1072,7 @@ describe("CallDrawer — the call's traces", () => {
     expect(useCallTraces).toHaveBeenLastCalledWith(null, "voice-1");
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,Participants,World state",
+      "Traces,Agent logs,Participants,World state",
     );
   });
 
@@ -1111,7 +1140,7 @@ describe("CallDrawer — the call's traces", () => {
     );
     expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
       "data-left-tabs",
-      "Traces,World state",
+      "Traces,Agent logs,World state",
     );
     unmount();
     render(<CallDrawer task={chatTask} agentType="text" onClose={() => {}} />);
@@ -1188,26 +1217,29 @@ describe("CallDrawer — the call's traces", () => {
       );
       expect(screen.getByTestId("workers-panel")).toHaveTextContent("a");
 
-      // The next call's detail isn't cached: the product drawer unmounts for a moment.
+      // The next call's detail isn't cached: the drawer stays up and draws its loading state.
       useHasWorkers.mockReturnValue(undefined);
       useCallExecutionV3Detail.mockReturnValue({
         data: undefined,
         isPending: true,
       });
       rerender(drawer("b"));
-      expect(screen.queryByTestId("voice-drawer")).toBeNull();
+      expect(screen.getByTestId("voice-drawer")).toHaveAttribute(
+        "data-loading",
+        "true",
+      );
 
       useCallExecutionV3Detail.mockReturnValue({
         data: { id: "b", transcript: [], actors_enabled: true },
         isPending: false,
       });
       rerender(drawer("b"));
-      expect(leftTabs()).toBe("Traces,Participants,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,Participants,World state");
       expect(screen.getByTestId("workers-panel")).toHaveTextContent("b");
 
       useHasWorkers.mockReturnValue(false);
       rerender(drawer("b"));
-      expect(leftTabs()).toBe("Traces,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,World state");
     });
 
     it("in voice, shows no tab for an unread record unless it was chosen", () => {
@@ -1223,7 +1255,7 @@ describe("CallDrawer — the call's traces", () => {
           onClose={() => {}}
         />,
       );
-      expect(leftTabs()).toBe("Traces,World state");
+      expect(leftTabs()).toBe("Traces,Agent logs,World state");
     });
 
     it("in voice, keeps ↑/↓ for the panel instead of stepping to another call", async () => {

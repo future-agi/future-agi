@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
+import {
   environmentName,
   HARNESS_STAGE,
   terminalStages,
@@ -122,6 +126,8 @@ export function harnessJobToRow(item) {
 const ENV_AGENT_TYPE = {
   voice: AGENT_TYPES.VOICE,
   chat: AGENT_TYPES.CHAT,
+  browser: "browser",
+  computer: "computer",
 };
 
 // The value the API sent for `key`, null included, or NOT_PROVIDED when the
@@ -154,7 +160,7 @@ export function harnessEnvToRow(item) {
     design: item?.source_kind === "design",
     // §1 always reports status and agent_type, so these are passed through
     // rather than defaulted — inventing "building"/"chat" for a missing value
-    // would hide a real data gap. `agent_type` is one of two modalities.
+    // would hide a real data gap. `agent_type` is voice, chat or browser.
     status: envStatusFor(item?.stage, item?.status),
     // Still building, but waiting on the person to approve its sources or design.
     awaitingApproval:
@@ -179,5 +185,7 @@ export function harnessEnvToRow(item) {
       sent(item, "last_run") === NOT_PROVIDED
         ? NOT_PROVIDED
         : lastRunOf(item.last_run),
+    benchmarkRelease: benchmarkReleaseFromApi(item?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(item?.upstream_update),
   };
 }

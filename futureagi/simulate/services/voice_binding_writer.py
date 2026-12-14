@@ -23,6 +23,7 @@ from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     CURRENT,
     MARKER,
+    RETELL_COPY_BASE,
     STORAGE,
     Reason,
     Refused,
@@ -165,6 +166,7 @@ class WritePlan:
     # before bindings: the row whose values were carried, if any.
     legacy_compat: bool = False
     legacy_base: ProviderCredentials | None = field(default=None, repr=False)
+    retell_copy_base: int | None = None
 
     def apply(self, version):
         if self.successor is not None:
@@ -172,9 +174,15 @@ class WritePlan:
             version = self.successor
             version.description = version.agent_definition.description or ""
             version.save(force_insert=True)
-        if not self.row_values and not self.identity_fields:
+        if (
+            not self.row_values
+            and not self.identity_fields
+            and self.retell_copy_base is None
+        ):
             return version
         snapshot = dict(version.configuration_snapshot or {})
+        if self.retell_copy_base is not None:
+            snapshot[RETELL_COPY_BASE] = self.retell_copy_base
         snapshot.update(self.identity_fields)
         if self.row_values:
             row = self.reuse or ProviderCredentials()
@@ -329,6 +337,12 @@ def plan_write(
             and (copying or not row.agent_version_id)
             and (row.api_key or row.api_secret)
         ):
+            if copying and provider == "retell":
+                # No row will be written. Keep the selected copy base, not the
+                # highest-numbered sibling that activation happens to archive.
+                plan.retell_copy_base = (
+                    source.version.version_number if source.version else 0
+                )
             return plan
     lk = provider == "livekit"
     key = _value(data.livekit_api_key if lk else data.api_key)
@@ -346,13 +360,37 @@ def plan_write(
     moved_provider = provider != old_provider
     bound_move = moved_provider and proven and has_secrets
     # The destination a save of unstamped history keeps. A LiveKit row dispatches
-    # by its own agent name, which may differ from a stale snapshot's.
+    # by its own agent name, which may differ from a stale snapshot's. A Vapi,
+    # Bland or Retell row keeps its destination in its own assistant ID.
     kept_targets = {source.assistant}
     if lk:
         kept_targets.add(_value(source.snapshot.get("livekit_agent_name")))
         if row is not None and row.provider_type == "livekit":
             kept_targets.add(row.agent_name or "")
+    elif (
+        row is not None
+        and row.provider_type == STORAGE.get(provider)
+        # A masked copy can keep a definition-linked row. An in-place edit
+        # never takes one already owned by a different version.
+        and (
+            copying
+            or row.agent_version_id is None
+            or (source.version and row.agent_version_id == source.version.pk)
+        )
+    ):
+        kept_targets.add(_value(row.assistant_id))
     kept_targets.discard("")
+    # Either LiveKit name is the same destination. Any other stored key is kept
+    # only for the one assistant its row and snapshot agree on; a sent blank is
+    # a change too, so the key never outlives the assistant it was saved for.
+    target_moved = bool(
+        kept_targets
+        and (
+            bool(new_target) and new_target not in kept_targets
+            if lk
+            else "assistant_id" in authored and kept_targets != {new_target}
+        )
+    )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
         # they do not have a version-owned binding to authenticate. A provider
@@ -408,7 +446,7 @@ def plan_write(
         and not reentry_enforced()
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
-        and not (new_target and kept_targets and new_target not in kept_targets)
+        and not target_moved
         # A row stored for another provider (say a LiveKit row under a Vapi
         # snapshot and definition) is not a same-destination save: rewriting it
         # would drop its secret and server.

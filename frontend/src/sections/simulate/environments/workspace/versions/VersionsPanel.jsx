@@ -23,6 +23,8 @@ import { named } from "../agents/agentVersionStatus";
 import HistoryEntry from "./HistoryEntry";
 import { historyCard } from "./historyCard";
 import HistorySkeleton from "./HistorySkeleton";
+import UpstreamUpdateRow from "./UpstreamUpdateRow";
+import ImportBenchmarkDialog from "../../benchmarks/ImportBenchmarkDialog";
 import {
   HISTORY_KINDS,
   filterEntries,
@@ -52,6 +54,7 @@ export default function VersionsPanel({ env }) {
     ""
   ).split(":");
   const [own, setOwn] = useState({ kind: null, picked: null });
+  const [importUpdateOpen, setImportUpdateOpen] = useState(false);
   const picked = linkedId ? { piece: linkedPiece, id: linkedId } : own.picked;
   // Environment first, unless it has no versions and another kind does.
   const hasRows = (one) => data?.[one]?.some((v) => !isDiscarded(v));
@@ -98,7 +101,31 @@ export default function VersionsPanel({ env }) {
       ?.scrollIntoView?.({ block: "nearest" });
   }, [linkedListed, linkedPiece, linkedId]);
 
-  if (!enabled) return null;
+  const upstreamUpdate = data?.upstreamUpdate?.available
+    ? data.upstreamUpdate
+    : env?.upstreamUpdate?.available
+      ? env.upstreamUpdate
+      : null;
+
+  const upstreamRow = upstreamUpdate ? (
+    <>
+      <UpstreamUpdateRow
+        upstreamUpdate={upstreamUpdate}
+        onImport={() => setImportUpdateOpen(true)}
+      />
+      {importUpdateOpen && (
+        <ImportBenchmarkDialog
+          open={importUpdateOpen}
+          onClose={() => setImportUpdateOpen(false)}
+          initialBenchmarkId={
+            upstreamUpdate.benchmarkId || env?.benchmarkRelease?.benchmarkId
+          }
+          initialRevision={upstreamUpdate.upstreamRevision}
+          supersedesEnvironmentId={env?.id}
+        />
+      )}
+    </>
+  ) : null;
 
   const frame = (children) => (
     <Stack spacing={2} sx={{ p: 3 }}>
@@ -106,39 +133,61 @@ export default function VersionsPanel({ env }) {
     </Stack>
   );
 
-  if (isLoading) return <HistorySkeleton label={VERSIONS_COPY.loading} />;
+  if (!enabled) {
+    return upstreamRow ? frame(upstreamRow) : null;
+  }
+
+  if (isLoading) {
+    return (
+      <>
+        {upstreamRow && frame(upstreamRow)}
+        <HistorySkeleton label={VERSIONS_COPY.loading} />
+      </>
+    );
+  }
   if (isVersioningDisabled(error)) {
     return frame(
-      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {VERSIONS_COPY.disabled}
-      </Typography>,
+      <>
+        {upstreamRow}
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {VERSIONS_COPY.disabled}
+        </Typography>
+      </>,
     );
   }
   // A failed refresh keeps the versions it already has.
   if (!data) {
     return frame(
-      <Typography sx={{ typography: "s2", color: "status.danger.fg" }}>
-        {VERSIONS_COPY.loadError}
-      </Typography>,
+      <>
+        {upstreamRow}
+        <Typography sx={{ typography: "s2", color: "status.danger.fg" }}>
+          {VERSIONS_COPY.loadError}
+        </Typography>
+      </>,
     );
   }
   if (data.empty) {
     return frame(
-      <Box
-        sx={{
-          border: "1px dashed",
-          borderColor: "divider",
-          borderRadius: "8px",
-          p: 3,
-        }}
-      >
-        <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-          {VERSIONS_COPY.empty.title}
-        </Typography>
-        <Typography sx={{ typography: "s2", color: "text.secondary", mt: 0.5 }}>
-          {VERSIONS_COPY.empty.body}
-        </Typography>
-      </Box>,
+      <>
+        {upstreamRow}
+        <Box
+          sx={{
+            border: "1px dashed",
+            borderColor: "divider",
+            borderRadius: "8px",
+            p: 3,
+          }}
+        >
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            {VERSIONS_COPY.empty.title}
+          </Typography>
+          <Typography
+            sx={{ typography: "s2", color: "text.secondary", mt: 0.5 }}
+          >
+            {VERSIONS_COPY.empty.body}
+          </Typography>
+        </Box>
+      </>,
     );
   }
 
@@ -164,6 +213,7 @@ export default function VersionsPanel({ env }) {
 
   return frame(
     <>
+      {upstreamRow}
       <MetricStrip
         wrap
         items={[
@@ -295,5 +345,7 @@ VersionsPanel.propTypes = {
     id: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     counts: PropTypes.shape({ evaluations: PropTypes.number }),
+    benchmarkRelease: PropTypes.shape({ benchmarkId: PropTypes.string }),
+    upstreamUpdate: PropTypes.object,
   }).isRequired,
 };

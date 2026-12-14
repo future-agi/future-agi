@@ -19,23 +19,42 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        # Get user and workspace from context
+        # Get organization and workspace from context: the ones authentication
+        # resolved. Both callers (StandaloneEvalView_v2 and
+        # ConfigureEvaluationsView) authenticate only with APIKeyAuthentication,
+        # which sets request.organization on every request it lets through
+        # outside /accounts/. The legacy User.organization FK is not read: it
+        # can name an organization the user does not work in.
         request = self.context.get("request")
-        user = request.user if request else None
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            raise serializers.ValidationError("No organization for this request.")
         workspace = getattr(request, "workspace", None)
 
-        try:
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_templates)
-                & (
-                    Q(organization=user.organization, workspace=workspace)
-                    | Q(organization__isnull=True)
+        # A caller that already resolved the template (new-eval) passes it in
+        # the context so both use the same row and organization scope.
+        eval_template = self.context.get("eval_template")
+        if eval_template is None:
+            try:
+                eval_template = EvalTemplate.no_workspace_objects.get(
+                    Q(name=eval_templates)
+                    & (
+                        Q(organization=organization, workspace=workspace)
+                        | Q(organization__isnull=True)
+                    )
                 )
-            )
-        except EvalTemplate.DoesNotExist:
-            raise serializers.ValidationError(  # noqa: B904
-                f"Evaluation template with name :{eval_templates} not found."
-            )
+            except EvalTemplate.DoesNotExist:
+                raise serializers.ValidationError(  # noqa: B904
+                    f"Evaluation template with name :{eval_templates} not found."
+                )
+            except EvalTemplate.MultipleObjectsReturned:
+                # Other callers (configure-evaluations) get a 400, not a 500.
+                raise serializers.ValidationError(  # noqa: B904
+                    f"More than one evaluation template matches name :{eval_templates}."
+                )
+
+        # The exact row validated here; callers use it, not a second lookup.
+        self.eval_template = eval_template
 
         if eval_template.owner == OwnerChoices.SYSTEM.value:
             if "models" in eval_template.config:

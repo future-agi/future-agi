@@ -19,6 +19,27 @@ import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs"
 import PromptDrawer from "./PromptDrawer";
 import PlatformLogo from "../../components/PlatformLogo";
 import { agentLineOf } from "./agentLine";
+import { useAgentDetail } from "src/api/agents/agentDetail";
+
+// An agent with no tracing project gets a nudge to link one.
+function TracingNudge({ agentId }) {
+  const { data } = useAgentDetail(agentId);
+  if (!data || data.observeProject) return null;
+  return (
+    <Typography
+      sx={{
+        typography: "s3",
+        color: "text.subtitle",
+        px: 2,
+        pb: 1.25,
+        mt: -0.5,
+      }}
+    >
+      {AGENT_SUMMARY_COPY.tracingNudge}
+    </Typography>
+  );
+}
+TracingNudge.propTypes = { agentId: PropTypes.string.isRequired };
 
 export default function AgentSummarySection({
   subject,
@@ -102,6 +123,7 @@ export default function AgentSummarySection({
           </IconButton>
         )}
       </Stack>
+      {subject?.id && <TracingNudge agentId={subject.id} />}
       <Menu
         anchorEl={menuAnchor}
         open={Boolean(menuAnchor)}

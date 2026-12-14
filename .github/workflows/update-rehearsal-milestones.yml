@@ -2,6 +2,9 @@ name: Update rehearsal milestones
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # every milestone job, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/rehearse_update_compatibility.py'
       - 'scripts/update_rehearsal_*.py'
@@ -27,6 +30,8 @@ concurrency:
 jobs:
   source-snapshot:
     name: M1 retained v1.53.0 source snapshot (not qualification)
+    # Every milestone job skips on a draft pull request's run.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -89,6 +94,7 @@ jobs:
 
   target-readiness:
     name: M2 retained A snapshot then v1.54.0 target readiness (not qualification)
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -151,6 +157,7 @@ jobs:
 
   failure-restore:
     name: M3 migrated target fails then shipping restore (not qualification)
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -214,6 +221,7 @@ jobs:
 
   interruption-restore:
     name: M4 SIGKILL and fresh-process shipping recovery (not qualification)
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -279,6 +287,7 @@ jobs:
 
   backup-integrity:
     name: M5 sealed backup corruption refusal and tree equality (not qualification)
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:

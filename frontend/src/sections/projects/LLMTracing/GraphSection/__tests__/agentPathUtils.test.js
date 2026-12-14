@@ -32,7 +32,12 @@ describe("computeSankeyLayout Agent Path contract", () => {
         { source: "agent:root", target: "tool:lookup", transition_count: 99 },
       ],
       path_edges: [
-        { source: "tool:lookup", target: "llm:answer", transition_count: 7 },
+        {
+          source: "tool:lookup",
+          target: "llm:answer",
+          transition_count: 7,
+          ordering_basis: "observed_start_order",
+        },
       ],
     });
 

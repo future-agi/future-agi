@@ -346,6 +346,36 @@ def generate_new_columns(
             cell.save()
 
 
+def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
+    """Return ``kb_id`` as a string if the dataset's workspace can use it.
+
+    Checks against the dataset's stored organization and workspace, since the
+    knowledge base may have been deleted or moved after the job was queued.
+    Returns ``None`` when no knowledge base was selected and raises
+    ``KnowledgeBaseUnavailable`` when the selected one cannot be used.
+    """
+    if not kb_id:
+        return None
+
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        resolve_scoped_knowledge_base,
+    )
+
+    dataset = Dataset.no_workspace_objects.filter(
+        id=dataset_id,
+        organization_id=organization_id,
+    ).first()
+    if dataset is None:
+        raise KnowledgeBaseUnavailable()
+    kb = resolve_scoped_knowledge_base(
+        kb_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
+    )
+    return str(kb.pk)
+
+
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
@@ -356,6 +386,10 @@ def create_synthetic_dataset(
 ):
     try:
         organization = Organization.objects.get(id=organization_id)
+        # Check the knowledge base before any task state, agent or retrieval.
+        kb_id = _dataset_knowledge_base_id(
+            validated_data.get("kb_id"), dataset_id, organization.id
+        )
 
         # If no request_uuid provided, try to get it from the task manager
         task_manager = SyntheticTaskManager()
@@ -417,7 +451,6 @@ def create_synthetic_dataset(
             },
             "batch_size": validated_data["num_rows"],
         }
-        kb_id = validated_data.get("kb_id", None)
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
@@ -447,7 +480,9 @@ def create_synthetic_dataset(
                     count_text_tokens(str(value)) if count_text_tokens else 0
                 )
 
-        rows = list(Row.objects.filter(dataset=dataset))
+        rows = list(
+            Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
+        )
 
         if len(rows) < synthetic_df.shape[0]:
             logger.error(
@@ -464,6 +499,7 @@ def create_synthetic_dataset(
                 column = Column.objects.get(
                     name=column_name,
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 for df_index in range(min(synthetic_df.shape[0], len(rows))):
@@ -471,7 +507,10 @@ def create_synthetic_dataset(
                         value = synthetic_df.iloc[df_index][column_name]
 
                         cell = Cell.objects.get(
-                            dataset=dataset, column=column, row=rows[df_index]
+                            dataset=dataset,
+                            column=column,
+                            row=rows[df_index],
+                            deleted=False,
                         )
 
                         cell.value = value
@@ -500,6 +539,12 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        dataset.dataset_config = (
+            dict(dataset.dataset_config)
+            if isinstance(dataset.dataset_config, dict)
+            else {}
+        )
+        dataset.dataset_config.pop("synthetic_generation_error", None)
         dataset.dataset_config.update({"eval_recommendations": recommend_evals})
         dataset.save()
 
@@ -574,13 +619,42 @@ def create_synthetic_dataset(
 
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
-        try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset.status = StatusType.FAILED.value
-            dataset.save()
-        except Exception as inner_e:
-            logger.error(f"Error updating dataset status: {str(inner_e)}")
+        mark_synthetic_dataset_failed(dataset_id, str(e))
         raise e
+
+
+def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
+    """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
+    reason = str(error_message or "Synthetic dataset generation failed")
+    try:
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.FAILED.value)
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": reason},
+        )
+        dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+        if dataset is not None:
+            config = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            config["synthetic_generation_error"] = reason
+            dataset.dataset_config = config
+            dataset.save(update_fields=["dataset_config", "updated_at"])
+    except Exception:
+        logger.exception(
+            "synthetic_dataset_failure_state_update_failed",
+            dataset_id=str(dataset_id),
+        )
 
 
 def _file_metadata_with_error(metadata, error):

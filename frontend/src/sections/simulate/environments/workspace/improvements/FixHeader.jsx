@@ -4,7 +4,6 @@ import { useLocation } from "react-router-dom";
 import {
   Box,
   Button,
-  Chip,
   FormControlLabel,
   IconButton,
   Link,
@@ -16,6 +15,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -81,10 +81,10 @@ function StopControl({ fix }) {
         title={`Stop ${fixName(fix)}?`}
         content={
           <Stack spacing={1}>
-            <Typography sx={{ typography: "s2" }}>
+            <Typography sx={{ typography: "s1" }}>
               {stopSummary(fix)}
             </Typography>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
               Stopping ends the search without picking a candidate. The current
               version stays. The candidates that ran stay on this page; nothing
               more is spent.
@@ -184,7 +184,7 @@ function originHref(fix, origin, envId, runTestId) {
 // The design's epoch header (ImprovementRunsView): the environment, then the epoch,
 // and below it the versions and where it came from, in words. Everything comes from
 // the epoch's own read, so a reload or a shared link keeps it.
-export default function FixHeader({ fix, runTestId, actions }) {
+export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
   // The epoch's own environment, so the crumbs and the name it shows agree.
   const envId = fix.environment_id;
   const location = useLocation();
@@ -272,10 +272,10 @@ export default function FixHeader({ fix, runTestId, actions }) {
           </Typography>
           <FixStatusChip state={displayState(fix)} />
           {disposition && (
-            <Chip
-              size="small"
-              variant="outlined"
+            <StatusBadge
+              status={fix.closed_as || "neutral"}
               label={disposition}
+              size="sm"
               data-testid="epoch-disposition-chip"
             />
           )}
@@ -310,12 +310,17 @@ export default function FixHeader({ fix, runTestId, actions }) {
               {origin.label}
             </Box>
           )}
+          {fix.request?.proposer_model ? (
+            <Box component="span" data-testid="epoch-proposer-model">
+              {` · Proposer: ${fix.request.proposer_model}`}
+            </Box>
+          ) : null}
         </Typography>
       </Box>
       <Stack direction="row" spacing={1} alignItems="center">
         <NotifyControl fix={fix} />
         <StopControl fix={fix} />
-        <EpochMoreMenu fix={fix} />
+        <EpochMoreMenu fix={fix} onOpenLogs={onOpenLogs} />
         {actions}
       </Stack>
     </Stack>
@@ -327,4 +332,5 @@ FixHeader.propTypes = {
   // The environment's run list id: a run's page needs it.
   runTestId: PropTypes.string,
   actions: PropTypes.node,
+  onOpenLogs: PropTypes.func,
 };

@@ -9,24 +9,39 @@ name: Frontend image CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the image build and tests, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [dev, main, "release/*"]
     paths:
       - "frontend/docker-entrypoint.sh"
       - "frontend/Dockerfile"
       - "frontend/frontend-healthcheck.sh"
+      - "frontend/index.html"
       - "frontend/nginx*.conf*"
+      - "frontend/package.json"
+      - "frontend/scripts/check-frontend-imports.mjs"
       - "frontend/security-headers.conf"
+      - "frontend/src/**"
       - "frontend/tests/image/**"
+      - "frontend/vite.config.js"
+      - "frontend/yarn.lock"
       - ".github/workflows/frontend-image-ci.yml"
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/*"]
     paths:
       - "frontend/docker-entrypoint.sh"
       - "frontend/Dockerfile"
       - "frontend/frontend-healthcheck.sh"
+      - "frontend/index.html"
       - "frontend/nginx*.conf*"
+      - "frontend/package.json"
+      - "frontend/scripts/check-frontend-imports.mjs"
       - "frontend/security-headers.conf"
+      - "frontend/src/**"
       - "frontend/tests/image/**"
+      - "frontend/vite.config.js"
+      - "frontend/yarn.lock"
       - ".github/workflows/frontend-image-ci.yml"
   workflow_dispatch:
 
@@ -39,6 +54,7 @@ concurrency:
 
 jobs:
   entrypoint-image:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -48,6 +64,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Verify frontend import and export integrity
+        run: node frontend/scripts/check-frontend-imports.mjs
       - name: Build the frontend image
         run: docker build --progress=plain -t futureagi/frontend:ci frontend
       - name: Entrypoint tests in the real image

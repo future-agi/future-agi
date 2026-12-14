@@ -20,18 +20,23 @@ import (
 // an OpenAI-format provider, for an org that has the cache enabled.
 func semanticCacheServer(t *testing.T, up *httptest.Server) *Server {
 	t.Helper()
+	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
+	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+	return cacheTestServer(t, up, plugin, 0)
+}
+
+func cacheTestServer(t *testing.T, up *httptest.Server, plugin *cacheplugin.Plugin, orgTTL int) *Server {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: "sk-agentcc-cached", Owner: "user", KeyType: "internal", Metadata: map[string]string{"org_id": "org-cache"}}}
 	tenantStore := tenant.NewStore()
-	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, DefaultTTL: orgTTL}})
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 	providerRegistry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("creating registry: %v", err)
 	}
-	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
-	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
 	srv := New(cfg, "", providerRegistry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
 	srv.ready.Store(true)
 	return srv

@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { forwardRef, useRef, useState } from "react";
-import { Box, Stack, Typography, Button, Checkbox } from "@mui/material";
+import { Box, Chip, Stack, Typography, Button, Checkbox } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -11,6 +11,7 @@ import { SCENARIOS_COPY } from "./scenarios.constants";
 export default function SelectionBar({
   count,
   trials = 1,
+  lockedRepeats = null,
   onTrialsChange,
   onRun,
   runBlockedReason,
@@ -34,7 +35,10 @@ export default function SelectionBar({
   const hasOrganiseActions = Boolean(
     onSuite || onTag || onBulkValidate || onPromote || onArchive,
   );
-  const k = Math.max(1, Math.min(20, Number(trials) || 1));
+  const k =
+    lockedRepeats != null && lockedRepeats > 0
+      ? lockedRepeats
+      : Math.max(1, Math.min(20, Number(trials) || 1));
   const totalRuns = count * k;
   const estSeconds = totalRuns * 10;
   const timeHint =
@@ -215,13 +219,32 @@ export default function SelectionBar({
             </CustomTooltip>
           ))}
 
-        {onTrialsChange && (
-          <TrialsPicker
-            trials={k}
-            onChange={onTrialsChange}
-            scenarioCount={count}
-            composition={composition}
-          />
+        {/* TRIALS — reliability dial (locked for public benchmarks) */}
+        {lockedRepeats != null && lockedRepeats > 0 ? (
+          <CustomTooltip
+            show
+            arrow
+            size="small"
+            title={`Repeats locked at ${lockedRepeats} by benchmark release`}
+          >
+            <span>
+              <Chip
+                size="small"
+                variant="outlined"
+                icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
+              />
+            </span>
+          </CustomTooltip>
+        ) : (
+          onTrialsChange && (
+            <TrialsPicker
+              trials={k}
+              onChange={onTrialsChange}
+              scenarioCount={count}
+              composition={composition}
+            />
+          )
         )}
 
         {onRun ? (
@@ -239,7 +262,10 @@ export default function SelectionBar({
           </CustomTooltip>
         ) : runBlockedReason ? (
           <CustomTooltip show arrow size="small" title={runBlockedReason}>
-            <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", flexShrink: 0 }}
+            >
               <RunButton label={runLabel} disabled />
             </Box>
           </CustomTooltip>
@@ -304,6 +330,7 @@ RunButton.propTypes = {
 SelectionBar.propTypes = {
   count: PropTypes.number.isRequired,
   trials: PropTypes.number,
+  lockedRepeats: PropTypes.number,
   onTrialsChange: PropTypes.func,
   onRun: PropTypes.func,
   runBlockedReason: PropTypes.string,

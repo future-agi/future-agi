@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from simulate.credential_validation import user_agent_env_names
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
@@ -30,6 +31,10 @@ from simulate.serializers.response.agent_definition import (
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
+from simulate.services.harness_provider import (
+    request_organization,
+    request_workspace,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
     ProductionProjectConflict,
@@ -37,6 +42,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
 )
+from simulate.views.scoping import request_read_scope
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -69,13 +75,13 @@ class _ConnectView(APIView):
 
     @staticmethod
     def _scope(request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        workspace = getattr(request, "workspace", None) or getattr(
-            request.user, "workspace", None
-        )
-        return organization, workspace
+        """The caller's organization and the workspace resolved for the request."""
+        organization = request_organization(request)
+        if organization is None:
+            raise HostedHarnessError(
+                "organization_not_found", "Organization not found", status_code=404
+            )
+        return organization, request_workspace(request)
 
 
 def _with_connected(scan: AgentScan, agents: list) -> list:
@@ -86,13 +92,22 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
         scan.source or {},
         agents,
     )
-    return [
-        {
-            **found,
-            "connected_agent_id": (connected[0].id if connected is not None else None),
-        }
-        for found, connected in zip(agents, matches, strict=True)
-    ]
+    enriched = []
+    for found, connected in zip(agents, matches, strict=True):
+        env_names, required_env_names = user_agent_env_names(
+            found.get("env_names") or (), found.get("required_env_names") or ()
+        )
+        enriched.append(
+            {
+                **found,
+                "env_names": env_names,
+                "required_env_names": required_env_names,
+                "connected_agent_id": (
+                    connected[0].id if connected is not None else None
+                ),
+            }
+        )
+    return enriched
 
 
 def _scan_body(scan: AgentScan) -> dict:
@@ -158,10 +173,13 @@ class AgentScanDetailView(_ConnectView):
         },
     )
     def get(self, request, scan_id, *args, **kwargs):
-        organization, workspace = self._scope(request)
-        scan = AgentScan.no_workspace_objects.filter(
-            id=scan_id, organization=organization, workspace=workspace
-        ).first()
+        scope = request_read_scope(request)
+        scan = None
+        if scope is not None:
+            organization, in_workspace = scope
+            scan = AgentScan.no_workspace_objects.filter(
+                in_workspace, id=scan_id, organization=organization
+            ).first()
         if scan is None:
             raise HostedHarnessError(
                 "scan_not_found", "Scan not found", status_code=404
@@ -186,10 +204,20 @@ class AgentConnectView(_ConnectView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import staged_credential_files
+        from simulate.services.harness_credentials import request_scope
+
         organization, workspace = self._scope(request)
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        staged = data.pop("files", None)
+        secret_files = None
+        if staged:
+            scope_org, scope_workspace = request_scope(request)
+            secret_files = staged_credential_files(
+                scope_org, staged, workspace=scope_workspace
+            )
         project_selection = extract_project_selection(data, request.data)
         for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
             data.pop(field_name, None)
@@ -200,6 +228,7 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            secret_files=secret_files,
             project_selection=project_selection,
         )
         body = {

@@ -25,6 +25,7 @@ import time
 
 import pytest
 from django.core.cache import cache
+from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 
 from mcp_server.oauth_provider import (
@@ -52,10 +53,19 @@ def _clear_cache():
 @pytest.fixture(autouse=True)
 def _principals_active(monkeypatch):
     # These tests pin the provider's storage behaviour with synthetic ids and
-    # no database. The check that a token's user and membership are still
-    # active is covered against real rows in test_oauth_active_principal.py.
+    # no database. Real account, workspace and connection revocation checks are
+    # covered against PostgreSQL rows in test_oauth_active_principal.py and
+    # test_oauth_revocation_enforcement.py.
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._workspace_and_connection_is_active",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._grant_connection",
+        lambda *args, **kwargs: ("connection-1", "gen-1", None),
     )
     monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
 
@@ -66,11 +76,17 @@ def provider():
 
 
 @pytest.fixture
-def client():
+def client_info():
     return OAuthClientInformationFull(
         client_id=CLIENT_ID,
         redirect_uris=["https://app.example.com/callback"],
     )
+
+
+@pytest.fixture
+async def client(provider, client_info):
+    await provider.register_client(client_info)
+    return client_info
 
 
 @pytest.fixture
@@ -136,15 +152,17 @@ class TestProviderInit:
 
 
 class TestClientRegistration:
-    async def test_register_then_get_round_trip(self, provider, client):
-        await provider.register_client(client)
+    async def test_register_then_get_round_trip(self, provider, client_info):
+        await provider.register_client(client_info)
         loaded = await provider.get_client(CLIENT_ID)
 
         assert loaded is not None
         assert loaded.client_id == CLIENT_ID
 
-    async def test_register_persists_under_the_client_prefix(self, provider, client):
-        await provider.register_client(client)
+    async def test_register_persists_under_the_client_prefix(
+        self, provider, client_info
+    ):
+        await provider.register_client(client_info)
         assert cache.get(f"{CLIENT_PREFIX}{CLIENT_ID}") is not None
 
     async def test_get_unknown_client_returns_none(self, provider):
@@ -281,6 +299,17 @@ class TestLoadRefreshToken:
 
 
 class TestExchangeRefreshToken:
+    async def test_rotation_does_not_restore_an_expired_client(self, provider, client):
+        rt = _refresh()
+        _store_refresh(rt)
+        cache.delete(f"{CLIENT_PREFIX}{CLIENT_ID}")
+
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, rt, ["read"])
+
+        assert refused.value.error == "invalid_grant"
+        assert await provider.get_client(CLIENT_ID) is None
+
     async def test_old_refresh_token_is_rotated_out(self, provider, client):
         rt = _refresh()
         _store_refresh(rt)
@@ -288,7 +317,13 @@ class TestExchangeRefreshToken:
         token = await provider.exchange_refresh_token(client, rt, ["read"])
 
         assert cache.get(f"{REFRESH_PREFIX}{rt.token}") is None
-        assert await provider.load_refresh_token(client, rt.token) is None
+        # The old token still loads from its spent record (so /revoke can end
+        # its grant), but it can no longer be exchanged.
+        spent = await provider.load_refresh_token(client, rt.token)
+        assert spent is not None and spent.spent
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, spent, ["read"])
+        assert refused.value.error == "invalid_grant"
         assert token.refresh_token != rt.token
 
     async def test_new_refresh_token_is_usable(self, provider, client):

@@ -1,10 +1,13 @@
-import { useCallback, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import PropTypes from "prop-types";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import useEnvironmentsTab from "./hooks/useEnvironmentsTab";
+import useSimulationAccess from "./hooks/useSimulationAccess";
+import ViewerLock from "./components/ViewerLock";
 import { resetEnvironmentsEntryState } from "./store/useEnvironmentsStore";
 import MyEnvironmentsTab from "./MyEnvironmentsTab";
 import { useMyEnvironments } from "src/api/simulate-environments/environments";
@@ -12,7 +15,13 @@ import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
 import { BUILD_PARAM } from "./buildDrawer/buildDraft";
+import {
+  CATALOGUE_VIEW_VALUE,
+  exitCatalogueParams,
+} from "./catalogue/catalogueParams";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
+import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
+import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
 import {
   readReturnToIssue,
   saveReturnToIssue,
@@ -31,15 +40,7 @@ const TAB_PANELS = {
   [ENTRY_TAB.PERSONAS]: PersonasTab,
 };
 
-// "My Environments 37": how many there are in all, from the unfiltered first
-// page. It shares the list's query while the list shows that page; on a
-// filtered or later page, or on Personas, it is its own request and polls
-// like the list while anything is building.
-function MyEnvironmentsLabel() {
-  const { data, isSuccess } = useMyEnvironments({
-    page: 0,
-    pageSize: DEFAULT_PAGE_SIZE,
-  });
+function MyEnvironmentsLabel({ total, isSuccess }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} component="span">
       <span>My environments</span>
@@ -51,18 +52,53 @@ function MyEnvironmentsLabel() {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {data?.total ?? 0}
+          {total}
         </Box>
       )}
     </Stack>
   );
 }
+MyEnvironmentsLabel.propTypes = {
+  total: PropTypes.number,
+  isSuccess: PropTypes.bool,
+};
 
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
+  const { canEdit } = useSimulationAccess();
+  const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
+  const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
+  const drawerOpen = buildWay !== null || isCatalogueView;
+  // "My Environments 37": how many there are in all, from the unfiltered first
+  // page. It shares the list's query while the list shows that page; on a
+  // filtered or later page, or on Personas, it is its own request and polls
+  // like the list while anything is building.
+  const myEnvironments = useMyEnvironments({
+    page: 0,
+    pageSize: DEFAULT_PAGE_SIZE,
+  });
+  const totalEnvironments = myEnvironments.data?.total ?? 0;
+  // When My environments is empty, the build catalog renders directly inside the
+  // tab so the top-right Build environment CTA is hidden until the first
+  // environment exists.
+  const hideHeaderBuildButton =
+    tab === ENTRY_TAB.MY &&
+    (myEnvironments.data !== undefined
+      ? totalEnvironments === 0
+      : !myEnvironments.isError);
+  const [initialContainerImage, setInitialContainerImage] = useState(
+    () => location.state?.initialContainerImage || null,
+  );
+
+  useEffect(() => {
+    if (location.state?.initialContainerImage) {
+      setInitialContainerImage(location.state.initialContainerImage);
+    }
+  }, [location.key, location.state]);
 
   const setBuildWay = useCallback(
     (next) =>
@@ -72,6 +108,47 @@ export default function EnvironmentsHome() {
           if (next === null) q.delete(BUILD_PARAM);
           else q.set(BUILD_PARAM, next);
           return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const openCatalogue = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const q = new URLSearchParams(current);
+          q.delete(BUILD_PARAM);
+          q.set("view", CATALOGUE_VIEW_VALUE);
+          q.set("from", "build");
+          return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const backToBuild = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.set(BUILD_PARAM, "");
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const closeDrawer = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.delete(BUILD_PARAM);
+          return next;
         },
         { replace: true },
       ),
@@ -151,15 +228,39 @@ export default function EnvironmentsHome() {
             : ENVIRONMENTS_HEADER.subtitle
         }
         actions={
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-            onClick={() => setBuildWay("")}
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
           >
-            Build environment
-          </Button>
+            <ViewerLock locked={!canEdit} title={BENCHMARK_COPY.viewerImport}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!canEdit}
+                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                onClick={() => setImportOpen(true)}
+                sx={{ color: "text.primary", borderColor: "divider" }}
+              >
+                {BENCHMARK_COPY.importButton}
+              </Button>
+            </ViewerLock>
+            {!hideHeaderBuildButton && (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={
+                  <Iconify icon="solar:add-circle-linear" width={14} />
+                }
+                onClick={() => setBuildWay("")}
+              >
+                Build environment
+              </Button>
+            )}
+          </Stack>
         }
       />
 
@@ -179,7 +280,12 @@ export default function EnvironmentsHome() {
           <Tab
             value={ENTRY_TAB.MY}
             disableRipple
-            label={<MyEnvironmentsLabel />}
+            label={
+              <MyEnvironmentsLabel
+                total={totalEnvironments}
+                isSuccess={myEnvironments.isSuccess}
+              />
+            }
             sx={TAB_SX}
           />
           <Tab
@@ -191,13 +297,31 @@ export default function EnvironmentsHome() {
         </Tabs>
       </Box>
 
-      <TabPanel onBuild={() => setBuildWay("")} />
-      <BuildEnvironmentDrawer
-        open={buildWay !== null}
-        way={buildWay}
-        onWayChange={setBuildWay}
-        onClose={() => setBuildWay(null)}
+      <TabPanel
+        onBuild={() => setBuildWay("")}
+        onPickWay={setBuildWay}
+        onBrowseCatalogue={openCatalogue}
+        drawerOpen={drawerOpen}
       />
+      <BuildEnvironmentDrawer
+        open={drawerOpen}
+        way={buildWay}
+        catalogueOpen={isCatalogueView}
+        onWayChange={setBuildWay}
+        onBrowseCatalogue={openCatalogue}
+        onBackFromCatalogue={backToBuild}
+        initialContainerImage={buildWay !== null ? initialContainerImage : null}
+        onClose={() => {
+          setInitialContainerImage(null);
+          closeDrawer();
+        }}
+      />
+      {importOpen && (
+        <ImportBenchmarkDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Box>
   );
 }

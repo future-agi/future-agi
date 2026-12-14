@@ -1234,6 +1234,38 @@ def test_a_hosted_trial_is_read_from_the_calls_own_job(
     assert reader.hosted_trial(_call(execution, scenario)) is None
 
 
+@pytest.mark.django_db
+def test_trial_less_calls_share_one_registration_lookup(
+    organization, workspace, execution, scenario
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    job = _job(organization, workspace)
+    registered = HostedHarnessScenario.no_workspace_objects.create(
+        job=job, scenario_key="registered", name="Registered"
+    )
+    calls = [_call(execution, scenario) for _ in range(6)]
+    registered.call_execution = calls[1]
+    registered.save()
+    shared = {}
+
+    with CaptureQueriesContext(connection) as queries:
+        trials = [reader.hosted_trial(call, shared=shared) for call in calls]
+
+    assert [trial and trial.scenario_key for trial in trials] == [
+        None,
+        "registered",
+        None,
+        None,
+        None,
+        None,
+    ]
+    # One trial-row lookup per call, then one registration query and one attempts
+    # count for the run; a lookup per call would make it 12 or more.
+    assert len(queries) <= len(calls) + 2, [q["sql"] for q in queries]
+
+
 class _Stored:
     def __init__(self, body):
         self.body = body

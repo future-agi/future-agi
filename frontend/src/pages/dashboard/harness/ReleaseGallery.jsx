@@ -22,6 +22,7 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { benchmarkReleaseFromApi } from "src/api/harness/publicBenchmarks.adapters";
 import {
   createHarnessAdaptation,
   createHarnessHostedAgent,
@@ -359,14 +360,26 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
   const tools = release.tools || [];
   const parameters = release.policy?.parameters || [];
   const rules = release.policy?.agent_rules || [];
+  const benchmarkRelease = benchmarkReleaseFromApi(release.benchmark_release);
+  const isPublicBenchmark = Boolean(
+    benchmarkRelease || release.source === "public_benchmark",
+  );
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
+        >
           <Typography variant="subtitle1" sx={{ flex: 1 }} noWrap>
             {release.name}
           </Typography>
-          {release.system ? (
+          {isPublicBenchmark ? (
+            <Chip size="small" variant="outlined" label="Public benchmark" />
+          ) : release.system ? (
             <Chip size="small" label="Future AGI" />
           ) : (
             <Chip
@@ -374,6 +387,14 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
               color="primary"
               variant="outlined"
               label="Yours"
+            />
+          )}
+          {benchmarkRelease?.isSubset && benchmarkRelease.subsetLabel && (
+            <Chip
+              size="small"
+              color="warning"
+              variant="outlined"
+              label={benchmarkRelease.subsetLabel}
             />
           )}
           {release.parent && (

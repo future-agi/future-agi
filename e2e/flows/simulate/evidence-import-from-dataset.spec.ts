@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
@@ -116,9 +117,7 @@ test(
     // Seeding + nine UI_READY browser steps (grid, two ticks, dialog, drawer, settings,
     // drafting, strip, review).
     test.setTimeout(480_000);
-    // Hex, not base 36 or decimal: the redaction model reads base-36 letter runs as names and
-    // 13-digit runs as phone numbers, which would add findings the assertion below does not expect.
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const asks = [`e2e-ask-${suffix}-a`, `e2e-ask-${suffix}-b`];
     const decoy = `e2e-decoy-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
