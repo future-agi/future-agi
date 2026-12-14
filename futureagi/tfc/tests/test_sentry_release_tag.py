@@ -19,14 +19,17 @@ def test_resolve_sentry_release_falls_back_to_service_version(monkeypatch):
 
 
 def test_resolve_sentry_release_precedence_and_empty_fallthrough(monkeypatch):
-    """Precedence is APP_VERSION -> GIT_SHA -> SERVICE_VERSION -> 'unknown', ignoring blanks."""
+    """Blanks are skipped; an image version (SERVICE_VERSION) beats GIT_SHA and
+    APP_VERSION beats both, as tfc/tests/test_sentry_release.py pins."""
+    for var in ("SENTRY_RELEASE", "FUTURE_AGI_VERSION"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("APP_VERSION", "   ")
     monkeypatch.setenv("GIT_SHA", "")
     monkeypatch.setenv("SERVICE_VERSION", "1.64.2")
     assert sentry_mod._resolve_sentry_release() == "1.64.2"
 
     monkeypatch.setenv("GIT_SHA", "abc1234")
-    assert sentry_mod._resolve_sentry_release() == "abc1234"
+    assert sentry_mod._resolve_sentry_release() == "1.64.2"
 
     monkeypatch.setenv("APP_VERSION", "2.0.0")
     assert sentry_mod._resolve_sentry_release() == "2.0.0"
