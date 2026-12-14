@@ -25,6 +25,17 @@ _RUN_CONFIG_DEFAULTS: dict = {
 }
 
 
+def instance_description_from_config(config) -> str:
+    """Instance note stored beside mapping/reason_column on UserEvalMetric.config.
+
+    UserEvalMetric has no description column. The runtime config JSON already
+    persists instance-specific values, and add/edit serializers accept that
+    object as-is. Template description stays on EvalTemplate.description.
+    """
+    raw = (config or {}).get("description", "")
+    return raw if isinstance(raw, str) else ""
+
+
 def build_run_config_view(eval_config) -> dict:
     from model_hub.services.error_localizer_service import error_localizer_enabled
 
@@ -332,6 +343,9 @@ def build_user_eval_list_items(
             "eval_required_keys": (template.config or {}).get("required_keys", []),
             "eval_template_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(
+                user_eval.config
+            ),
             "config": user_eval.config or {},
             "model": run_config_raw.get("model")
             or (user_eval.config or {}).get("config", {}).get("model", ""),

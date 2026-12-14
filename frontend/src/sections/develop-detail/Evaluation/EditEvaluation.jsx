@@ -9,6 +9,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useSearchParams } from "react-router-dom";
 import EvalPickerDrawer from "src/sections/common/EvalPicker/EvalPickerDrawer";
 import { enqueueSnackbar } from "notistack";
+import { readInstanceDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const EditEvaluation = ({
   module = "dataset-update",
@@ -118,6 +119,7 @@ const EditEvaluation = ({
       // edit form pre-fills with the correct name and the edit endpoint
       // receives the right value.
       name: evalConfig.name,
+      instance_description: readInstanceDescription(evalConfig),
       evalType: evalConfig.eval_type || evalConfig.evalType,
       // API returns saved model as selected_model; fall back to model field
       model: evalConfig.selected_model || evalConfig.model,
@@ -166,6 +168,7 @@ const EditEvaluation = ({
       config: {
         mapping: cfg.mapping || {},
         config: cfg.config || {},
+        description: cfg.description ?? "",
         ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
       },
       // Experiment evals have source_id=experiment.id, not dataset_id.
