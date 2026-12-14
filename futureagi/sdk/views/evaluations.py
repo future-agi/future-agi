@@ -279,6 +279,14 @@ class StandaloneEvalView(APIView):
                     )
                 new_config = value
 
+            from tfc.ee_gates import turing_oss_gate_response
+
+            gate_response = turing_oss_gate_response(
+                "protect_flash" if protect_flash else "protect"
+            )
+            if gate_response is not None:
+                return gate_response
+
             output_entries = [{"evaluations": []}]
             properties = get_mixpanel_properties(
                 user=request.user,
@@ -678,6 +686,16 @@ class StandaloneEvalView_v2(APIView):
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
+
+            from tfc.ee_gates import turing_oss_gate_for_template
+
+            gate_response = turing_oss_gate_for_template(
+                model,
+                template_id=eval_template.id,
+                eval_type=getattr(eval_template, "eval_type", None),
+            )
+            if gate_response is not None:
+                return gate_response
 
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)
