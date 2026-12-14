@@ -229,11 +229,13 @@ def test_put_image_bytes_stores_under_the_slot_key():
     from model_hub._compat.ext_symbols import put_image_bytes
 
     client = MagicMock()
-    with patch("tfc.utils.storage.get_storage_client", return_value=client), patch(
-        "tfc.utils.storage.ensure_bucket"
-    ), patch(
-        "tfc.utils.storage.get_object_url",
-        side_effect=lambda bucket, key: f"https://store/{bucket}/{key}",
+    with (
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch("tfc.utils.storage.ensure_bucket"),
+        patch(
+            "tfc.utils.storage.get_object_url",
+            side_effect=lambda bucket, key: f"https://store/{bucket}/{key}",
+        ),
     ):
         url = put_image_bytes(b"abc", "image/png", "images/d/s/token")
     kwargs = client.put_object.call_args.kwargs

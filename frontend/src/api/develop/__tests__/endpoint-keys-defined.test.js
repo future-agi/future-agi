@@ -30,7 +30,9 @@ const wrapper = ({ children }) =>
   React.createElement(
     QueryClientProvider,
     {
-      client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      client: new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      }),
     },
     children,
   );

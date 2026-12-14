@@ -3,7 +3,13 @@ import { render, screen } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
-const stub = (id) => ({ default: () => <div data-testid={id} /> });
+const { stub } = vi.hoisted(() => ({
+  stub: (id) => ({
+    default: function Stub() {
+      return React.createElement("div", { "data-testid": id });
+    },
+  }),
+}));
 vi.mock("../Versions/AsOfBanner", () => stub("as-of-banner"));
 vi.mock("../Versions/PendingChangesBar", () => stub("pending-changes"));
 vi.mock("../Versions/RestoreVersionDialog", () => stub("restore-dialog"));
@@ -32,7 +38,9 @@ describe("Data tab layout", () => {
   it("does not offer the eval task bridge, whose attach route is not served", () => {
     render(
       <MemoryRouter
-        initialEntries={["/dashboard/develop/0f6c9b8e-6a0e-4b8f-9d6c-2d3c1b0a9e11"]}
+        initialEntries={[
+          "/dashboard/develop/0f6c9b8e-6a0e-4b8f-9d6c-2d3c1b0a9e11",
+        ]}
       >
         <Routes>
           <Route
