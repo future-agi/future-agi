@@ -12429,9 +12429,13 @@ export type EvalTemplateDetailResponseResultApiChoiceScores = {
   [key: string]: unknown;
 };
 
-export type EvalTemplateDetailResponseResultApiChoices = {
-  [key: string]: unknown;
-};
+/**
+ * Template choices as a list, an object, or null.
+ */
+export type EvalTemplateDetailResponseResultApiChoices =
+  | unknown[]
+  | { [key: string]: unknown }
+  | null;
 
 export type EvalTemplateDetailResponseResultApiConfig = {
   [key: string]: unknown;
@@ -12453,6 +12457,7 @@ export interface EvalTemplateDetailResponseResultApi {
   output_type: string;
   pass_threshold: number;
   choice_scores?: EvalTemplateDetailResponseResultApiChoiceScores;
+  /** Template choices as a list, an object, or null. */
   choices?: EvalTemplateDetailResponseResultApiChoices;
   multi_choice: boolean;
   code?: string;
