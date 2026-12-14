@@ -19,6 +19,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+)
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
@@ -1362,6 +1366,10 @@ class AgentccGatewayViewSet(ViewSet):
                 or provider_name,
             }
             # What is left is stored, and read back, in plain text.
+            # The model-discovery keys are written by the server only.
+            defaults["extra_config"] = clear_discovery_result(
+                defaults["extra_config"]
+            )
             if secret_keys := secret_keys_in(defaults["extra_config"]):
                 return self._gm.bad_request(
                     "config cannot hold a key or other secret outside the "
@@ -1508,6 +1516,20 @@ class AgentccGatewayViewSet(ViewSet):
                     )
                     credentials.update(migrated)
                     defaults["extra_config"] = {**kept, **defaults["extra_config"]}
+                if not moves and cred is not None:
+                    # A save that keeps the destination keeps the stored
+                    # model listing; a move drops it (OME-1626).
+                    stored = (
+                        cred.extra_config if isinstance(cred.extra_config, dict) else {}
+                    )
+                    defaults["extra_config"] = {
+                        **defaults["extra_config"],
+                        **{
+                            k: v
+                            for k, v in stored.items()
+                            if k in DISCOVERY_EXTRA_CONFIG_KEYS
+                        },
+                    }
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )

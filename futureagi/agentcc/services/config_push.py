@@ -819,6 +819,13 @@ def _normalize_provider_credentials(provider_name, decrypted):
     return normalized, sorted(unsupported)
 
 
+# The provider model listing Model Hub stores in extra_config
+# (model_hub.services.gateway_provider_keys.DISCOVERY_EXTRA_CONFIG_KEYS).
+_MODEL_DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {"discovered_models", "models_catalog_authoritative"}
+)
+
+
 def _normalize_provider_extra_config(provider_name, extra_config):
     if not isinstance(extra_config, dict):
         return {}
@@ -829,6 +836,9 @@ def _normalize_provider_extra_config(provider_name, extra_config):
         if key in SECRET_FIELD_SPELLINGS:
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
+            continue
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
+            # Model Hub's stored model listing, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value

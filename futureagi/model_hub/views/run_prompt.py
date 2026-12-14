@@ -38,6 +38,7 @@ from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
 from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
+from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -81,7 +82,11 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
+from model_hub.models.api_key import (  # noqa: E402
+    DISCOVERY_CONFIG_KEYS,
+    ApiKey,
+    mask_key,
+)
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -390,7 +395,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if credential_error:
             raise _DisallowedProviderKeyFields(credential_error)
 
-        payload["config_json"] = config_json
+        # The model-discovery keys are written by the server only.
+        payload["config_json"] = {
+            k: v for k, v in config_json.items() if k not in DISCOVERY_CONFIG_KEYS
+        }
         payload["key"] = None
         return payload
 
@@ -545,6 +553,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    previous = (
+                        api_key.discovered_models
+                        if api_key is not None
+                        else ([], False)
+                    )
                     if api_key is None:
                         api_key = ApiKey(**lookup)
                     else:
@@ -562,6 +575,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
+            self._refresh_model_discovery(api_key, previous)
             return self._gm.success_response(
                 {
                     "id": str(api_key.id),
@@ -592,11 +606,67 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # here nor by the save signals that fill an empty workspace.
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
+        previous = serializer.instance.discovered_models
+        new_provider = serializer.validated_data.get("provider")
+        if new_provider and new_provider != serializer.instance.provider:
+            # The old provider's catalog does not describe the new one.
+            previous = ([], False)
+            instance = serializer.instance
+            instance.config_json = instance.actual_json or None
         if replaces_saved_key(self.request.data):
             # A replaced key starts healthy; a metadata-only edit keeps state.
             serializer.save(**cleared_auth_state())
         else:
             serializer.save()
+        self._refresh_model_discovery(serializer.instance, previous)
+
+    @staticmethod
+    def _refresh_model_discovery(api_key, previous):
+        """List the provider's models with the saved key and store them on it
+        (OME-1626). A save rewrites config_json, so when the listing fails or
+        does not apply, the listing stored before the save is put back: a
+        failed discovery never clears a stored list."""
+        from model_hub.services.gateway_provider_keys import (
+            refresh_native_key_discovery,
+        )
+
+        if refresh_native_key_discovery(api_key):
+            return True
+        previous_models, previous_authoritative = previous
+        if previous_models and not api_key.discovered_models[0]:
+            try:
+                api_key.record_discovered_models(
+                    previous_models, authoritative=previous_authoritative
+                )
+            except Exception as exc:  # noqa: BLE001 - never fail the save
+                logger.warning(
+                    "native_key_model_discovery_not_restored",
+                    error_type=type(exc).__name__,
+                )
+        return False
+
+    @swagger_auto_schema(
+        responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    )
+    @action(detail=True, methods=["post"], url_path="refresh-models")
+    def refresh_models(self, request, *args, **kwargs):
+        """Refresh the models this saved native key can use from the
+        provider's model listing. Answers whether a listing was stored."""
+        instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        refreshed = self._refresh_model_discovery(instance, instance.discovered_models)
+        models, authoritative = instance.discovered_models
+        return self._gm.success_response(
+            {
+                "id": str(instance.id),
+                "provider": instance.provider,
+                "refreshed": refreshed,
+                "models_count": len(models),
+                "models_catalog_authoritative": authoritative,
+            }
+        )
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
@@ -3395,6 +3465,15 @@ class LiteLLMModelListView(APIView):
                         ),
                         None,
                     )
+                    if matched_model is None:
+                        matched_model = model_manager.find_hidden_model(
+                            canonical_name
+                        )
+            if matched_model is None:
+                # A saved prompt, experiment or eval naming an id hidden from
+                # new choices (retired, or no longer listed by the provider)
+                # still opens with its model shown.
+                matched_model = model_manager.find_hidden_model(model_name)
             available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed

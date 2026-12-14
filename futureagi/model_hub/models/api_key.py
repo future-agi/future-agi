@@ -50,6 +50,16 @@ def mask_key(key):
         return key
 
 
+# Server-written model discovery keys kept in ``ApiKey.config_json`` next to
+# any JSON credentials (OME-1626). They are never credentials: ``actual_json``
+# leaves them out, and only ``record_discovered_models`` writes them.
+DISCOVERED_MODELS_KEY = "models_list"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+DISCOVERY_CONFIG_KEYS = frozenset(
+    {DISCOVERED_MODELS_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+)
+
+
 class ApiKey(BaseModel):
     disable_auto_workspace_assignment = False
 
@@ -131,7 +141,38 @@ class ApiKey(BaseModel):
 
     @property
     def actual_json(self):
-        return self._actual_json
+        """The saved JSON credentials, without the server-written model
+        discovery keys (``DISCOVERY_CONFIG_KEYS``), which are not credentials."""
+        if not isinstance(self._actual_json, dict):
+            return self._actual_json
+        return {
+            k: v
+            for k, v in self._actual_json.items()
+            if k not in DISCOVERY_CONFIG_KEYS
+        }
+
+    @property
+    def discovered_models(self):
+        """``(model_ids, authoritative)`` the server last discovered with this key."""
+        cfg = self._actual_json if isinstance(self._actual_json, dict) else {}
+        models_list = cfg.get(DISCOVERED_MODELS_KEY)
+        if not isinstance(models_list, list):
+            return [], False
+        return models_list, bool(cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False))
+
+    def record_discovered_models(self, model_ids, authoritative=True):
+        """Store a successful, non-empty provider listing as this key's
+        authoritative catalog. Written with a single-column update so the key
+        itself, its scope and its auth state are left as they are."""
+        merged = {
+            **(self._actual_json if isinstance(self._actual_json, dict) else {}),
+            DISCOVERED_MODELS_KEY: list(model_ids),
+            MODELS_CATALOG_AUTHORITATIVE_KEY: bool(authoritative),
+        }
+        encrypted = self.encrypt_json(merged)
+        type(self)._base_manager.filter(pk=self.pk).update(config_json=encrypted)
+        self.config_json = encrypted
+        self._actual_json = merged
 
     @property
     def masked_actual_key(self):
