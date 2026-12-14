@@ -17,6 +17,7 @@ from uuid import UUID
 
 import yaml
 from django.db import transaction
+from django.db.models import Q, QuerySet
 
 from model_hub.models.skills_hub import HubSkill
 from model_hub.models.skills_hub_r3 import HubSkillIntakePlan, HubSkillIntakeReceipt
@@ -144,6 +145,43 @@ def _classify(
             item["status"] = "changed"
 
 
+def _root_plan_id(plan: HubSkillIntakePlan) -> str:
+    """The preview a plan was revised from, however many revisions ago."""
+    rows = plan.inventory.get("items") or []
+    return next(
+        (row["root_plan_id"] for row in rows if row.get("root_plan_id")), str(plan.pk)
+    )
+
+
+def _family_receipts(
+    principal: SkillPrincipal, plan: HubSkillIntakePlan
+) -> QuerySet[HubSkillIntakeReceipt]:
+    """Receipts on the plan, the preview it came from and every revision of it.
+
+    A package is reviewed once per upload; whichever plan of that upload publishes it
+    first is the only one that may.
+    """
+    root = _root_plan_id(plan)
+    family = HubSkillIntakePlan.objects.filter(
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
+        kind=KIND,
+    ).filter(Q(pk=root) | Q(inventory__items__contains=[{"root_plan_id": root}]))
+    return HubSkillIntakeReceipt.objects.filter(
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
+        plan__in=family,
+    )
+
+
+def _already_imported() -> SkillsHubError:
+    return SkillsHubError(
+        "item_already_imported",
+        "This package was already published from this review.",
+        status=409,
+    )
+
+
 @transaction.atomic
 def preview_upload_plan(
     *, principal: SkillPrincipal, uploads: list[tuple[str, bytes]]
@@ -252,6 +290,10 @@ def publish_upload_item(
         )
         recorded: dict = copy.deepcopy(prior.result)
         return recorded
+    # Another plan of the same upload (its preview, a revision of it or a sibling
+    # revision) already published this package.
+    if _family_receipts(principal, plan).filter(item_key=item_key).exists():
+        raise _already_imported()
     created = item["destination_id"] is None
     skill: HubSkill
     if created:
@@ -494,18 +536,11 @@ def revise_upload_plan(
     if any(key not in retained for key in keys):
         raise SkillsHubError("resource_not_found", "Package not found.", status=404)
     imported = set(
-        HubSkillIntakeReceipt.objects.filter(
-            plan=parent,
-            organization_id=principal.scope.organization_id,
-            workspace_id=principal.scope.workspace_id,
-        ).values_list("item_key", flat=True)
+        _family_receipts(principal, parent).values_list("item_key", flat=True)
     )
     if imported.intersection(keys):
-        raise SkillsHubError(
-            "item_already_imported",
-            "This package was already published from this review.",
-            status=409,
-        )
+        raise _already_imported()
+    root_plan_id = _root_plan_id(parent)
     for row in items:
         if row.get("name") is not None:
             _valid_new_name(row["name"])
@@ -536,6 +571,7 @@ def revise_upload_plan(
                 )
             renamed.add(item["key"])
         item["parent_plan_id"] = str(parent.pk)
+        item["root_plan_id"] = root_plan_id
         _describe(item)
         revised.append(item)
     others = [

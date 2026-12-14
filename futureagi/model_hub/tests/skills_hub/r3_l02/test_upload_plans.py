@@ -560,6 +560,53 @@ def test_revise_rename_rewrites_only_the_name_line(principal):
     assert error.value.code == "item_already_imported" and error.value.status == 409
 
 
+def test_one_reviewed_package_publishes_once_across_its_revisions(principal):
+    parent = preview(principal, {"a/SKILL.md": skill_md("foo-skill")})
+    key = first_key(parent)
+    child = revise(principal, parent, [{"item_key": key, "name": "bar-skill"}])
+    grandchild = revise(principal, child, [{"item_key": key, "name": "baz-skill"}])
+    row = grandchild.inventory["items"][0]
+    assert row["parent_plan_id"] == str(child.pk)
+    assert row["root_plan_id"] == str(parent.pk)
+    assert child.inventory["items"][0]["root_plan_id"] == str(parent.pk)
+    sibling = revise(principal, parent, [{"item_key": key, "name": "qux-skill"}])
+    published = publish(principal, child, child.inventory["items"][0])
+    assert published["name"] == "bar-skill"
+    # The preview, a sibling revision and a later revision all refuse the package.
+    for plan in (parent, sibling, grandchild):
+        with pytest.raises(SkillsHubError) as error:
+            publish(principal, plan, plan.inventory["items"][0])
+        assert error.value.code == "item_already_imported"
+        assert error.value.status == 409
+        with pytest.raises(SkillsHubError) as error:
+            revise(principal, plan, [{"item_key": key, "name": "zed-skill"}])
+        assert error.value.code == "item_already_imported"
+    # The publishing plan still replays its own receipt.
+    retry = publish(principal, child, child.inventory["items"][0])
+    assert retry == published
+    assert HubSkill._base_manager.count() == 1
+    assert HubSkillIntakeReceipt.objects.count() == 1
+
+
+def test_a_published_preview_blocks_its_later_revisions(principal):
+    parent = preview(
+        principal,
+        {"a/SKILL.md": skill_md("foo-skill"), "b/SKILL.md": skill_md("other-skill")},
+    )
+    rows = by_root(parent)
+    child = revise(principal, parent, [{"item_key": rows["a"]["key"], "name": "bar"}])
+    grandchild = revise(principal, child, [{"item_key": rows["a"]["key"]}])
+    publish(principal, parent, rows["a"])
+    for plan in (child, grandchild):
+        with pytest.raises(SkillsHubError) as error:
+            publish(principal, plan, plan.inventory["items"][0])
+        assert error.value.code == "item_already_imported"
+    # Other packages of the same upload are unaffected.
+    other = revise(principal, parent, [{"item_key": rows["b"]["key"]}])
+    assert publish(principal, other, other.inventory["items"][0])["status"] == "created"
+    assert HubSkill._base_manager.count() == 2
+
+
 def test_rename_to_the_folder_fallback_name_is_not_a_no_op(principal):
     parent = preview(
         principal,
