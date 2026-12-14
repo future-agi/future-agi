@@ -32,7 +32,7 @@ type lakeraMessage struct {
 }
 
 type lakeraResponse struct {
-	Flagged   *bool            `json:"flagged"`
+	Flagged   bool             `json:"flagged"`
 	Breakdown []lakeraDetector `json:"breakdown"`
 }
 
@@ -96,21 +96,18 @@ func (a *lakeraAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("failed to parse lakera response: %v", err)}
 	}
-	// Guard always returns flagged, so a body without it is not a verdict (e.g.
-	// an endpoint override pointing at another API): fail closed as above.
-	if resp.Flagged == nil {
-		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: "lakera response missing flagged"}
-	}
-
-	if !*resp.Flagged {
+	// validateEnvelope has already rejected a body without a boolean flagged
+	// (e.g. an endpoint override pointing at another API).
+	if !resp.Flagged {
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: "content is safe"}
 	}
 	// Categories narrow a flag by its breakdown, which Guard always returns when
 	// asked, with the detections behind the flag. A flag without a detection
-	// can't be narrowed, so fail closed as above.
+	// can't be narrowed, so it is not a usable verdict: report it as an
+	// execution failure, which follows the org's Fail Open setting.
 	detected := slices.ContainsFunc(resp.Breakdown, func(d lakeraDetector) bool { return d.Detected })
 	if len(a.categories) > 0 && !detected {
-		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: "lakera flagged without a detection"}
+		return guardrails.ExecutionFailure("lakera flagged without a detection")
 	}
 
 	var triggered []string

@@ -293,15 +293,15 @@ func TestLakera_Non200FailsClosed(t *testing.T) {
 }
 
 // A 200 body that is not a Guard verdict (say, an endpoint override pointing
-// at another API) fails closed like a parse error instead of reading as safe.
+// at another API) is an execution failure, not a verdict that reads as safe.
 func TestLakera_NonVerdictBodyFailsClosed(t *testing.T) {
 	tests := []struct {
 		name    string
 		body    string
 		wantMsg string
 	}{
-		{"missing flagged", `{"breakdown":[{"detector_type":"prompt_attack","detected":true}]}`, "lakera response missing flagged"},
-		{"not json", `<html>ok</html>`, "failed to parse lakera response"},
+		{"missing flagged", `{"breakdown":[{"detector_type":"prompt_attack","detected":true}]}`, "provider requires boolean flagged"},
+		{"not json", `<html>ok</html>`, "invalid provider JSON"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -315,9 +315,37 @@ func TestLakera_NonVerdictBodyFailsClosed(t *testing.T) {
 			if result.Pass || result.Score != 1.0 {
 				t.Fatalf("got Pass=%v Score=%v, want a fail-closed result", result.Pass, result.Score)
 			}
+			if result.Err == nil {
+				t.Errorf("Err = nil, want an execution failure that follows Fail Open")
+			}
 			if !strings.Contains(result.Message, tt.wantMsg) {
 				t.Errorf("message = %q, want it to contain %q", result.Message, tt.wantMsg)
 			}
 		})
+	}
+}
+
+// With categories configured, a flag whose breakdown names no detection can't
+// be narrowed, so it is an execution failure (following Fail Open) rather than
+// a content decision.
+func TestLakera_FlaggedWithoutDetectionIsExecutionFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"flagged":true,"breakdown":[{"detector_type":"prompt_attack","detected":false}]}`))
+	}))
+	defer srv.Close()
+
+	g := New("lakera", map[string]interface{}{
+		"provider": "lakera", "api_key": "k", "endpoint": srv.URL,
+		"categories": []interface{}{"prompt_attack"},
+	})
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+	if result.Pass || result.Score != 1.0 {
+		t.Fatalf("got Pass=%v Score=%v, want a fail-closed result", result.Pass, result.Score)
+	}
+	if result.Err == nil {
+		t.Errorf("Err = nil, want an execution failure that follows Fail Open")
+	}
+	if !strings.Contains(result.Message, "lakera flagged without a detection") {
+		t.Errorf("message = %q, want it to name the missing detection", result.Message)
 	}
 }
