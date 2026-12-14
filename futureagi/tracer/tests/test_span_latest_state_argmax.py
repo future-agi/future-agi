@@ -209,13 +209,22 @@ def rendered_statements():
 # The two levels are not optional — unpacking in the aggregate's own SELECT
 # aliases ``_physical_winner.N`` to a name the tuple already carries, and the
 # CH 25.3 analyzer rejects that alias cycle with UNKNOWN_IDENTIFIER.
+#
+# The content statement also carries a grouped ``IN (SELECT ...)`` subquery that
+# computes the per-span flag straight from the spans table; the lookbehind keeps
+# the collapse pattern from starting at that subquery.
 COLLAPSE_RE = re.compile(
-    r"\(\s*SELECT (?P<unpacked>project_id,.*?)\s*"
+    r"(?<!IN )\(\s*SELECT (?P<unpacked>project_id,.*?)\s*"
     r"FROM \(\s*SELECT (?P<grouped>project_id,.*?)"
     r"argMax\(tuple\((?P<packed>.*?)\), _version\) AS _physical_winner\s*"
     r"FROM spans\s*(?P<scope>PREWHERE.*?GROUP BY [^\n]*)\s*"
     r"\) AS replayed_(?P<alias>latest_\w+)\s*\) AS (?P=alias)",
     re.DOTALL,
+)
+
+
+RESOURCE_FLAG_RE = re.compile(
+    r"\(\(project_id, [^)]*\) IN \(.*?\)\) AS has_resource_mark", re.DOTALL
 )
 
 
@@ -376,7 +385,9 @@ def test_collapse_projects_every_stored_column_its_consumer_reads():
         sources = collapse_sources(sql)
         assert sources, name
         for source in sources:
-            consumer = sql
+            # The per-span flag subquery reads the spans table directly, not
+            # the collapse, so its columns are not the collapse's to project.
+            consumer = RESOURCE_FLAG_RE.sub(" ", sql)
             for other in sources:
                 consumer = consumer.replace(other.whole, " ")
             referenced = {
@@ -402,7 +413,9 @@ def test_collapse_omits_payload_columns_no_consumer_reads():
     for column in PAYLOAD_COLUMNS:
         assert column not in seed.whole
     # Content is the one statement that does read the payload.
-    content = collapse_sources(statements["content"])[0]
+    content_sources = collapse_sources(statements["content"])
+    assert len(content_sources) == 1
+    content = content_sources[0]
     for column in ("input", "output", "attributes_extra"):
         assert column in content.packed
 
