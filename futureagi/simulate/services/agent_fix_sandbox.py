@@ -46,6 +46,7 @@ from simulate.services.hosted_harness_gateway import (
     _hostname_from_url,
     _validate_resolved_egress_domains,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
     SandboxCommandRequest,
@@ -893,11 +894,4 @@ def _launch_spec(
 
 
 def _public_base_url() -> str:
-    base = str(settings.HARNESS_PUBLIC_BASE_URL or "").rstrip("/")
-    if not base:
-        raise HostedHarnessError(
-            "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required for the engine to call back",
-            status_code=503,
-        )
-    return base
+    return public_base_url(error_status=503)

@@ -254,12 +254,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
     def _visible_label_queryset(self, label_ids):
         organization, workspace = self._request_org_workspace()
+        if not organization:
+            return AnnotationsLabels.all_objects.none()
         queryset = AnnotationsLabels.all_objects.filter(
             id__in=label_ids,
             deleted=False,
+            organization=organization,
         )
-        if organization:
-            queryset = queryset.filter(organization=organization)
         if workspace:
             queryset = queryset.filter(
                 self._workspace_visibility_q(organization, workspace)
@@ -280,16 +281,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
-            if self.instance:
+            if self.instance and organization:
                 attached_archived = self.instance.queue_labels.filter(
                     deleted=False,
                     label__deleted=True,
                     label_id__in=label_ids,
+                    label__organization=organization,
                 )
-                if organization:
-                    attached_archived = attached_archived.filter(
-                        label__organization=organization
-                    )
                 visible.update(
                     str(label_id)
                     for label_id in attached_archived.values_list("label_id", flat=True)
@@ -304,7 +302,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         annotator_ids = attrs.get("annotator_ids") or []
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
-            if getattr(self.instance, "organization_id", None):
+            if not organization:
+                visible = set()
+            elif getattr(self.instance, "organization_id", None):
                 # On update the queue's own workspace decides, not the
                 # workspace the request happens to be made from.
                 visible = {
@@ -313,7 +313,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .filter(id__in=annotator_ids)
                     .values_list("id", flat=True)
                 }
-            elif workspace or organization:
+            else:
                 # Same scope rule as the other queue paths: an active
                 # organization member with a workspace row or global
                 # workspace access.
@@ -329,8 +329,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     .filter(id__in=annotator_ids)
                     .values_list("id", flat=True)
                 }
-            else:
-                visible = set()
 
             if requested - visible:
                 raise serializers.ValidationError(
@@ -793,10 +791,30 @@ class SelectionSerializer(StrictInputSerializer):
 
 
 class AddQueueItemSerializer(StrictInputSerializer):
+    MAX_METADATA_BYTES = 64 * 1024
+
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     # Source ids are UUIDs for most source types, but observation spans use a
     # string primary key, so this stays a string and the resolver validates it.
     source_id = serializers.CharField(allow_blank=False)
+    metadata = serializers.DictField(required=False, allow_null=True, default=dict)
+
+    def validate_metadata(self, value):
+        if value is None:
+            return {}
+        import json as _json
+
+        try:
+            encoded = _json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(
+                "metadata must be JSON-serializable."
+            ) from exc
+        if len(encoded.encode("utf-8")) > self.MAX_METADATA_BYTES:
+            raise serializers.ValidationError(
+                f"metadata exceeds maximum size of {self.MAX_METADATA_BYTES} bytes."
+            )
+        return value
 
 
 class AddItemsSerializer(StrictInputSerializer):
@@ -1342,6 +1360,17 @@ class QueueRemoveLabelResponseSerializer(serializers.Serializer):
 class QueueRemoveMemberResultSerializer(serializers.Serializer):
     removed = serializers.BooleanField()
     member_id = serializers.UUIDField()
+
+
+class QueueArchiveResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    archived = serializers.BooleanField()
+    queue_id = serializers.UUIDField()
+
+
+class QueueArchiveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueArchiveResultSerializer()
 
 
 class QueueRemoveMemberResponseSerializer(serializers.Serializer):

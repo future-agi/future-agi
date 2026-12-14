@@ -705,16 +705,25 @@ func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError
 	}
 	var named struct {
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if json.Unmarshal(raw, &named) == nil && named.Type == "function" && named.Function.Name != "" {
-		b, _ := json.Marshal(struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		}{"function", named.Function.Name})
-		return b, nil
+	if err := json.Unmarshal(raw, &named); err != nil {
+		return nil, unsupportedToolOverResponses("this tool_choice")
+	}
+	if named.Type == "function" {
+		if named.Name != "" && named.Function.Name != "" && named.Name != named.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
+		}
+		if named.Function.Name != "" {
+			b, _ := json.Marshal(struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			}{"function", named.Function.Name})
+			return b, nil
+		}
 	}
 	if named.Type == "allowed_tools" {
 		return responsesAllowedTools(raw)
@@ -751,6 +760,9 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 		Tools []tool `json:"tools"`
 	}{Type: "allowed_tools", Mode: chat.AllowedTools.Mode, Tools: []tool{}}
 	for _, t := range chat.AllowedTools.Tools {
+		if t.Name != "" && t.Function.Name != "" && t.Name != t.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
+		}
 		name := t.Function.Name
 		if name == "" {
 			name = t.Name
