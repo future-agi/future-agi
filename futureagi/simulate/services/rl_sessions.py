@@ -3625,17 +3625,19 @@ def rl_api_base_url(request: HttpRequest) -> str:
 
 
 def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
-    """The scheme the caller reached us on: the proxy's ``X-Forwarded-Proto`` when it
-    sends one, else ``BASE_URL``'s scheme when the request is for ``BASE_URL``'s own
-    host, else the request's own scheme (a LAN address or localhost serving plain http).
-    The header only shapes the address handed back to the same caller."""
-    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
-    if forwarded.lower() in ("http", "https"):
-        return forwarded.lower()
+    """The scheme the caller reached us on. A request for ``BASE_URL``'s own host takes
+    ``BASE_URL``'s scheme whatever it arrived as: TLS ends at the load balancer, and the
+    proxy behind it forwards plain http. Any other host takes https only when a proxy
+    says so (``X-Forwarded-Proto: https``), else the request's own scheme, so a LAN
+    address or localhost serving plain http is never handed an https address. The
+    header only shapes the address handed back to the same caller."""
     base_url = getattr(settings, "BASE_URL", "") or ""
     base_host = (urlsplit(base_url).hostname or "").rstrip(".")
     if base_host and (absolute.hostname or "").rstrip(".") == base_host:
         return _rl_base_scheme(request)
+    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    if forwarded.lower() == "https":
+        return "https"
     return absolute.scheme
 
 

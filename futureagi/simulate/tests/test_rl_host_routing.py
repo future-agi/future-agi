@@ -378,31 +378,45 @@ def test_rl_api_base_url_uses_base_url_scheme_behind_proxy():
 @pytest.mark.parametrize(
     "base_url, host, forwarded, expected",
     [
-        # The deployed shape: the load balancer terminates TLS and says so.
-        (
-            "https://api.example.com",
-            "dev-api.example.com",
-            "https",
-            "https://dev-api.example.com/simulate/api/rl/v1",
-        ),
-        (
-            "https://api.example.com",
-            "dev-api.example.com:8443",
-            "https, http",
-            "https://dev-api.example.com:8443/simulate/api/rl/v1",
-        ),
-        # No proxy header, BASE_URL's own host: BASE_URL's scheme.
+        # The deployed shape: TLS ends at the load balancer and the proxy behind it
+        # forwards plain http, on BASE_URL's own host: BASE_URL's scheme.
         (
             "https://api.example.com",
             "api.example.com",
-            None,
+            "http",
             "https://api.example.com/simulate/api/rl/v1",
         ),
-        # No proxy header, another host (a LAN address): the request's own scheme.
+        (
+            "https://api.example.com",
+            "api.example.com:8443",
+            None,
+            "https://api.example.com:8443/simulate/api/rl/v1",
+        ),
+        # Another host behind a proxy that says https: https.
+        (
+            "https://api.example.com",
+            "rl.example.net",
+            "https, http",
+            "https://rl.example.net/simulate/api/rl/v1",
+        ),
+        # Another host (a LAN address) without a proxy saying https: the request's own
+        # scheme, so a plain-http server is never handed an https address.
         (
             "https://api.example.com",
             "10.0.0.5:8000",
             None,
+            "http://10.0.0.5:8000/simulate/api/rl/v1",
+        ),
+        (
+            "https://api.example.com",
+            "10.0.0.5:8000",
+            "http",
+            "http://10.0.0.5:8000/simulate/api/rl/v1",
+        ),
+        (
+            "https://api.example.com",
+            "10.0.0.5:8000",
+            "ftp",
             "http://10.0.0.5:8000/simulate/api/rl/v1",
         ),
         (
@@ -411,21 +425,14 @@ def test_rl_api_base_url_uses_base_url_scheme_behind_proxy():
             None,
             "http://localhost:8000/simulate/api/rl/v1",
         ),
-        # A header that is not a scheme is ignored.
-        (
-            "https://api.example.com",
-            "10.0.0.5:8000",
-            "ftp",
-            "http://10.0.0.5:8000/simulate/api/rl/v1",
-        ),
     ],
 )
 def test_rl_api_base_url_without_rl_host_uses_the_callers_scheme(
     base_url, host, forwarded, expected
 ):
-    """With no RL host configured the address stays on the request's host, with the
-    scheme the caller used: the proxy's forwarded scheme, else BASE_URL's for its own
-    host, else the request's own."""
+    """With no RL host configured the address stays on the request's host: BASE_URL's
+    scheme on BASE_URL's own host, else https only when a proxy says so, else the
+    request's own scheme."""
     extra = {"HTTP_X_FORWARDED_PROTO": forwarded} if forwarded else {}
     with override_settings(
         BASE_URL=base_url, RL_API_HOSTS=[], ALLOWED_HOSTS=[host.split(":")[0]]
