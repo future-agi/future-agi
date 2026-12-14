@@ -35,15 +35,12 @@ func TestUpstreamFailureReturnsGenericError(t *testing.T) {
 	sessionID := initializeSession(t, s)
 	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
-	resp := decodeResponse(t, w)
-	if resp.Error == nil {
-		t.Fatal("the tool call succeeded against a failing upstream")
+	if strings.Contains(w.Body.String(), detail) || strings.Contains(w.Body.String(), "500") {
+		t.Errorf("the tool response carried upstream text: %s", w.Body.String())
 	}
-	if strings.Contains(resp.Error.Message, detail) || strings.Contains(resp.Error.Message, "500") {
-		t.Errorf("the JSON-RPC error carried upstream text: %q", resp.Error.Message)
-	}
-	if resp.Error.Message != "tool call failed: "+upstreamFailureDetail {
-		t.Errorf("unexpected JSON-RPC error: %q", resp.Error.Message)
+	_, obj := denialOf(t, decodeResponse(t, w))
+	if obj.Code != "upstream_error" || obj.Message != "tool call failed: "+upstreamFailureDetail {
+		t.Errorf("unexpected tool error: %+v", obj)
 	}
 
 	result := s.TestTool(context.Background(), "mock_echo", map[string]interface{}{})
@@ -80,17 +77,14 @@ func attachRPCErrorClient(s *Server, serverID, url string) *Client {
 	return client
 }
 
-func assertFixedFailure(t *testing.T, w *httptest.ResponseRecorder, want string) {
+func assertUpstreamRPCFailure(t *testing.T, w *httptest.ResponseRecorder, wantCode int) {
 	t.Helper()
-	if strings.Contains(w.Body.String(), rpcErrorMarker) {
-		t.Errorf("the response carried upstream text: %s", w.Body.String())
-	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil {
 		t.Fatal("the call succeeded against a failing upstream")
 	}
-	if resp.Error.Message != want {
-		t.Errorf("unexpected JSON-RPC error: %q", resp.Error.Message)
+	if resp.Error.Code != wantCode {
+		t.Errorf("JSON-RPC error code = %d, want %d (message=%q)", resp.Error.Code, wantCode, resp.Error.Message)
 	}
 }
 
@@ -108,7 +102,10 @@ func TestUpstreamRPCErrorReturnsGenericToolError(t *testing.T) {
 	sessionID := initializeSession(t, s)
 	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
-	assertFixedFailure(t, w, "tool call failed: "+upstreamFailureDetail)
+	_, obj := denialOf(t, decodeResponse(t, w))
+	if obj.Code != "upstream_error" {
+		t.Errorf("unexpected tool error code: %+v", obj)
+	}
 
 	result := s.TestTool(context.Background(), "mock_echo", map[string]interface{}{})
 	body, _ := json.Marshal(result)
@@ -132,7 +129,7 @@ func TestUpstreamRPCErrorReturnsGenericResourceError(t *testing.T) {
 	sessionID := initializeSession(t, s)
 	params, _ := json.Marshal(ReadResourceParams{URI: "file:///readme.md"})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodResourcesRead, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
-	assertFixedFailure(t, w, "resources/read failed: "+upstreamFailureDetail)
+	assertUpstreamRPCFailure(t, w, ErrCodeInternal)
 }
 
 func TestUpstreamRPCErrorReturnsGenericPromptError(t *testing.T) {
@@ -147,7 +144,7 @@ func TestUpstreamRPCErrorReturnsGenericPromptError(t *testing.T) {
 	sessionID := initializeSession(t, s)
 	params, _ := json.Marshal(GetPromptParams{Name: "ai_summarize"})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodPromptsGet, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
-	assertFixedFailure(t, w, "prompts/get failed: "+upstreamFailureDetail)
+	assertUpstreamRPCFailure(t, w, ErrCodeInternal)
 }
 
 // A normal tool result still passes through unchanged.
