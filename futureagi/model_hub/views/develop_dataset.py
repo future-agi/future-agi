@@ -8876,6 +8876,19 @@ class DeleteTemplateEvalsView(APIView):
             if not eval_template:
                 return self._gm.not_found("Eval template not found")
 
+            from model_hub.views.separate_evals import (
+                _caller_may_delete_org_level_eval_template,
+            )
+
+            if eval_template.workspace_id is None and not (
+                _caller_may_delete_org_level_eval_template(
+                    request, _request_organization(request)
+                )
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
+
             eval_template.deleted = True
             eval_template.deleted_at = timezone.now()
             eval_template.save(update_fields=["deleted", "deleted_at"])
