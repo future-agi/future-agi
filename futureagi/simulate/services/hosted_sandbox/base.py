@@ -21,11 +21,32 @@ class SandboxLaunchSpec:
 
 
 @dataclass(frozen=True)
+class SandboxCommandStep:
+    """One step of a session command. A harness step is an agent-learning-kit entrypoint that
+    runs each customer process as its own OS user; only a harness step may hold the means."""
+
+    command: str
+    harness: bool = False
+
+
+@dataclass(frozen=True)
 class SandboxCommandRequest:
     command: str
     env: dict[str, str] | None = None
     run_async: bool = False
     suppress_input_echo: bool = False
+    # The command's steps, when its customer processes should run as their own OS users where the
+    # provider and its image can; a provider that cannot runs ``command``, the steps joined by &&.
+    steps: tuple[SandboxCommandStep, ...] = ()
+    require_isolation: bool = False
+
+    def __post_init__(self) -> None:
+        if self.require_isolation and not self.steps:
+            raise ValueError("require_isolation needs steps")
+        if self.steps and self.command != " && ".join(
+            step.command for step in self.steps
+        ):
+            raise ValueError("a command with steps must be its steps joined by &&")
 
 
 @dataclass(frozen=True)
@@ -67,8 +88,33 @@ class SandboxNotFoundError(SandboxProviderError):
     pass
 
 
+class SandboxFileNotFoundError(SandboxProviderError):
+    """A file the sandbox does not hold. Not a SandboxNotFoundError: the sandbox is still there."""
+
+
 class SandboxConflictError(SandboxProviderError):
     pass
+
+
+class SandboxProviderRetryableError(SandboxProviderError):
+    """Transient provider capacity/rate-limit (429) or 5xx error safe to retry."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
+        self.retry_after = retry_after
+
+
+SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
+
+
+class SandboxIsolationUnavailable(RuntimeError):
+    """Raised when a command requires OS process isolation that the sandbox cannot provide."""
 
 
 class SandboxProviderConfigurationError(SandboxProviderError):
@@ -103,6 +149,8 @@ class SandboxRuntimeProvider(ABC):
     create_timeout_seconds = 300
     supports_adjustments = False
     supports_public_ingress = False
+    # False when renew_ttl cannot extend a sandbox that already exists.
+    supports_lease_renewal = True
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.

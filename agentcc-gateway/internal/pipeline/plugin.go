@@ -78,11 +78,46 @@ type PostParallel interface {
 // PostPriority is an optional interface for a plugin whose response-side work
 // must run at another point than its request-side check. Budgets check spend
 // early, before guardrails, but record it only after the cost plugin has
-// priced the request; the cache stores a response only after the output
-// guardrails have passed it. Sequential post-plugins run in PostPriority
-// order, and a plugin without it keeps its Priority.
+// priced the request. Sequential post-plugins run in PostPriority order, and a
+// plugin without it keeps its Priority.
 type PostPriority interface {
 	PostPriority() int
+}
+
+// PostCommit is an optional interface for a plugin whose response-side work
+// publishes the response for reuse by later requests, as the cache does. The
+// engine runs these plugins after every sequential post-plugin, whatever its
+// PostPriority, and only for a response all of them accepted on a request
+// that recorded no error. A handler's ResponseCommit runs before them, and the
+// PostParallel observers after them.
+type PostCommit interface {
+	IsPostCommit() bool
+}
+
+// AccessGate is an optional interface for a plugin whose request-side check
+// decides whether the caller may use the gateway at all, such as the address
+// lists and the key's own restrictions. Engine.CheckAccess runs these checks
+// alone, for handlers that call a provider without the whole pipeline.
+type AccessGate interface {
+	IsAccessGate() bool
+}
+
+// ModelAdmission is an optional interface for a plugin whose request-side
+// check depends on the model, such as role permissions and per-model budgets.
+// AdmitModel applies that check to model in place of rc.Model, so a model the
+// gateway substitutes for the requested one, a model fallback, is held to the
+// same rules. It must not record spend or change rc.
+type ModelAdmission interface {
+	AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError
+}
+
+// ProviderAdmission is an optional interface for a plugin whose request-side
+// check depends on the provider, such as role provider permissions.
+// AdmitProvider applies that check to provider in place of rc.Provider, so a
+// provider the gateway moves a request to after the pre-plugins ran is held to
+// the same rules. It must not change rc.
+type ProviderAdmission interface {
+	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
 }
 
 // SkipOnCacheHit is an optional interface plugins can implement to indicate

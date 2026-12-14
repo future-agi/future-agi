@@ -4,13 +4,15 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from accounts.models import Organization
-
-logger = structlog.get_logger(__name__)
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    UnavailableModelError,
+    unavailable_model_message,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
-from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.utils.column_utils import is_json_response_format
 from tfc.constants.api_calls import APICallTypeChoices
 
@@ -18,6 +20,8 @@ try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+logger = structlog.get_logger(__name__)
 
 
 async def run_template_async(
@@ -89,7 +93,9 @@ async def run_template_async(
                     prompt_messages,
                     variable_combination,
                     config.get("configuration", {}).get("model"),
-                    template_format=config.get("configuration", {}).get("template_format"),
+                    template_format=config.get("configuration", {}).get(
+                        "template_format"
+                    ),
                 )
                 messages_with_replacement = remove_empty_text_from_messages(
                     messages_with_replacement
@@ -141,7 +147,9 @@ async def run_template_async(
 
                     # Wrap the synchronous DB call
                     if log_and_deduct_cost_for_api_request is not None:
-                        await database_sync_to_async(log_and_deduct_cost_for_api_request)(
+                        await database_sync_to_async(
+                            log_and_deduct_cost_for_api_request
+                        )(
                             organization,
                             APICallTypeChoices.PROMPT_BENCH.value,
                             config=token_config,
@@ -163,31 +171,37 @@ async def run_template_async(
                         if emit is not None and UsageEvent is not None:
                             emit(
                                 UsageEvent(
-                                org_id=str(organization.id),
-                                event_type=APICallTypeChoices.PROMPT_BENCH.value,
-                                properties={
-                                    "source": "run_prompt_gen",
-                                    "source_id": str(template.id),
-                                },
+                                    org_id=str(organization.id),
+                                    event_type=APICallTypeChoices.PROMPT_BENCH.value,
+                                    properties={
+                                        "source": "run_prompt_gen",
+                                        "source_id": str(template.id),
+                                    },
+                                )
                             )
-                        )
                     except Exception:
                         pass  # Metering failure must not break the action
 
                     responses[i] = response
                     value_infos[i] = value_info.get("metadata")
 
+            except UnavailableModelError as exc:
+                logger.warning("prompt_model_unavailable", result_index=i)
+                responses[i] = unavailable_model_message(exc.model_name)
             except Exception as e:
                 logger.exception(f"Error for index {i}: {e}")
-                await ws_manager.send_error_message(
-                    template_id=str(template.id),
-                    version=execution.template_version,
-                    error=str(e),
-                    result_index=i,
-                    num_results=max_len,
-                    output_format=output_format,
-                )
                 responses[i] = str(e)
+            else:
+                continue
+
+            await ws_manager.send_error_message(
+                template_id=str(template.id),
+                version=execution.template_version,
+                error=responses[i],
+                result_index=i,
+                num_results=max_len,
+                output_format=output_format,
+            )
 
         execution.output = responses
         execution.metadata = value_infos

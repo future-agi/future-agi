@@ -5,6 +5,7 @@ x-replica: &replica
   image: clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62
   volumes:
     - ./replica.xml:/etc/clickhouse-server/config.d/observed-test.xml:ro
+    - ../../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
   mem_limit: 1536m
   cpus: 1
   depends_on:

@@ -305,7 +305,7 @@ const CustomJsonInput = ({
           setTimeout(() => followUpRef.current?.focus(), 100);
         }
       } catch (err) {
-        logger.error("Falcon test-data generation failed", err);
+        logger.error("Test data generation failed", err);
         enqueueSnackbar("Couldn't generate test data. Please try again.", {
           variant: "error",
         });
@@ -374,7 +374,7 @@ const CustomJsonInput = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "13px" }}
+                    sx={{ fontSize: "12px" }}
                   >
                     Generating...
                   </Typography>
@@ -397,7 +397,7 @@ const CustomJsonInput = ({
                     flex: 1,
                     border: "none",
                     outline: "none",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     "&::placeholder": { color: "text.disabled" },
@@ -408,7 +408,7 @@ const CustomJsonInput = ({
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "13px",
+                    fontSize: "12px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -464,7 +464,7 @@ const CustomJsonInput = ({
                 <IconButton size="small" onClick={handleClose}>
                   <Box
                     sx={{
-                      fontSize: "13px",
+                      fontSize: "12px",
                       color: "text.disabled",
                       lineHeight: 1,
                     }}
@@ -492,7 +492,7 @@ const CustomJsonInput = ({
                     width: "100%",
                     border: "none",
                     outline: "none",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     borderTop: "1px solid",
@@ -518,7 +518,7 @@ const CustomJsonInput = ({
         {/* ── Falcon button overlay (bottom-right) ── */}
         {!aiOpen && (
           <Box sx={{ position: "absolute", bottom: 8, right: 12, zIndex: 5 }}>
-            <Tooltip title="Generate test data with Falcon AI" arrow>
+            <Tooltip title="Generate test data with AI" arrow>
               <IconButton
                 size="small"
                 onClick={() => setAiOpen(true)}
@@ -574,7 +574,7 @@ const CustomJsonInput = ({
               >
                 <Box
                   sx={{
-                    fontSize: "13px",
+                    fontSize: "12px",
                     color: "text.secondary",
                     fontFamily: "monospace",
                   }}
@@ -585,7 +585,7 @@ const CustomJsonInput = ({
                   {variable}
                 </Typography>
               </Box>
-              <Box sx={{ fontSize: "13px", color: "text.disabled" }}>→</Box>
+              <Box sx={{ fontSize: "12px", color: "text.disabled" }}>→</Box>
               <Select
                 size="small"
                 displayEmpty
@@ -667,11 +667,16 @@ const TestPlayground = React.forwardRef(
       functionParamsSchema = null,
       configParamsDesc = null,
       codeParams: controlledCodeParams = null,
+      runConfig,
       onCodeParamsChange,
       code = "",
       codeLanguage = "python",
       isSystemEval = false,
       onReadyChange,
+      useWorkingCopy = false,
+      // The page's form has changes not saved yet: setting a version as
+      // default would load it over them.
+      unsavedChanges = false,
     },
     ref,
   ) => {
@@ -733,26 +738,85 @@ const TestPlayground = React.forwardRef(
       setMenuVersion(null);
     }, []);
 
+    // Keep refs to mount/template/dirty/in-flight state for async continuations.
+    const mountedRef = useRef(true);
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+    const templateIdRef = useRef(templateId);
+    templateIdRef.current = templateId;
+    const settingDefaultRef = useRef(false);
+    const versionActionSeqRef = useRef(0);
+
+    // Set as Default loads the version into the form, so it waits for unsaved
+    // changes to be saved or discarded.
+    const setDefaultBlocked = unsavedChanges;
+    const setDefaultPending = Boolean(setDefaultVersion.isPending);
+    // Read again when the answer comes: an edit made meanwhile is kept.
+    const unsavedChangesRef = useRef(unsavedChanges);
+    unsavedChangesRef.current = unsavedChanges;
+
     const handleSetDefault = useCallback(async () => {
-      if (!menuVersion) return;
+      const target = menuVersion;
+      if (
+        !target ||
+        setDefaultBlocked ||
+        setDefaultPending ||
+        settingDefaultRef.current
+      ) {
+        return;
+      }
+      const requestTemplateId = templateIdRef.current;
+      const actionSeq = ++versionActionSeqRef.current;
+      settingDefaultRef.current = true;
+      handleVersionMenuClose();
       try {
-        await setDefaultVersion.mutateAsync(menuVersion.id);
-        enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
+        await setDefaultVersion.mutateAsync({
+          templateId: requestTemplateId,
+          versionId: target.id,
+        });
+        enqueueSnackbar(`V${target.version_number} set as default`, {
           variant: "success",
         });
-      } catch {
-        enqueueSnackbar("Failed to set default version", { variant: "error" });
+        if (
+          mountedRef.current &&
+          templateIdRef.current === requestTemplateId &&
+          versionActionSeqRef.current === actionSeq &&
+          !unsavedChangesRef.current &&
+          onVersionSelect
+        ) {
+          setSelectedVersionId(target.id);
+          onVersionSelect({
+            ...target,
+            is_default: true,
+            isDefault: true,
+            activated: true,
+          });
+        }
+      } catch (error) {
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to set default version"),
+          { variant: "error" },
+        );
+      } finally {
+        settingDefaultRef.current = false;
       }
-      handleVersionMenuClose();
     }, [
       menuVersion,
       setDefaultVersion,
       enqueueSnackbar,
       handleVersionMenuClose,
+      setDefaultBlocked,
+      setDefaultPending,
+      onVersionSelect,
     ]);
 
     const handleRestore = useCallback(() => {
       if (!menuVersion) return;
+      versionActionSeqRef.current += 1;
       setSelectedVersionId(menuVersion.id);
       onVersionSelect?.(menuVersion);
       enqueueSnackbar(
@@ -764,6 +828,7 @@ const TestPlayground = React.forwardRef(
 
     const handleVersionClick = useCallback(
       (version) => {
+        versionActionSeqRef.current += 1;
         const isAlreadySelected = selectedVersionId === version.id;
         if (isAlreadySelected) {
           setSelectedVersionId(null);
@@ -775,12 +840,6 @@ const TestPlayground = React.forwardRef(
       },
       [selectedVersionId, onVersionSelect],
     );
-
-    // Keep a ref to templateId so imperative handle always has latest value
-    const templateIdRef = useRef(templateId);
-    useEffect(() => {
-      templateIdRef.current = templateId;
-    }, [templateId]);
 
     // Extract variables from instructions
     const variables = React.useMemo(() => {
@@ -997,8 +1056,10 @@ const TestPlayground = React.forwardRef(
           {
             template_id: tid,
             ...(evalType !== "code" && model ? { model } : {}),
+            ...(useWorkingCopy ? { use_working_copy: true } : {}),
             error_localizer: errorLocalizerEnabled,
             config: {
+              ...(runConfig ? { run_config: runConfig } : {}),
               mapping,
               ...(evalType === "code" ? { params } : {}),
             },
@@ -1045,6 +1106,7 @@ const TestPlayground = React.forwardRef(
       variables,
       evalType,
       model,
+      runConfig,
       onTestResult,
       errorLocalizerEnabled,
       startErrorLocalizerPoll,
@@ -1053,6 +1115,7 @@ const TestPlayground = React.forwardRef(
       compositeAdhocConfig,
       executeCompositeAdhoc,
       handleCreditError,
+      useWorkingCopy,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1390,6 +1453,7 @@ const TestPlayground = React.forwardRef(
                   model={evalType === "code" ? "" : model}
                   variables={variables}
                   codeParams={codeParams}
+                  runConfig={runConfig}
                   onTestResult={onTestResult}
                   onColumnsLoaded={onColumnsLoaded}
                   onClearResult={onClearResult}
@@ -1397,6 +1461,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleDatasetReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1407,6 +1472,7 @@ const TestPlayground = React.forwardRef(
                   model={evalType === "code" ? "" : model}
                   variables={variables}
                   codeParams={codeParams}
+                  runConfig={runConfig}
                   onTestResult={onTestResult}
                   onColumnsLoaded={onColumnsLoaded}
                   onClearResult={onClearResult}
@@ -1414,6 +1480,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleTracingReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                   hostsFilter
                 />
               )}
@@ -1425,6 +1492,7 @@ const TestPlayground = React.forwardRef(
                   model={evalType === "code" ? "" : model}
                   variables={variables}
                   codeParams={codeParams}
+                  runConfig={runConfig}
                   onTestResult={onTestResult}
                   onColumnsLoaded={onColumnsLoaded}
                   onClearResult={onClearResult}
@@ -1432,6 +1500,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleSimulationReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1801,13 +1870,31 @@ const TestPlayground = React.forwardRef(
                   }}
                 >
                   {!menuVersion?.is_default && (
-                    <MenuItem onClick={handleSetDefault} sx={{ gap: 1, py: 1 }}>
+                    <MenuItem
+                      onClick={handleSetDefault}
+                      disabled={setDefaultBlocked || setDefaultPending}
+                      sx={{ gap: 1, py: 1 }}
+                    >
                       <Iconify
                         icon="solar:star-bold"
                         width={16}
                         sx={{ color: "status.warning.fg" }}
                       />
-                      Set as Default
+                      <Box>
+                        Set as Default
+                        {setDefaultBlocked && (
+                          <Typography
+                            component="span"
+                            sx={{
+                              display: "block",
+                              typography: "s3",
+                              color: "text.secondary",
+                            }}
+                          >
+                            Save or discard your changes first
+                          </Typography>
+                        )}
+                      </Box>
                     </MenuItem>
                   )}
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
@@ -1840,6 +1927,7 @@ TestPlayground.propTypes = {
   onTestResult: PropTypes.func,
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
+  unsavedChanges: PropTypes.bool,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
@@ -1850,11 +1938,13 @@ TestPlayground.propTypes = {
   functionParamsSchema: PropTypes.object,
   configParamsDesc: PropTypes.object,
   codeParams: PropTypes.object,
+  runConfig: PropTypes.object,
   onCodeParamsChange: PropTypes.func,
   code: PropTypes.string,
   codeLanguage: PropTypes.string,
   onReadyChange: PropTypes.func,
   isSystemEval: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TestPlayground;

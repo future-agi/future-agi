@@ -630,6 +630,286 @@ class TestUnitText:
         from tracer.services import instant_eval_rows
 
         assert units._message_text is instant_eval_rows.message_text
+        assert units._agent_text is instant_eval_rows.agent_text
+
+    @pytest.mark.parametrize(
+        ("output", "reply"),
+        [
+            ({"input": "Refund policy?", "answer": "14 days."}, "14 days."),
+            ({"query": "Refund policy?", "result": "14 days."}, "14 days."),
+            ({"output": "done"}, "done"),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {"role": "assistant", "content": "14 days."},
+                    {"role": "user", "content": "Thanks"},
+                ],
+                "14 days.",
+            ),
+            (
+                [
+                    {"type": "human", "content": "Refund policy?"},
+                    {"type": "AIMessageChunk", "content": "14 days."},
+                ],
+                "14 days.",
+            ),
+            (
+                {
+                    "messages": [
+                        {
+                            "lc": 1,
+                            "type": "constructor",
+                            "id": ["langchain", "schema", "messages", "HumanMessage"],
+                            "kwargs": {"content": "Refund policy?"},
+                        },
+                        {
+                            "lc": 1,
+                            "type": "constructor",
+                            "id": ["langchain", "schema", "messages", "AIMessage"],
+                            "kwargs": {"content": "14 days."},
+                        },
+                    ]
+                },
+                "14 days.",
+            ),
+            ([{"title": "doc one"}, {"title": "doc two"}], None),
+        ],
+        ids=[
+            "input-answer",
+            "query-result",
+            "output-key",
+            "chat",
+            "langchain-typed-chat",
+            "langchain-constructor-chat",
+            "role-less-array",
+        ],
+    )
+    def test_a_turns_reply_is_the_agents_side_of_its_output(self, output, reply):
+        """An output object gives the agent's field, never its ``input`` or
+        ``query``; a chat its last agent message; anything else (None) its
+        raw text."""
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        raw = json.dumps(output)
+        root = SimpleNamespace(
+            attrs_string={}, input="Refund policy?", output=raw, status="OK"
+        )
+
+        assert units._io(root) == ("Refund policy?", reply or raw)
+        turn = units._exchange(
+            root, None, {}, text_chars=100, step_chars=50, step_budget=100
+        )
+        assert turn.text == f"User: Refund policy?\nAssistant: {reply or raw}"
+
+    def test_the_input_stays_the_users_side(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        chat = [
+            {"role": "user", "content": "Where is my parcel?"},
+            {"role": "assistant", "content": "Checking."},
+        ]
+        asked = SimpleNamespace(attrs_string={}, input=json.dumps(chat), output="")
+        assert units._io(asked) == ("Where is my parcel?", "")
+        query = SimpleNamespace(attrs_string={}, input='{"query": "Q"}', output=None)
+        assert units._io(query) == ("Q", "")
+        # Nothing recorded reads as nothing, never as "null".
+        empty = SimpleNamespace(attrs_string={}, input=None, output=None)
+        assert units._io(empty) == ("", "")
+
+    def test_a_replys_content_parts_read_as_text_with_media_as_notes(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        output = [
+            {"role": "user", "content": "Show me"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Here it is"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,AAAA"},
+                    },
+                ],
+            },
+        ]
+        root = SimpleNamespace(attrs_string={}, input="", output=json.dumps(output))
+
+        assert units._io(root)[1] == f"Here it is {units.IMAGE_NOTE}"
+
+    @pytest.mark.parametrize(
+        ("output", "reply"),
+        [
+            (
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "Summary"}],
+                        "finish_reason": "stop",
+                    }
+                ],
+                "Summary",
+            ),
+            ([{"role": "model", "parts": [{"text": "Hi"}]}], "Hi"),
+            (
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": {"refund_days": 14}}],
+                    }
+                ],
+                '{"refund_days": 14}',
+            ),
+            ([{"role": "model", "parts": [{"text": 42}]}], "42"),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "14 days."}],
+                    },
+                ],
+                "14 days.",
+            ),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [{"id": "1", "function": {"name": "lookup"}}],
+                    },
+                ],
+                "",
+            ),
+            (
+                {
+                    "messages": [{"role": "user", "content": "Refund policy?"}],
+                    "output": "14 days.",
+                },
+                "14 days.",
+            ),
+            (
+                {
+                    "messages": [{"role": "user", "content": "Refund policy?"}],
+                    "answer": "14 days.",
+                },
+                "14 days.",
+            ),
+            ([{"role": "user", "content": "Refund policy?"}], ""),
+            ({"input": "Refund policy?", "output": {"answer": "14 days."}}, "14 days."),
+            ({"input": "Refund policy?", "score": 1}, '{"score": 1}'),
+            ({"role": "assistant", "content": "14 days."}, "14 days."),
+            ({"role": "user", "content": "Refund policy?"}, ""),
+            ({"type": "human", "content": "Refund policy?"}, ""),
+            ({"input": "Q", "output": [{"input": "Q", "output": "A"}]}, "A"),
+            ([{"input": "Q", "output": "A"}], "A"),
+            (
+                {"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}},
+                '{"score": 1, "request": {}}',
+            ),
+            (
+                {
+                    "text": {"format": {"type": "text"}},
+                    "output": [{"role": "assistant", "content": "Hi"}],
+                },
+                "Hi",
+            ),
+            ({"role": "assistant", "text": "A"}, "A"),
+            ({"role": "assistant", "output": "A"}, "A"),
+            ({"input": "Q"}, ""),
+            ({"input": "Q", "output": None}, ""),
+            ({"role": "Assistant", "content": "14 days."}, "14 days."),
+            ({"role": "Researcher", "output": "A"}, "A"),
+            (
+                {"id": 7, "name": "Ada", "role": "admin"},
+                '{"id": 7, "name": "Ada", "role": "admin"}',
+            ),
+        ],
+        ids=[
+            "otel-parts",
+            "gemini-parts",
+            "otel-parts-object-content",
+            "gemini-parts-number",
+            "user-question-never-the-reply",
+            "tool-calls-only",
+            "messages-then-output",
+            "messages-then-answer",
+            "array-with-only-a-user",
+            "nested-agent-field",
+            "question-dropped-from-raw",
+            "single-agent-message",
+            "single-user-message",
+            "single-langchain-human",
+            "nested-array-item-reply",
+            "top-level-array-item-reply",
+            "query-dropped-at-every-depth",
+            "responses-api-shape",
+            "agent-message-text-field",
+            "agent-message-output-field",
+            "question-only",
+            "question-and-null-output",
+            "capitalised-agent-role",
+            "unknown-role-agent-field",
+            "unknown-role-raw",
+        ],
+    )
+    def test_a_reply_held_in_message_parts_or_beside_the_messages(self, output, reply):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        root = SimpleNamespace(
+            attrs_string={},
+            input="Refund policy?",
+            output=json.dumps(output),
+            status="OK",
+        )
+
+        assert units._io(root) == ("Refund policy?", reply)
+        assert "Q" not in units._io(root)[1]
+
+    def test_a_deeply_nested_output_reads_as_its_raw_text(self):
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        deep = "[" * 5000 + "]" * 5000
+        root = SimpleNamespace(attrs_string={}, input="hi", output=deep, status="OK")
+
+        assert units._io(root)[1].startswith("[[[")
+
+    def test_a_deeply_nested_input_reads_as_its_raw_text(self):
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        deep = "[" * 5000 + "]" * 5000
+        root = SimpleNamespace(attrs_string={}, input=deep, output="ok", status="OK")
+
+        assert units._io(root) == (deep, "ok")
+
+    def test_a_parts_only_question_reads_its_parts_never_null(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        def asked(parts):
+            chat = [{"role": "user", "parts": parts}]
+            return SimpleNamespace(attrs_string={}, input=json.dumps(chat), output="")
+
+        parts = [{"type": "text", "content": "Where is my parcel?"}]
+        assert units._io(asked(parts)) == ("Where is my parcel?", "")
+        assert units._io(asked([{"type": "tool_call", "name": "lookup"}])) == ("", "")
 
 
 class TestEngine:
@@ -1391,7 +1671,10 @@ class TestAsk:
             "chat_json",
             lambda *a, **k: {"answer": [{"text": "Most end unresolved."}]},
         )
-        result = {"totals": {"count": 40, "users": 30, "sessions": 40}, "categories": []}
+        result = {
+            "totals": {"count": 40, "users": 30, "sessions": 40},
+            "categories": [],
+        }
         run = SimpleNamespace(
             settings={
                 "question": "Where?",

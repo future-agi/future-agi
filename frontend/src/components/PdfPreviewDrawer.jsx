@@ -2,15 +2,14 @@ import { Box, Drawer, Typography, IconButton, Stack } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingScreen } from "src/components/loading-screen";
 import React, { useState, useEffect, useRef } from "react";
-import { Viewer, Worker } from "@react-pdf-viewer/core";
-import { defaultLayoutPlugin } from "@react-pdf-viewer/default-layout";
+import PdfDocumentPreview from "./PdfDocumentPreview";
 import { usePdfPreviewStoreShallow } from "src/utils/CommonStores/pdfPreviewStore";
 import Iconify from "./iconify";
 import SvgColor from "./svg-color";
 
-import "@react-pdf-viewer/core/lib/styles/index.css";
-import "@react-pdf-viewer/default-layout/lib/styles/index.css";
 import logger from "src/utils/logger";
+import { replayBlockProps } from "src/utils/replay-block";
+import { notePreviewedDocument } from "src/utils/replay-link-events";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -29,13 +28,19 @@ const PdfPreviewDrawer = () => {
     }),
   );
 
-  const covered = useDrawerCovered(Boolean(openPdfPreviewDrawer));
+  const isOpen = Boolean(openPdfPreviewDrawer);
+  const covered = useDrawerCovered(isOpen);
   const fileUrl = openPdfPreviewDrawer?.url;
   const name = openPdfPreviewDrawer?.name;
   const type = openPdfPreviewDrawer?.type;
   const isPublic = openPdfPreviewDrawer?.isPublic;
 
   const fetchedUrlsRef = useRef();
+
+  // The preview loads the document from its address, so Sentry replaces the
+  // address in what it sends while the preview is open and, for the most
+  // recent previews, after it closes (replay-link-events.js).
+  useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
     try {
@@ -55,13 +60,12 @@ const PdfPreviewDrawer = () => {
     }
   };
 
-  const defaultLayoutPluginInstance = defaultLayoutPlugin({
-    renderToolbar: () => null,
-    sidebarTabs: () => [],
-  });
-
   useEffect(() => {
-    if (!fileUrl) return;
+    if (!fileUrl) {
+      setLoading(false);
+      if (isOpen) setError(errorMessages.notAccessible);
+      return;
+    }
 
     if (fetchedUrlsRef.current === fileUrl) {
       setLoading(false);
@@ -77,7 +81,7 @@ const PdfPreviewDrawer = () => {
     } else {
       setLoading(false);
     }
-  }, [fileUrl, type]);
+  }, [fileUrl, type, isOpen]);
 
   useEffect(() => {
     return () => {
@@ -113,17 +117,15 @@ const PdfPreviewDrawer = () => {
       case "pdf":
         return (
           <Box sx={{ height: "100%", backgroundColor: "background.paper" }}>
-            <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
-              <Viewer
-                fileUrl={fileUrl}
-                plugins={[defaultLayoutPluginInstance]}
-                theme="light"
-                onDocumentLoad={() => setLoading(false)}
-                renderError={() => {
-                  setError("Failed to load Resource");
-                }}
-              />
-            </Worker>
+            <PdfDocumentPreview
+              key={fileUrl}
+              fileUrl={fileUrl}
+              onLoad={() => setLoading(false)}
+              onError={() => {
+                setLoading(false);
+                setError("Failed to load Resource");
+              }}
+            />
           </Box>
         );
 
@@ -139,6 +141,7 @@ const PdfPreviewDrawer = () => {
             }}
           >
             <Section
+              {...replayBlockProps()}
               variant="panel"
               sx={{
                 width: "100%",
@@ -147,7 +150,7 @@ const PdfPreviewDrawer = () => {
                 p: 4,
                 bgcolor: "background.paper",
                 fontFamily: "monospace",
-                fontSize: "13px",
+                fontSize: "12px",
                 lineHeight: 1.8,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
@@ -168,7 +171,10 @@ const PdfPreviewDrawer = () => {
 
         return (
           <div style={{ position: "relative", height: "100%" }}>
+            {/* The viewer address holds the document URL, so replay records
+                the frame as a blocked box. */}
             <iframe
+              {...replayBlockProps()}
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`}
               style={{ width: "100%", height: "100%", border: "none" }}
             />

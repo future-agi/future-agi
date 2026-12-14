@@ -1,9 +1,13 @@
 from .base import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
+    SandboxCommandStep,
     SandboxConflictError,
     SandboxExecResult,
+    SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -22,15 +26,25 @@ from .factory import (
     sandbox_runtime_reference,
     validate_sandbox_requirements,
 )
+from .guest_files import (
+    SandboxFileTooLargeError,
+    read_event_window,
+    read_file_head,
+)
 
 __all__ = [
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
+    "SANDBOX_ISOLATION_UNAVAILABLE",
     "SandboxCommand",
     "SandboxCommandLogs",
     "SandboxCommandRequest",
+    "SandboxCommandStep",
     "SandboxExecResult",
     "SandboxConflictError",
+    "SandboxFileNotFoundError",
+    "SandboxFileTooLargeError",
+    "SandboxIsolationUnavailable",
     "SandboxLaunchSpec",
     "SandboxPreview",
     "SandboxNotFoundError",
@@ -38,6 +52,8 @@ __all__ = [
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
     "get_sandbox_provider",
+    "read_event_window",
+    "read_file_head",
     "sandbox_egress_domain_limit",
     "SandboxProviderError",
     "sandbox_provider_name",

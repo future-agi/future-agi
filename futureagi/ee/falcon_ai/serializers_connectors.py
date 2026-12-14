@@ -1,9 +1,18 @@
 from rest_framework import serializers
 
+from agentcc.services.org_config_secrets import mask_url
 from ee.falcon_ai.models import MCPConnector
 
 
-class MCPConnectorListSerializer(serializers.ModelSerializer):
+class _MCPConnectorSerializerBase(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "server_url" in data:
+            data["server_url"] = mask_url(data["server_url"])
+        return data
+
+
+class MCPConnectorListSerializer(_MCPConnectorSerializerBase):
     tool_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -26,7 +35,7 @@ class MCPConnectorListSerializer(serializers.ModelSerializer):
         return len(obj.enabled_tool_names or [])
 
 
-class MCPConnectorDetailSerializer(serializers.ModelSerializer):
+class MCPConnectorDetailSerializer(_MCPConnectorSerializerBase):
     class Meta:
         model = MCPConnector
         fields = [
@@ -62,6 +71,22 @@ class MCPConnectorCreateSerializer(serializers.Serializer):
     auth_header_value = serializers.CharField(
         required=False, allow_blank=True, default=""
     )
+
+    def validate_server_url(self, value):
+        from ee.falcon_ai.outbound import check_connector_url
+
+        try:
+            check_connector_url(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        return value
+
+    def validate_auth_header_name(self, value):
+        from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed
+
+        if value and not header_name_allowed(value):
+            raise serializers.ValidationError(HEADER_NOT_ALLOWED)
+        return value
 
 
 class MCPConnectorToolsSerializer(serializers.Serializer):

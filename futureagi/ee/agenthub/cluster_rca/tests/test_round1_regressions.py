@@ -53,6 +53,7 @@ def _bare_agent() -> ClusterAnalysisAgent:
     agent.findings = []
     agent.synthesis = None
     agent._investigation_complete = False
+    agent._synthesis_is_last_resort = False
     agent.on_event = lambda *a, **k: None
     return agent
 
@@ -84,15 +85,11 @@ class TestAliasFilterResolution:
         assert out["trace_id"] == [self.TRACE_UUID, self.TRACE_UUID]
 
     def test_dsl_dict_op_resolves(self):
-        out = self._agent()._resolve_filter_aliases(
-            {"session_id": {"in": ["Sess01"]}}
-        )
+        out = self._agent()._resolve_filter_aliases({"session_id": {"in": ["Sess01"]}})
         assert out["session_id"] == {"in": [self.SESSION_UUID]}
 
     def test_eq_op_resolves(self):
-        out = self._agent()._resolve_filter_aliases(
-            {"trace_id": {"eq": "T01"}}
-        )
+        out = self._agent()._resolve_filter_aliases({"trace_id": {"eq": "T01"}})
         assert out["trace_id"] == {"eq": self.TRACE_UUID}
 
     def test_non_id_key_passes_through_untouched(self):
@@ -122,9 +119,18 @@ class TestEvalMetricDenominator:
         ]
         agent._cluster_session_uuids = lambda _c: []  # no session fan-out here
 
-        with patch(
-            "ee.agenthub.cluster_rca.agent.selectors.count_cluster_eval_metrics",
-            return_value=rows,
+        # The eval scope is stubbed: this test is about the denominator, and
+        # the real scope builds project-bound subqueries that need a UUID
+        # project id (pinned against the DB in test_selectors.py).
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.selectors.eval_rows_for_project_q",
+                return_value=Q(pk=1),
+            ),
+            patch(
+                "ee.agenthub.cluster_rca.agent.selectors.count_cluster_eval_metrics",
+                return_value=rows,
+            ),
         ):
             buckets, total = agent._agg_trace_count(
                 trace_uuids, agent.cluster_uuid, "eval_metric"
@@ -144,27 +150,35 @@ class TestEvalMetricDenominator:
 # (C) SESSION-CLUSTER EXPANSION — _eval_scope_q + _cluster_trace_uuids
 # ---------------------------------------------------------------------------
 class TestEvalScopeQ:
+    """The scope is ``selectors.eval_rows_for_project_q`` over the agent's own
+    project, the traces and the cluster's sessions. What that filter returns
+    (both legs, each bound to the project) is pinned against the DB in
+    test_selectors.py (TestClusterEvalReadsScope)."""
+
+    _HELPER = "ee.agenthub.cluster_rca.agent.selectors.eval_rows_for_project_q"
+
     def test_session_cluster_ors_in_session_eval_rows(self):
         agent = _bare_agent()
         session_uuids = ["sess-1", "sess-2"]
         agent._cluster_session_uuids = lambda _c: session_uuids
 
-        q = agent._eval_scope_q("cluster-uuid-1", ["trace-1"])
+        with patch(self._HELPER, return_value=Q(pk=1)) as helper:
+            q = agent._eval_scope_q("cluster-uuid-1", ["trace-1"])
 
         # Reverting to a trace-only filter drops the session-target eval rows
         # (trace FK NULL) — the single most important signal for a session
-        # cluster. Pin both legs of the OR.
-        expected = Q(trace_id__in=["trace-1"]) | Q(
-            trace_session_id__in=session_uuids
-        )
-        assert str(q) == str(expected)
+        # cluster. Both legs go to the helper, with the agent's project.
+        helper.assert_called_once_with("proj-1", ["trace-1"], session_uuids)
+        assert q == Q(pk=1)
 
     def test_non_session_cluster_is_trace_only(self):
         agent = _bare_agent()
         agent._cluster_session_uuids = lambda _c: []
 
-        q = agent._eval_scope_q("cluster-uuid-1", ["trace-1"])
-        assert str(q) == str(Q(trace_id__in=["trace-1"]))
+        with patch(self._HELPER, return_value=Q(pk=1)) as helper:
+            agent._eval_scope_q("cluster-uuid-1", ["trace-1"])
+
+        helper.assert_called_once_with("proj-1", ["trace-1"], [])
 
 
 class TestClusterTraceFanout:
@@ -254,6 +268,7 @@ class TestDeadAirBackstop:
         # run must STILL end on a deterministic LOW-confidence synthesis.
         agent = _bare_agent()
         agent.findings = []
+        agent._stop_event = None
         agent.model = "m"
         agent.temperature = 0.0
         agent.max_tokens = 256
@@ -269,9 +284,7 @@ class TestDeadAirBackstop:
         fake_raw.cost_usd = 0.0
         fake_raw.response = fake_response
 
-        with patch(
-            "ee.agenthub.cluster_rca.agent.call_llm_raw", return_value=fake_raw
-        ):
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", return_value=fake_raw):
             agent._force_synthesis(messages=[], turn=5)
 
         assert agent.synthesis is not None

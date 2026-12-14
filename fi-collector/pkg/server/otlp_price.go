@@ -76,6 +76,11 @@ func (s otlpShape) price() ingestPrice {
 	rows := int64(priceRows) + s.catalogSortScratch() +
 		s.spans*priceRow +
 		s.keyValues*priceRowKeyValue +
+		// Typed metadata entries conversion derives (derivedMetadataBound):
+		// a typed-map entry each, priced as an attribute's, and a new
+		// "metadata.<key>" string each.
+		s.derivedEntries*priceRowKeyValue +
+		sizeClassBound(s.derivedKeyBytes, s.derivedEntries) +
 		(s.arrayValues+s.containers)*priceRowNested +
 		s.resourceSpansWithSpans*priceRowResource +
 		s.rootSpans*priceRowRoot +
@@ -98,16 +103,19 @@ func (s otlpShape) price() ingestPrice {
 // 2KiB covers their fixed JSON, row copies and metadata. 128x source string/byte
 // length covers folding, both JSON escaping layers, allocator rounding and the
 // marshaler's growth buffer; 64KiB/span covers authenticated scope/time/model
-// fields and fixed sort overhead. Coalescing sums these prepaid shares. Large
-// requests retain the full 1MiB ceiling, but tiny requests do not become
-// permanently oversize under a valid small admission budget.
+// fields and fixed sort overhead. Typed metadata entries conversion derives
+// (derivedMetadataBound) are members of the canonical maps too, so they and
+// their key bytes count as members and source bytes. Coalescing sums these
+// prepaid shares. Large requests retain the full 1MiB ceiling, but tiny
+// requests do not become permanently oversize under a valid small admission
+// budget.
 func (s otlpShape) catalogSortScratch() int64 {
 	if s.spans == 0 {
 		return 0
 	}
 	return min(int64(observedcatalog.MergeSortScratchBytes),
-		s.spans*(64<<10)+(s.keyValues+s.arrayValues+s.containers)*2048+
-			128*(s.stringBytes+s.bytesValues))
+		s.spans*(64<<10)+(s.keyValues+s.arrayValues+s.containers+s.derivedEntries)*2048+
+			128*(s.stringBytes+s.bytesValues+s.derivedKeyBytes))
 }
 
 // stackPrice is the goroutine stack a request nested depth levels deep
