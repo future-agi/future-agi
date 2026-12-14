@@ -2470,7 +2470,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace details could not be loaded")
+            return self._gm.custom_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Trace details could not be loaded",
+                code="internal_server_error",
+            )
 
     # Keys to strip from the list response (heavy / detail-only fields).
     _VOICE_CALL_HEAVY_KEYS = frozenset(
