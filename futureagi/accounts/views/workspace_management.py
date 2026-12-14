@@ -67,6 +67,7 @@ from accounts.serializers.workspace import (
     WorkspaceListSerializer,
 )
 from accounts.services.invite_grants import InviteGrantRefused
+from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
@@ -636,9 +637,10 @@ class WorkspaceInviteAPIView(APIView):
                         )
                         continue
 
-                    # Answer identically whether the address belongs to another
-                    # organization or is unknown, without modifying the other
-                    # organization's account.
+                    # An address whose account is in another organization gets
+                    # a real invite that waits for its accept, as on
+                    # /accounts/organization/invite/, and the same answer as an
+                    # unknown address. Its own organization is not changed.
                     user_in_other_org = (
                         User.objects.filter(email__iexact=email)
                         .exclude(organization=organization)
@@ -646,10 +648,43 @@ class WorkspaceInviteAPIView(APIView):
                     )
 
                     if user_in_other_org:
+                        from accounts.views.rbac_views import (
+                            invite_account_from_another_org,
+                        )
+
+                        try:
+                            already_member = invite_account_from_another_org(
+                                organization,
+                                user,
+                                email,
+                                (
+                                    Level.from_string(role)
+                                    if role in organization_level_roles
+                                    else Level.VIEWER
+                                ),
+                                [
+                                    {
+                                        "workspace_id": str(w.id),
+                                        "level": Level.from_string(
+                                            Level.normalize_ws_role(workspace_role)
+                                        ),
+                                    }
+                                    for w in workspaces
+                                ],
+                                below_admin=not has_org_permission,
+                            )
+                        except InviteAddressRefused:
+                            errors.append(
+                                {
+                                    "email": email,
+                                    "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                                }
+                            )
+                            continue
                         results.append(
                             {
                                 "email": email,
-                                "status": "invited",
+                                "status": "updated" if already_member else "invited",
                                 "workspaces": [str(w.id) for w in workspaces],
                                 "select_all": select_all,
                                 "total_workspaces": workspaces.count(),
