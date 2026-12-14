@@ -492,7 +492,9 @@ def create_synthetic_dataset(
                     count_text_tokens(str(value)) if count_text_tokens else 0
                 )
 
-        rows = list(Row.objects.filter(dataset=dataset))
+        rows = list(
+            Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
+        )
 
         if len(rows) < synthetic_df.shape[0]:
             logger.error(
@@ -509,6 +511,7 @@ def create_synthetic_dataset(
                 column = Column.objects.get(
                     name=column_name,
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 for df_index in range(min(synthetic_df.shape[0], len(rows))):
@@ -516,7 +519,10 @@ def create_synthetic_dataset(
                         value = synthetic_df.iloc[df_index][column_name]
 
                         cell = Cell.objects.get(
-                            dataset=dataset, column=column, row=rows[df_index]
+                            dataset=dataset,
+                            column=column,
+                            row=rows[df_index],
+                            deleted=False,
                         )
 
                         cell.value = value
@@ -545,11 +551,16 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        dataset.dataset_config = (
+            dict(dataset.dataset_config)
+            if isinstance(dataset.dataset_config, dict)
+            else {}
+        )
+        dataset.dataset_config.pop("synthetic_generation_error", None)
         dataset.dataset_config.update(
             {
                 "eval_recommendations": recommend_evals,
                 "synthetic_generation_status": "completed",
-                "synthetic_generation_error": None,
             }
         )
         dataset.save()
@@ -642,27 +653,47 @@ def create_synthetic_dataset(
                     dataset_id=str(dataset_id),
                     error=str(task_err),
                 )
-        try:
-            dataset = Dataset.objects.get(id=dataset_id)
+        mark_synthetic_dataset_failed(dataset_id, user_error)
+        raise e
+
+
+def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
+    """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
+    reason = (
+        str(error_message or "Synthetic dataset generation failed.").strip()
+        or "Synthetic dataset generation failed."
+    )
+    try:
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.FAILED.value)
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": reason},
+        )
+        dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+        if dataset is not None:
             dataset.status = StatusType.FAILED.value
-            cfg = (
+            config = (
                 dict(dataset.dataset_config)
                 if isinstance(dataset.dataset_config, dict)
                 else {}
             )
-            cfg["synthetic_generation_status"] = "failed"
-            cfg["synthetic_generation_error"] = user_error[:1000]
-            dataset.dataset_config = cfg
-            dataset.save()
-            Column.objects.filter(
-                dataset=dataset, status=StatusType.RUNNING.value
-            ).update(status=StatusType.FAILED.value)
-            Cell.objects.filter(
-                dataset=dataset, status=CellStatus.RUNNING.value
-            ).update(status=CellStatus.ERROR.value)
-        except Exception as inner_e:
-            logger.error(f"Error updating dataset status: {str(inner_e)}")
-        raise e
+            config["synthetic_generation_status"] = "failed"
+            config["synthetic_generation_error"] = reason[:1000]
+            dataset.dataset_config = config
+            dataset.save(update_fields=["status", "dataset_config", "updated_at"])
+    except Exception:
+        logger.exception(
+            "synthetic_dataset_failure_state_update_failed",
+            dataset_id=str(dataset_id),
+        )
 
 
 def _file_metadata_with_error(metadata, error):

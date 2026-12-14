@@ -430,6 +430,49 @@ def test_names_where_clickhouse_expects_a_table_are_rejected(query, scope):
         compile_query(query, scope)
 
 
+MODIFIER_BYPASSES = [
+    "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+    "(SELECT id FROM spans) UNION DISTINCT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+    "SELECT id FROM spans UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+    "SELECT * FROM ((SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+    "SELECT * FROM ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+    "SELECT * FROM ((SELECT id FROM spans) INTERSECT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+    "SELECT * FROM ((SELECT id FROM spans) EXCEPT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+    "(SELECT id FROM spans) INTERSECT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+    "(SELECT id FROM spans) EXCEPT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+    "SELECT a.id FROM spans AS a JOIN ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS b ON a.id = b.id",
+    "SELECT ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') FROM spans",
+    "SELECT id FROM spans WHERE id IN ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}')",
+    "WITH c AS ((SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') SELECT id FROM c",
+    '(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) FORMAT "TabSeparated"',
+    "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) FORMAT TabSeparated",
+    "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SAMPLE 0.1",
+    "SELECT * FROM (SELECT id FROM spans) AS x SAMPLE 0.1",
+    "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) INTO OUTFILE '/tmp/leak'",
+]
+
+
+@pytest.mark.parametrize("query", MODIFIER_BYPASSES)
+def test_modifiers_on_set_operations_and_subqueries_are_rejected(query, scope):
+    with pytest.raises(UnsafeQuery):
+        compile_query(query, scope)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans)",
+        "SELECT * FROM ((SELECT id FROM spans) INTERSECT (SELECT id FROM spans)) AS x",
+        "SELECT * FROM ((SELECT id FROM spans) EXCEPT (SELECT id FROM spans)) AS x",
+        "SELECT formatDateTime(start_time, '%Y-%m-%d %H:%i') FROM spans",
+    ],
+)
+def test_set_operations_without_modifiers_and_format_functions_compile(query, scope):
+    compiled = compile_query(query, scope)
+    assert "SETTINGS" not in compiled
+    assert f"toUUID('{scope.project_id}')" in compiled
+
+
 @pytest.mark.parametrize(
     "query",
     [
@@ -494,6 +537,22 @@ def test_verification_is_independent_of_the_in_rule(scope, monkeypatch):
             compile_query(query, scope)
 
 
+def test_verification_is_independent_of_the_modifier_rule(scope, monkeypatch):
+    """A regression in the modifier validation rule must still fail closed."""
+    from tracer.sql_workbench import compiler
+
+    monkeypatch.setattr(compiler, "_check_modifiers", lambda node: None)
+    for query in [
+        "SELECT id FROM spans SETTINGS additional_table_filters = '{}'",
+        "(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) SETTINGS additional_table_filters = '{}'",
+        "SELECT * FROM ((SELECT id FROM spans) INTERSECT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+        "SELECT * FROM ((SELECT id FROM spans) EXCEPT (SELECT id FROM spans) SETTINGS additional_table_filters = '{}') AS x",
+        '(SELECT id FROM spans) UNION ALL (SELECT id FROM spans) FORMAT "TabSeparated"',
+    ]:
+        with pytest.raises(UnsafeQuery, match="verified as fully scoped"):
+            compile_query(query, scope)
+
+
 def test_verification_catches_a_source_the_rewrite_missed(scope, monkeypatch):
     """Simulate a scope-analysis gap: one catalog reference is not rewritten."""
     from tracer.sql_workbench import compiler
@@ -523,6 +582,11 @@ def test_verification_catches_a_source_the_rewrite_missed(scope, monkeypatch):
         "SELECT * FROM (SELECT dictGet('d', 'a', 1)) AS query_result",
         "SELECT * FROM (SELECT analytics.spans.id) AS query_result",
         "SELECT * FROM (SELECT 1 SETTINGS readonly = 0) AS query_result",
+        "(SELECT 1) SETTINGS additional_table_filters = '{}'",
+        "SELECT * FROM ((SELECT 1) UNION ALL (SELECT 1) SETTINGS additional_table_filters = '{}') AS query_result",
+        "SELECT * FROM ((SELECT 1) INTERSECT (SELECT 1) SETTINGS additional_table_filters = '{}') AS query_result",
+        "SELECT * FROM ((SELECT 1) EXCEPT (SELECT 1) SETTINGS additional_table_filters = '{}') AS query_result",
+        'SELECT * FROM ((SELECT 1) UNION ALL (SELECT 1) FORMAT "TabSeparated") AS query_result',
         "SELECT * FROM numbers(10)",
     ],
 )
