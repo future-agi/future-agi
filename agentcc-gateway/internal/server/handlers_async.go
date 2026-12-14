@@ -177,6 +177,9 @@ type asyncCallerInfo struct {
 	rawKey string
 	// identity is the non-bearer reference saved for scheduled execution.
 	identity auth.ScheduledIdentity
+	// keyHash is the non-bearer SHA-256 key digest persisted in shared stores
+	// so another replica can bind identity against its own KeyStore.
+	keyHash string
 }
 
 // asyncCaller uses the same credential precedence as KeyAuth. Org-scoped
@@ -201,7 +204,7 @@ func (h *Handlers) asyncCaller(r *http.Request) (asyncCallerInfo, bool) {
 	if key == nil {
 		return asyncCallerInfo{}, false
 	}
-	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity()}
+	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity(), keyHash: key.KeyHash}
 	caller.principal = storedJobPrincipal(key.ID, caller.orgID)
 	return caller, true
 }
