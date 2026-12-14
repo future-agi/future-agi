@@ -319,6 +319,18 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
 {{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
 {{- end -}}
+{{- $gwCfg := $v.agentccGateway.config | default dict -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
+{{- $sec := get $gwCfg $spec.section -}}
+{{- if kindIs "map" $sec -}}
+{{- if hasKey $sec $spec.key -}}
+{{- $val := get $sec $spec.key -}}
+{{- if and (not (kindIs "invalid" $val)) (ne (trim (toString $val)) "") -}}
+{{- $errors = append $errors (printf "agentccGateway.config.%s.%s must not be set in the ConfigMap; supply gateway tokens from a Secret instead" $spec.section $spec.key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}
