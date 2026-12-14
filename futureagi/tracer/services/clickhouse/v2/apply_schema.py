@@ -440,6 +440,7 @@ def ensure_database(args, *, replicated: bool, cluster: str | None) -> int:
             "database_ensure_failed",
             database=db,
             error_type=type(exc).__name__,
+            exc_info=True,
         )
     finally:
         bootstrap.close()

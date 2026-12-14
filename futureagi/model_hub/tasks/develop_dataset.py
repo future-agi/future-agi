@@ -655,13 +655,19 @@ def create_synthetic_dataset(
             dataset.status = StatusType.FAILED.value
             dataset.failure_reason = synthetic_failure_reason(e)
             dataset.save()
-        except Exception as inner_e:
-            logger.error(f"Error updating dataset status: {str(inner_e)}")
+        except Exception:
+            # Best effort: the original error is re-raised below.
+            logger.exception(
+                "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
+            )
         try:
             if task_manager is not None:
                 task_manager.clear_task_data(str(dataset_id))
         except Exception:
-            pass
+            # Best effort: stale progress data only delays a retry's progress view.
+            logger.exception(
+                "synthetic_dataset_task_data_clear_failed", dataset_id=str(dataset_id)
+            )
         mark_synthetic_dataset_failed(dataset_id, str(e))
         raise e
 

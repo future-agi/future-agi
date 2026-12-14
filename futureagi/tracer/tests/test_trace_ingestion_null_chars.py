@@ -61,7 +61,9 @@ def _payload_bytes(project_name: str, spans: list[dict]) -> bytes:
                         _kv("project_type", "observe"),
                     ]
                 },
-                "scope_spans": [{"scope": {"name": "t", "version": "1"}, "spans": spans}],
+                "scope_spans": [
+                    {"scope": {"name": "t", "version": "1"}, "spans": spans}
+                ],
             }
         ]
     }
@@ -125,17 +127,13 @@ def test_batch_with_nested_and_only_nul_values_keeps_other_unicode(
     nested_trace = uuid.uuid4().hex
     only_nul_trace = uuid.uuid4().hex
     clean_trace = uuid.uuid4().hex
-    nested_input = json.dumps(
-        {"doc": {"pages": ["café\x00 \U0001f600", "日本\x00語"]}}
-    )
+    nested_input = json.dumps({"doc": {"pages": ["café\x00 \U0001f600", "日本\x00語"]}})
     payload = _payload_bytes(
         observe_project.name,
         [
             _root_span(nested_trace, uuid.uuid4().hex[:16], nested_input, "a\x00b"),
             _root_span(only_nul_trace, uuid.uuid4().hex[:16], "prompt", "\x00\x00"),
-            _root_span(
-                clean_trace, uuid.uuid4().hex[:16], "café \U0001f600", "日本"
-            ),
+            _root_span(clean_trace, uuid.uuid4().hex[:16], "café \U0001f600", "日本"),
         ],
     )
 

@@ -347,7 +347,9 @@ class TestConvertTraceToGraph:
 
         assert node_map["Second LLM"].config.get("source_span_id") == str(llm2.id)
         assert node_map["Second LLM"].config.get("source_trace_id") == str(trace.id)
-        assert node_map["Second LLM"].config.get("source_parent_span_id") == str(llm1.id)
+        assert node_map["Second LLM"].config.get("source_parent_span_id") == str(
+            llm1.id
+        )
 
         connections = list(
             NodeConnection.no_workspace_objects.filter(graph_version=version)
@@ -366,7 +368,9 @@ class TestConvertTraceToGraph:
         )
 
         _, version = convert_trace_to_graph(trace, user, organization, workspace)
-        nodes = {n.name: n for n in Node.no_workspace_objects.filter(graph_version=version)}
+        nodes = {
+            n.name: n for n in Node.no_workspace_objects.filter(graph_version=version)
+        }
 
         assert nodes["Generator"].config["source_span_id"] == str(span1.id)
         assert nodes["Generator"].config["source_trace_id"] == str(trace.id)

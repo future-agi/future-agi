@@ -22,9 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-YAML_PATH = (
-    Path(__file__).resolve().parent.parent / "agent" / "trajectory_quality.yaml"
-)
+YAML_PATH = Path(__file__).resolve().parent.parent / "agent" / "trajectory_quality.yaml"
 FUNCTION_DIR = Path(__file__).resolve().parent.parent / "function"
 AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
 
@@ -105,7 +103,9 @@ def test_param_modalities_covers_required_keys(eval_def):
 def test_context_accepts_json_modality(eval_def):
     """Trajectory is a JSON array — context must accept JSON."""
     context_modalities = eval_def["config"]["param_modalities"]["context"]
-    assert "JSON" in context_modalities, "context must support JSON modality for trajectory arrays"
+    assert "JSON" in context_modalities, (
+        "context must support JSON modality for trajectory arrays"
+    )
 
 
 def test_context_accepts_list_modality(eval_def):

@@ -902,7 +902,11 @@ def test_prompt_assistant_helpers_surface_entitlement_denial_without_ee(
 ):
     from tfc.ee_stub import _ee_stub
 
-    for symbol in ("PromptGenerator", "PromptSuggestionGenerator", "SyntheticDataAgent"):
+    for symbol in (
+        "PromptGenerator",
+        "PromptSuggestionGenerator",
+        "SyntheticDataAgent",
+    ):
         monkeypatch.setattr(
             f"model_hub.views.prompt_template.{symbol}", _ee_stub(symbol)
         )

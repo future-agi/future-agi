@@ -6,9 +6,9 @@ import re
 import string
 import subprocess
 import tempfile
-from fractions import Fraction
 from decimal import Decimal, InvalidOperation
-from typing import Any, List
+from fractions import Fraction
+from typing import Any
 
 import Levenshtein
 import numpy as np
@@ -207,6 +207,7 @@ def _pil_to_uint8_tensor(img, size: int = 299):
     Requires torch and torchvision to be installed.
     """
     import numpy as np
+
     from tfc.utils.lazy_extras import load_extra
 
     torch = load_extra("torch", "ml")
@@ -230,6 +231,7 @@ def _parse_image_list(images_input):
     Returns a list of PIL Images.
     """
     from PIL import Image
+
     from tfc.utils.storage import open_image_from_url
 
     # If it's a string, try to parse as JSON
@@ -2211,7 +2213,6 @@ def calculate_meteor(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
-    import re as _re
 
     def _simple_stem(word):
         """Basic suffix-stripping stemmer."""
@@ -2952,9 +2953,10 @@ def calculate_ssim(output, expected, **kwargs):
         dict: {"result": float (0-1), "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         def _load_image(img):
             if isinstance(img, Image.Image):
@@ -3012,9 +3014,10 @@ def calculate_psnr(output, expected, **kwargs):
         dict: {"result": float (0-1), "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         def _load_image(img):
             if isinstance(img, Image.Image):
@@ -3068,9 +3071,10 @@ def image_properties(text, expected_width=None, expected_height=None, max_file_s
         dict: {"result": bool, "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         img_data = None
         if isinstance(text, str) and os.path.isfile(text):

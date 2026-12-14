@@ -82,14 +82,16 @@ async def _experiment_runs_in_flight(
     except RPCError as exc:
         if exc.status != RPCStatusCode.NOT_FOUND:
             running_ids.append(main_workflow_id)  # Unknown is not final.
-    except Exception:
+    except Exception:  # noqa: BLE001 - an unknown status counts as running
+        # Unknown is not final: treat the workflow as still running.
+        activity.logger.exception(
+            "experiment workflow describe failed: %s", main_workflow_id
+        )
         running_ids.append(main_workflow_id)
 
     rerun_prefix = f"rerun-experiment-cells-{experiment_id}-"
     eval_rerun_prefix = f"{rerun_prefix}evals-"
-    query = (
-        f'WorkflowId STARTS_WITH "{rerun_prefix}" ' "AND ExecutionStatus = 'Running'"
-    )
+    query = f"WorkflowId STARTS_WITH \"{rerun_prefix}\" AND ExecutionStatus = 'Running'"
     try:
         async for workflow_info in client.list_workflows(query=query):
             if (
@@ -97,7 +99,10 @@ async def _experiment_runs_in_flight(
                 and not workflow_info.id.startswith(eval_rerun_prefix)
             ):
                 running_ids.append(workflow_info.id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - unknown visibility counts as running
+        activity.logger.exception(
+            "experiment rerun workflow list failed: %s", rerun_prefix
+        )
         running_ids.append(f"{rerun_prefix}visibility-unknown")
 
     return running_ids

@@ -293,9 +293,7 @@ class TestAddUserEvalView:
         assert structure.status_code == status.HTTP_200_OK, structure.data
         eval_payload = structure.data["result"]["eval"]
         assert eval_payload["description"] == "Template blurb"
-        assert (
-            eval_payload["instance_description"] == "Checks this dataset's replies"
-        )
+        assert eval_payload["instance_description"] == "Checks this dataset's replies"
 
         edited = auth_client.post(
             f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",

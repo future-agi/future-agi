@@ -104,9 +104,7 @@ def test_missing_provider_key_rows_are_not_logged_as_errors(
 
 
 @pytest.mark.django_db
-def test_provider_rate_limit_row_is_not_logged_as_error(
-    organization, workspace, user
-):
+def test_provider_rate_limit_row_is_not_logged_as_error(organization, workspace, user):
     ApiKey.objects.create(provider="openai", organization=organization, key="sk-test")
     template, version = _make_version(organization, workspace, user, ["Ada"])
 

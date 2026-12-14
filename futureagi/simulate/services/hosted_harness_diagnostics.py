@@ -20,8 +20,8 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
-from simulate.services.private_key_redaction import redact_private_keys
 from simulate.services.hosted_sandbox.guest_files import read_file_head
+from simulate.services.private_key_redaction import redact_private_keys
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 

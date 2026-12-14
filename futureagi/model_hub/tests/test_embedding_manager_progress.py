@@ -290,7 +290,7 @@ def test_delete_chunks_uses_parameterized_query(manager_module):
         manager = manager_module.EmbeddingManager()
         instance.client.execute.side_effect = [
             [[1]],  # EXISTS TABLE
-            None,   # ALTER TABLE DELETE
+            None,  # ALTER TABLE DELETE
         ]
 
         manager.delete_chunks(

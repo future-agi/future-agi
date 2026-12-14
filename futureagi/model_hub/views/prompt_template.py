@@ -2270,7 +2270,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except Exception as e:
                     if _is_expected_row_failure(e):
                         # Handled: stored as the row's output and sent to the UI.
-                        logger.warning(f"Error for index {i}: {e}")
+                        logger.warning(
+                            "prompt_template_row_failed",
+                            index=i,
+                            error_type=type(e).__name__,
+                        )
                     else:
                         logger.exception(f"Error for index {i}: {e}")
                     if not is_sdk:

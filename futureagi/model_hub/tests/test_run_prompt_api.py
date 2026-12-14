@@ -1144,6 +1144,7 @@ class TestProviderApiKeys:
     def auth_client(self, organization, workspace):
         member = _tts_member(organization, workspace)
         return _tts_jwt_client(member, organization, workspace)
+
     @pytest.fixture(autouse=True)
     def _stub_provider_key_probe(self):
         # Saving a flat key now validates it by probing the provider with a live
@@ -1555,6 +1556,7 @@ class TestProviderApiKeys:
         shown = openai_status()
         assert shown["id"] == str(workspace_key.id)
         assert shown["auth_failed_at"] is None
+
     def test_invalid_provider_key_is_rejected_at_save(self, auth_client):
         # A provider that authenticates and rejects the key must fail the save
         # with the inline "invalid key" message and persist nothing.
@@ -1574,8 +1576,7 @@ class TestProviderApiKeys:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert (
-            response.data["message"]
-            == "Invalid API key, please type in the right one."
+            response.data["message"] == "Invalid API key, please type in the right one."
         )
         assert not ApiKey.no_workspace_objects.filter(provider="openai").exists()
 
@@ -1619,7 +1620,9 @@ class TestProviderKeyValidation:
         # e.g. a project key not allowed to use the probe model, a restricted
         # region, or an API that is not enabled. That must not block saving a
         # working key, so a 403 is inconclusive and fails open.
-        response = httpx.Response(403, request=httpx.Request("POST", "https://example.test"))
+        response = httpx.Response(
+            403, request=httpx.Request("POST", "https://example.test")
+        )
         with patch(
             "model_hub.utils.provider_key_validation.litellm.completion",
             side_effect=PermissionDeniedError(
@@ -1666,7 +1669,13 @@ class TestProviderKeyValidation:
         # Regression guard for the coverage gap Kartik flagged (#1370): the
         # providers added to PROVIDER_PROBE_MODEL must actually route through
         # the probe, not silently fail open because the map lookup misses.
-        for provider in ("deepseek", "openrouter", "fireworks_ai", "cerebras", "cohere_chat"):
+        for provider in (
+            "deepseek",
+            "openrouter",
+            "fireworks_ai",
+            "cerebras",
+            "cohere_chat",
+        ):
             with patch(
                 "model_hub.utils.provider_key_validation.litellm.completion",
                 return_value=MagicMock(),
@@ -1678,10 +1687,13 @@ class TestProviderKeyValidation:
         # Kartik: a fail-open branch that logs at INFO is invisible if probing
         # silently becomes a no-op (retired model, blocked egress). Must match
         # the sibling validate_model_working's WARNING convention.
-        with patch(
-            "model_hub.utils.provider_key_validation.litellm.completion",
-            side_effect=RuntimeError("model retired"),
-        ), patch("model_hub.utils.provider_key_validation.logger") as mock_logger:
+        with (
+            patch(
+                "model_hub.utils.provider_key_validation.litellm.completion",
+                side_effect=RuntimeError("model retired"),
+            ),
+            patch("model_hub.utils.provider_key_validation.logger") as mock_logger,
+        ):
             is_provider_key_valid("openai", "some-key")
         mock_logger.warning.assert_called_once()
         mock_logger.info.assert_not_called()

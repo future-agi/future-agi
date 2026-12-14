@@ -166,6 +166,10 @@ from .views.agent_version import (
     CreateAgentVersionView,
     RestoreAgentVersionView,
 )
+from .views.agent_version_diff import (
+    AgentVersionChangelogView,
+    AgentVersionDiffView,
+)
 from .views.agent_versions import (
     AgentBuildPreflightView,
     AgentVersionChangeView,
@@ -175,10 +179,6 @@ from .views.agent_versions import (
     AgentVersionRetryView,
     AgentVersionValuesView,
     RemovedAgentVersionDeleteView,
-)
-from .views.agent_version_diff import (
-    AgentVersionChangelogView,
-    AgentVersionDiffView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet

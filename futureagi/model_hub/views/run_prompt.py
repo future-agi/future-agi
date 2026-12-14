@@ -120,7 +120,7 @@ from model_hub.services.column_service import (
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
-from model_hub.utils.provider_key_validation import is_provider_key_valid
+from model_hub.utils.provider_key_validation import is_provider_key_valid  # noqa: E402
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
@@ -515,7 +515,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
 
         provider = serializer.validated_data.get("provider") or instance.provider
-        rejection = self._validate_or_400(provider, serializer.validated_data.get("key"))
+        rejection = self._validate_or_400(
+            provider, serializer.validated_data.get("key")
+        )
         if rejection is not None:
             return rejection
 

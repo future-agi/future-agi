@@ -2239,6 +2239,8 @@ def test_legacy_workspace_admin_role_is_not_a_link_admin_without_workspace(
     )
     assert _can_manage_link(org_admin, link)
     assert _can_manage_link(user, link)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "acl_email,viewer_email,expected_status",

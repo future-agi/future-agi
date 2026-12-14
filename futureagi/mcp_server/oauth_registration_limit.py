@@ -41,15 +41,6 @@ def _keyed_digest(purpose: str, value: str) -> str:
     return hmac.digest(key, message, hashlib.sha256).hex()[:16]
 
 
-def _keyed_digest(purpose: str, value: str) -> str:
-    """Return a 16-character domain-separated HMAC-SHA256 digest."""
-    # SECRET_KEY may be str or bytes; django-stubs types it as str.
-    secret = cast("str | bytes", settings.SECRET_KEY)
-    key = secret if isinstance(secret, bytes) else secret.encode()
-    message = f"{purpose}:{value}".encode()
-    return hmac.digest(key, message, hashlib.sha256).hex()[:16]
-
-
 def _source_hash(scope) -> str:
     from accounts.authentication import get_client_ip
 

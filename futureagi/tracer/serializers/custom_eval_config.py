@@ -9,8 +9,8 @@ from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
-from tracer.utils.workspace_scope import project_workspace_scope_q
 from tracer.services.insights_hub import gate as insights_hub_gate
+from tracer.utils.workspace_scope import project_workspace_scope_q
 
 
 class CustomEvalConfigSerializer(serializers.ModelSerializer):

@@ -520,18 +520,21 @@ def test_fid_preprocessor_batches_reuses_and_resets_metric(monkeypatch):
     _FID_METRICS.clear()
     _FakeInferenceMode.entered = 0
     try:
-        with patch.dict(
-            sys.modules,
-            {
-                "torch": fake_torch,
-                "torchmetrics": torchmetrics_module,
-                "torchmetrics.image": torchmetrics_image_module,
-                "torchmetrics.image.fid": torchmetrics_fid_module,
-                "agentic_eval.core_evals.fi_evals.function.functions": functions_module,
-            },
-        ), patch(
-            "evaluations.engine.preprocessing._resolve_fid_input",
-            side_effect=lambda images: images,
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "torch": fake_torch,
+                    "torchmetrics": torchmetrics_module,
+                    "torchmetrics.image": torchmetrics_image_module,
+                    "torchmetrics.image.fid": torchmetrics_fid_module,
+                    "agentic_eval.core_evals.fi_evals.function.functions": functions_module,
+                },
+            ),
+            patch(
+                "evaluations.engine.preprocessing._resolve_fid_input",
+                side_effect=lambda images: images,
+            ),
         ):
             first = _preprocess_fid(
                 {
@@ -550,12 +553,16 @@ def test_fid_preprocessor_batches_reuses_and_resets_metric(monkeypatch):
         assert second["_fid_precomputed_score"] == 12.5
         assert len(FakeFID.instances) == 1
         metric = FakeFID.instances[0]
-        assert metric.updates == [
-            ((2, 3, 299, 299), True),
-            ((1, 3, 299, 299), True),
-            ((2, 3, 299, 299), False),
-            ((1, 3, 299, 299), False),
-        ] * 2
+        assert (
+            metric.updates
+            == [
+                ((2, 3, 299, 299), True),
+                ((1, 3, 299, 299), True),
+                ((2, 3, 299, 299), False),
+                ((1, 3, 299, 299), False),
+            ]
+            * 2
+        )
         assert metric.reset_count == 4
         assert _FakeInferenceMode.entered == 2
     finally:

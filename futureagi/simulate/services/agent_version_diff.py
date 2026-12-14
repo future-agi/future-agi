@@ -13,8 +13,12 @@ from __future__ import annotations
 import difflib
 from typing import TYPE_CHECKING, Any
 
+import structlog
+
 if TYPE_CHECKING:
     from simulate.models import AgentDefinition, AgentVersion
+
+logger = structlog.get_logger(__name__)
 
 
 def compute_prompt_diff(
@@ -94,9 +98,7 @@ def compute_parameter_diff(
     snap_a = snapshot_a or {}
     snap_b = snapshot_b or {}
 
-    all_keys = sorted(
-        (set(snap_a.keys()) | set(snap_b.keys())) - set(ignored_keys)
-    )
+    all_keys = sorted((set(snap_a.keys()) | set(snap_b.keys())) - set(ignored_keys))
 
     changes = []
     for key in all_keys:
@@ -163,14 +165,26 @@ def compute_performance_delta(
             summary_a = _get_version_eval_summary(version_a)
             summary_b = _get_version_eval_summary(version_b)
 
-            map_a = {item.get("template_id"): item for item in summary_a if item.get("template_id")}
-            map_b = {item.get("template_id"): item for item in summary_b if item.get("template_id")}
+            map_a = {
+                item.get("template_id"): item
+                for item in summary_a
+                if item.get("template_id")
+            }
+            map_b = {
+                item.get("template_id"): item
+                for item in summary_b
+                if item.get("template_id")
+            }
 
             all_template_ids = set(map_a.keys()) | set(map_b.keys())
             for t_id in all_template_ids:
                 item_a = map_a.get(t_id, {})
                 item_b = map_b.get(t_id, {})
-                name = item_b.get("template_name") or item_a.get("template_name") or str(t_id)
+                name = (
+                    item_b.get("template_name")
+                    or item_a.get("template_name")
+                    or str(t_id)
+                )
 
                 val_a = item_a.get("average_score")
                 val_b = item_b.get("average_score")
@@ -193,8 +207,8 @@ def compute_performance_delta(
                     }
                 )
         except Exception:
-            # Metric comparisons are non-blocking / best-effort
-            pass
+            # Metric comparisons are non-blocking / best-effort.
+            logger.exception("agent_version_template_delta_failed")
 
     return {
         "score": {
@@ -233,6 +247,10 @@ def _get_version_eval_summary(version: AgentVersion) -> list[dict[str, Any]]:
         template_stats = _build_template_statistics(eval_configs, call_executions)
         return _calculate_final_template_summaries(template_stats)
     except Exception:
+        # The diff still renders without per-template scores.
+        logger.exception(
+            "agent_version_eval_summary_failed", agent_version_id=str(version.id)
+        )
         return []
 
 
@@ -297,7 +315,9 @@ def compare_agent_versions(
     label_a = f"v{version_a.version_number}"
     label_b = f"v{version_b.version_number}"
 
-    prompt_diff = compute_prompt_diff(prompt_a, prompt_b, label_a=label_a, label_b=label_b)
+    prompt_diff = compute_prompt_diff(
+        prompt_a, prompt_b, label_a=label_a, label_b=label_b
+    )
     parameter_diffs = compute_parameter_diff(snap_a, snap_b)
     perf_delta = compute_performance_delta(
         version_a, version_b, include_template_evals=include_template_evals
@@ -311,10 +331,14 @@ def compare_agent_versions(
             "version_name": version_a.version_name or f"v{version_a.version_number}",
             "status": version_a.status,
             "score": float(version_a.score) if version_a.score is not None else None,
-            "pass_rate": float(version_a.pass_rate) if version_a.pass_rate is not None else None,
+            "pass_rate": float(version_a.pass_rate)
+            if version_a.pass_rate is not None
+            else None,
             "test_count": version_a.test_count or 0,
             "commit_message": version_a.commit_message,
-            "created_at": version_a.created_at.isoformat() if version_a.created_at else None,
+            "created_at": version_a.created_at.isoformat()
+            if version_a.created_at
+            else None,
         },
         "target_version": {
             "id": str(version_b.id),
@@ -322,10 +346,14 @@ def compare_agent_versions(
             "version_name": version_b.version_name or f"v{version_b.version_number}",
             "status": version_b.status,
             "score": float(version_b.score) if version_b.score is not None else None,
-            "pass_rate": float(version_b.pass_rate) if version_b.pass_rate is not None else None,
+            "pass_rate": float(version_b.pass_rate)
+            if version_b.pass_rate is not None
+            else None,
             "test_count": version_b.test_count or 0,
             "commit_message": version_b.commit_message,
-            "created_at": version_b.created_at.isoformat() if version_b.created_at else None,
+            "created_at": version_b.created_at.isoformat()
+            if version_b.created_at
+            else None,
         },
         "prompt_diff": prompt_diff,
         "parameter_diffs": parameter_diffs,
@@ -362,11 +390,15 @@ def get_agent_changelog(agent_definition: AgentDefinition) -> list[dict[str, Any
             snap_prior = prior_version.configuration_snapshot or {}
 
             prompt_curr = snap_curr.get("description") or v.description or ""
-            prompt_prior = snap_prior.get("description") or prior_version.description or ""
+            prompt_prior = (
+                snap_prior.get("description") or prior_version.description or ""
+            )
 
             p_diff = compute_prompt_diff(prompt_prior, prompt_curr)
             param_diff = compute_parameter_diff(snap_prior, snap_curr)
-            perf = compute_performance_delta(prior_version, v, include_template_evals=False)
+            perf = compute_performance_delta(
+                prior_version, v, include_template_evals=False
+            )
             changes_summary = generate_change_summary(p_diff, param_diff, perf)
         else:
             changes_summary = ["Initial release"]

@@ -69,4 +69,6 @@ def test_sdk_parser_matches_builtin(output, expected, builtin_score):
     reference = builtin_score(
         input=None, output=output, expected=expected, context=None
     )
-    assert calculate_numeric_similarity(output, expected)["result"] == reference["score"]
+    assert (
+        calculate_numeric_similarity(output, expected)["result"] == reference["score"]
+    )

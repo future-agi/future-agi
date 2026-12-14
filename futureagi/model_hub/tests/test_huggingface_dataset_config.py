@@ -25,15 +25,11 @@ def _hf_response(status_code, body):
 
 def _post_with_hf_reply(auth_client, dataset_path, hf_reply):
     with (
-        patch(
-            "model_hub.views.utils.hugginface.requests.get", return_value=hf_reply
-        ),
+        patch("model_hub.views.utils.hugginface.requests.get", return_value=hf_reply),
         patch("model_hub.views.datasets.create.huggingface.logger") as view_logger,
         patch("model_hub.views.utils.hugginface.logger") as helper_logger,
     ):
-        response = auth_client.post(
-            URL, {"dataset_path": dataset_path}, format="json"
-        )
+        response = auth_client.post(URL, {"dataset_path": dataset_path}, format="json")
     return response, view_logger, helper_logger
 
 
@@ -68,8 +64,7 @@ class TestHuggingFaceDatasetConfigClientErrors:
         body = response.json()
         assert "dataset_info" not in str(body)
         assert any(
-            isinstance(value, str) and value.strip()
-            for value in _flatten(body)
+            isinstance(value, str) and value.strip() for value in _flatten(body)
         ), "400 response carries no readable message"
         _assert_not_logged_as_error(view_logger, helper_logger)
 

@@ -343,9 +343,7 @@ def build_user_eval_list_items(
             "eval_required_keys": (template.config or {}).get("required_keys", []),
             "eval_template_tags": template.eval_tags,
             "description": template.description,
-            "instance_description": instance_description_from_config(
-                user_eval.config
-            ),
+            "instance_description": instance_description_from_config(user_eval.config),
             "config": user_eval.config or {},
             "model": run_config_raw.get("model")
             or (user_eval.config or {}).get("config", {}).get("model", ""),

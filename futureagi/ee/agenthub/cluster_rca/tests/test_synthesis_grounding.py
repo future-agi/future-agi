@@ -973,7 +973,7 @@ class TestCompactionAndSynthesisReinjection:
                         "c-forced",
                         "submit_synthesis",
                         {
-                            "synthesis": "Span Sp03 returned \"ConnectionRefused\".",
+                            "synthesis": 'Span Sp03 returned "ConnectionRefused".',
                             "fix": "Inspect upstream caller telemetry.",
                             "confidence": "M",
                         },
@@ -997,7 +997,10 @@ class TestCompactionAndSynthesisReinjection:
 
         def fake_llm(_client, **kwargs):
             calls.append(
-                {"messages": copy.deepcopy(kwargs["messages"]), "tools": kwargs["tools"]}
+                {
+                    "messages": copy.deepcopy(kwargs["messages"]),
+                    "tools": kwargs["tools"],
+                }
             )
             return replies.pop(0)
 
@@ -1068,7 +1071,9 @@ class TestCompactionAndSynthesisReinjection:
         assert sp03["output_truncated"] is True
         assert sp03["output_full_chars"] == 9000
         # Already-sent payloads are not repeated by the second rejection.
-        second_ids = {p.get("span_id") for p in sent[1].get("reinjected_evidence") or []}
+        second_ids = {
+            p.get("span_id") for p in sent[1].get("reinjected_evidence") or []
+        }
         assert not second_ids & {p.get("span_id") for p in first}
         assert agent.synthesis is None
 
