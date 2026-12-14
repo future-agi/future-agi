@@ -86,7 +86,12 @@ class GraphDataConsumer(DataConsumer):
 
     @database_sync_to_async
     def _member_project(self, project_id):
-        return project_for_member(self.user, self.organization_id, project_id)
+        return project_for_member(
+            self.user,
+            self.organization_id,
+            project_id,
+            workspace_id=self.workspace_id,
+        )
 
     @database_sync_to_async
     def _project_evals(self, project_id, eval_ids):

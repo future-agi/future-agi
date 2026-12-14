@@ -50,23 +50,28 @@ def project_queryset_for_request(request):
     )
 
 
-def project_for_member(user, organization_id, project_id):
+def project_for_member(user, organization_id, project_id, workspace_id=None):
     """Return the project ``user`` may read in ``organization_id``, or None.
 
     For callers without a request (such as sockets). Starts from the same
     base as ``project_queryset_for_request`` (the organization's projects,
-    not deleted) and then applies
-    ``User.can_access_workspace`` to the project's workspace. A project
-    without a workspace belongs to the organization's default workspace, as
-    in the request scope; when the organization has no default workspace,
-    organization membership decides (the membership level request
-    authentication requires), as the request scope does when no workspace is
-    selected. Synchronous; call it from a database thread.
+    not deleted) and then applies ``User.can_access_workspace`` to the
+    project's workspace. A project without a workspace belongs to the
+    organization's active default workspace, as in the request scope; when
+    the organization has no active default workspace, only an organization
+    Admin or Owner (``User.has_global_workspace_access``) may read it,
+    matching HTTP requests that resolve no workspace. Synchronous; call it
+    from a database thread.
     """
 
     from accounts.models.workspace import Workspace
 
-    if user is None or organization_id is None or project_id is None:
+    if (
+        user is None
+        or not getattr(user, "is_active", False)
+        or organization_id is None
+        or project_id is None
+    ):
         return None
     manager = getattr(Project, "no_workspace_objects", Project.objects)
     project = (
@@ -81,13 +86,18 @@ def project_for_member(user, organization_id, project_id):
     if workspace is None:
         workspace = (
             Workspace.no_workspace_objects.filter(
-                organization_id=project.organization_id, is_default=True
+                organization_id=project.organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
             )
             .select_related("organization")
             .first()
         )
         if workspace is None:
-            if user.get_membership_level(project.organization) is not None:
+            if workspace_id is not None:
+                return None
+            if user.has_global_workspace_access(project.organization):
                 return project
             return None
 
@@ -96,5 +106,7 @@ def project_for_member(user, organization_id, project_id):
         or not workspace.is_active
         or workspace.organization_id != project.organization_id
     ):
+        return None
+    if workspace_id is not None and str(workspace.id) != str(workspace_id):
         return None
     return project if user.can_access_workspace(workspace) else None
