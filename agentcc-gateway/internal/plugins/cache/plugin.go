@@ -107,8 +107,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		return pipeline.ResultContinue()
 	}
 
-	// Streaming requests bypass cache.
-	if rc.IsStream {
+	// Streaming requests, and handlers whose response cannot be rebuilt from a
+	// cached entry, bypass cache.
+	if rc.IsStream || rc.Flags.CacheBypass {
 		rc.Metadata["cache_status"] = "skip"
 		return pipeline.ResultContinue()
 	}
@@ -158,31 +159,32 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// cache store (never revalidate expired, evicted, or output-blocked entries).
 	// Load the stored response into rc.Response so post-plugins (including output
 	// guardrails) inspect it before the handler answers 304 Not Modified.
-	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
+	// The ETag covers the stored entry, so a refill under the same key does not
+	// revalidate a worker's older body.
+	stored, storedOK := p.store.Get(key)
+	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
 		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
-			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
-				if resp, exists := p.store.Get(key); exists {
-					resp = restoreCarriage(rc, resp)
-					rc.Response = resp
-					rc.Flags.CacheHit = true
-					rc.Metadata["cache_status"] = "hit_conditional"
-					p.edgeHandler.SetHeaders(rc, "HIT")
-					return pipeline.ResultShortCircuit(resp)
-				}
+			if p.edgeHandler.CheckConditional(rc, ifNoneMatch, stored) {
+				resp := restoreCarriage(rc, stored)
+				rc.Response = resp
+				rc.Flags.CacheHit = true
+				rc.Metadata["cache_status"] = "hit_conditional"
+				p.edgeHandler.SetHeaders(rc, "HIT", stored)
+				return pipeline.ResultShortCircuit(resp)
 			}
 		}
 	}
 
 	// L1: Check exact-match cache.
-	if resp, ok := p.store.Get(key); ok {
-		resp = restoreCarriage(rc, resp)
+	if storedOK {
+		resp := restoreCarriage(rc, stored)
 		rc.Response = resp
 		rc.Flags.CacheHit = true
 		rc.Metadata["cache_status"] = "hit_exact"
 
 		// Edge cache headers.
 		if p.edgeHandler != nil {
-			p.edgeHandler.SetHeaders(rc, "HIT")
+			p.edgeHandler.SetHeaders(rc, "HIT", stored)
 		}
 
 		return pipeline.ResultShortCircuit(resp)
@@ -200,8 +202,10 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 				rc.Metadata["cache_status"] = "hit_semantic"
 				rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
+				// No ETag: this entry was stored under another request's key,
+				// so it must not be revalidated against this request's key.
 				if p.edgeHandler != nil {
-					p.edgeHandler.SetHeaders(rc, "HIT")
+					p.edgeHandler.SetHeaders(rc, "HIT", nil)
 				}
 
 				return pipeline.ResultShortCircuit(resp)
@@ -235,7 +239,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Skip if already a cache hit, streaming, or no response.
-	if rc.Flags.CacheHit || rc.IsStream || rc.Response == nil {
+	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil {
 		return pipeline.ResultContinue()
 	}
 
@@ -296,7 +300,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	// Edge cache headers for fresh responses.
 	if p.edgeHandler != nil {
-		p.edgeHandler.SetHeaders(rc, "MISS")
+		p.edgeHandler.SetHeaders(rc, "MISS", stored)
 	}
 
 	return pipeline.ResultContinue()

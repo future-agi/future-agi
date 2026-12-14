@@ -162,7 +162,9 @@ func TestAdaptiveLegacyCompletionAttemptHealth(t *testing.T) {
 					}
 				}
 				wantCalls := int64(2)
-				if scenario == "local-rate-limit" || scenario == "cache-hit" {
+				// Native completions bypass the response cache: the cached chat
+				// projection cannot rebuild every choice, logprobs or echo.
+				if scenario == "local-rate-limit" || (scenario == "cache-hit" && mode != "native") {
 					wantCalls = 1
 				}
 				wantErrors := int64(0)

@@ -179,6 +179,10 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		// immutable original content; legacy org/static checks keep their working
 		// projection and remediation sequence. Streaming/non-native paths are mutable.
 		rc.GuardrailInspectionOnly = true
+		// The cache stores the chat projection (choice 0, no logprobs) under a
+		// key built from ToChatRequest, which drops echo, suffix, best_of and
+		// legacy logprobs. Serving the native response from it would be lossy.
+		rc.Flags.CacheBypass = true
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			// Keep ToChatRequest's joined prompt for legacy org/static checks.
 			// Selected checks additionally inspect every prompt and the native suffix,

@@ -607,7 +607,6 @@ func TestEdgeCacheConditional304AcrossCachedRoutes(t *testing.T) {
 		body string
 	}{
 		{"chat_completions", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello chat route"}]}`},
-		{"completions_native", "/v1/completions", `{"model":"gpt-5.5","prompt":"hello completions"}`},
 		{"completions_translated", "/v1/completions", `{"model":"claude-sonnet-5-5","prompt":"hello translated completions"}`},
 		{"messages_translated", "/v1/messages", `{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hello messages"}]}`},
 		{"genai_translated", "/v1beta/models/gpt-5.5:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hello genai"}]}]}`},
@@ -619,6 +618,37 @@ func TestEdgeCacheConditional304AcrossCachedRoutes(t *testing.T) {
 			runRouteCase(t, srv, up, rt.name, rt.path, rt.body)
 		})
 	}
+
+	// Native completions bypass the response cache, so they are never edge
+	// cacheable: every request reaches upstream and gets no ETag or 304.
+	t.Run("completions_native_not_cached", func(t *testing.T) {
+		body := `{"model":"gpt-5.5","prompt":"hello completions"}`
+		before := up.served()
+		for i := 0; i < 2; i++ {
+			req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-agentcc-edge-a")
+			req.Header.Set(edge.WorkerVersionHeader, edge.WorkerVersion)
+			req.Header.Set("If-None-Match", `"anything"`)
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("native completion %d: status = %d, want 200: %s", i, w.Code, w.Body.String())
+			}
+			if etag := w.Header().Get("ETag"); etag != "" {
+				t.Fatalf("native completion %d: ETag %q, want none", i, etag)
+			}
+			if cc := w.Header().Get("Cache-Control"); strings.Contains(cc, "public") {
+				t.Fatalf("native completion %d: Cache-Control %q must not be public", i, cc)
+			}
+			if !strings.Contains(w.Body.String(), "text_completion") {
+				t.Fatalf("native completion %d: body is not the native shape: %s", i, w.Body.String())
+			}
+		}
+		if got := up.served() - before; got != 2 {
+			t.Fatalf("native completion upstream calls = %d, want 2", got)
+		}
+	})
 
 	t.Run("chat_completions_failover", func(t *testing.T) {
 		foSrv, _, foUp, _ := edgeCacheTestServerWithOptions(t, true)

@@ -250,6 +250,11 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// CacheBypass is set by a handler whose wire response cannot be rebuilt
+	// from a cached chat-shaped entry (native /v1/completions keeps every
+	// choice, logprobs, echo and suffix). The response cache neither looks up
+	// nor stores such a request, so it never gets edge cache headers either.
+	CacheBypass bool
 
 	// UpstreamOverride is set before dispatch, where a routing, conditional
 	// or failover-target model_override (or a fallback candidate's upstream

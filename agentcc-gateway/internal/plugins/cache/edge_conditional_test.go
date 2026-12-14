@@ -170,7 +170,11 @@ func TestEdgeConditionalRespectsForceRefreshAndEligibility(t *testing.T) {
 	ineligibleRC.Metadata[tenant.MetadataKeyOrgID] = orgA
 	ineligibleRC.Model = "gpt-4o-mini"
 	ineligibleRC.Request = makeReq("gpt-4o-mini", "hello")
-	ineligibleRC.Metadata["if_none_match"] = edgeETag(ineligibleKey)
+	storedMini, ok := p.store.Get(ineligibleKey)
+	if !ok {
+		t.Fatal("ineligible model response was not stored")
+	}
+	ineligibleRC.Metadata["if_none_match"] = edgeETag(ineligibleKey, storedMini)
 	p.ProcessRequest(context.Background(), ineligibleRC)
 	if ineligibleRC.Metadata["cache_status"] == "hit_conditional" {
 		t.Fatalf("ineligible model got hit_conditional despite CacheableModels allowlist")
@@ -241,7 +245,7 @@ func TestEdgeConditionalRequiresStoredEntry(t *testing.T) {
 	unprimedRC.Model = "gpt-4o"
 	unprimedRC.Request = makeReq("gpt-4o", "never stored")
 	unprimedKey := BuildCacheKey(orgScope(unprimedRC), "default", unprimedRC.Request)
-	unprimedRC.Metadata["if_none_match"] = edgeETag(unprimedKey)
+	unprimedRC.Metadata["if_none_match"] = edgeETag(unprimedKey, makeResp("never-stored"))
 	if res := p.ProcessRequest(context.Background(), unprimedRC); res.Action != pipeline.Continue || unprimedRC.Flags.CacheHit {
 		t.Fatalf("unstored key got conditional hit: action=%v status=%q", res.Action, unprimedRC.Metadata["cache_status"])
 	}
@@ -329,5 +333,91 @@ func TestEdgeProcessResponseClearsEdgeHeadersOnErrorAfterHit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A refill under the same key (force-refresh, no-cache, expiry) must change the
+// ETag, so a worker holding the older body cannot revalidate it with a 304.
+func TestEdgeETagChangesWhenEntryIsRefilled(t *testing.T) {
+	p := NewFromStore(cache.NewStore(8), 5*time.Minute)
+	p.SetEdgeHandler(NewEdgeCacheHandler(config.CacheEdgeConfig{Enabled: true, DefaultTTL: 120}))
+
+	store := func(id string, refresh bool) string {
+		rc := models.AcquireRequestContext()
+		defer rc.Release()
+		rc.Metadata[tenant.MetadataKeyOrgID] = orgA
+		rc.Model = "gpt-4o"
+		rc.Request = makeReq("gpt-4o", "hello refill")
+		if refresh {
+			rc.Metadata["cache_force_refresh"] = "true"
+		}
+		p.ProcessRequest(context.Background(), rc)
+		rc.Response = makeResp(id)
+		p.ProcessResponse(context.Background(), rc)
+		etag := rc.Metadata["edge_cache_etag"]
+		if etag == "" {
+			t.Fatalf("store %s: expected edge_cache_etag", id)
+		}
+		return etag
+	}
+	conditional := func(ifNoneMatch string) *models.RequestContext {
+		rc := models.AcquireRequestContext()
+		rc.Metadata[tenant.MetadataKeyOrgID] = orgA
+		rc.Model = "gpt-4o"
+		rc.Request = makeReq("gpt-4o", "hello refill")
+		rc.Metadata["if_none_match"] = ifNoneMatch
+		p.ProcessRequest(context.Background(), rc)
+		return rc
+	}
+
+	oldETag := store("resp-old", false)
+	newETag := store("resp-new", true)
+	if oldETag == newETag {
+		t.Fatalf("ETag %s did not change after the entry was refilled", oldETag)
+	}
+
+	stale := conditional(oldETag)
+	defer stale.Release()
+	if stale.Metadata["cache_status"] != "hit_exact" || stale.Response == nil || stale.Response.ID != "resp-new" {
+		t.Fatalf("stale ETag: status=%q resp=%v, want hit_exact with the refilled body", stale.Metadata["cache_status"], stale.Response)
+	}
+	if stale.Metadata["edge_cache_etag"] != newETag {
+		t.Fatalf("stale ETag: served ETag %q, want %q", stale.Metadata["edge_cache_etag"], newETag)
+	}
+
+	fresh := conditional(newETag)
+	defer fresh.Release()
+	if fresh.Metadata["cache_status"] != "hit_conditional" || fresh.Response == nil || fresh.Response.ID != "resp-new" {
+		t.Fatalf("current ETag: status=%q resp=%v, want hit_conditional", fresh.Metadata["cache_status"], fresh.Response)
+	}
+}
+
+// A semantic hit serves an entry stored under another request's key; it must
+// not carry an ETag that would revalidate against this request's exact key.
+func TestEdgeSemanticHitHasNoETag(t *testing.T) {
+	p, _, _ := newTestSemanticPlugin()
+	p.SetEdgeHandler(NewEdgeCacheHandler(config.CacheEdgeConfig{Enabled: true, DefaultTTL: 120}))
+
+	rc1 := models.AcquireRequestContext()
+	rc1.Request = makeReq("gpt-4o", "what is the capital of France")
+	rc1.Model = "gpt-4o"
+	p.ProcessRequest(context.Background(), rc1)
+	rc1.Response = makeResp("france-resp")
+	p.ProcessResponse(context.Background(), rc1)
+	if rc1.Metadata["edge_cache_etag"] == "" {
+		t.Fatal("exact store should carry an ETag")
+	}
+	rc1.Release()
+
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Request = makeReq("gpt-4o", "what is the capital of france?")
+	rc2.Model = "gpt-4o"
+	p.ProcessRequest(context.Background(), rc2)
+	if rc2.Metadata["cache_status"] != "hit_semantic" {
+		t.Fatalf("cache_status = %q, want hit_semantic", rc2.Metadata["cache_status"])
+	}
+	if etag := rc2.Metadata["edge_cache_etag"]; etag != "" {
+		t.Fatalf("semantic hit carries ETag %q", etag)
 	}
 }

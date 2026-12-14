@@ -3,6 +3,7 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -18,11 +19,25 @@ const EdgeWorkerVersion = "2"
 // caches key by every credential header accepted by the gateway.
 const EdgeCacheVary = "Authorization, x-api-key, x-goog-api-key"
 
-// edgeETag derives a strong quoted ETag from an internal cache key using a
-// domain-separated hash so the raw cache key is never exposed in headers.
-func edgeETag(cacheKey string) string {
-	sum := sha256.Sum256([]byte("agentcc-edge-etag:v1:" + cacheKey))
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
+// edgeETag derives a strong quoted ETag from an internal cache key and the
+// entry stored under it, using a domain-separated hash so the raw cache key is
+// never exposed in headers. Hashing the stored entry means a refill under the
+// same key (force-refresh, no-cache, expiry) changes the ETag, so a worker's
+// older body no longer revalidates. It returns "" when there is no entry.
+func edgeETag(cacheKey string, entry *models.ChatCompletionResponse) string {
+	if cacheKey == "" || entry == nil {
+		return ""
+	}
+	body, err := json.Marshal(entry)
+	if err != nil {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte("agentcc-edge-etag:v2:"))
+	h.Write([]byte(cacheKey))
+	h.Write([]byte{0})
+	h.Write(body)
+	return `"` + hex.EncodeToString(h.Sum(nil)[:16]) + `"`
 }
 
 // EdgeCacheHandler adds HTTP cache-control headers for CDN edge caching.
@@ -101,8 +116,11 @@ func (e *EdgeCacheHandler) IsEligible(rc *models.RequestContext) bool {
 }
 
 // SetHeaders sets edge cache-related metadata on the RequestContext.
-// These are read by the handler to set HTTP response headers.
-func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus string) {
+// These are read by the handler to set HTTP response headers. entry is the
+// response as stored under rc's exact cache key; the ETag is derived from it.
+// Pass nil when the response did not come from that key (a semantic hit) so no
+// ETag is emitted and the response is never revalidated against the key.
+func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus string, entry *models.ChatCompletionResponse) {
 	if !e.enabled {
 		return
 	}
@@ -117,15 +135,17 @@ func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus str
 	rc.SetMetadata("edge_cache_control", "public, max-age="+strconv.Itoa(e.defaultTTL))
 	rc.SetMetadata("edge_cache_vary", EdgeCacheVary)
 
-	// ETag derived from cache key via a separate hash so the raw key is never exposed.
-	if cacheKey, ok := rc.Metadata["cache_key"]; ok && cacheKey != "" {
-		rc.SetMetadata("edge_cache_etag", edgeETag(cacheKey))
+	// ETag derived from the cache key and stored entry via a separate hash so
+	// the raw key is never exposed.
+	if etag := edgeETag(rc.Metadata["cache_key"], entry); etag != "" {
+		rc.SetMetadata("edge_cache_etag", etag)
 	}
 }
 
-// CheckConditional checks If-None-Match against the derived ETag for 304 responses.
+// CheckConditional checks If-None-Match against the ETag derived from the
+// entry currently stored under rc's cache key, for 304 responses.
 // Returns true if the conditional matches (caller should return 304).
-func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMatch string) bool {
+func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMatch string, entry *models.ChatCompletionResponse) bool {
 	if !e.enabled || ifNoneMatch == "" {
 		return false
 	}
@@ -139,7 +159,10 @@ func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMat
 	if !ok || cacheKey == "" {
 		return false
 	}
-	wantQuoted := edgeETag(cacheKey)
+	wantQuoted := edgeETag(cacheKey, entry)
+	if wantQuoted == "" {
+		return false
+	}
 	wantRaw := strings.Trim(wantQuoted, `"`)
 	for _, part := range strings.Split(ifNoneMatch, ",") {
 		tag := strings.TrimSpace(part)
