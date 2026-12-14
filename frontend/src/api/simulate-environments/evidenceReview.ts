@@ -34,6 +34,7 @@ import {
   REVIEW_POLL_MS,
   evidenceImportKey,
   evidenceImportsKey,
+  importedSourcesKey,
   refreshReviews,
 } from "./evidenceImports";
 
@@ -233,9 +234,7 @@ function useReviewWrite<TBody>(
       queryClient.invalidateQueries({
         queryKey: ["harness-evidence-failing-cases", envId],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["harness-evidence-imported-sources", envId],
-      });
+      queryClient.invalidateQueries({ queryKey: importedSourcesKey(envId) });
     },
   });
 }
