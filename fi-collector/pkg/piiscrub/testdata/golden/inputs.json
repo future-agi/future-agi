@@ -1145,6 +1145,41 @@
       "note": "media check does not strip whitespace, so a leading space means the string is scanned; predicted email redacted"
     },
     {
+      "id": "value-media-whole-png-01",
+      "value": "data:image/png;base64,iVBORw0KGgoAAAA/4111111111111111",
+      "note": "whole PNG base64 data URI with valid PNG signature; payload is kept unscanned despite card-shaped digits"
+    },
+    {
+      "id": "value-media-whole-header-01",
+      "value": "data:image/png;ref=4111111111111111;base64,iVBORw0KGgoAAAA/4111111111111111",
+      "note": "whole PNG base64 data URI with a MIME-token parameter; header is scanned while valid payload is kept"
+    },
+    {
+      "id": "value-media-whole-mismatch-01",
+      "value": "data:image/jpeg;base64,iVBORw0KGgoAAAA/4111111111111111",
+      "note": "PNG bytes declared as image/jpeg fail the JPEG signature check and are scanned as text"
+    },
+    {
+      "id": "value-media-whole-unsigned-long-01",
+      "value": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/4111111111111111",
+      "note": "unsigned media type with a 256-character base64 payload meets the length floor and keeps its payload"
+    },
+    {
+      "id": "value-media-whole-unsigned-short-01",
+      "value": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/4111111111111111",
+      "note": "unsigned media type with a 252-character base64 payload falls below the 256-character floor and is scanned as text"
+    },
+    {
+      "id": "value-media-whole-svg-01",
+      "value": "data:image/svg+xml;base64,PHN2Zy8+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/4111111111111111",
+      "note": "image/svg+xml is text and is always scanned even with a 256-character payload"
+    },
+    {
+      "id": "value-media-whole-base64-upper-01",
+      "value": "data:image/png;BASE64,iVBORw0KGgoAAAA/4111111111111111",
+      "note": "uppercase ;BASE64 marker is rejected by both scrubbers, so the URI is scanned as text"
+    },
+    {
       "id": "value-dict-names-collide-01",
       "value": {"user1@example.com": 1, "user2@example.com": 2},
       "note": "two dict names scrub to the same replacement; predicted mapping '<EMAIL_ADDRESS>' -> 1 and '<EMAIL_ADDRESS>_2' -> 2 (key order of a dict result is not pinned: the golden is key-sorted and compared as dicts)"
