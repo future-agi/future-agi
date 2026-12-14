@@ -1,12 +1,11 @@
-"""Disposable/throwaway email domains used to reject signups.
+"""Disposable email domains blocked at signup.
 
-Generated from disposable-email-domains 0.0.284's source list
-(source_data/disposable_email_blocklist.conf) and refreshed weekly by
-.github/workflows/refresh-disposable-domains.yml (TH-7620), which opens a PR
-for review rather than writing here directly.
+Generated from disposable-email-domains 0.0.284
+(source_data/disposable_email_blocklist.conf). The weekly refresh workflow
+(.github/workflows/refresh-disposable-domains.yml) opens a pull request for review.
 
 Do not hand-edit entries into the middle of this file - the next scheduled
-refresh will overwrite them. Add permanent exceptions in accounts/utils.py
+refresh will overwrite them. Add permanent exceptions in tfc/constants/email.py
 instead.
 """
 

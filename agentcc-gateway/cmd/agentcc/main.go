@@ -67,6 +67,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -109,32 +110,23 @@ func main() {
 	tenantStore := tenant.NewStore()
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
-	// budgets, credits, cluster). Non-fatal: if Redis is unavailable, the
-	// gateway operates in single-instance mode with in-memory state.
-	var redisClient *redisstate.Client
-	var redisBudgetStore *redisstate.BudgetStore
-	var redisCreditStore *redisstate.CreditStore
+	// budgets, credits, run charges, batches, cluster) and run one durability
+	// probe naming each dependent store. Defaults to warn-only unless
+	// redis.require_durable / --require-durable-state-store is enabled.
 	redisPrefix := cfg.Redis.Prefix
 	if redisPrefix == "" {
 		redisPrefix = "agentcc:"
 	}
-	if cfg.Redis.Enabled {
-		rc, err := redisstate.NewClient(redisstate.Config{
-			Address:  cfg.Redis.Address,
-			Password: cfg.Redis.Password,
-			DB:       cfg.Redis.DB,
-			PoolSize: cfg.Redis.PoolSize,
-			Timeout:  cfg.Redis.Timeout,
-		})
-		if err != nil {
-			slog.Warn("redis state unavailable, running in single-instance mode", "error", err)
-		} else {
-			redisClient = rc
-			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
-			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
-			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
-		}
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	sharedRedis, err := initSharedRedisState(context.Background(), cfg, requireDurable, redisstate.NewClient)
+	if err != nil {
+		slog.Error("shared redis state initialization failed", "error", err)
+		os.Exit(1)
 	}
+	redisClient := sharedRedis.client
+	redisBudgetStore := sharedRedis.budgetStore
+	redisCreditStore := sharedRedis.creditStore
+	redisDurability := sharedRedis.durability
 
 	// Create the keystore even when request auth is disabled. Admin key
 	// lifecycle routes still need a store, while /v1 auth remains controlled
@@ -181,77 +173,71 @@ func main() {
 		)
 	}
 
-	// Create budget plugin.
+	// Create budget plugin. It is always registered: an org's own budgets
+	// apply whether or not the global budgets are enabled, and the plugin
+	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
-	if cfg.Budgets.Enabled {
+	var startupRestore *budgetplugin.StartupRestore
+	{
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, true, tenantStore)
+		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
 			// Global levels join the shared ledger only when video is on, so
 			// video reservations and ordinary spend count against one ceiling.
 			// Without video, global levels stay pod-local as before.
-			if cfg.Video.Enabled {
+			if cfg.Budgets.Enabled && cfg.Video.Enabled {
 				budgetPlugin.ShareGlobalBudgets()
 				sharedGlobal = true
 			}
 		}
 		plugins = append(plugins, budgetPlugin)
-		slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		if cfg.Budgets.Enabled {
+			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		}
 
 		// Seed budget counters from historical spend in Postgres (with retry).
+		// Org budgets need it even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
+			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
-				period := cfg.Budgets.DefaultPeriod
-				if period == "" {
-					period = "monthly"
+				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
+				load := func(period string) *tenant.SpendSummary {
+					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
 				}
-
-				var summary *tenant.SpendSummary
-				backoff := 2 * time.Second
-				maxAttempts := 5
-				for attempt := 1; attempt <= maxAttempts; attempt++ {
-					seedCtx, seedCancel := context.WithTimeout(context.Background(), 30*time.Second)
-					var err error
-					summary, err = tenant.SyncSpendFromControlPlane(seedCtx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					seedCancel()
-					if err == nil {
-						break
-					}
-					slog.Warn("spend seed failed, retrying",
-						"attempt", attempt, "max", maxAttempts, "backoff", backoff, "error", err)
-					if attempt == maxAttempts {
-						slog.Error("spend seed exhausted retries (counters start at zero)")
-						return
-					}
-					time.Sleep(backoff)
-					backoff = time.Duration(float64(backoff) * 1.5)
-				}
-
-				if summary == nil {
+				// loadSpendSummary retries with backoff and returns nil once
+				// retries are exhausted; Restore(nil) then releases the waiting
+				// orgs with counters at zero. Restore runs once, before any
+				// second load, so tenant restores are not delayed by it.
+				summary := load(period)
+				// Tenant counters (including Redis) wait for config in startupRestore.
+				startupRestore.Restore(summary)
+				// The global levels are seeded only when they are enabled, so
+				// no second summary is loaded for them otherwise.
+				if !cfg.Budgets.Enabled {
 					return
 				}
-				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
-						TotalSpend: orgSpend.TotalSpend,
-						PerKey:     orgSpend.PerKey,
-						PerUser:    orgSpend.PerUser,
-						PerModel:   orgSpend.PerModel,
-					})
-					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
-					// Also seed Redis if available.
-					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-						for keyName, spend := range orgSpend.PerKey {
-							redisBudgetStore.SeedSpend(orgID, "key", keyName, period, spend, nil)
-						}
-						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
-						}
+				// The global org level is one counter for all orgs: seed it with
+				// their summed spend over its own period. seedGlobalOrgSpend skips
+				// a nil summary and one that is not for the current window.
+				if org := cfg.Budgets.Org; org != nil {
+					globalPeriod, globalSummary := period, summary
+					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
+						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
+						globalSummary = load(globalPeriod)
 					}
+					// The tracker keys the org level by its configured period
+					// name, with the same fallbacks as NewTracker.
+					levelPeriod := org.Period
+					if levelPeriod == "" {
+						levelPeriod = cfg.Budgets.DefaultPeriod
+					}
+					if levelPeriod == "" {
+						levelPeriod = "monthly"
+					}
+					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
 				}
 			}()
 		}
@@ -267,6 +253,7 @@ func main() {
 	var grEngine *guardrails.Engine
 	var policyStore *policy.Store
 	var onOrgConfigChange func(string) // called when an org config changes (e.g. invalidate guardrail cache)
+	var guardrailPlugin *guardrails.GuardrailPlugin
 	if cfg.Guardrails.Enabled {
 		guardrailRegistry := make(map[string]guardrails.Guardrail)
 
@@ -373,7 +360,7 @@ func main() {
 			return nil
 		}
 
-		guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
 		onOrgConfigChange = func(orgID string) {
 			guardrailPlugin.InvalidateDynamicCache(orgID)
@@ -415,6 +402,11 @@ func main() {
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
 		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			// Key policies are also read from the org revision the
+			// guardrails serve each request, which can lag the store.
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -519,6 +511,9 @@ func main() {
 	// Start log flusher if control plane URL is configured.
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
+		if cfg.Logging.RequestLogging.FlushInterval > 0 {
+			flushInterval = cfg.Logging.RequestLogging.FlushInterval
+		}
 		maxBuffered := 5000
 		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
@@ -564,6 +559,9 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		if startupRestore != nil {
+			startupRestore.ConfigChanged(orgID)
+		}
 	}
 
 	// Create Prometheus metrics registry and plugin.
@@ -582,6 +580,14 @@ func main() {
 		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
+		// Before the server starts and before the change callback is
+		// registered, so no request or reload runs while it is set.
+		if guardrailPlugin != nil {
+			guardrailPlugin.SetMetrics(metricsRegistry)
+		}
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
+		}
 	}
 
 	// Create OTel plugin.
@@ -607,6 +613,9 @@ func main() {
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 
 	// Register onChange callback on tenantStore so that periodic sync (MergeBulk)
 	// evicts the OrgProviderCache for any org whose config changed. Without this,

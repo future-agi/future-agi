@@ -469,3 +469,78 @@ class TestStored:
         assert "[turn 1] user: Refund my order, I'm <EMAIL_ADDRESS>" in text
         assert "-- tool calls: missing" in text
         assert EMAIL not in text
+
+    def test_review_case_reports_redacted_pii_categories_for_stored_transcript(
+        self, client, environment, no_observe
+    ):
+        phone = "415-555-0199"
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text=f"User: Email me at {EMAIL} or call {phone}\nAgent: Noted.",
+                name=f"chat with {EMAIL}",
+            ),
+        ).json()
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        counts = {
+            row["entity"]: (row["count"], row["replacement"])
+            for row in detail.json()["redaction_counts"]
+        }
+        assert counts["emails"] == (2, "<EMAIL_ADDRESS>")
+        assert counts["phone_numbers"] == (1, "<PHONE_NUMBER>")
+        serialized = json.dumps(detail.json())
+        assert EMAIL not in serialized
+        assert phone not in serialized
+
+    def test_review_case_ignores_literal_placeholders_when_import_redacted_nothing(
+        self, client, environment, no_observe
+    ):
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text="User: Use <EMAIL_ADDRESS> as the template token.\nAgent: Done.",
+                name="template chat",
+            ),
+        ).json()
+        assert body["redaction"]["total"] == 0
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["redaction_counts"] == []
+
+    def test_review_case_falls_back_to_import_total_when_redacted_span_was_truncated(
+        self, client, environment, no_observe
+    ):
+        body = _post(
+            client,
+            environment,
+            _transcript(
+                text="User: Where is my order?\nAgent: On its way.",
+                name="clean kept portion",
+            ),
+        ).json()
+        EvidenceImport.no_workspace_objects.filter(id=body["id"]).update(
+            redaction={"method": "presidio", "reason": "", "total": 1}
+        )
+        case_id = body["cases"][0]["id"]
+
+        detail = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{body['id']}/cases/{case_id}/"
+        )
+
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["redaction_counts"] == [
+            {"entity": "other", "count": 1, "replacement": "<REDACTED>"}
+        ]

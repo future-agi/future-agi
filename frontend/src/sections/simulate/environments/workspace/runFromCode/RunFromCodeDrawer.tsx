@@ -13,6 +13,7 @@ import {
 import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 
 import SideDrawer from "../../components/SideDrawer";
@@ -22,7 +23,9 @@ import {
   type RunFromCodeBlock,
   type RunFromCodeInput,
   type RunFromCodeStep,
+  type RunFromCodeTab,
   type RunFromCodeTabId,
+  type SdkUrls,
 } from "./runFromCode";
 
 interface RunFromCodeDrawerProps {
@@ -49,7 +52,11 @@ function Blocks({ blocks }: { blocks: RunFromCodeBlock[] }) {
     <Stack spacing={2}>
       {blocks.map((block) => (
         <Section key={block.title} title={block.title}>
-          <CodeBlock code={block.code} ariaLabel={`Copy: ${block.title}`} />
+          <CodeBlock
+            code={block.code}
+            ariaLabel={`Copy: ${block.title}`}
+            quietScrollbar
+          />
         </Section>
       ))}
     </Stack>
@@ -88,7 +95,12 @@ function Steps({ steps }: { steps: RunFromCodeStep[] }) {
             >
               {step.body}
             </Typography>
-            <CodeBlock code={step.cmd} ariaLabel={`Copy: ${step.title}`} />
+            <CodeBlock
+              code={step.cmd}
+              ariaLabel={`Copy: ${step.title}`}
+              wrap
+              hangingIndent
+            />
             {step.hint && (
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
@@ -123,6 +135,44 @@ function AgentPrompt({ prompt }: { prompt: string }) {
       </Typography>
     </Stack>
   );
+}
+
+interface TabBodyProps {
+  tab: RunFromCodeTab;
+  input: RunFromCodeInput;
+}
+
+// The open tab's code, with the SDK URLs it was given.
+function TabBody({
+  tab,
+  input,
+  sdkUrls,
+}: TabBodyProps & { sdkUrls: SdkUrls | null }) {
+  const withUrls: RunFromCodeInput = { ...input, sdkUrls };
+  switch (tab.kind) {
+    case "blocks":
+      return <Blocks blocks={tab.blocks(withUrls)} />;
+    case "steps":
+      return (
+        <Stack spacing={1.5}>
+          {tab.intro && (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {tab.intro}
+            </Typography>
+          )}
+          <Steps steps={tab.steps(withUrls)} />
+        </Stack>
+      );
+    case "prompt":
+      return <AgentPrompt prompt={tab.prompt(withUrls)} />;
+  }
+}
+
+// TabBody plus this install's SDK URLs. It mounts only while the drawer is
+// open, so the read waits until then, and only under a query client.
+function TabBodyWithSdkUrls(props: TabBodyProps) {
+  const sdkUrls = useSdkUrls();
+  return <TabBody {...props} sdkUrls={sdkUrls} />;
 }
 
 function PolicyBackedMaxCredits({
@@ -170,28 +220,6 @@ export default function RunFromCodeDrawer({
       maxCredits: effectiveMaxCredits,
     };
 
-    let body: ReactNode;
-    switch (current.kind) {
-      case "blocks":
-        body = <Blocks blocks={current.blocks(input)} />;
-        break;
-      case "steps":
-        body = (
-          <Stack spacing={1.5}>
-            {current.intro && (
-              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-                {current.intro}
-              </Typography>
-            )}
-            <Steps steps={current.steps(input)} />
-          </Stack>
-        );
-        break;
-      case "prompt":
-        body = <AgentPrompt prompt={current.prompt(input)} />;
-        break;
-    }
-
     return (
       <SideDrawer open={open} onClose={close} width={640}>
         <Stack
@@ -226,7 +254,12 @@ export default function RunFromCodeDrawer({
                 >
                   {COPY.envId}
                 </Typography>
-                <CodeBlock code={env.id} ariaLabel={COPY.copyEnvId} />
+                <CodeBlock
+                  code={env.id}
+                  ariaLabel={COPY.copyEnvId}
+                  wrap
+                  hangingIndent
+                />
               </Box>
               <ToggleButtonGroup
                 exclusive
@@ -254,7 +287,11 @@ export default function RunFromCodeDrawer({
                     {COPY.runId}
                   </Typography>
                 )}
-                {body}
+                {queryClient ? (
+                  <TabBodyWithSdkUrls tab={current} input={input} />
+                ) : (
+                  <TabBody tab={current} input={input} sdkUrls={null} />
+                )}
               </Stack>
             </Stack>
           </Box>

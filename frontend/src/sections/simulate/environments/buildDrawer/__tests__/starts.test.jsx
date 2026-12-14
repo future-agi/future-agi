@@ -264,8 +264,20 @@ describe("Build from code", () => {
     expect(
       screen.getByText(/env_id = job\["job"\]\["job_id"\]/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/pyproject\.toml/)).toBeInTheDocument();
+    expect(screen.getByText(/requirements/)).toBeInTheDocument();
+    expect(screen.getByText(/"venv"/)).toBeInTheDocument();
     expect(
-      screen.getByText(/client\.simulation\.wait_for_job\(env_id\)/),
+      screen.getByText(/built = client\.simulation\.wait_for_job\(env_id\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/built\["status"\]\["state"\] != "completed"/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/raise SystemExit\(/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Uploads your local agent files and builds and runs in Future AGI (charged to your workspace). Create an API key pair under Build → Keys (Owner or Admin). Set FI_BASE_URL for self-hosted installs; voice agents like LiveKit require credentials in secret_refs.",
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/client\.simulation\.environments\.run/),
@@ -274,7 +286,7 @@ describe("Build from code", () => {
       screen.getByText(/client\.simulation\.wait_for_run/),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(
-      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+      /fai env|fi\.simulate|fi sim|from futureagi import Client|rglob\("\*\.py"\)/,
     );
 
     // Tab 3: Connect with MCP

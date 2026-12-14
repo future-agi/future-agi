@@ -1,12 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { ROLES } from "src/utils/rolePermissionMapping";
 import {
   buildGithubImportSource,
   extractRepoSkillFolders,
@@ -16,6 +20,7 @@ import {
 import AgentSkillsTab from "../AgentSkillsTab";
 
 const mocks = vi.hoisted(() => ({
+  role: "Owner",
   route: vi.fn(),
   pinned: vi.fn(),
   version: vi.fn(),
@@ -33,10 +38,9 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args: unknown[]) => mocks.snackbar(...args),
 }));
 
-vi.mock("src/auth/hooks", async () => {
-  const { ROLES } = await import("src/utils/rolePermissionMapping");
-  return { useAuthContext: () => ({ role: ROLES.OWNER }) };
-});
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: mocks.role }),
+}));
 
 vi.mock("src/api/agents/agentDetail", () => ({
   useAgentVersion: (...args: unknown[]) => mocks.version(...args),
@@ -66,8 +70,19 @@ vi.mock("../usePinnedVersions", () => ({
 }));
 
 vi.mock("../AgentTracingProjectNote", () => ({
-  default: ({ agent }: { agent: { name: string } }) => (
-    <div data-testid="tracing-project-note">Link tracing for {agent.name}</div>
+  default: ({
+    agent,
+    canEdit,
+  }: {
+    agent: { name: string };
+    canEdit?: boolean;
+  }) => (
+    <div
+      data-testid="tracing-project-note"
+      data-can-edit={String(Boolean(canEdit))}
+    >
+      Link tracing for {agent.name}
+    </div>
   ),
 }));
 
@@ -107,6 +122,28 @@ function renderTab() {
       <AgentSkillsTab />
     </MemoryRouter>,
   );
+}
+
+function rerenderTab(tab: ReturnType<typeof renderTab>) {
+  tab.rerender(
+    <MemoryRouter>
+      <AgentSkillsTab />
+    </MemoryRouter>,
+  );
+}
+
+// Sets the skillTraces override inside act, so a mounted tab has re-rendered
+// with the new answer before the next assertion. `null` restores the default.
+function setTraces(on: boolean | null) {
+  act(() => {
+    setSkillTracesOverride(on);
+  });
+}
+
+function expectEditingAvailable() {
+  for (const name of ["Attach skill", "Detach"]) {
+    expect(screen.getByRole("button", { name })).toBeEnabled();
+  }
 }
 
 describe("agentSkillsUtils", () => {
@@ -182,10 +219,28 @@ describe("agentSkillsUtils", () => {
 
 describe("AgentSkillsTab", () => {
   const selectVersion = vi.fn();
+  const linkedRoute = () => ({
+    agentId: "agent-1",
+    agent: {
+      id: "agent-1",
+      name: "support-agent",
+      agentKind: "source",
+      source: "github",
+      activeVersionId: "ver-1",
+      observeProject: { id: "proj-1", name: "Support Prod" },
+    },
+    query: { isPending: false, isError: false, refetch: vi.fn() },
+    versionId: "ver-1",
+    selectVersion,
+  });
+
+  afterAll(() => setTraces(null));
 
   beforeEach(() => {
     cleanup();
+    setTraces(true);
     vi.clearAllMocks();
+    mocks.role = ROLES.OWNER;
     mocks.pinned.mockReturnValue({ versions: [{ id: "ver-1", number: 1 }] });
     mocks.route.mockReturnValue({
       agentId: "agent-1",
@@ -297,6 +352,7 @@ describe("AgentSkillsTab", () => {
     });
     mocks.runtimeAgent.mockReturnValue({
       isPending: false,
+      isSuccess: true,
       data: {
         rows: [
           {
@@ -325,6 +381,73 @@ describe("AgentSkillsTab", () => {
     >;
     expect(runtimeCall).not.toHaveProperty("service");
     expect(runtimeCall).not.toHaveProperty("agent");
+  });
+
+  it("drops runtime evidence while the trace read fails and keeps skills editable", () => {
+    mocks.route.mockReturnValue(linkedRoute());
+    const readOk = {
+      isPending: false,
+      isSuccess: true,
+      isError: false,
+      data: { rows: [{ skillId: "skill-1", version: 1, loads: 4 }] },
+    };
+    mocks.runtimeAgent.mockReturnValue(readOk);
+    const tab = renderTab();
+    expect(screen.getByText("Observed · v1")).toBeInTheDocument();
+
+    for (const httpStatus of [403, 503]) {
+      // React Query keeps the previous rows on the failed result.
+      mocks.runtimeAgent.mockReturnValue({
+        ...readOk,
+        isSuccess: false,
+        isError: true,
+        error: { response: { status: httpStatus } },
+      });
+      rerenderTab(tab);
+      expect(screen.queryByText("Observed · v1")).toBeNull();
+      expect(screen.queryByText("Observed")).toBeNull();
+      expect(screen.queryByText("Support Prod")).toBeNull();
+      expect(
+        screen.getByText("Could not read traces from the linked project."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("refund-policy")).toBeInTheDocument();
+      expectEditingAvailable();
+    }
+
+    mocks.runtimeAgent.mockReturnValue(readOk);
+    rerenderTab(tab);
+    expect(screen.getByText("Observed · v1")).toBeInTheDocument();
+    expect(screen.getByText("Support Prod")).toBeInTheDocument();
+  });
+
+  it("hides runtime evidence and pauses the read when skill traces turn off on an open tab", () => {
+    mocks.route.mockReturnValue(linkedRoute());
+    mocks.runtimeAgent.mockReturnValue({
+      isPending: false,
+      isSuccess: true,
+      data: { rows: [{ skillId: "skill-1", version: 1, loads: 4 }] },
+    });
+    renderTab();
+    expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
+    expect(screen.getByText("Observed · v1")).toBeInTheDocument();
+
+    setTraces(false);
+
+    expect(mocks.runtimeAgent.mock.lastCall?.[0]).toMatchObject({
+      projectId: "proj-1",
+      enabled: false,
+    });
+    // The card stays and says traces are off; no runtime evidence or read status shows.
+    expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Observed · v1")).toBeNull();
+    expect(screen.queryByText("Observed")).toBeNull();
+    expect(screen.queryByText(/Reading traces from/)).toBeNull();
+    expect(screen.getByText("refund-policy")).toBeInTheDocument();
+    expect(screen.getByText("Follows production · v1")).toBeInTheDocument();
+    expectEditingAvailable();
   });
 
   it("prefers activeVersionId when no version query param is set and hides edits on older or environment-managed versions", () => {
@@ -402,6 +525,46 @@ describe("AgentSkillsTab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("allows tracing project linking on environment-managed agents when role can update", () => {
+    mocks.route.mockReturnValue({
+      agentId: "agent-1",
+      agent: {
+        id: "agent-1",
+        name: "support-agent",
+        agentKind: "source",
+        source: "github",
+        activeVersionId: "ver-1",
+        managedByEnvironment: true,
+        observeProject: null,
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-1",
+      selectVersion,
+    });
+    renderTab();
+    expect(
+      screen.getByText(/An environment manages this agent/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Attach skill" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Detach" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("tracing-project-note")).toHaveAttribute(
+      "data-can-edit",
+      "true",
+    );
+
+    cleanup();
+    mocks.role = ROLES.VIEWER;
+    renderTab();
+    expect(screen.getByTestId("tracing-project-note")).toHaveAttribute(
+      "data-can-edit",
+      "false",
+    );
+  });
+
   it("renders Unsupported state for hosted agents", () => {
     mocks.route.mockReturnValue({
       agentId: "agent-vapi",
@@ -433,11 +596,33 @@ describe("AgentSkillsTab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("attaches and detaches skills through versions/change kind=skills", async () => {
+  it("attaches and detaches skills through versions/change kind=skills while skill traces are off", async () => {
+    setTraces(false);
     renderTab();
+    // The card stays, reads no traces and shows no observed status.
+    expect(screen.getByText("Activation · Observed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Skill traces are off, so observed status is not shown\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Checking traces…")).toBeNull();
+    expect(screen.queryByText("Observed")).toBeNull();
+    expect(screen.queryByText("Unknown")).toBeNull();
+    expect(screen.queryByText(/Reading traces from/)).toBeNull();
+    expect(mocks.runtimeAgent.mock.lastCall?.[0]).toMatchObject({
+      enabled: false,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
-    expect(await screen.findByText("Attach library skill")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: /^Attach skill/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Attach skill", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Attach library skill")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Attach skill" }),
+    );
     await waitFor(() =>
       expect(mocks.changeMutate).toHaveBeenCalledWith({
         kind: "skills",

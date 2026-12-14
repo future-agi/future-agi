@@ -16,6 +16,7 @@ import ObserveProjectPicker, {
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import DraftSettings from "./DraftSettings";
 import ObservePicker from "./ObservePicker";
+import ProductionOffState from "./ProductionOffState";
 import type {
   ObserveKind,
   ObservePicks,
@@ -24,24 +25,32 @@ import type {
 } from "./sourcePanel";
 import { HANDOFF_COPY, OBSERVE_COPY } from "./reviewCopy";
 
-interface AgentDetail {
+export interface AgentDetail {
   id: string;
   name: string | null;
   agentKind: string | null;
+  agentType?: string | null;
+  observabilityEnabled?: boolean;
   observeProject: { id: string; name: string } | null;
 }
 
-// A2-L: the environment's agent has no Observe project yet. A code agent links
-// one here; a hosted agent turns on observability, which makes its project.
-// Either way the list then loads in place, with no page left.
-function NotLinked({ agent }: { agent: AgentDetail }) {
+// A2-L: the environment's agent has no Observe project yet. A hosted agent
+// turns on observability (which creates its project); a code, endpoint, or
+// unsetup agent links an existing Observe project in place.
+export function NotLinkedProject({
+  agent,
+  onLinked,
+}: {
+  agent: AgentDetail;
+  onLinked?: () => void;
+}) {
   const { canEdit } = useSimulationAccess();
   const [picked, setPicked] = useState<ObserveProjectOption | null>(null);
   const link = useLinkObserveProject(agent.id);
   const observe = useSetObservability(agent.id);
   const name = agent.name || OBSERVE_COPY.agentFallback;
-  const code = agent.agentKind === "source";
-  const write = code ? link : observe;
+  const hosted = agent.agentKind === "hosted";
+  const write = hosted ? observe : link;
 
   return (
     <Box sx={{ p: 2.5 }} data-testid="observe-not-linked">
@@ -51,27 +60,32 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
         title={OBSERVE_COPY.notLinkedTitle(name)}
         description={
           canEdit
-            ? code
-              ? OBSERVE_COPY.notLinkedBody
-              : OBSERVE_COPY.hostedBody(name)
+            ? hosted
+              ? OBSERVE_COPY.hostedBody(name)
+              : OBSERVE_COPY.notLinkedBody
             : OBSERVE_COPY.noEditRights
         }
         action={
-          code ? undefined : (
+          hosted ? (
             <LoadingButton
               size="small"
               variant="contained"
               color="primary"
               disabled={!canEdit}
               loading={observe.isPending}
-              onClick={() => observe.mutate({ enabled: true })}
+              onClick={() =>
+                observe.mutate(
+                  { enabled: true },
+                  { onSuccess: () => onLinked?.() },
+                )
+              }
             >
               {OBSERVE_COPY.turnOn}
             </LoadingButton>
-          )
+          ) : undefined
         }
       />
-      {code ? (
+      {!hosted ? (
         <Stack
           direction="row"
           spacing={1}
@@ -90,7 +104,13 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
             color="primary"
             disabled={!picked || !canEdit}
             loading={link.isPending}
-            onClick={() => picked && link.mutate({ projectId: picked.id })}
+            onClick={() =>
+              picked &&
+              link.mutate(
+                { projectId: picked.id },
+                { onSuccess: () => onLinked?.() },
+              )
+            }
           >
             {OBSERVE_COPY.linkProject}
           </LoadingButton>
@@ -100,7 +120,7 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
         <Alert severity="error" sx={{ mt: 1.5, maxWidth: 480, mx: "auto" }}>
           {errorMessage(
             write.error,
-            code ? HANDOFF_COPY.linkError : OBSERVE_COPY.turnOnError,
+            hosted ? OBSERVE_COPY.turnOnError : HANDOFF_COPY.linkError,
           )}
         </Alert>
       ) : null}
@@ -115,17 +135,30 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
 export default function ObservePanel({
   env,
   preselected,
+  allowProductionScenarios = true,
   onCreated,
   onSelectSource,
+  onClose,
   footer,
 }: SourcePanelProps<ObservePreselect>) {
   const agentId = env.testSubject?.id ?? null;
-  const agent = useAgentDetail(agentId);
+  const agent = useAgentDetail(allowProductionScenarios ? agentId : null);
   // The picks live here, so Change selection in Draft settings keeps them.
   const [picks, setPicks] = useState<
     (ObservePicks & { kind: ObserveKind }) | null
   >(null);
   const [settings, setSettings] = useState(false);
+  const detail = agent.data as AgentDetail | undefined;
+  const project = detail?.observeProject ?? null;
+
+  if (!allowProductionScenarios)
+    return (
+      <ProductionOffState
+        envId={env.id}
+        onSelectSource={onSelectSource}
+        onClose={onClose}
+      />
+    );
 
   if (!agentId)
     return (
@@ -153,7 +186,7 @@ export default function ObservePanel({
         <ContentSkeleton variant="rows" rows={4} />
       </Box>
     );
-  if (agent.error || !agent.data)
+  if (agent.error || !detail)
     return (
       <Box sx={{ p: 2.5 }}>
         <ErrorState
@@ -163,9 +196,12 @@ export default function ObservePanel({
       </Box>
     );
 
-  const detail = agent.data as AgentDetail;
-  const project = detail.observeProject;
-  if (!project) return <NotLinked agent={detail} />;
+  if (!project) return <NotLinkedProject agent={detail} />;
+
+  const hosted = detail.agentKind === "hosted";
+  const voice =
+    hosted ||
+    (detail.agentType === "voice" && Boolean(detail.observabilityEnabled));
 
   // The picker stays mounted under Draft settings, so "Change selection" finds
   // the list, its filters and its picks as they were. Only the step in view
@@ -176,9 +212,7 @@ export default function ObservePanel({
         <ObservePicker
           env={env}
           project={project}
-          // A hosted agent's project records calls; a code agent's, sessions
-          // and traces.
-          voice={detail.agentKind !== "source"}
+          voice={voice}
           preselected={preselected ?? null}
           footer={settings ? null : footer}
           onContinue={(next) => {
@@ -190,6 +224,7 @@ export default function ObservePanel({
       {settings && picks ? (
         <DraftSettings
           env={env}
+          allowProductionScenarios={allowProductionScenarios}
           kind={picks.kind}
           picks={picks}
           onCreated={onCreated}

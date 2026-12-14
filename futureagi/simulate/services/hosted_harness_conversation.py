@@ -367,6 +367,12 @@ def recover_stalled_conversations(
             | (
                 Q(job__environment__isnull=True)
                 & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                # An uploaded bundle builds nothing: its harness is never the build. (A
+                # missing key compares as NULL, so it is matched explicitly.)
+                & (
+                    Q(job__payload__metadata__provided_bundle__isnull=True)
+                    | ~Q(job__payload__metadata__provided_bundle=True)
+                )
                 if session_builds
                 else Q(pk__in=[])
             )
@@ -402,6 +408,9 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and not ((candidate.job.payload or {}).get("metadata") or {}).get(
+                "provided_bundle"
+            )
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
@@ -677,8 +686,14 @@ def send_to_harness(
     client_request_id: str,
     endpoint_base_url: str,
     kind: str = "user_message",
+    wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put a platform message into the environment's conversation and wake its harness."""
+    """Put a platform message into the environment's conversation and wake its harness.
+    With ``wake_on_commit``, the harness is woken once the caller's transaction commits,
+    and a wake that fails leaves the queued message to the conversation recovery.
+    ``expected_revision`` is passed to enqueue_message: a caller holding locks reads
+    the revision before it takes them."""
     from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
 
     conversation, _message, _created = enqueue_message(
@@ -687,8 +702,22 @@ def send_to_harness(
         client_request_id=client_request_id,
         kind=kind,
         payload={"from_platform": True},
+        expected_revision=expected_revision,
     )
-    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+    conversation_id = str(conversation.id)
+    if not wake_on_commit:
+        schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        return
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued message waits for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
 
 
 def _refuse_while_design_review_pending(job: HostedHarnessJob) -> None:
@@ -2526,6 +2555,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2548,6 +2578,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2561,7 +2592,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

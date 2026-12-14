@@ -3,11 +3,20 @@
  * ConnectorSettingsPage so the two surfaces don't drift out of sync.
  */
 export function toolActionErrorMessage(error, fallback) {
+  // The shared Axios instance rejects with the response body spread flat
+  // (`{ error, message, detail, statusCode }`), so the reason is top-level
+  // there; a raw Axios error keeps it under response.data. Read both, and
+  // only accept text so an object can never reach the screen.
+  const text = (value) =>
+    typeof value === "string" && value.trim() ? value : null;
+  const data = error?.response?.data;
   return (
-    error?.response?.data?.detail ||
-    error?.response?.data?.error ||
-    error?.response?.data?.message ||
-    error?.message ||
+    text(data?.detail) ||
+    text(data?.error) ||
+    text(data?.message) ||
+    text(error?.detail) ||
+    text(error?.error) ||
+    text(error?.message) ||
     fallback
   );
 }
@@ -54,4 +63,21 @@ export const LAST_ENABLED_TOOL_HINT =
 export function isOnlyEnabledTool(connector, toolName) {
   const enabled = resolveEnabledNames(connector);
   return enabled.length === 1 && enabled[0] === toolName;
+}
+
+/**
+ * True only when an MCP tool explicitly declares read-only behavior without
+ * a contradictory destructive hint. Tools with missing annotations, write
+ * hints, or destructive hints are treated as interactive and require an
+ * explicit grant outside the read-only bulk action.
+ */
+export function isExplicitlyReadOnlyTool(tool) {
+  if (!tool || typeof tool !== "object") return false;
+  const annotations =
+    tool.annotations && typeof tool.annotations === "object"
+      ? tool.annotations
+      : tool;
+  const readOnlyHint = annotations.readOnlyHint;
+  const destructiveHint = annotations.destructiveHint;
+  return readOnlyHint === true && destructiveHint !== true;
 }

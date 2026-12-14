@@ -22,8 +22,15 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.services.run_results_v3_scoring import live_eval_specs
 from simulate.utils.eval_explaination_summary import (
     _get_eval_configs,
+)
+from simulate.utils.recording_visibility import (
+    _bounded_lookup,
+    prime_recordings_kept,
+    run_test_recordings_kept,
+    without_urls,
 )
 from simulate.utils.test_execution import calculate_aggregate_metrics
 
@@ -311,7 +318,9 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             allowed_eval_template_ids=allowed_eval_template_ids,
         )
         # Calculate aggregate metrics
-        aggregate_metrics = calculate_aggregate_metrics(call_executions)
+        aggregate_metrics = calculate_aggregate_metrics(
+            call_executions, live_evals=live_eval_specs(test_execution.run_test_id)
+        )
 
         simulation_type = _resolve_simulation_type(test_execution, scenarios)
         logger.info(
@@ -364,9 +373,11 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         )
         return input_data
 
-    except Exception as e:
-        logger.exception(
-            f"Failed to prepare simulation analysis input for {test_execution_id}: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - any failure leaves no input
+        logger.error(
+            "sim_analysis_input_failed",
+            test_execution_id=test_execution_id,
+            error_type=type(e).__name__,
         )
         return None
 
@@ -640,17 +651,62 @@ def analysis_on_its_way(optimiser: AgentOptimiser | None) -> AgentOptimiserRun |
     return latest_run
 
 
+def _optimiser_recordings_kept(optimiser: AgentOptimiser) -> bool:
+    """Whether every run the optimiser analysed keeps call recordings.
+
+    Asked of the run test of each run that uses the optimiser, deleted runs
+    included (``run_test_recordings_kept``), in one query for the runs and one
+    for the levels, each under its own statement timeout as every recording
+    lookup is (``_bounded_lookup``). An optimiser no run uses, and a lookup
+    that fails or runs past its timeout, read as not kept.
+    """
+    try:
+        runs = TestExecution._base_manager.filter(agent_optimiser_id=optimiser.id)
+        with _bounded_lookup():
+            run_test_ids = set(runs.values_list("run_test_id", flat=True))
+        if not run_test_ids:
+            return False
+        memo = prime_recordings_kept(
+            [{"run_test_id": run_test_id} for run_test_id in run_test_ids]
+        )
+        return all(
+            run_test_recordings_kept(run_test_id, memo) for run_test_id in run_test_ids
+        )
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
+        logger.warning(
+            "optimiser_result_recordings_unresolved",
+            error_type=type(error).__name__,
+        )
+        return False
+
+
+def _served_optimiser_result(optimiser: AgentOptimiser, result):
+    """The latest run's result as the analysis read serves it.
+
+    The analysis may quote what it read of the calls, a recording URL
+    included. A result that holds no URL is served as it is; one that does is
+    served as it is only where every run the optimiser analysed keeps call
+    recordings (``_optimiser_recordings_kept``), else with no URL at all
+    (``without_urls``).
+    """
+    served = without_urls(result)
+    if served == result or _optimiser_recordings_kept(optimiser):
+        return result
+    return served
+
+
 def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
     """The latest optimiser run's result, read only.
 
     A run never analysed gets the message to trigger a refresh: reading
     creates no optimiser run and queues no analysis. A run left pending or
     running by a job that is gone is told failed, so a page polling it
-    stops; what is stored is not changed.
+    stops; what is stored is not changed. Either way the result is served
+    as ``_served_optimiser_result`` serves it.
     """
     latest_run = optimiser.latest_run if optimiser is not None else None
 
-    if not latest_run:
+    if optimiser is None or not latest_run:
         return {
             "response": None,
             "status": "completed",
@@ -666,7 +722,7 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
         and analysis_on_its_way(optimiser) is None
     ):
         return {
-            "response": latest_run.result,
+            "response": _served_optimiser_result(optimiser, latest_run.result),
             "status": AgentOptimiserRun.OptimiserStatus.FAILED,
             "message": (
                 "The last analysis stopped before it finished. "
@@ -676,7 +732,7 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
         }
 
     return {
-        "response": latest_run.result,
+        "response": _served_optimiser_result(optimiser, latest_run.result),
         "status": latest_run.status,
         "last_updated": latest_run.updated_at.isoformat(),
     }
@@ -1036,6 +1092,7 @@ def _build_evaluation_data(
         "config": config.config,
         "eval_tags": template.eval_tags,
         "model": config.model or template.model,
+        "binding_model": config.model,
         "result": eval_result,
         "eval_type_id": template.config.get("eval_type_id"),
         "template_config": template.config,

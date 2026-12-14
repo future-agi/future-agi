@@ -15,7 +15,10 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.serializers.harness_release import HarnessDesignRequestSerializer
+from simulate.serializers.harness_release import (
+    HarnessDesignRequestSerializer,
+    HarnessReleaseCustomizeRequestSerializer,
+)
 from simulate.services import (
     harness_designs as designs,
 )
@@ -188,18 +191,32 @@ def test_environment_file_survives_reload_through_repair_and_accept(
     assert result["snapshot_digest"].startswith("sha256:")
 
 
-def _create(request, key, **kwargs):
-    serializer = HarnessDesignRequestSerializer(
-        data={
-            "name": "Orders",
-            "requirements": "Handle purchase inquiries",
-            "idempotency_key": key,
-            **kwargs,
-        }
-    )
+def _create(request, key, *, customize=False, **kwargs):
+    if customize:
+        serializer = HarnessReleaseCustomizeRequestSerializer(
+            data={
+                "name": "Orders copy",
+                "change": "",
+                "idempotency_key": key,
+                "suite_id": kwargs.pop("template_suite_id"),
+                **kwargs,
+            }
+        )
+    else:
+        serializer = HarnessDesignRequestSerializer(
+            data={
+                "name": "Orders",
+                "requirements": "Handle purchase inquiries",
+                "idempotency_key": key,
+                **kwargs,
+            }
+        )
     serializer.is_valid(raise_exception=True)
     request.validated_data = serializer.validated_data
-    response = HostedHarnessProvider().create_design(request)
+    provider = HostedHarnessProvider()
+    response = (provider.create_customization if customize else provider.create_design)(
+        request
+    )
     assert response.status_code == 202, response.data
     return HostedHarnessJob.no_workspace_objects.get(idempotency_key=key)
 
@@ -286,15 +303,19 @@ def test_source_free_design_starts_directly(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("templated", "uploads", "kb"),
+    ("templated", "uploads", "kb", "customize"),
     [
-        (False, True, False),
-        (False, False, True),
-        (False, True, True),
-        (True, True, True),
+        (False, True, False, False),
+        (False, False, True, False),
+        (False, True, True, False),
+        (True, True, True, False),
+        (True, True, False, True),
+        (True, False, True, True),
+        (True, True, True, True),
     ],
 )
 def test_review_then_dispatch_one_design(
+    customize,
     templated,
     uploads,
     kb,
@@ -353,14 +374,26 @@ def test_review_then_dispatch_one_design(
         if templated
         else {}
     )
-    job = _create(request, "sourced", source_selection=selection, **template)
+    launch_for = (
+        releases.customization_launch_for if customize else designs.design_launch_for
+    )
+    job = _create(
+        request, "sourced", customize=customize, source_selection=selection, **template
+    )
     assert (
-        _create(request, "sourced", source_selection=selection, **template).id == job.id
+        _create(
+            request,
+            "sourced",
+            customize=customize,
+            source_selection=selection,
+            **template,
+        ).id
+        == job.id
     )
     assert not launches and not usage and not job.attempts.exists()
     assert job.current_stage == designs.AWAITING_REVIEW
     with pytest.raises(HostedHarnessError, match="Accept"):
-        designs.design_launch_for(job)
+        launch_for(job)
     ref = job.payload["metadata"]["source_review_id"]
     review = reviews.get_review(request, ref)
     assert review["state"] == "ready", review
@@ -403,7 +436,7 @@ def test_review_then_dispatch_one_design(
             reviews.accept_review(request, ref, **args)
     job.refresh_from_db()
     assert launches == [str(job.id)] and len(usage) == 1
-    launch = designs.design_launch_for(job)
+    launch = launch_for(job)
     assert (
         "--reviewed-snapshot" in launch.command
         and "chmod 0600" in launch.prepare_command
@@ -432,7 +465,7 @@ def test_review_then_dispatch_one_design(
             ),
             job.payload["metadata"]["design_source_pin"],
         )
-    if not templated and uploads and kb:
+    if uploads and kb and (not templated or customize):
         from simulate.services.harness_capacity import SandboxCapacity
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
         from simulate.tests.test_hosted_harness_gateway import _Daytona
@@ -466,6 +499,18 @@ def test_review_then_dispatch_one_design(
             in cmd
             for cmd in gateway.client.sandbox.process.exec_calls
         )
+        if customize:
+            assert shared_job["metadata"]["customization"]["source"]["suite_id"] == str(
+                template["template_suite_id"]
+            )
+            # A retry/continued copy reloads the same accepted snapshot.
+            repeated = launch_for(job)
+            assert repeated.receipt == launch.receipt
+            assert (
+                dict(repeated.uploads)[designs.PRIVATE_SNAPSHOT]
+                == dict(launch.uploads)[designs.PRIVATE_SNAPSHOT]
+            )
+            return
         job.state = HostedHarnessJob.State.FAILED
         job.failure = {"code": "design_waiting"}
         job.save(update_fields=["state", "failure"])
@@ -757,6 +802,28 @@ def test_reprepare_accepts_keeping_text_personal_data_as_one_repair():
     assert not both.is_valid()
 
 
+def test_reprepare_takes_every_text_choice_and_field_mapping_in_one_request():
+    from simulate.serializers.harness_source_review import (
+        HarnessSourceReviewReprepareSerializer as Reprepare,
+    )
+
+    base = {"expected_revision": 2, "idempotency_key": "k"}
+    repair = [{"source_id": "orders", "identity_fields": ["order_id"]}]
+    assert Reprepare(
+        data={
+            **base,
+            "keep_text_sources": ["a"],
+            "synthetic_text_sources": ["b"],
+            "redact_text_sources": ["c"],
+            "schema_repairs": repair,
+        }
+    ).is_valid()
+    assert not Reprepare(
+        data={**base, "target_table": "orders", "keep_text_sources": ["a"]}
+    ).is_valid()
+    assert not Reprepare(data=base).is_valid()
+
+
 @pytest.mark.django_db
 def test_existing_reference_can_keep_text_personal_data_with_consent(
     user, workspace, request, settings, alk_source_cli
@@ -912,3 +979,89 @@ def test_accepted_policy_rule_is_titled_and_recorded(
             "rules": ["Responses must include “approved”"],
         }
     ]
+
+
+@pytest.mark.django_db
+def test_custom_copy_uses_approved_policy_without_changing_source(
+    user,
+    workspace,
+    request,
+    tmp_path,
+    monkeypatch,
+    alk_source_cli,
+    django_capture_on_commit_callbacks,
+):
+    storage = request.getfixturevalue("_object_storage")
+    req = _request(user, workspace)
+    suite = _template(user.organization, storage, tmp_path)
+    original = (suite.digest, suite.environment.digest, dict(storage.objects))
+    doc = designs.store_design_document(
+        user.organization,
+        workspace,
+        user,
+        name="refunds.pdf",
+        body=_pdf('Refund responses must contain "approved".'),
+    )
+    launched = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: launched.append(args[0]),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring", lambda *_: None
+    )
+    job = _create(
+        req,
+        "policy-copy",
+        customize=True,
+        template_suite_id=suite.id,
+        source_selection={
+            "document_ids": [str(doc.id)],
+            "document_purposes": {str(doc.id): "policy"},
+        },
+    )
+    ref = job.payload["metadata"]["source_review_id"]
+    review = reviews.get_review(req, ref)
+    assert review["state"] == "ready", review
+    [rule] = review["preview"]["proposals"]["policy_rules"]
+    source_id = review["preview"]["sources"][0]["pin"]["source_id"]
+    assert not launched
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(
+            req,
+            ref,
+            expected_revision=review["revision"],
+            expected_draft_digest=review["draft_digest"],
+            expected_schema_digest=review["scope"]["schema_digest"],
+            idempotency_key="approve-policy",
+            decisions={
+                "policy_reviews": [
+                    {
+                        "source_id": source_id,
+                        "visibility": "agent_visible",
+                        "rules": [{"proposal": rule, "decision": "accepted"}],
+                    }
+                ]
+            },
+        )
+    job.refresh_from_db()
+    assert launched == [str(job.id)]
+    launch = releases.customization_launch_for(job)
+    raw = dict(launch.uploads)[designs.PRIVATE_SNAPSHOT]
+    assert rule["rule_id"] in raw.decode()
+    assert source_id in raw.decode()
+    assert designs._expected_design(job, {})["source"] == {
+        "id": job.payload["metadata"]["design_source_pin"]["id"],
+        "digest": job.payload["metadata"]["design_source_pin"]["digest"],
+    }
+    suite.refresh_from_db()
+    suite.environment.refresh_from_db()
+    assert (suite.digest, suite.environment.digest) == original[:2]
+    for key, body in original[2].items():
+        assert storage.objects[key] == body
+    # An altered approval cannot be used to launch or register this copy.
+    job.payload["metadata"]["design_source_pin"]["digest"] = "sha256:" + "f" * 64
+    with pytest.raises(HostedHarnessError):
+        releases.customization_launch_for(job)
+    with pytest.raises(HostedHarnessError):
+        designs._expected_design(job, {})

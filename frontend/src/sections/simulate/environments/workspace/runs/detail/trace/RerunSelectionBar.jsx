@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -76,7 +76,8 @@ RerunOption.propTypes = {
 /**
  * What the run table shows once calls are ticked: how many, Clear, and the
  * Re-run menu. The calls can be made again inside this run, or their
- * scenarios run as a new simulation, each repeated `trials` times.
+ * scenarios run as a new simulation, each repeated `trials` times. Given
+ * `onAsk`, it can also ask a question about the ticked calls.
  *
  * `resolveSelection` returns `{ keys, callIds }`: the scenarios and calls
  * behind the selection. It is read when the menu opens: for "all matching
@@ -93,6 +94,9 @@ export default function RerunSelectionBar({
   resolveSelection,
   onRerun,
   onRerunInRun = null,
+  onAsk = null,
+  askDisabledReason = null,
+  selectionKey = null,
   onClear,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -102,6 +106,23 @@ export default function RerunSelectionBar({
   // Each open reads the selection afresh; only the latest read may land, so a
   // slow earlier one can't replace a newer count.
   const readRef = useRef(0);
+  // Asking reads the selection first; a failed read, or a selection whose
+  // calls pass the ask's limit once read, is said here.
+  const [asking, setAsking] = useState(false);
+  const [askFailed, setAskFailed] = useState(null);
+  // A new selection is a new question: the last one's message no longer holds.
+  useEffect(() => setAskFailed(null), [selectionKey]);
+  const ask = async () => {
+    setAsking(true);
+    setAskFailed(null);
+    try {
+      await onAsk();
+    } catch (error) {
+      setAskFailed(error?.askReason ?? "Couldn't read the selected calls");
+    } finally {
+      setAsking(false);
+    }
+  };
 
   const countLabel =
     allMatching || scenarioCount == null
@@ -175,6 +196,37 @@ export default function RerunSelectionBar({
       >
         Clear
       </Button>
+      {onAsk && (
+        <CustomTooltip
+          show={!!askDisabledReason}
+          size="small"
+          arrow
+          title={askDisabledReason}
+        >
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!!askDisabledReason || asking}
+              onClick={ask}
+              startIcon={
+                <Iconify icon="solar:question-circle-linear" width={15} />
+              }
+              sx={rerunButtonSx}
+            >
+              Ask a question
+            </Button>
+          </span>
+        </CustomTooltip>
+      )}
+      {askFailed && (
+        <Typography
+          role="alert"
+          sx={{ typography: "s3", color: "error.main", whiteSpace: "nowrap" }}
+        >
+          {askFailed}
+        </Typography>
+      )}
       <CustomTooltip
         show={!!disabledReason}
         size="small"
@@ -327,5 +379,10 @@ RerunSelectionBar.propTypes = {
   resolveSelection: PropTypes.func.isRequired,
   onRerun: PropTypes.func.isRequired,
   onRerunInRun: PropTypes.func,
+  // Given, the bar offers "Ask a question" about the ticked calls.
+  onAsk: PropTypes.func,
+  askDisabledReason: PropTypes.string,
+  // Changes whenever the ticked calls do.
+  selectionKey: PropTypes.string,
   onClear: PropTypes.func.isRequired,
 };

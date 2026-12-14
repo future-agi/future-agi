@@ -71,8 +71,11 @@ const {
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
-const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { harnessScenariosListKey, useHarnessScenarios } = await import(
+  "../scenariosHooks"
+);
 const { sourceSummaryKey } = await import("../sourceImports");
+const { evidenceImportsKey } = await import("../evidenceImports");
 
 let client;
 const wrapper = ({ children }) => (
@@ -140,6 +143,7 @@ describe("versionFromApi / toVersions", () => {
       label: "v2",
       name: "Refunds 14 days",
       status: "active",
+      candidateState: null,
       isDefault: true,
       createdAt: null,
       createdBy: "Asha",
@@ -150,6 +154,9 @@ describe("versionFromApi / toVersions", () => {
       derivedFromAgentVersionId: "a1",
       scenarioCount: null,
       source: null,
+      sourceKind: null,
+      bundleDigest: null,
+      builtAt: null,
       prompt: null,
       preflightStatus: null,
       preflightReport: null,
@@ -1748,14 +1755,130 @@ describe("drafts", () => {
     expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
       RESPONSE,
     );
-    // The versions prefix covers the drafts, the run plan and the nudges.
+    // Scenarios refresh first so saved rows land before versions/drafts flip,
+    // and the versions prefix covers drafts, run plan, and nudges.
     expect(invalidated(spy)).toEqual([
+      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
-      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: evidenceImportsKey("env-1") },
     ]);
+  });
+
+  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically", async () => {
+    const unsavedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+        ],
+      },
+    };
+    const savedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            lifecycle: { state: "active" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            lifecycle: { state: "active" },
+          },
+        ],
+      },
+    };
+
+    let resolveRefetch;
+    const deferredRefetch = new Promise((resolve) => {
+      resolveRefetch = resolve;
+    });
+    axios.get
+      .mockResolvedValueOnce(unsavedResponse)
+      .mockReturnValueOnce(deferredRefetch);
+    axios.post.mockResolvedValue({
+      data: { saved: {}, versions: RESPONSE },
+    });
+
+    const { result } = renderHook(
+      () => ({
+        scenarios: useHarnessScenarios({
+          jobId: "env-1",
+          page: 0,
+          pageSize: 25,
+        }),
+        save: useSaveDrafts("env-1"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.scenarios.data?.rows).toHaveLength(2),
+    );
+    expect(result.current.scenarios.data.rows[0].draftChange).toBe("added");
+
+    const callerOnSuccess = vi.fn();
+    act(() => {
+      result.current.save.mutate(
+        { drafts: PIECES },
+        { onSuccess: callerOnSuccess },
+      );
+    });
+
+    // POST /drafts/save/ has succeeded and triggered the scenarios refetch,
+    // but caller onSuccess (toast + drawer close) and the version pill wait
+    // until fresh saved scenarios are in cache.
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(callerOnSuccess).not.toHaveBeenCalled();
+    expect(
+      client.getQueryData(environmentVersionsKey("env-1")),
+    ).toBeUndefined();
+
+    await act(async () => {
+      resolveRefetch(savedResponse);
+      await deferredRefetch;
+    });
+
+    await waitFor(() => expect(callerOnSuccess).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
+      RESPONSE,
+    );
+    expect(result.current.scenarios.data.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "s-1",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+        expect.objectContaining({
+          id: "s-2",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+      ]),
+    );
   });
 
   it("leaves out a revision it doesn't know", async () => {

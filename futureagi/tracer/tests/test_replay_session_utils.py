@@ -609,6 +609,29 @@ class TestGetTranscriptsFromTraceQuery:
 
         assert len(result[str(trace_id)]) == 1
 
+    def test_simulator_lookup_is_pinned_to_the_rows_project(self):
+        """The same trace id can exist in another project; the simulator
+        lookup reads only the project of the trace row it answers for."""
+        trace_id = uuid.uuid4()
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = [
+            {
+                "id": trace_id,
+                "input": "Hello",
+                "output": "Hi",
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+        ]
+
+        with patch(
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+            return_value=set(),
+        ) as lookup:
+            _get_transcripts_from_trace_query(mock_queryset)
+
+        assert "project_id" in mock_queryset.values.call_args.args
+        lookup.assert_called_once_with(_PROJECT_ID, [str(trace_id)])
+
 
 @pytest.mark.unit
 class TestGetTranscriptsFromSessionQuery:
@@ -849,6 +872,53 @@ class TestGetTranscriptsFromSessionQuery:
 
         read.assert_not_called()
         assert [t["input"] for t in result[str(session_id)]] == ["Early", "Late"]
+
+    def test_simulator_lookup_is_pinned_per_project(self):
+        """The simulator lookup runs once per project, over that project's own
+        trace rows; a row without a project is not looked up at all."""
+        other_project = "22222222-2222-4222-8222-222222222222"
+        session_id = uuid.uuid4()
+        own_a, own_b, other, unowned = (uuid.uuid4() for _ in range(4))
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": "in",
+                "output": "out",
+                "created_at": datetime(2025, 1, 1),
+                "project_id": project,
+            }
+            for tid, project in (
+                (own_a, uuid.UUID(_PROJECT_ID)),
+                (other, uuid.UUID(other_project)),
+                (own_b, uuid.UUID(_PROJECT_ID)),
+                (unowned, None),
+            )
+        ]
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = trace_rows
+        mock_reader = MagicMock()
+        mock_reader.per_trace_root_span_start_times.return_value = {}
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ) as lookup,
+        ):
+            _get_transcripts_from_session_query(mock_queryset)
+
+        calls = sorted((c.args[0], sorted(c.args[1])) for c in lookup.call_args_list)
+        assert calls == [
+            (_PROJECT_ID, sorted([str(own_a), str(own_b)])),
+            (other_project, [str(other)]),
+        ]
 
 
 # A vapi call payload as the collector stores it: a JSON string in the CH

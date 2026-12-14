@@ -100,6 +100,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
 			}
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {
@@ -300,7 +301,7 @@ func (p *GuardrailPlugin) getKeyPolicyGuardrail(orgID, name, cacheKey string, ch
 		}
 	}
 	// The factory was already attempted with the policy's own config. Do not
-	// retry it through getGuardrailScoped: a failed resolution is one unavailable
+	// retry it through the org-check resolution: a failed resolution is one unavailable
 	// check, while a legitimately configured static/custom implementation remains
 	// a valid fallback.
 	return validateSelectedKeyPolicyCheck(name, p.registry[name], check)
@@ -325,12 +326,14 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 
 func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, cr *CheckResult, monitor bool) {
 	threshold := c.check.ConfidenceThreshold
-	if !shouldTrigger(cr, threshold) {
+	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
 	action := parseAction(c.check.Action)
 	if cr.FailureAdmitted {
 		action = ActionLog
+	} else if !monitor && remediatorFailureBlocks(c.g, cr) {
+		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	wouldAction := ""

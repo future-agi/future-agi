@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import structlog
+from django.db import DataError, transaction
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -344,6 +345,11 @@ def _compute_cost(entry):
 
         try:
             result = calculate_total_cost(model, token_usage)
+            # Do not store generic default fallback estimates (such as the
+            # $15/1M character TTS default) as a known request cost; leave
+            # unpriced requests at 0 so they stay marked unpriced.
+            if result.get("pricing_source") == "default":
+                continue
             total = result.get("total_cost", 0)
             if total:
                 return total
@@ -359,10 +365,61 @@ def ingest_request_logs(logs):
 
     # One gateway batch holds the requests of every org the gateway served,
     # so each entry is stored, metered and alerted on under its own org.
-    batches, unresolved = _group_by_org(logs)
+    batches, unresolved, quarantined = _group_by_org(logs)
     if unresolved:
         logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
+    if quarantined:
+        logger.warning("log_ingestion_quarantined", log_count=quarantined)
     return sum(_ingest_org_logs(org, entries) for org, entries in batches)
+
+
+def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+    """Save a batch of request logs; a row the database refuses drops alone.
+
+    The batch is saved in one insert. If the database refuses a value in it
+    (a field longer than its column, a number out of range, an unsupported
+    character in JSON), the rows are saved one at a time instead, and only the
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
+    """
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                objects, ignore_conflicts=True
+            )
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_log_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(objects),
+            **_database_error_fields(exc),
+        )
+
+    for obj in objects:
+        try:
+            with transaction.atomic():
+                AgentccRequestLog.no_workspace_objects.bulk_create(
+                    [obj], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_log_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
 
 
 def _ingest_org_logs(org, logs):
@@ -419,9 +476,7 @@ def _ingest_org_logs(org, logs):
             )
 
     if objects:
-        AgentccRequestLog.no_workspace_objects.bulk_create(
-            objects, ignore_conflicts=True
-        )
+        _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
         # only the rows saved now go on to webhooks and metering.
@@ -491,15 +546,16 @@ def _ingest_org_logs(org, logs):
     except Exception:
         logger.exception("ensure_sessions_failed", org_id=str(org.id))
 
+    # Only this org's keys, read with the same precedence as attribution.
     api_key_ids = {
-        entry.get("api_key_id") or entry.get("auth_key_id")
+        entry.get("auth_key_id") or entry.get("api_key_id")
         for entry in entries
         if isinstance(entry, dict)
-        and (entry.get("api_key_id") or entry.get("auth_key_id"))
-    }
+    } - {None, ""}
     if api_key_ids:
         now = datetime.now(timezone.utc)
         AgentccAPIKey.no_workspace_objects.filter(
+            organization=org,
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)
 
@@ -550,8 +606,12 @@ def _ensure_sessions_exist(org, logs):
 def _group_by_org(logs):
     """
     Split a batch into (org, entries) groups in first-seen order. An entry's
-    org is its API key's org, else the org the gateway stamped in its
-    metadata. Returns the groups and the number of entries with no org.
+    org is its API key's org, confirmed by the org the gateway stamped in its
+    metadata (else the stamped org when the key is not live). An entry whose
+    live key id belongs to more than one org, whose live key lacks an org
+    stamp, whose stamped org differs from its key's org, or whose org stamps
+    disagree with each other is quarantined. Returns the groups along with the
+    counts of unresolved and quarantined entries.
     """
     from accounts.models import Organization
 
@@ -559,14 +619,16 @@ def _group_by_org(logs):
     key_ids = {
         entry.get("auth_key_id") or entry.get("api_key_id") for entry in entries
     } - {None, ""}
-    key_orgs = {}
-    # Default ordering (newest first), so a reissued key id resolves to the
-    # same key that .first() picked.
+    key_orgs: dict[str, dict[str, Organization]] = {}
+    # The orgs of every live (not deleted) key with each id. Live ids are
+    # unique, so more than one org for an id is ambiguous and never used.
     for api_key in AgentccAPIKey.no_workspace_objects.filter(
         gateway_key_id__in=key_ids
     ).select_related("organization"):
-        if api_key.organization and api_key.gateway_key_id not in key_orgs:
-            key_orgs[api_key.gateway_key_id] = api_key.organization
+        if api_key.organization:
+            key_orgs.setdefault(api_key.gateway_key_id, {})[
+                str(api_key.organization_id)
+            ] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
@@ -587,19 +649,53 @@ def _group_by_org(logs):
 
     groups = {}
     unresolved = len(logs) - len(entries)
+    quarantined = 0
     for entry in entries:
-        org = key_orgs.get(entry.get("auth_key_id") or entry.get("api_key_id"))
-        if org is None:
+        key_id = entry.get("auth_key_id") or entry.get("api_key_id")
+        owners, claims = key_orgs.get(key_id), _org_claims(entry)
+        reason = None
+        if owners and len(owners) > 1:
+            reason = "ambiguous_key"
+        elif owners and not claims:
+            # Every gateway entry for a live key must stamp the key's org.
+            reason = "missing_org_claim"
+        elif owners and claims - set(owners):
+            reason = "key_org_mismatch"
+        elif not owners and len(claims) > 1:
+            reason = "conflicting_org_claims"
+        if reason:
+            # The key's org is not provably the entry's own: store nothing.
+            quarantined += 1
+            logger.warning(
+                "log_ingestion_owner_conflict",
+                request_id=str(entry.get("request_id") or ""),
+                gateway_key_id=str(key_id or ""),
+                reason=reason,
+            )
+            continue
+        if owners:
+            org: Organization | None = next(iter(owners.values()))
+        else:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
             unresolved += 1
             continue
         groups.setdefault(org.id, (org, []))[1].append(entry)
-    return list(groups.values()), unresolved
+    return list(groups.values()), unresolved, quarantined
+
+
+def _org_claims(entry):
+    """The orgs an entry claims: the gateway stamps its key's org as both."""
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        return set()
+    return {
+        str(metadata.get(name) or "").strip() for name in ("org_id", "key_org_id")
+    } - {""}
 
 
 def _metadata_org_id(entry):
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         return ""
-    return str(metadata.get("org_id") or "")
+    return str(metadata.get("org_id") or "").strip()
