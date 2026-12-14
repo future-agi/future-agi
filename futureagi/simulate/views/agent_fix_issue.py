@@ -352,6 +352,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             cost_limit_usd=data.get("cost_limit_usd"),
             diagnosis_override=data.get("diagnosis_override"),
             notify_user_ids=([str(request.user.id)] if data.get("notify_me") else []),
+            proposer_model=data.get("proposer_model"),
         )
         traces = self._asked(request, job)
         run_issue_job(job, case_ids=case_ids, launch=launch, user=request.user)

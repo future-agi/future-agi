@@ -1,12 +1,11 @@
-"""Regression tests for Epoch proposer_model validation, exposure, and runtime enforcement."""
+"""Regression tests for Epoch proposer_model validation and exposure. Routing the
+engine's calls to the chosen proposer is tested in test_agent_fix_models."""
 
 from __future__ import annotations
 
-import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
 from django.test import override_settings
 
 from simulate.pydantic_schemas.agent_fix import FixRequest
@@ -15,8 +14,6 @@ from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
     AgentFixRequestSerializer,
 )
-from simulate.services.agent_fix_models import _reserve_call
-from simulate.services.hosted_harness import HostedHarnessError
 
 
 @override_settings(
@@ -73,20 +70,3 @@ def test_request_and_launch_options_expose_proposer_and_engine_models():
         "openai/gpt-6.1-sol",
         "anthropic/claude-opus-5.5",
     ]
-
-
-@override_settings(
-    AGENT_FIX_ENGINE_MODELS=["openai/gpt-6.1-sol", "anthropic/claude-opus-5.5"]
-)
-def test_reserve_call_rejects_different_engine_model_when_proposer_pinned():
-    fix_run = SimpleNamespace(
-        id=uuid.uuid4(),
-        request={"proposer_model": "openai/gpt-6.1-sol", "budget_usd": 5.0},
-        engine_notes={},
-    )
-    body = json.dumps({"model": "anthropic/claude-opus-5.5", "messages": []}).encode()
-    with pytest.raises(HostedHarnessError) as exc:
-        _reserve_call(fix_run, body)
-    assert exc.value.status_code == 403
-    assert exc.value.code == "fix_model_not_allowed"
-    assert "openai/gpt-6.1-sol" in exc.value.message

@@ -333,7 +333,8 @@ def launch_fix_run(
         if resolved_proposer not in allowed_engine:
             raise HostedHarnessError(
                 "fix_proposer_model_not_allowed",
-                f"proposer_model {resolved_proposer!r} is not in AGENT_FIX_ENGINE_MODELS",
+                f"proposer_model {resolved_proposer!r} is not an allowed engine model. "
+                f"Allowed models: {', '.join(allowed_engine) or 'none configured'}.",
                 status_code=400,
             )
     request = FixRequest(

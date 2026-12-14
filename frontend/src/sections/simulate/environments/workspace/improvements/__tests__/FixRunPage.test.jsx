@@ -441,4 +441,15 @@ describe("FixRunPage", () => {
     expect(await screen.findByTestId("fix-finished-view")).toBeInTheDocument();
     expect(screen.queryByTestId("fix-running-view")).toBeNull();
   });
+
+  it("displays the chosen proposer model in the Epoch header", async () => {
+    const fix = fixOf("fix-ready-archive");
+    fix.request = { ...fix.request, proposer_model: "openai/gpt-6.1-sol" };
+    hooks.fixRun = { fix, isLoading: false, error: null };
+
+    renderPage("fix-ready-archive");
+    expect(await screen.findByTestId("epoch-proposer-model")).toHaveTextContent(
+      "Proposer: openai/gpt-6.1-sol",
+    );
+  });
 });
