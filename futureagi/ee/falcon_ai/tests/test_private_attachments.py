@@ -162,6 +162,8 @@ class TestPrivateFalconAttachments:
         assert owner_resp.status_code == 200
         assert owner_resp.content == SYNTHETIC_PDF
         assert owner_resp["Content-Type"] == "application/pdf"
+        assert owner_resp["Content-Disposition"].startswith("inline;")
+        assert owner_resp["Content-Security-Policy"] == "sandbox"
         assert owner_resp["X-Content-Type-Options"] == "nosniff"
         assert "no-store" in owner_resp["Cache-Control"]
 
@@ -189,6 +191,30 @@ class TestPrivateFalconAttachments:
         after_delete_resp = auth_client.get(download_url)
         assert after_delete_resp.status_code == 404
         assert SYNTHETIC_PDF not in after_delete_resp.content
+
+    def test_html_attachment_served_as_sandboxed_attachment(
+        self, auth_client, conversation, private_storage
+    ):
+        html_bytes = b"<html><body><p>report</p></body></html>"
+        upload = SimpleUploadedFile(
+            "report.html",
+            html_bytes,
+            content_type="text/html",
+        )
+        upload_resp = auth_client.post(
+            "/falcon-ai/files/upload/",
+            {"file": upload, "conversation_id": str(conversation.id)},
+            format="multipart",
+        )
+        assert upload_resp.status_code == 201
+        download_url = upload_resp.data["result"]["url"]
+
+        resp = auth_client.get(download_url)
+        assert resp.status_code == 200
+        assert resp.content == html_bytes
+        assert resp["Content-Disposition"] == 'attachment; filename="report.html"'
+        assert resp["Content-Security-Policy"] == "sandbox"
+        assert resp["X-Content-Type-Options"] == "nosniff"
 
     def test_message_serializer_rewrites_legacy_storage_url_to_authenticated_endpoint(
         self, conversation, user, workspace
