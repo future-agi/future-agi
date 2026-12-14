@@ -808,7 +808,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
       "before_sha256": "b6e41e107cf75cf6ee7fef97bdb5b5796accefac3aeb5daced16fcd5286141d7",
-      "after_sha256": "25e1987bc5dcfb97f020596d4ec14db35e05ff10ae84fb6ef7130782696b85f1",
+      "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -819,7 +819,7 @@
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
+        "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema; a retained native spans table still on the exact 028 constant defaults is also accepted (readers fall back to the OTEL attributes for those values), so upgrades of installs bootstrapped before 039 pass. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
         "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906542917",
         "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
@@ -1048,7 +1048,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/v2/schema/039_environment_release_default_expr_and_indexes.sql",
       "before_sha256": null,
-      "after_sha256": "8bff4f0a7f38add4eef48e2f62eebf3a97d909549ab71f93f629d86248124a2f",
+      "after_sha256": "7de5efe01e2132e16d175cc28798ba2ab7883ccfecbda8425d7a3050f363b9d1",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1057,7 +1057,7 @@
         "tables": [
           "clickhouse:spans"
         ],
-        "mitigation": "Metadata-only DDL on clickhouse:spans. ADD COLUMN IF NOT EXISTS is a no-op after 028; MODIFY COLUMN changes only the DEFAULT expressions of environment and release (no part rewrite, no mutation); ADD INDEX IF NOT EXISTS adds set(64) and bloom_filter(0.01) skip indexes that cover parts written afterwards, and operators may MATERIALIZE INDEX off-peak for older parts. Rolling-deploy writers that still pass both columns keep working. Rollback deploys the previous pods; the defaults and indexes can stay in place or be reverted with MODIFY COLUMN ... DEFAULT and DROP INDEX.",
+        "mitigation": "Metadata-only DDL on clickhouse:spans. ADD COLUMN IF NOT EXISTS is a no-op after 028; MODIFY COLUMN changes only the DEFAULT expressions of environment and release (no part rewrite, no mutation), reading resource values with getSubcolumn so INSERTs that omit resource_attrs still succeed; ADD INDEX IF NOT EXISTS adds set(64) and bloom_filter(0.01) skip indexes that cover parts written afterwards, and operators may MATERIALIZE INDEX off-peak for older parts. Rolling-deploy writers that still pass both columns keep working. Parts merged under 028 keep the constants; readers fall back to the OTEL attributes for them, so no backfill is needed. Rollback deploys the previous pods; the defaults and indexes can stay in place or be reverted with MODIFY COLUMN ... DEFAULT and DROP INDEX.",
         "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4905366791",
         "reviewer": "arjunfagi",
         "large_volume_rehearsal": true

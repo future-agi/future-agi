@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.services.clickhouse import oss_cdc_bootstrap
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     build_annotation_value_predicate,
@@ -26,6 +27,10 @@ from tracer.services.clickhouse.v2.adapter import (
     row_to_tuple,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_FROM_ATTRS_SQL,
+    ENVIRONMENT_READ_SQL,
+    RELEASE_FROM_ATTRS_SQL,
+    RELEASE_READ_SQL,
     ClickHouseFilterBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_builders.span_list import (
@@ -131,7 +136,8 @@ def test_input_output_filters_prefilter_before_jsontype_for_safe_needles(
 
 
 @pytest.mark.parametrize(
-    "needle", ['say "hi"', "line1\nline2", r"a\b", "a<b>c", "a&b", "café"]
+    "needle",
+    ['say "hi"', "line1\nline2", r"a\b", "a<b>c", "a&b", "café", "a/b", "/v1/chat"],
 )
 def test_input_output_filters_skip_raw_prefilter_for_escape_sensitive_needles(needle):
     where_sql, params = ClickHouseFilterBuilderV2(query_mode="span").translate(
@@ -223,36 +229,61 @@ def test_spans_inserts_name_only_columns_every_spans_table_has():
     assert "service.version" in mapped["attrs_string"]
 
 
-def test_v2_environment_and_release_filters_read_columns_directly():
+def test_v2_environment_and_release_filters_read_column_then_attributes():
+    # The column when it holds a value, else the OTEL attributes: rows stored
+    # with the 028 constants ('default' / '') still match after 039.
     env_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     env_sql, env_params = env_builder.translate(
         _trace_filter("environment", "equals", "prod")
     )
-    assert re.search(r"\benvironment\s*=\s*%\(", env_sql)
-    assert "attrs_string" not in env_sql
-    assert "resource_attrs" not in env_sql
-    assert "multiIf" not in env_sql
+    assert ENVIRONMENT_READ_SQL in env_sql
+    assert "environment NOT IN ('', 'default')" in env_sql
+    assert "deployment.environment" in env_sql
     assert "prod" in env_params.values()
 
     rel_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     rel_sql, rel_params = rel_builder.translate(
         _trace_filter("release", "equals", "r1")
     )
-    assert re.search(r"\brelease\s*=\s*%\(", rel_sql)
-    assert "attrs_string" not in rel_sql
-    assert "resource_attrs" not in rel_sql
-    assert "multiIf" not in rel_sql
+    assert RELEASE_READ_SQL in rel_sql
+    assert "release != ''" in rel_sql
+    assert "service.version" in rel_sql
     assert "r1" in rel_params.values()
+
+
+@pytest.mark.parametrize(
+    ("column", "fallback"),
+    [
+        ("environment", ENVIRONMENT_FROM_ATTRS_SQL),
+        ("release", RELEASE_FROM_ATTRS_SQL),
+    ],
+)
+def test_read_fallback_computes_what_the_039_default_computes(column, fallback):
+    # A row stored with the 028 constant must read as the value 039 computes
+    # for a new row, so the fallback is the 039 DEFAULT expression itself.
+    # 039 spells resource reads with getSubcolumn (INSERT-safe); the read
+    # expression uses the equivalent subcolumn syntax.
+    as_default = re.sub(
+        r"resource_attrs\.(`[^`]+`|\w+)\.:(String|Date)",
+        lambda m: f"getSubcolumn(resource_attrs, '{m[1].strip('`')}.:`{m[2]}`')",
+        fallback,
+    )
+    assert "resource_attrs." not in as_default
+    declared = oss_cdc_bootstrap._column(
+        oss_cdc_bootstrap._tokens(oss_cdc_bootstrap._SPAN_COLUMNS[column])
+    )
+    assert declared[1] == "DEFAULT"
+    assert declared[2] == oss_cdc_bootstrap._tokens(as_default)
 
 
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 @pytest.mark.parametrize("trace_mode", [False, True])
-def test_list_planner_plans_environment_and_release_from_columns_directly(
+def test_list_planner_plans_environment_and_release_with_the_read_expression(
     col_id, trace_mode
 ):
-    # The bounded span, trace and session lists plan these leaves directly
-    # against the LowCardinality(String) columns so argMax packs only the
-    # 1-byte column and skip indexes (set(64) / bloom_filter) engage.
+    # The bounded span, trace and session lists plan these leaves with the
+    # filter builder's read expression: the column, else the OTEL attributes.
+    expression = ENVIRONMENT_READ_SQL if col_id == "environment" else RELEASE_READ_SQL
     leaf = _trace_filter(col_id, "equals", "prod")
     if trace_mode:
         plans, residual = partition_trace_filter_plans(
@@ -263,13 +294,11 @@ def test_list_planner_plans_environment_and_release_from_columns_directly(
     assert residual == []
     (plan,) = plans
     aggregate = " ".join(plan.aggregates)
-    assert f"argMax({col_id}, _peerdb_version)" in aggregate
-    assert "resource_attrs" not in aggregate
-    assert "attrs_string" not in aggregate
-    assert "multiIf" not in aggregate
-    assert plan.seed_predicate == f"{col_id} = %(latest_filter_param_0)s"
+    assert f"argMax({expression}, _peerdb_version)" in aggregate
+    assert plan.seed_predicate == f"{expression} = %(latest_filter_param_0)s"
     assert plan.raw_witness_predicate == plan.seed_predicate
-    assert plan.raw_index_witness_predicate == plan.seed_predicate
+    # A bare-column index witness would miss rows holding the 028 constant.
+    assert plan.raw_index_witness_predicate is None
     assert plan.source_metric == col_id
     assert plan.scope == ("any" if trace_mode else "span")
     assert "prod" in plan.params.values()
@@ -311,7 +340,8 @@ def test_list_planner_null_ops_treat_unset_like_the_filter_builder(col_id):
 
     # A comparison keeps "default" as a value, as the filter builder does.
     (eq_plan,) = compile_span_filter_plans(_trace_filter(col_id, "equals", "default"))
-    assert eq_plan.seed_predicate == f"{col_id} = %(latest_filter_param_0)s"
+    expression = ENVIRONMENT_READ_SQL if col_id == "environment" else RELEASE_READ_SQL
+    assert eq_plan.seed_predicate == f"{expression} = %(latest_filter_param_0)s"
     assert eq_plan.params == {"latest_filter_param_0": "default"}
 
 
@@ -324,10 +354,9 @@ def test_list_planner_keeps_a_span_attribute_named_environment():
     assert len(plans) == 1
 
 
-def test_span_list_collapse_packs_only_env_release_columns_for_env_release_filters():
-    # Environment and release filters pack only the LowCardinality(String)
-    # columns into argMax(tuple(...), _version), never attrs_string or
-    # resource_attrs.
+def test_span_list_collapse_packs_env_release_and_attribute_columns_for_filters():
+    # Environment and release filters pack the columns and the attribute maps
+    # the read expression falls back to into argMax(tuple(...), _version).
     consumer_sql = " AND ".join(
         ClickHouseFilterBuilderV2(query_mode="span").translate(
             _trace_filter(col_id, "equals", "prod")
@@ -338,12 +367,14 @@ def test_span_list_collapse_packs_only_env_release_columns_for_env_release_filte
 
     assert packed <= set(_PHYSICAL_SPAN_COLUMNS)
     assert set(_ENVIRONMENT_RELEASE_COLUMNS) <= packed
-    assert "attrs_string" not in packed
-    assert "resource_attrs" not in packed
+    assert "attrs_string" in packed
+    assert "resource_attrs" in packed
 
 
 @pytest.mark.parametrize("group", ["environment", "release"])
-def test_public_metrics_group_by_environment_and_release_reads_columns_directly(group):
+def test_public_metrics_group_by_environment_and_release_uses_the_read_expression(
+    group,
+):
     builder = PublicObserveQueryBuilder(project_id=str(uuid4()), filters=[])
     sql, _ = builder.build_public_metrics(
         start=datetime(2026, 12, 1, tzinfo=UTC),
@@ -355,9 +386,8 @@ def test_public_metrics_group_by_environment_and_release_reads_columns_directly(
         groups_limit=11,
     )
 
-    assert f"toString({group}) AS grp" in sql
-    assert "resource_attrs" not in sql
-    assert "multiIf" not in sql
+    expression = ENVIRONMENT_READ_SQL if group == "environment" else RELEASE_READ_SQL
+    assert f"{expression} AS grp" in sql
 
 
 @pytest.mark.parametrize(
@@ -411,9 +441,10 @@ def test_clickhouse_filter_builder_thumbs_annotation_condition():
 
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 def test_environment_and_release_indexed_anchor_classification(col_id):
+    # The read expression is not the raw indexed column, so no leaf anchors.
     for op, value, expected in [
-        ("equals", "prod", True),
-        ("in", ["prod", "staging"], True),
+        ("equals", "prod", False),
+        ("in", ["prod", "staging"], False),
         ("not_equals", "prod", False),
         ("is_null", None, False),
         ("is_not_null", None, False),

@@ -2139,11 +2139,10 @@ def _expression_plan(
     )
 
 
-# Environment and release are stored as LowCardinality(String) columns on v2
-# spans (populated at insert time by the 039 DEFAULT expression and indexed by
-# idx_environment set(64) and idx_release bloom_filter(0.01)). Plan them as
-# direct column reads so latest-state collapses pack only the 1-byte column
-# and raw witnesses engage the skip indexes.
+# Environment and release are planned in the latest-state election with the
+# v2 filter builder's read expressions: the stored column when it holds a
+# value, else the OTEL attributes (rows stored with the 028 constants keep
+# matching after 039).
 _ENVIRONMENT_RELEASE_SYSTEM_METRICS = frozenset({"environment", "release"})
 
 
@@ -2174,6 +2173,12 @@ def _environment_release_column_plan(
     column: str,
     trace_mode: bool,
 ) -> LatestFilterPredicate:
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ENVIRONMENT_READ_SQL,
+        RELEASE_READ_SQL,
+    )
+
+    expression = ENVIRONMENT_READ_SQL if column == "environment" else RELEASE_READ_SQL
     _, config = _parts(item)
     filter_type = str(
         config.get("filter_type") or config.get("filterType") or ""
@@ -2189,18 +2194,18 @@ def _environment_release_column_plan(
         # environment); a comparison still sees "default" as a value.
         if column == "environment":
             predicate = f"({alias} = '' OR {alias} = 'default')"
-            seed_predicate = f"({column} = '' OR {column} = 'default')"
+            seed_predicate = f"({expression} = '' OR {expression} = 'default')"
         else:
             predicate = f"({alias} = '')"
-            seed_predicate = f"({column} = '')"
+            seed_predicate = f"({expression} = '')"
         params: dict[str, Any] = {}
     elif operation == "is_not_null":
         if column == "environment":
             predicate = f"({alias} != '' AND {alias} != 'default')"
-            seed_predicate = f"({column} != '' AND {column} != 'default')"
+            seed_predicate = f"({expression} != '' AND {expression} != 'default')"
         else:
             predicate = f"({alias} != '')"
-            seed_predicate = f"({column} != '')"
+            seed_predicate = f"({expression} != '')"
         params = {}
     else:
         predicate, params = _comparison(
@@ -2213,7 +2218,7 @@ def _environment_release_column_plan(
             case_insensitive=False,
         )
         seed_predicate, seed_params = _comparison(
-            alias=column,
+            alias=expression,
             exists_alias=None,
             config=config,
             coerce=str,
@@ -2224,16 +2229,13 @@ def _environment_release_column_plan(
         if seed_params != params:
             raise AssertionError("latest and seed predicates must share bound values")
     return LatestFilterPredicate(
-        aggregates=(f"argMax({column}, _peerdb_version) AS {alias}",),
+        aggregates=(f"argMax({expression}, _peerdb_version) AS {alias}",),
         predicate=predicate,
         seed_predicate=seed_predicate,
         params=params,
         scope="any" if trace_mode else "span",
         raw_witness_predicate=(
             seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
-        ),
-        raw_index_witness_predicate=(
-            seed_predicate if operation in {"equals", "in"} else None
         ),
         raw_witness_rank=(
             {"equals": 0, "in": 0}.get(operation, 10)

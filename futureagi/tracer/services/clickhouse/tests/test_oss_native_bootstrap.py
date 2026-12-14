@@ -333,6 +333,40 @@ def test_each_existing_object_is_inspect_only(name):
     assert client.tables[name] == before and not client.writes
 
 
+def test_retained_pre_039_spans_with_028_defaults_is_inspect_only():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults:
+    # nothing on the native path ALTERs it, so the upgrade Job must accept it.
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    client.data["spans"] = True
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert not client.writes
+
+
+@pytest.mark.parametrize(
+    "column,shape",
+    [
+        ("environment", ("LowCardinality(String)", "DEFAULT", "'prod'")),
+        ("environment", ("String", "DEFAULT", "'default'")),
+        ("environment", ("LowCardinality(String)", "MATERIALIZED", "'default'")),
+        ("release", ("LowCardinality(String)", "DEFAULT", "'default'")),
+        ("release", ("LowCardinality(String)", "", "")),
+    ],
+)
+def test_other_environment_release_shapes_still_fail_inspection(column, shape):
+    client = MemoryClient(complete=True)
+    client.columns["spans"][column] = shape
+    with pytest.raises(native.NativeBootstrapError):
+        native.bootstrap_native(client, database=DATABASE)
+    assert not client.writes
+
+
 @pytest.mark.parametrize(
     "missing",
     ["spans_per_session_mv", "trace_count_rollup", "end_user_id_remap", "traces"],

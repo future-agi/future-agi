@@ -71,8 +71,6 @@ _INDEXED_TRACE_ANY_SPAN_ANCHOR_COLUMNS = frozenset(
         "model",
         "provider",
         "status",
-        "environment",
-        "release",
         "eval_status",
         "latency_ms",
         "prompt_tokens",

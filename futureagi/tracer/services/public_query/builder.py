@@ -17,6 +17,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
+)
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -413,11 +417,12 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # string is "no value" and the service turns it into the null group. The
     # expressions mirror the dashboard breakdown columns (``_BREAKDOWN_COL_MAP``)
     # so the public API groups exactly like the in-app charts. Environment and
-    # release read the LowCardinality(String) columns directly.
+    # release use the filter builder's read expressions (the stored column, or
+    # the OTEL attributes where it still holds the 028 constant).
     _GROUP_SQL = {
         "model": "toString(ifNull(model, ''))",
-        "environment": "toString(environment)",
-        "release": "toString(release)",
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
             "dictGetOrDefault('end_users_dict', 'user_id', "

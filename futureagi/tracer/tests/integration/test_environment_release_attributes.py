@@ -5,20 +5,33 @@ at insert time from a span's own OTEL attributes first and its resource's
 attributes second (trimmed, first non-blank wins, with date-typed resource
 values converted to text) and indexes them with `idx_environment` (set) and
 `idx_release` (bloom_filter). The Observe span, trace and session list filters
-and the public metrics group-by read those columns directly so latest-state
-collapses stay narrow and skip indexes engage. These cases run that SQL on real
-ClickHouse when span writers omit `environment` and `release`.
+and the public metrics group-by read the column when it holds a value and the
+attributes otherwise, so rows stored with the 028 constants ('default' / '')
+still match. These cases run that SQL on real ClickHouse when span writers omit
+`environment` and `release`, and on rows that hold the 028 constants.
 """
 
 import json
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tracer.services.clickhouse.v2 import apply_schema
+from tracer.services.clickhouse.v2.adapter import (
+    CH_INSERT_COLUMNS,
+    adapt,
+    row_to_tuple,
+)
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
+)
 from tracer.services.public_query.service import metrics_query
 from tracer.tests._ch_seed import (
+    _get_ch_client,
     seed_ch_spans,
     seed_ch_trace_sessions,
     seed_ch_traces,
@@ -434,3 +447,264 @@ def test_public_metrics_groups_environment_and_release_from_attributes(
     }
     assert counts == want, _stored_resource_types(ch_schema, spans)
     assert page.has_more is False
+
+
+# ─── Rows stored with the 028 constants ──────────────────────────────────────
+# Parts merged while 028's constant DEFAULTs were in place, and rows a writer
+# inserted with the constants before 039, keep 'default' / '' on disk after
+# 039 changes the DEFAULT. Readers fall back to the OTEL attributes for them.
+
+_SCHEMA_DIR = Path(apply_schema.__file__).with_name("schema")
+
+
+def _seed_spans_with_028_constants(spans):
+    """Insert ``spans`` with environment 'default' and release '' stored
+    explicitly, as parts merged under 028 hold them."""
+    rows = [(*row_to_tuple(adapt(span)), "default", "") for span in spans]
+    client = _get_ch_client()
+    try:
+        client.insert(
+            "spans",
+            rows,
+            column_names=[*CH_INSERT_COLUMNS, "environment", "release"],
+        )
+        stored = client.query(
+            "SELECT DISTINCT toString(environment), toString(release) FROM spans "
+            "WHERE id IN %(ids)s",
+            parameters={"ids": tuple(span["id"] for span in spans)},
+        ).result_rows
+    finally:
+        client.close()
+    # Precondition: the columns really hold the constants, so a match below
+    # can only come from the attribute fallback.
+    assert [tuple(row) for row in stored] == [("default", "")]
+
+
+def test_reads_fall_back_to_attributes_on_parts_merged_before_039(ch_schema):
+    """028 ADD COLUMN, rows before and after it, a merge, then 039: the merged
+    part keeps the 028 constants, and the read expressions still return the
+    attribute values. Rows inserted after 039 get the computed values, also
+    when the INSERT omits resource_attrs."""
+    table = f"envrel_probe_{uuid.uuid4().hex[:10]}"
+    client = _get_ch_client()
+
+    def statements(name):
+        text = (
+            (_SCHEMA_DIR / name)
+            .read_text()
+            .replace("ALTER TABLE spans", f"ALTER TABLE {table}")
+        )
+        return apply_schema.split_statements(text)
+
+    try:
+        client.command(
+            f"CREATE TABLE {table} (id UInt32, "
+            "attrs_string Map(LowCardinality(String), String), "
+            "resource_attrs JSON(max_dynamic_paths=512)) "
+            "ENGINE = MergeTree ORDER BY id"
+        )
+        # Before 028: the columns do not exist yet.
+        client.command(
+            f"INSERT INTO {table} (id, attrs_string, resource_attrs) "
+            "SELECT 1, map('deployment.environment', 'prod'), "
+            'CAST(\'{"service.version": "r1"}\' AS JSON)'
+        )
+        for statement in statements("028_environment_release.sql"):
+            client.command(statement)
+        # After 028, a writer that omits both columns.
+        client.command(
+            f"INSERT INTO {table} (id, attrs_string, resource_attrs) "
+            "SELECT 2, map('release', 'r2'), "
+            'CAST(\'{"deployment.environment": "staging"}\' AS JSON)'
+        )
+        client.command(f"OPTIMIZE TABLE {table} FINAL")
+        for statement in statements(
+            "039_environment_release_default_expr_and_indexes.sql"
+        ):
+            client.command(statement)
+        # After 039, writers that omit environment and release, and one of
+        # them also resource_attrs: the DEFAULT must still compute.
+        client.command(
+            f"INSERT INTO {table} (id, attrs_string) "
+            "SELECT 3, map('environment', 'dev', 'service.version', 'r3')"
+        )
+        client.command(
+            f"INSERT INTO {table} (id, resource_attrs) "
+            'SELECT 4, CAST(\'{"environment": "qa", "release": "r4"}\' AS JSON)'
+        )
+        rows = client.query(
+            f"SELECT id, toString(environment), toString(release), "
+            f"{ENVIRONMENT_READ_SQL}, {RELEASE_READ_SQL} FROM {table} ORDER BY id"
+        ).result_rows
+    finally:
+        client.command(f"DROP TABLE IF EXISTS {table}")
+        client.close()
+
+    assert [tuple(row) for row in rows] == [
+        (1, "default", "", "prod", "r1"),
+        (2, "default", "", "staging", "r2"),
+        (3, "dev", "r3", "dev", "r3"),
+        (4, "qa", "r4", "qa", "r4"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("column", "value_name"),
+    [
+        ("environment", "res"),
+        ("environment", "span"),
+        ("environment", "renv"),
+        ("release", "rel"),
+        ("release", "prel"),
+        ("release", "date"),
+    ],
+)
+def test_observe_span_list_matches_spans_stored_with_028_constants(
+    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_name
+):
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(seeded_corpus.project.id, values)
+    _seed_spans_with_028_constants(spans)
+
+    resp = auth_client.get(
+        _SPAN_LIST_URL,
+        {
+            "project_id": str(seeded_corpus.project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps(_env_release_filters(column, values[value_name])),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
+    assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize(
+    ("column", "value_name"),
+    [("environment", "res"), ("release", "rel")],
+)
+def test_observe_trace_list_matches_spans_stored_with_028_constants(
+    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_name
+):
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(seeded_corpus.project.id, values)
+    _seed_spans_with_028_constants(spans)
+    _seed_traces(ch_schema, spans)
+
+    resp = auth_client.get(
+        _TRACE_LIST_URL,
+        {
+            "project_id": str(seeded_corpus.project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps(_env_release_filters(column, values[value_name])),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
+    assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize(
+    ("column", "op", "expected"),
+    [
+        ("environment", "is_null", 1),
+        ("environment", "is_not_null", 4),
+        ("release", "is_null", 1),
+        ("release", "is_not_null", 4),
+    ],
+)
+def test_observe_span_list_null_filters_on_spans_stored_with_028_constants(
+    ch_schema, auth_client, isolated_project, ch_routes_on, column, op, expected
+):
+    # Every row stores the unset constant; only the fifth span has no
+    # attribute value, so only it reads as unset.
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(isolated_project.id, values)
+    _seed_spans_with_028_constants(spans)
+    leaf = {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": None,
+        },
+    }
+
+    resp = auth_client.get(
+        _SPAN_LIST_URL,
+        {
+            "project_id": str(isolated_project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps([leaf, _WINDOW_FILTER]),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
+    assert _total_rows(resp.data) == expected, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize(
+    ("group_by", "expected"),
+    [
+        (
+            "environment",
+            {"res": 1, "span": 1, "pad": 1, "renv": 1, "default": 1},
+        ),
+        ("release", {"rel": 1, "srel": 1, "prel": 1, "date": 1, None: 1}),
+    ],
+)
+def test_public_metrics_groups_spans_stored_with_028_constants(
+    ch_schema, group_by, expected
+):
+    values = _values(uuid.uuid4().hex[:10])
+    project = SimpleNamespace(id=uuid.uuid4())
+    spans = _minted_spans(project.id, values)
+    _seed_spans_with_028_constants(spans)
+
+    page = metrics_query(
+        project,
+        start_time=_NOW,
+        end_time=_NOW + timedelta(hours=1),
+        interval="none",
+        group_by=group_by,
+        metrics=["span_count"],
+        limit=10,
+    )
+
+    counts = {
+        series["group"]: sum(point["span_count"] for point in series["points"])
+        for series in page.data
+    }
+    want = {
+        values.get(key, key) if key is not None else None: count
+        for key, count in expected.items()
+    }
+    assert counts == want, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize("column", ["environment", "release"])
+def test_live_spans_default_matches_the_bootstrap_inspection_contract(
+    ch_schema, column
+):
+    """The OSS bootstrap compares system.columns with ``_SPAN_COLUMNS`` token by
+    token; the server's spelling of the 039 DEFAULT must pass that check."""
+    from tracer.services.clickhouse import oss_cdc_bootstrap as core
+
+    client = _get_ch_client()
+    try:
+        rows = client.query(
+            "SELECT type, default_kind, default_expression FROM system.columns "
+            "WHERE database = currentDatabase() AND table = 'spans' "
+            "AND name = %(name)s",
+            parameters={"name": column},
+        ).result_rows
+    finally:
+        client.close()
+    ((data_type, kind, expression),) = rows
+    assert (core._tokens(data_type), kind, core._tokens(expression)) == (
+        core._column(core._tokens(core._SPAN_COLUMNS[column]))
+    )

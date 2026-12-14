@@ -711,6 +711,29 @@ def test_native_prerequisite_missing_or_wrong_refuses_before_any_write(name, mis
     assert client.writes == []
 
 
+def test_native_spans_with_028_environment_release_defaults_is_accepted():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults;
+    # the CDC preflight inspects it as a native prerequisite and accepts it.
+    expected = run(MemoryClient())
+    client = MemoryClient()
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    assert run(client) == expected
+
+
+@pytest.mark.parametrize("column", ["environment", "release"])
+def test_native_spans_environment_release_other_defaults_refuse(column):
+    client = MemoryClient()
+    client.columns["spans"][column] = ("LowCardinality(String)", "DEFAULT", "'x'")
+    with pytest.raises(core.BootstrapError, match=f"spans.{column}"):
+        run(client)
+    assert client.writes == []
+
+
 @pytest.mark.parametrize("name", DEPENDENT_NAMES)
 def test_existing_dependent_mismatch_blocks_every_missing_landing_create(name):
     client = MemoryClient()

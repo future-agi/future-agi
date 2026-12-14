@@ -3376,13 +3376,14 @@ class ClickHouseFilterBuilder:
         """Whether *value* appears verbatim inside a JSON-encoded string scalar.
 
         Printable ASCII excluding characters that JSON or HTML-escaping JSON
-        encoders rewrite (quotes, backslashes, ``<``, ``>``, ``&``) always
-        appears verbatim in raw ``input``/``output`` whenever the unwrapped
-        string matches, so a raw substring prefilter can short-circuit
-        ``JSONType``/``JSONExtractString`` without changing results.
+        encoders rewrite (quotes, backslashes, ``/`` (JSON allows ``\\/``),
+        ``<``, ``>``, ``&``) always appears verbatim in raw ``input``/``output``
+        whenever the unwrapped string matches, so a raw substring prefilter can
+        short-circuit ``JSONType``/``JSONExtractString`` without changing
+        results.
         """
         return all(
-            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "<", ">", "&"}
+            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "/", "<", ">", "&"}
             for ch in value
         )
 
