@@ -11679,6 +11679,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               enum: ["created_at", "-created_at"],
             },
           },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
         },
         responses: {
           200: {
@@ -159219,8 +159226,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         errors: {
           type: "array",
           items: {
-            type: "string",
-            minLength: 1,
+            $ref: "#/definitions/QueueAddItemsError",
           },
         },
         queue_status: {
@@ -192001,6 +192007,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         executed: {
           title: "Executed",
           type: "boolean",
+        },
+      },
+    },
+    QueueAddItemsError: {
+      required: ["error"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        source_type: {
+          title: "Source type",
+          type: "string",
+          minLength: 1,
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
         },
       },
     },
