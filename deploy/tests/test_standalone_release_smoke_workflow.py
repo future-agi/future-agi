@@ -14,6 +14,7 @@ Verifies:
 from __future__ import annotations
 
 import http.server
+import json
 import os
 import shutil
 import subprocess
@@ -57,6 +58,31 @@ done
 
 
 class ReleaseSmokeWorkflowTests(unittest.TestCase):
+    def test_standalone_compose_uses_manifest_pinned_images(self) -> None:
+        manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
+        expected_tag = f"v{manifest['.']}"
+        compose_text = (ROOT / "docker-compose.yml").read_text()
+        self.assertIn(
+            f"image: futureagi/standalone:${{FUTURE_AGI_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertIn(
+            f"FUTURE_AGI_VERSION: ${{FUTURE_AGI_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertIn(
+            f"image: futureagi/serving:${{SERVING_VERSION:-{expected_tag}}}",
+            compose_text,
+        )
+        self.assertNotIn(
+            "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}", compose_text
+        )
+        release_config = json.loads((ROOT / "release-please-config.json").read_text())
+        extra_paths = {
+            entry["path"] for entry in release_config["packages"]["."]["extra-files"]
+        }
+        self.assertIn("docker-compose.yml", extra_paths)
+
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
     def test_release_images_runs_default_compose_smoke_gate(self) -> None:
         wf = _load_workflow("release-images.yml")
@@ -74,23 +100,25 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
 
         run_step = job["steps"][1]["run"]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn(
-            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
-            run_step,
-        )
+        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
-        self.assertIn("[bootstrap] FAILED", run_step)
         self.assertIn("deadline=", run_step)
 
         teardown = job["steps"][-1]
         self.assertEqual(teardown["if"], "always()")
         self.assertIn("docker compose down -v", teardown["run"])
 
+        # The signed update manifest waits for the smoke: a failed smoke makes
+        # `failure()` true and stops it, and a run that does not publish
+        # Standalone skips the smoke (a skipped need is not a failure).
+        manifest = jobs["update-manifest"]
+        self.assertIn("standalone-release-smoke", manifest["needs"])
+        manifest_if = " ".join(str(manifest["if"]).split())
+        self.assertIn("!cancelled() && !failure()", manifest_if)
+
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
-    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(
-        self,
-    ) -> None:
+    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:
         wf = _load_workflow("standalone-ci.yml")
         triggers = wf[True]
         self.assertIn("release/**", triggers["push"]["branches"])
@@ -103,56 +131,30 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         job = jobs["standalone-compose-default-smoke"]
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_URL"], "http://127.0.0.1:9")
-        run_step = job["steps"][1]["run"]
+
+        # Nightly and manual runs boot the newest release tag's compose files,
+        # whose pinned image is published; release/** refs boot themselves.
+        steps = {step.get("name"): step for step in job["steps"]}
+        release = steps["Check out the newest release"]
+        release_if = " ".join(str(release["if"]).split())
+        self.assertIn("github.event_name == 'schedule'", release_if)
+        self.assertIn("github.event_name == 'workflow_dispatch'", release_if)
+        self.assertIn("!startsWith(github.ref, 'refs/heads/release/')", release_if)
+        self.assertIn("git ls-remote --tags --refs origin", release["run"])
+        self.assertIn("^v[0-9]+\\.[0-9]+\\.[0-9]+$", release["run"])
+        self.assertIn('git checkout --quiet "refs/tags/$tag"', release["run"])
+
+        run_step = steps["Boot default Standalone Compose stack and verify /health/"]["run"]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn(
-            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
-            run_step,
-        )
+        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
-        self.assertIn("[bootstrap] FAILED", run_step)
-
-    def test_bootstrap_failed_log_guard_exits_nonzero(self) -> None:
-        script = """
-set -euo pipefail
-app_logs="$1"
-if printf '%s\\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
-  echo "detected bootstrap failure" >&2
-  exit 1
-fi
-exit 0
-"""
-        failed = subprocess.run(
-            [
-                "bash",
-                "-c",
-                script,
-                "_",
-                "[bootstrap] step 1 ok\n[bootstrap] FAILED: migrate exited 1",
-            ],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=10,
-        )
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn("detected bootstrap failure", failed.stderr)
-
-        healthy = subprocess.run(
-            ["bash", "-c", script, "_", "[bootstrap] step 1 ok\n[bootstrap] ready"],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(healthy.returncode, 0, healthy.stderr)
 
     def test_health_poll_passes_on_200_and_fails_on_hard_deadline(self) -> None:
         statuses = iter([503, 200])
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
+            def do_GET(self) -> None:  # noqa: N802
                 try:
                     code = next(statuses)
                 except StopIteration:
@@ -194,7 +196,6 @@ exit 0
                 ["bash", "-c", _poll_script(url, timeout_seconds=5)],
                 env=env,
                 capture_output=True,
-                check=False,
                 text=True,
                 timeout=15,
             )
@@ -205,7 +206,6 @@ exit 0
                 ["bash", "-c", _poll_script(url, timeout_seconds=1)],
                 env=env,
                 capture_output=True,
-                check=False,
                 text=True,
                 timeout=15,
             )

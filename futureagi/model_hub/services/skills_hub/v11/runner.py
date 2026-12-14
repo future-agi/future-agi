@@ -93,6 +93,17 @@ def tool_definitions() -> list[dict]:
     ]
 
 
+async def _grade_deterministic_off_loop(
+    *, case: dict, answer: str, receipts: list[dict], variant: str
+) -> list[dict]:
+    """Keep bounded schema workers and grading off the Temporal event loop."""
+    from asgiref.sync import sync_to_async
+
+    return await sync_to_async(grade_deterministic, thread_sensitive=False)(
+        case=case, answer=answer, receipts=receipts, variant=variant
+    )
+
+
 def variant_bundles(*, snapshot: dict, variant: str) -> dict[str, dict]:
     # The base arm is the proposal's frozen base draft, under the same target identity.
     target = {
@@ -650,7 +661,7 @@ async def execute_test_attempt(*, scope: SkillScope, attempt_id: UUID) -> dict:
             else "fail"
         )
     )
-    checks = grade_deterministic(
+    checks = await _grade_deterministic_off_loop(
         case=case,
         answer=answer or "",
         receipts=target_receipts,
