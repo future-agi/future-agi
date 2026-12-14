@@ -44,6 +44,21 @@ _PRINTF_CONVERSION = re.compile(
 _FORMAT_SPEC_NUMBER = re.compile(r"\d+")
 
 
+class JsonStr(dict):
+    """Dict subclass that renders as its original JSON string via str()/Jinja.
+
+    Allows ``{{col.key}}`` via dict attribute access while ``{{col}}`` outputs
+    the raw JSON.
+    """
+
+    def __init__(self, data: Any, raw: str) -> None:
+        super().__init__(data)
+        self._raw = raw
+
+    def __str__(self) -> str:
+        return self._raw
+
+
 class PromptRenderLimitError(ValueError):
     """Raised when a prompt template exceeds output, memory, or time limits."""
 
@@ -403,6 +418,7 @@ def render_in_sandbox(
 
 __all__ = [
     "DEFAULT_MAX_JINJA_RENDER_CHARS",
+    "JsonStr",
     "PromptRenderLimitError",
     "PromptSandbox",
     "SecurityError",

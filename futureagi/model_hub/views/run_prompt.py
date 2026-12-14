@@ -54,6 +54,7 @@ from model_hub.utils.custom_model_credentials import (
 )
 from model_hub.utils.prompt_sandbox import (
     DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
     PromptRenderLimitError,
     PromptSandbox,
 )
@@ -716,18 +717,6 @@ def render_template(
             f"Unknown template_format: {template_format}. "
             f"Supported: {TEMPLATE_FORMAT_FSTRING}, {TEMPLATE_FORMAT_MUSTACHE}, {TEMPLATE_FORMAT_JINJA2}"
         )
-
-
-class JsonStr(dict):
-    """Dict subclass that renders as its original JSON string via str()/Jinja.
-    Allows {{col.key}} via dict attribute access while {{col}} outputs the raw JSON."""
-
-    def __init__(self, data, raw):
-        super().__init__(data)
-        self._raw = raw
-
-    def __str__(self):
-        return self._raw
 
 
 def populate_placeholders(

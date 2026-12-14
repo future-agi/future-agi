@@ -8,6 +8,7 @@ imports complete, renders one template, writes a JSON response, and exits.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
@@ -31,16 +32,42 @@ def _load_prompt_sandbox():
     return module
 
 
-def _decode_value(value: Any) -> Any:
+def _decode_value(value: Any, *, json_str_cls: type, markup_cls: type) -> Any:
     if isinstance(value, list):
-        return [_decode_value(item) for item in value]
+        return [
+            _decode_value(item, json_str_cls=json_str_cls, markup_cls=markup_cls)
+            for item in value
+        ]
     if isinstance(value, dict):
         if len(value) == 1:
             if "__t__" in value:
-                return tuple(_decode_value(item) for item in value["__t__"])
+                return tuple(
+                    _decode_value(
+                        item, json_str_cls=json_str_cls, markup_cls=markup_cls
+                    )
+                    for item in value["__t__"]
+                )
+            if "__j__" in value:
+                inner = value["__j__"]
+                data = _decode_value(
+                    inner["d"], json_str_cls=json_str_cls, markup_cls=markup_cls
+                )
+                return json_str_cls(data, inner["r"])
+            if "__m__" in value:
+                return markup_cls(value["__m__"])
+            if "__b__" in value:
+                return base64.b64decode(value["__b__"].encode("ascii"))
             if "__d__" in value:
-                return {k: _decode_value(v) for k, v in value["__d__"].items()}
-        return {k: _decode_value(v) for k, v in value.items()}
+                return {
+                    k: _decode_value(
+                        v, json_str_cls=json_str_cls, markup_cls=markup_cls
+                    )
+                    for k, v in value["__d__"].items()
+                }
+        return {
+            k: _decode_value(v, json_str_cls=json_str_cls, markup_cls=markup_cls)
+            for k, v in value.items()
+        }
     return value
 
 
@@ -91,13 +118,16 @@ def _write_response(payload: dict[str, Any]) -> None:
 def main() -> int:
     sandbox = _load_prompt_sandbox()
     from jinja2 import TemplateError, TemplateSyntaxError
+    from markupsafe import Markup
 
     raw = sys.stdin.buffer.read()
     if not raw:
         return 0
     req = json.loads(raw.decode("utf-8"))
     template_str: str = req["template"]
-    variables: dict[str, Any] = _decode_value(req["variables"])
+    variables: dict[str, Any] = _decode_value(
+        req["variables"], json_str_cls=sandbox.JsonStr, markup_cls=Markup
+    )
     max_render_chars: int = int(req["max_render_chars"])
     max_memory_bytes: int = int(req["max_memory_bytes"])
     max_cpu_seconds: int = int(req["max_cpu_seconds"])

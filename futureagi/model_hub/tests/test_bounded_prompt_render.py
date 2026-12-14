@@ -179,3 +179,22 @@ def test_bounded_worker_recovers_and_normalizes_prod_types() -> None:
         {"uid": uid, "when": now, "amount": amount, "pair": ("a", "b")},
     )
     assert rendered == f"{uid}|{now.isoformat()}|12.5|a-b"
+
+
+def test_json_str_stays_in_bounded_subprocess() -> None:
+    cell = run_prompt.JsonStr({"a": 1}, '  {"a": 1}  ')
+    assert (
+        run_prompt.render_template("{{ cell }}|{{ cell.a }}", {"cell": cell})
+        == '  {"a": 1}  |1'
+    )
+    with pytest.raises(PromptRenderLimitError):
+        run_prompt.render_template(
+            "{{ cell.a }}{{ ''.ljust(999999999) | length }}",
+            {"cell": cell},
+        )
+
+
+def test_large_payload_multiplexed_over_nonblocking_pipes() -> None:
+    big = "x" * 150_000
+    rendered = run_prompt.render_template("len={{ big | length }}", {"big": big})
+    assert rendered == "len=150000"
