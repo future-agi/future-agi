@@ -1757,6 +1757,50 @@ def test_viewer_cannot_create_a_public_shared_link(
 
 
 @pytest.mark.django_db
+def test_viewer_can_manage_the_acl_of_their_own_restricted_link(
+    organization,
+    workspace,
+    trace,
+    observation_span,
+):
+    from tfc.constants.levels import Level
+
+    viewer = _add_member(
+        organization,
+        workspace,
+        "link-acl-viewer@example.com",
+        OrganizationRoles.MEMBER_VIEW_ONLY,
+        Level.VIEWER,
+        OrganizationRoles.WORKSPACE_VIEWER,
+        Level.WORKSPACE_VIEWER,
+    )
+    assert not viewer.can_write_to_workspace(workspace)
+    viewer_client = _client_for(workspace, viewer)
+    try:
+        result = _create_restricted_link(viewer_client, trace)
+        url = f"/tracer/shared-links/{result['id']}/"
+        added = viewer_client.post(
+            f"{url}access/", data={"emails": ["y@example.com"]}, format="json"
+        )
+        added_id = added.json()["result"][0]["id"]
+        removed = viewer_client.delete(f"{url}access/{added_id}/")
+        # Turning the link public still needs write access.
+        patched = viewer_client.patch(
+            url, data={"access_type": "public"}, format="json"
+        )
+    finally:
+        viewer_client.stop_workspace_injection()
+    assert added.status_code == status.HTTP_201_CREATED, added.json()
+    assert removed.status_code == status.HTTP_200_OK, removed.json()
+    assert patched.status_code == status.HTTP_403_FORBIDDEN
+    link = SharedLink.objects.get(id=result["id"])
+    assert link.access_type == "restricted"
+    assert list(
+        link.access_list.filter(deleted=False).values_list("email", flat=True)
+    ) == ["x@example.com"]
+
+
+@pytest.mark.django_db
 def test_mine_filter_lists_only_the_callers_own_links(
     auth_client,
     organization,

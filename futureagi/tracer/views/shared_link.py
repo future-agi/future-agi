@@ -198,6 +198,19 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
         return None
 
+    def _deny_acl_change(self, request, link):
+        """Like _deny_change, for the email ACL of a link.
+
+        Anyone may create a restricted link and seed its emails, so the
+        creator may keep managing that list without write access. Every
+        other case still needs write access.
+        """
+        own_restricted = (
+            link.created_by_id == request.user.id
+            and link.access_type == AccessType.RESTRICTED
+        )
+        return self._deny_change(request, link, require_write=not own_restricted)
+
     def partial_update(self, request, *args, **kwargs):
         link = self.get_object()
         denied = self._deny_change(request, link)
@@ -230,7 +243,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def add_access(self, request, pk=None):
         """Add email(s) to the ACL of a shared link."""
         link = self.get_object()
-        denied = self._deny_change(request, link)
+        denied = self._deny_acl_change(request, link)
         if denied is not None:
             return denied
         serializer = AddAccessSerializer(data=request.data)
@@ -252,7 +265,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def remove_access(self, request, pk=None, access_id=None):
         """Remove an email from the ACL."""
         link = self.get_object()
-        denied = self._deny_change(request, link)
+        denied = self._deny_acl_change(request, link)
         if denied is not None:
             return denied
         try:
