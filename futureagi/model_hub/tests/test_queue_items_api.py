@@ -213,7 +213,11 @@ class TestAddItems:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert resp.data.get("status") is False
         result = resp.data.get("result", resp.data)
-        assert len(result["errors"]) > 0
+        assert len(result["errors"]) == 1
+        assert isinstance(result["errors"][0], dict)
+        assert result["errors"][0]["source_type"] == "dataset_row"
+        assert result["errors"][0]["code"] == "not_found"
+        assert "Not found" in result["errors"][0]["error"]
         assert result["added"] == 0
 
     def test_add_to_nonexistent_queue(self, auth_client):
@@ -587,6 +591,22 @@ class TestListItems:
                 "email": assignee.email,
             }
         ]
+
+    def test_list_items_accepts_page_size_query_param(
+        self, auth_client, queue, dataset_with_rows
+    ):
+        """SDK 0.9.0 sends page_size instead of limit; paginate cleanly without 400."""
+        _, rows = dataset_with_rows
+        self._add_rows(auth_client, queue, rows)
+
+        resp = auth_client.get(f"{items_url(queue)}?page=1&page_size=2")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["count"] == len(rows)
+        assert len(resp.data["results"]) == 2
+
+    def test_list_items_rejects_invalid_page_size(self, auth_client, queue):
+        resp = auth_client.get(f"{items_url(queue)}?page=1&page_size=0")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
 # ---------------------------------------------------------------------------

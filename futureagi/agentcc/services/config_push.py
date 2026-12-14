@@ -151,7 +151,7 @@ _RULE_PROVIDER_DEFAULTS = {
     "lasso-guard": "lasso",
     "crowdstrike-aidr": "crowdstrike",
     "zscaler-guard": "zscaler",
-    "tool-permissions": "tool_permissions",
+    "tool-permissions": "tool_permission",
     "mcp-security": "mcp_security",
 }
 
@@ -566,12 +566,20 @@ def _transform_guardrails(
                 if isinstance(cfg, dict)
                 else cfg
             )
+            top_provider = (
+                clean_cfg.pop("provider", None) if isinstance(clean_cfg, dict) else None
+            )
             inner = clean_cfg.get("config") if isinstance(clean_cfg, dict) else None
-            if isinstance(clean_cfg, dict) and name in _RULE_PROVIDER_DEFAULTS:
-                if not isinstance(inner, dict):
-                    inner = {}
+            if isinstance(clean_cfg, dict):
+                if isinstance(top_provider, str) and top_provider.strip():
+                    inner = dict(inner) if isinstance(inner, dict) else {}
                     clean_cfg["config"] = inner
-                inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
+                    inner.setdefault("provider", top_provider.strip())
+                if name in _RULE_PROVIDER_DEFAULTS:
+                    if not isinstance(inner, dict):
+                        inner = {}
+                        clean_cfg["config"] = inner
+                    inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
             _normalize_eval_ids(inner)
             mapped_groups.setdefault(registry_name, []).append(clean_cfg)
         # A map entry saved with no action runs as log on the gateway. A missing

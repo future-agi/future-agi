@@ -20,6 +20,12 @@ import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
+import { handleError } from "src/utils/queryErrorHandler";
+
+// KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
+const isDuplicateName = (error) =>
+  error?.statusCode === 400 &&
+  error.result === "Keys with this already name exists.";
 
 const CreateApiKey = ({ open, onClose, refreshGrid }) => {
   const [keyName, setKeyName] = useState("");
@@ -36,17 +42,25 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
     mutate: handleAddApiKey,
     data: createdKey,
     isPending: loading,
+    variables: submittedName,
+    error,
     reset,
   } = useMutation({
-    mutationFn: () =>
+    mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: keyName,
+        key_name: name,
       }),
+    meta: { errorHandled: true },
+    onError: (err) => {
+      if (!isDuplicateName(err)) handleError(err);
+    },
     onSuccess: () => {
       setShowKeys(true);
       refreshGrid();
     },
   });
+
+  const nameTaken = submittedName === keyName && isDuplicateName(error);
 
   const isSecretKey = useMemo(() => {
     return createdKey && showKeys && open;
@@ -101,11 +115,17 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               <TextField
                 label={"Key name"}
                 value={keyName}
+                error={nameTaken}
+                helperText={
+                  nameTaken &&
+                  "A key with this name already exists. Choose another name."
+                }
+                FormHelperTextProps={{ role: "alert" }}
                 onChange={(e) => setKeyName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    handleAddApiKey();
+                    handleAddApiKey(keyName);
                   }
                 }}
                 fullWidth
@@ -223,7 +243,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               size="small"
               variant="contained"
               color="primary"
-              onClick={handleAddApiKey}
+              onClick={() => handleAddApiKey(keyName)}
               loading={loading}
               disabled={!keyName}
             >
