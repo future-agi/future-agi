@@ -11,7 +11,6 @@ existing tests.
 
 import json
 import logging
-import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -113,12 +112,11 @@ def test_a_failed_traced_composite_run_records_a_fixed_reason():
     assert_no_live_exception_or_text(logs)
 
 
-RUNNER_CONFIG_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 RUNNER_TAGS = [
     {
         "type": "OBSERVATION_SPAN_TYPE",
         "value": "LLM",
-        "custom_eval_config_id": str(RUNNER_CONFIG_ID),
+        "custom_eval_config_id": "config-runner-1",
     }
 ]
 
@@ -142,12 +140,7 @@ def _tag_runner_span(monkeypatch, save):
     monkeypatch.setattr(
         eval_loader, "get_observation_span", lambda _span_id, project_id: span
     )
-    custom_eval_config = MagicMock()
-    scoped_configs = (
-        custom_eval_config.no_workspace_objects.using.return_value.filter.return_value
-    )
-    scoped_configs.values_list.return_value = [RUNNER_CONFIG_ID]
-    monkeypatch.setattr(eval_module, "CustomEvalConfig", custom_eval_config)
+    monkeypatch.setattr(eval_module, "CustomEvalConfig", MagicMock())
     monkeypatch.setattr(eval_module, "EvalLogger", MagicMock())
     return eval_module, span
 
