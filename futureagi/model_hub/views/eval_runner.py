@@ -4202,9 +4202,15 @@ class DatasetEvalStatsView(APIView):
     )
     def get(self, request, dataset_id):
         try:
+            if not is_uuid(str(dataset_id)):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if dataset is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             # Get all evaluation columns for this dataset
-            _org = get_request_organization(request)
-            organization_id = _org.id if _org else None
+            organization_id = dataset.organization_id
             column_ids = request.query_params.get("column_ids", None)
             if column_ids is not None:
                 column_ids = column_ids.split(",")
@@ -4226,11 +4232,16 @@ class DatasetEvalStatsView(APIView):
 
             if len(user_eval_metric_ids) > 0:
                 template_ids = UserEvalMetric.objects.filter(
-                    id__in=user_eval_metric_ids, deleted=False
+                    id__in=user_eval_metric_ids,
+                    dataset_id=dataset.id,
+                    organization_id=organization_id,
+                    deleted=False,
                 ).values_list("template_id", flat=True)
             else:
                 template_ids = UserEvalMetric.objects.filter(
-                    dataset_id=dataset_id, deleted=False
+                    dataset_id=dataset.id,
+                    organization_id=organization_id,
+                    deleted=False,
                 ).values_list("template_id", flat=True)
 
             templates = EvalTemplate.no_workspace_objects.filter(
@@ -4243,7 +4254,10 @@ class DatasetEvalStatsView(APIView):
                 results = list(
                     executor.map(
                         lambda template: get_eval_stats(
-                            template, dataset_id, user_eval_metric_ids
+                            template,
+                            str(dataset.id),
+                            user_eval_metric_ids,
+                            organization_id=organization_id,
                         ),
                         templates,
                     )

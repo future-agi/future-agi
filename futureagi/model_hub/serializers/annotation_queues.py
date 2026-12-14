@@ -707,6 +707,12 @@ class QueueItemSerializer(serializers.ModelSerializer):
                         source_obj, "id", None
                     )
                     validated_data[f"{fk_field}_id"] = source_pk
+                    if not validated_data.get("project") and not validated_data.get(
+                        "project_id"
+                    ):
+                        source_project_id = getattr(source_obj, "project_id", None)
+                        if source_project_id:
+                            validated_data["project_id"] = source_project_id
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
