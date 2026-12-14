@@ -317,15 +317,10 @@ func TestGatewayReplayDoesNotRepriceStoredCacheReads(t *testing.T) {
 			if rc.Metadata["cache_status"] != status || !rc.Flags.CacheHit || rc.Response.Usage.CachedTokens() != 800 {
 				t.Fatalf("expected stored response from %s, got %q", status, rc.Metadata["cache_status"])
 			}
-			want := "" // exact replay skips the cost plugin
-			if status == "hit_semantic" {
-				want = "0.000450"
-				if org != "" {
-					want = "0.002000"
-				}
-			}
-			if got := rc.Metadata["cost"]; got != want {
-				t.Errorf("org=%q status=%s cost=%q want %q", org, status, got, want)
+			// Cache hits (exact and semantic) skip the cost plugin so provider
+			// work is charged once when stored, not again on replay.
+			if got := rc.Metadata["cost"]; got != "" {
+				t.Errorf("org=%q status=%s cost=%q want empty", org, status, got)
 			}
 		}
 	}

@@ -7,10 +7,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
 
-// A cached response still carries the vendor's usage.cost from the call that
-// filled the cache. No vendor served a cache hit, so that figure must never be
-// recorded as this request's provider-reported cost: a cache hit is priced as
-// it was before vendor costs were read (from the catalogue, on the cached usage).
+// When called directly, the cost plugin can price the cached usage from the
+// catalogue, but must not attribute the original vendor cost to this request.
 func TestReportedCost_NotReadOnCacheHits(t *testing.T) {
 	t.Parallel()
 	usages := map[string]string{
@@ -44,29 +42,23 @@ func TestReportedCost_NotReadOnCacheHits(t *testing.T) {
 	}
 }
 
-// Through the engine: an exact hit skips the cost plugin as before; a semantic
-// hit runs it, priced from the catalogue, not at the cached vendor cost.
+// The pipeline records neither a vendor cost nor a catalogue cost on a hit.
 func TestReportedCost_CacheHitsThroughTheEngine(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		status, wantCost string
-	}{
-		{"hit_exact", ""},
-		{"hit_semantic", catalogueCost(1000, 100)},
-	} {
-		t.Run(tc.status, func(t *testing.T) {
+	for _, status := range []string{"hit_exact", "hit_semantic", "hit_conditional"} {
+		t.Run(status, func(t *testing.T) {
 			t.Parallel()
 			rc := reportedRC(t, "openrouter", "openai/gpt-x", `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.00042}`)
 			rc.Flags.CacheHit = true
 			rc.Flags.ShortCircuited = true
-			rc.Metadata["cache_status"] = tc.status
+			rc.Metadata["cache_status"] = status
 
 			pipeline.NewEngine(reportedPlugin(reportedTestDB(nil), nil, nil, "openrouter")).RunPostPlugins(context.Background(), rc)
 
-			if got := rc.Metadata["cost"]; got != tc.wantCost {
-				t.Errorf("cost = %q, want %q", got, tc.wantCost)
+			if got := rc.Metadata["cost"]; got != "" {
+				t.Errorf("cost = %q on a cache hit", got)
 			}
-			if got := rc.Metadata["cost_source"]; got == CostSourceProviderReported {
+			if got := rc.Metadata["cost_source"]; got != "" {
 				t.Errorf("cost_source = %q on a cache hit", got)
 			}
 		})
