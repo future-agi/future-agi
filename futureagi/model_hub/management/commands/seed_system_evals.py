@@ -45,8 +45,15 @@ logger = structlog.get_logger(__name__)
 # installs at 33, 34 or 37 re-seed and pick up every change).
 # 39: BLEU and CodeBLEU score short answers over the available n-gram orders.
 # 40: restore add-one smoothing for answers of four or more tokens.
-# 41: fix email TLD and impossible-SSN patterns in regex_pii_detection.
-SYSTEM_EVALS_VERSION = 41
+# 41: CodeBLEU scores on BLEU alone when the reference has no code keywords;
+#     GLEU pools n-gram matches across orders instead of a geometric mean.
+# 42: mean_average_precision takes an optional k (AP@k); non_llm_context_precision
+#     takes an optional noise_score with response/reference_answer inputs.
+# 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+# 45: regex_pii_detection no longer accepts "|" in an email TLD and skips SSNs
+#     with an all-zero group (000, 00, 0000) or the never-issued 666 area.
+SYSTEM_EVALS_VERSION = 45
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
