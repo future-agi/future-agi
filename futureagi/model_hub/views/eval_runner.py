@@ -103,6 +103,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
+_UNSET = object()
 
 
 def _failed_row_reason(error):
@@ -3145,13 +3146,17 @@ class EvaluationRunner:
             )
             config["summary"] = effective_config.get("summary", {"type": "concise"})
             # Pass caller org/workspace context for tool resolution — never a
-            # stored template's tenant.
-            caller_org_id = getattr(self, "organization_id", None)
-            caller_ws_id = getattr(self, "workspace_id", None)
-            if caller_org_id is None:
-                caller_org_id = config.get("organization_id")
-                if caller_ws_id is None:
-                    caller_ws_id = config.get("workspace_id")
+            # stored template's or stored config's tenant when caller scope is set.
+            raw_org_id = getattr(self, "organization_id", _UNSET)
+            raw_ws_id = getattr(self, "workspace_id", _UNSET)
+            caller_org_id = (
+                config.get("organization_id") if raw_org_id is _UNSET else raw_org_id
+            )
+            caller_ws_id = (
+                config.get("workspace_id")
+                if raw_org_id is _UNSET and raw_ws_id is _UNSET
+                else (None if raw_ws_id is _UNSET else raw_ws_id)
+            )
             config["organization_id"] = str(caller_org_id) if caller_org_id else None
             config["workspace_id"] = str(caller_ws_id) if caller_ws_id else None
 
@@ -3185,12 +3190,18 @@ class EvaluationRunner:
             else:
                 # External models: use litellm with org API key, sent to the
                 # provider the saved credentials belong to.
-                caller_org_id = getattr(self, "organization_id", None)
-                caller_ws_id = getattr(self, "workspace_id", None)
-                if caller_org_id is None:
-                    caller_org_id = config.get("organization_id")
-                    if caller_ws_id is None:
-                        caller_ws_id = config.get("workspace_id")
+                raw_org_id = getattr(self, "organization_id", _UNSET)
+                raw_ws_id = getattr(self, "workspace_id", _UNSET)
+                caller_org_id = (
+                    config.get("organization_id")
+                    if raw_org_id is _UNSET
+                    else raw_org_id
+                )
+                caller_ws_id = (
+                    config.get("workspace_id")
+                    if raw_org_id is _UNSET and raw_ws_id is _UNSET
+                    else (None if raw_ws_id is _UNSET else raw_ws_id)
+                )
                 config["api_key"] = self._get_api_key(
                     config["model"],
                     organization_id=caller_org_id,
