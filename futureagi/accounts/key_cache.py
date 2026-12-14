@@ -124,10 +124,20 @@ def publish_user_key_revocations(
 ) -> int:
     """Evict all collector-cached API keys belonging to ``user_id`` (optionally
     scoped to ``organization_id``), plus the organization system key when
-    ``user_id`` is that organization's founding user."""
+    ``user_id`` is that organization's founding user.
+
+    Without ``organization_id`` this publishes only for an account that is no
+    longer active. An unscoped socket notification also asks sockets to
+    recheck their sign-in (logout, password reset, token revocation), and
+    those leave the account and its memberships, and so its keys, valid."""
     if user_id is None:
         return 0
     try:
+        if organization_id is None:
+            from accounts.models.user import User
+
+            if User.objects.using(using).filter(pk=user_id, is_active=True).exists():
+                return 0
         pairs = user_key_pairs(user_id, organization_id=organization_id, using=using)
     except Exception:
         logger.warning("fi_auth_user_key_lookup_failed", exc_info=True)

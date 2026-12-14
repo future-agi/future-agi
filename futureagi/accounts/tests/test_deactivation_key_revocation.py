@@ -268,3 +268,45 @@ def test_hard_deleted_user_keys_revoked_after_commit_and_not_on_rollback(
     finally:
         pubsub.close()
         client.close()
+
+
+def test_unscoped_socket_revalidation_of_active_account_revokes_no_keys(
+    organization, workspace
+):
+    """An unscoped socket notification for an account that stays active (as
+    logout or a password reset sends) leaves its keys cached; one sent after
+    the account is turned off revokes them."""
+    from sockets.membership import close_sockets_for_membership
+
+    target = User.objects.create_user(
+        email=f"revalidate-{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword123!",
+        name="Revalidated User",
+        organization=organization,
+        is_active=True,
+    )
+    target_key = OrgApiKey.objects.create(
+        name="revalidated-key",
+        organization=organization,
+        workspace=workspace,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+    expected = _hash_pair(target_key.api_key, target_key.secret_key)
+
+    client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    pubsub = client.pubsub()
+    pubsub.subscribe(FI_AUTH_REVOKE_CHANNEL)
+    pubsub.get_message(timeout=2.0)
+
+    try:
+        close_sockets_for_membership(target.pk)
+        assert expected not in _drain_channel(pubsub)
+
+        User.objects.filter(pk=target.pk).update(is_active=False)
+        close_sockets_for_membership(target.pk)
+        assert expected in _drain_channel(pubsub)
+    finally:
+        pubsub.close()
+        client.close()
