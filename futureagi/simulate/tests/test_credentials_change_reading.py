@@ -168,7 +168,7 @@ def test_key_change_without_prior_reading_skips_for_unpinned_github_and_archive(
     AgentVersion.no_workspace_objects.filter(id=unpinned.id).update(status="active")
     HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version=unpinned
-    ).update(preflight_status=Status.LEGACY)
+    ).update(preflight_status=Status.PASSED)
 
     archive_agent = AgentDefinition.objects.create(
         agent_name="uploaded-support",
@@ -195,7 +195,48 @@ def test_key_change_without_prior_reading_skips_for_unpinned_github_and_archive(
         archive_agent, secret_values={"OPENAI_API_KEY": "sk-2"}
     )
 
-    for version in (unpinned_key, archive_key):
+    unpinned_source = {
+        "kind": "github",
+        "repository": "acme/agent",
+        "ref": "main",
+        "visibility": "public",
+    }
+    legacy_agent = AgentDefinition.objects.create(
+        agent_name="legacy-env-support",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    legacy_env = _environment(legacy_agent, 99)
+    legacy_parent = create_agent_version(
+        legacy_agent,
+        parent=None,
+        env=legacy_env,
+        source=unpinned_source,
+        prompt="You help.",
+        agent_payload={
+            "connector": "auto",
+            "config": {},
+            "definition_owner": "environment",
+        },
+        trigger=Trigger.CREATION,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=legacy_parent
+    ).update(preflight_status=Status.LEGACY)
+    legacy_key = create_agent_version(
+        legacy_agent,
+        parent=legacy_parent,
+        env=legacy_env,
+        source=unpinned_source,
+        secret_values={"OPENAI_API_KEY": "sk-3"},
+        trigger=Trigger.CREDENTIALS,
+        activate=False,
+    )
+
+    for version in (unpinned_key, archive_key, legacy_key):
         runtime = _runtime(version)
         assert workflow_applies(runtime) is False
         assert check_step(runtime) == STEP_CHECK
