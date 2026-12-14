@@ -4,7 +4,7 @@ import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
@@ -269,6 +269,9 @@ const ConfigureProviders = () => {
         <Box sx={outerBoxStyles}>
           {/* Unsearched list: a search or ?provider= link can't hide it */}
           <ProviderKeyAuthBanner providers={data} />
+          <Alert severity="info" role="note" sx={{ mb: 2, flexShrink: 0 }}>
+            {DIRECT_PROVIDER_CALL_NOTICE}
+          </Alert>
 
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
@@ -490,7 +493,7 @@ const AIProviders = () => {
       >
         <PageHeader
           title="AI Providers"
-          description={`Manage your AI providers. ${DIRECT_PROVIDER_CALL_NOTICE}`}
+          description="Manage your AI providers"
           sx={{ mb: 0 }}
         />
 
