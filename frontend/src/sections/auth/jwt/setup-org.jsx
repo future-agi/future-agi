@@ -41,7 +41,6 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
-import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // Role choices for the Signal invite rows, Owner listed once.
 const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
