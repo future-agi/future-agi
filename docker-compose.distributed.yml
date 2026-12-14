@@ -94,6 +94,7 @@ x-backend-env: &backend-env
   ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
   ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
   ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+  ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -795,7 +796,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -818,7 +819,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -853,11 +854,25 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      # One Metadata (v4) request/response on the INTERNAL listener, sent from
+      # bash without starting a JVM. The broker only answers once it processes
+      # requests, and the reply must echo the correlation id (0x2a) and list at
+      # least one live broker. A kafka-topics.sh probe costs about 3 CPU-seconds
+      # per run inside this container's CPU limit and timed out on a ready
+      # broker below about 0.22 CPU.
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          reply=$$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092 &&
+            printf "\000\000\000\021\000\003\000\004\000\000\000\052\000\002hc\000\000\000\000\000" >&3 &&
+            head -c 16 <&3' | od -An -tx1 | tr -d ' \n')
+          [ "$${#reply}" -eq 32 ] && [ "$${reply:8:8}" = 0000002a ] && [ "$${reply:24:8}" != 00000000 ]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:

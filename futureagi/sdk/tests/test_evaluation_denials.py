@@ -60,6 +60,7 @@ def test_sdk_policy_denial_is_not_500(
             limit=10,
         )
     with (
+        patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
         patch(
             "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
             return_value=ledger,
@@ -722,3 +723,95 @@ def test_management_eval_preserves_typed_denials(
         "rate_limited" if kind == "rate" else "BUDGET_PAUSED"
     )
     logger.exception.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("gate_on", [True, False])
+def test_sdk_new_eval_gates_turing_llm_template_off_cloud(
+    sdk_client, eval_template, metering, gate_on
+):
+    eval_template.eval_type = "llm"
+    eval_template.save(update_fields=["eval_type"])
+
+    with (
+        patch("tfc.ee_gates._turing_denied_off_cloud", return_value=gate_on),
+        patch(
+            "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status="pending", cost=0, save=MagicMock()),
+        ),
+        patch("evaluations.engine.run_eval", return_value={"result": "passed"}) as eng,
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "model": "turing_flash",
+                "inputs": {"input": "hello", "output": "world"},
+            },
+            format="json",
+        )
+
+    if gate_on:
+        assert response.status_code == 402, response.data
+        assert response.data["code"] == "ENTITLEMENT_DENIED"
+        eng.assert_not_called()
+    else:
+        assert response.status_code != 402, response.data
+
+
+@pytest.mark.django_db
+def test_sdk_new_eval_does_not_gate_code_template_off_cloud(
+    sdk_client, eval_template, metering
+):
+    eval_template.eval_type = "code"
+    eval_template.save(update_fields=["eval_type"])
+
+    with (
+        patch("tfc.ee_gates._turing_denied_off_cloud", return_value=True),
+        patch(
+            "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status="pending", cost=0, save=MagicMock()),
+        ),
+        patch("evaluations.engine.run_eval", return_value={"result": "passed"}),
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "model": "turing_flash",
+                "inputs": {"input": "hello", "output": "world"},
+            },
+            format="json",
+        )
+
+    assert response.status_code != 402, response.data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("gate_on", [True, False])
+def test_sdk_legacy_eval_gates_turing_off_cloud(
+    sdk_client, eval_template, metering, gate_on
+):
+    with (
+        patch("tfc.ee_gates._turing_denied_off_cloud", return_value=gate_on),
+        patch(
+            "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status="pending", cost=0, save=MagicMock()),
+        ),
+        patch("evaluations.engine.run_eval", return_value={"result": "passed"}) as eng,
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/eval/",
+            {
+                "inputs": [{"input": "hello"}],
+                "config": {str(eval_template.eval_id): {}},
+            },
+            format="json",
+        )
+
+    if gate_on:
+        assert response.status_code == 402, response.data
+        assert response.data["code"] == "ENTITLEMENT_DENIED"
+        eng.assert_not_called()
+    else:
+        assert response.status_code != 402, response.data

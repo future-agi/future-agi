@@ -158,13 +158,15 @@ from model_hub.utils.eval_playground_call_context import (
     build_eval_playground_scenario_context,
 )
 from model_hub.utils.eval_playground_span_context import (
-    build_span_context as _build_span_context,
-)
-from model_hub.utils.eval_playground_span_context import (
+    TraceSpansUnavailable,
+    read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
+)
+from model_hub.utils.eval_playground_span_context import (
+    build_span_context as _build_span_context,
 )
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
@@ -2147,7 +2149,7 @@ class GetAPICallLogView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             try:
-                _get_accessible_eval_template(eval_id, organization)
+                _get_accessible_eval_template(eval_id, organization, request=request)
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("EVAL_TEMP_NOT_FOUND"))
 
@@ -3202,23 +3204,44 @@ class EvalTemplateBulkDeleteView(APIView):
 
             from model_hub.models.develop_dataset import Cell, Column, Dataset
 
+            deletable_qs = EvalTemplate.no_workspace_objects.filter(
+                id__in=req.template_ids,
+                organization=organization,
+                owner=OwnerChoices.USER.value,
+                deleted=False,
+            ).filter(_request_workspace_filter(request))
+
+            if deletable_qs.filter(workspace__isnull=True).exists() and not (
+                _caller_may_delete_org_level_eval_template(request, organization)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
+
             with transaction.atomic():
                 delete_ts = timezone.now()
-                deleted_count = EvalTemplate.objects.filter(
-                    id__in=req.template_ids,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=delete_ts)
-
-                # Fetch all UserEvalMetrics bound to these templates
-                # Scoped to the requesting org to prevent cross-tenant cascade
-                metrics = list(
-                    UserEvalMetric.objects.filter(
-                        template_id__in=req.template_ids,
-                        organization=organization,
+                deleted_template_ids = list(deletable_qs.values_list("id", flat=True))
+                deleted_count = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id__in=deleted_template_ids,
                         deleted=False,
-                    ).values_list("id", "dataset_id")
+                    ).update(deleted=True, deleted_at=delete_ts)
+                    if deleted_template_ids
+                    else 0
+                )
+
+                # Fetch all UserEvalMetrics bound to the templates actually deleted
+                # Scoped to the requesting org to prevent cross-tenant cascade
+                metrics = (
+                    list(
+                        UserEvalMetric.objects.filter(
+                            template_id__in=deleted_template_ids,
+                            organization=organization,
+                            deleted=False,
+                        ).values_list("id", "dataset_id")
+                    )
+                    if deleted_template_ids
+                    else []
                 )
 
                 if metrics:
@@ -4878,7 +4901,24 @@ class RestoreVersionView(APIView):
             )
 
 
-def _get_accessible_eval_template(template_id, organization, template_type=None):
+def _caller_may_delete_org_level_eval_template(request, organization) -> bool:
+    """Only organization Admins and Owners may delete organization-level eval templates."""
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
+    if has_global_workspace_access is None or organization is None:
+        return False
+    return bool(has_global_workspace_access(organization))
+
+
+def _get_accessible_eval_template(
+    template_id, organization, template_type=None, *, request=None
+):
+    if request is not None:
+        return _get_accessible_eval_template_for_request(
+            template_id, request, template_type=template_type
+        )
     queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
     if template_type:
         queryset = queryset.filter(template_type=template_type)
@@ -7394,7 +7434,9 @@ class EvalFeedbackListView(APIView):
             try:
                 if APICallLog is None:
                     return self._gm.success_response([])
-                _get_accessible_eval_template(template_id, organization)
+                _get_accessible_eval_template(
+                    template_id, organization, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
 
@@ -7891,9 +7933,11 @@ class EvalPlayGroundAPIView(APIView):
                         # trace is decided by every physical row of it, with
                         # the evidence read, where the span names a call or
                         # a simulation mark, or the organization has any
-                        # simulation call; a trace the read serves in strict
-                        # mode hands the span over with no URL at all, and a
-                        # read that fails hands no span context over.
+                        # simulation call, or else a row of the trace has a
+                        # resource mark path (one bounded probe); a trace
+                        # the read serves in strict mode hands the span over
+                        # with no URL at all, and a probe or read that fails
+                        # hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )
@@ -7990,13 +8034,30 @@ class EvalPlayGroundAPIView(APIView):
                         # handed over without them, as its spans are. Set
                         # only once checked, so a failed check hands over no
                         # trace context at all.
+                        _trace_span_views = [
+                            _chspan_to_eval_playground_view(s) for s in _ch_spans
+                        ]
+                        _trace_memo: dict = {}
+                        _trace_evidence = read_trace_context_evidence(
+                            _t.id,
+                            _t.project_id,
+                            org,
+                            spans=_trace_span_views,
+                            trace_metadata=_built_trace_context.get("metadata"),
+                            memo=_trace_memo,
+                        )
                         trace_context = trace_context_for_run(
                             _built_trace_context,
-                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            _trace_span_views,
                             org,
+                            memo=_trace_memo,
+                            span_evidence=_trace_evidence,
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no trace context then
+                    logger.warning(
+                        "playground_trace_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -8080,7 +8141,9 @@ class EvalPlayGroundAPIView(APIView):
             )
             # Checked before the session mapping, which reads the template.
             try:
-                eval_template = _get_accessible_eval_template(template_id, org)
+                eval_template = _get_accessible_eval_template(
+                    template_id, org, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
@@ -8144,10 +8207,12 @@ class EvalPlayGroundAPIView(APIView):
                     # whose run keeps no recordings, or of a trace another span
                     # of which is, are read without them and with no URL at
                     # all: a path to one of their recordings reads as not
-                    # found. The decision here comes from the spans; unlike
-                    # the span id path above (``span_for_run``), a link held
-                    # only in the trace row's own metadata is not read, and
-                    # the trace row's own fields are served as they are.
+                    # found. Each trace is decided by its spans, by every
+                    # stored row of it (superseded and deleted versions
+                    # included) and by the trace row's own metadata, as the
+                    # trace id path above decides its trace context; the
+                    # trace row's own fields are served as they are. A failed
+                    # evidence read hands nothing over.
                     with span_recordings_withheld(org):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
@@ -8156,6 +8221,14 @@ class EvalPlayGroundAPIView(APIView):
                         )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except TraceSpansUnavailable as _unavailable:
+                    logger.warning(
+                        "playground_session_mapping_recordings_unavailable",
+                        error_type=type(_unavailable).__name__,
+                    )
+                    return self._gm.bad_request(
+                        f"Session {_session_id} could not be read"
+                    )
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={
@@ -8397,7 +8470,9 @@ class EvalCodeSnippetAPIView(APIView):
                 return self._gm.bad_request({"error": "template_id is required"})
 
             try:
-                eval_template = _get_accessible_eval_template(template_id, org)
+                eval_template = _get_accessible_eval_template(
+                    template_id, org, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
@@ -8528,6 +8603,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                         log.source_id,
                         getattr(request, "organization", None)
                         or request.user.organization,
+                        request=request,
                     )
                 except Exception:
                     pass
@@ -8821,14 +8897,25 @@ class DeleteEvalTemplateView(APIView):
             eval_template_id = validated_data.get("eval_template_id", None)
 
             try:
-                eval_template = EvalTemplate.objects.get(
-                    id=eval_template_id,
-                    organization=org,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
+                eval_template = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id=eval_template_id,
+                        organization=org,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .filter(_request_workspace_filter(request))
+                    .get()
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if eval_template.workspace_id is None and not (
+                _caller_may_delete_org_level_eval_template(request, org)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
 
             # Use transaction to ensure all operations are atomic
             with transaction.atomic():
@@ -9040,7 +9127,9 @@ class TestEvaluationTemplateAPIView(APIView):
 
                 template_id = validated_data.get("template_id")
                 if template_id:
-                    function_template = _get_accessible_eval_template(template_id, org)
+                    function_template = _get_accessible_eval_template(
+                        template_id, org, request=request
+                    )
                     template_config = function_template.config or {}
                     template_config_eval_id = template_config.get("eval_type_id")
                     if template_config_eval_id and str(template_config_eval_id) != str(

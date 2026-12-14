@@ -37,10 +37,14 @@ def test_retention_activity_skips_when_dependency_is_unavailable(
     monkeypatch.setattr(retention, "logger", logger)
 
     assert activity._original_func() == {}
-    logger.info.assert_called_once_with(
+    logger.warning.assert_called_once_with(
         event,
         dependency=_RETENTION_MODULE,
         reason="retention_dependency_unavailable",
+        detail=(
+            "Retention deletion did not run; builds without the optional "
+            "retention package never delete expired data."
+        ),
     )
 
 

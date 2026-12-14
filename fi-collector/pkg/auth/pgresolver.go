@@ -465,17 +465,21 @@ const validateKeyQuery = `
 		           SELECT 1 FROM accounts_organization_membership m
 		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
 		             AND m.is_active = true AND m.deleted = false
-		       )
+		       ),
+		       w.id, w.organization_id, w.is_active, w.deleted
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_user u
 		  ON u.id = k.user_id
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
 		LIMIT 1`
 
-// validateKeyWithAgentQuery also reads the agent of a sandbox key. The join is
-// a left join so that a key whose agent row was deleted still validates and is
-// told apart from an invalid key.
+// validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
+// left joins so that unbound keys and system keys whose workspace is unusable
+// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
+// whose agent row was deleted is told apart from an invalid key.
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       u.is_active,
@@ -484,10 +488,13 @@ const validateKeyWithAgentQuery = `
 		           WHERE m.user_id = k.user_id AND m.organization_id = k.organization_id
 		             AND m.is_active = true AND m.deleted = false
 		       ),
+		       w.id, w.organization_id, w.is_active, w.deleted,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_user u
 		  ON u.id = k.user_id
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
 		LEFT JOIN simulate_agent_definition a
 		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
 		WHERE k.api_key = $1 AND k.secret_key = $2
@@ -529,6 +536,8 @@ func isUndefinedColumn(err error) bool {
 func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
 	var orgID, keyType string
 	var workspaceID, userID *string
+	var wsRowID, wsOrgID *string
+	var wsActive, wsDeleted *bool
 	var agentID, agentOrgID *string
 	var agentDeleted *bool
 	var userActive *bool
@@ -541,11 +550,13 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&userActive, &hasActiveOrgMembership,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted,
 			&agentID, &agentOrgID, &agentDeleted)
 	} else {
 		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
-			&userActive, &hasActiveOrgMembership)
+			&userActive, &hasActiveOrgMembership,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -583,11 +594,17 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 
+	// A key bound to a workspace that is missing, inactive, soft-deleted or in
+	// another organization is invalid. The system key is the exception: its
+	// workspace is only a default, so it falls back to the organization's
+	// default workspace, as the API does.
 	effectiveWorkspace := ""
-	if workspaceID != nil {
+	bound := workspaceID != nil && *workspaceID != ""
+	if bound && boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
 		effectiveWorkspace = *workspaceID
-	}
-	if effectiveWorkspace == "" {
+	} else if bound && keyType != keyTypeSystem {
+		return nil, nil
+	} else {
 		effectiveWorkspace, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
 			return nil, fmt.Errorf("validate key workspace: %w", err)
@@ -1186,4 +1203,13 @@ func scanProjectPIIRedaction(
 func isUndefinedColumnOrTable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "42703" || pgErr.Code == "42P01")
+}
+
+// boundWorkspaceUsable reports whether a key's bound workspace row exists,
+// belongs to the key's organization, is active, and is not soft-deleted.
+func boundWorkspaceUsable(orgID string, wsID, wsOrgID *string, wsActive, wsDeleted *bool) bool {
+	return wsID != nil && *wsID != "" &&
+		wsOrgID != nil && *wsOrgID == orgID &&
+		wsActive != nil && *wsActive &&
+		wsDeleted != nil && !*wsDeleted
 }

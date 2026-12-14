@@ -465,7 +465,7 @@
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
       "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED and INVITE_PENDING_EXPIRED messages do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "af8edc7b57f7c263996c38c53ebb8addb48870529c48f2a4cc2c535feaf62e1b"
+      "sha256": "df21ba27f793538fadacf185826f093eaccb41803d122657e7461ef69d2da868"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -479,8 +479,8 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation.",
-      "sha256": "2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement.",
+      "sha256": "043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
@@ -505,7 +505,7 @@
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "9807dedf9ba3f21e9952903e77119a256fcaea3ed84879573618527885a09220"
+      "sha256": "8c7feabc048fda389e76139fb6a9b50c3f130a246ddd505625261bcfbbd0ce5d"
     }
   ]
 }
