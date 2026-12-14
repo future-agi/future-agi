@@ -112,6 +112,7 @@ def _cleared_sign_in():
         "oauth_client_id": "",
         "oauth_server_metadata": {},
         "oauth_token_expires_at": None,
+        "oauth_initiated_by": None,
         "is_verified": False,
         "discovered_tools": [],
         "enabled_tool_names": [],
