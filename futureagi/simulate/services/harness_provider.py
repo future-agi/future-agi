@@ -6129,6 +6129,11 @@ class HostedHarnessProvider:
         failed = blocked or any(
             check["status"] in ("failed", "block") for check in checks
         )
+        missing_required_creds = any(
+            check["id"] == "credentials_present"
+            and check["status"] in ("warn", "failed", "block")
+            for check in checks
+        )
         runtime_name, runtime_digest = sandbox_runtime_reference()
         # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``
         # reflects the same flag-AND-digest state the register_attempt guard
@@ -6175,7 +6180,7 @@ class HostedHarnessProvider:
         parallel_digest = parallel_capacity.snapshot_digest or runtime_digest
         _, denied_at_2 = clamp_parallelism(2, parallel_digest)
         body = {
-            "ready_to_submit": not failed,
+            "ready_to_submit": not failed and not missing_required_creds,
             "verdict": verdict,
             "warnings": warnings,
             "blocks": blocks,

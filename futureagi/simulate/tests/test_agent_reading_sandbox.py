@@ -302,7 +302,6 @@ def test_read_version_high_confidence_no_agent_without_entry_stops_cleanly_non_r
     assert outcome.code == "no_agent"
     assert outcome.retryable is False
     assert outcome.details["prebuild_gate_skipped_sandbox"] is True
-    assert outcome.details["can_override_with_entry"] is True
     assert outcome.details["estimated_compute_saved"]["sandbox_skipped"] is True
     assert sandbox_calls == []
     assert gate_calls == [{"subfolder": "", "entry": None}]
@@ -359,7 +358,6 @@ def test_read_version_structural_block_remains_non_retryable_even_with_entry(
     assert outcome.status == "failed"
     assert outcome.code == "security_violation"
     assert outcome.retryable is False
-    assert "can_override_with_entry" not in outcome.details
     assert sandbox_calls == []
     assert runtime.preflight_report["blocks"][0]["code"] == "security_violation"
 
@@ -675,7 +673,6 @@ def test_read_version_end_to_end_real_gate_non_agent_without_entry_blocks_and_re
     assert outcome.code == "no_agent"
     assert outcome.retryable is False
     assert outcome.details["prebuild_gate_skipped_sandbox"] is True
-    assert outcome.details["can_override_with_entry"] is True
     assert sandbox_calls == []
     assert manager.updates
     stored = runtime.preflight_report

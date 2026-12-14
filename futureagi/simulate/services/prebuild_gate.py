@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import importlib.util
 import io
 import json
@@ -1068,6 +1069,12 @@ def _extract_zip_to_dir(
                     continue
                 if info.is_dir():
                     continue
+                if (
+                    _is_ignored_parts(parts)
+                    or _is_raw_env_file(parts[-1])
+                    or parts[-1].lower() == ".ds_store"
+                ):
+                    continue
                 if info.flag_bits & 1 or info.compress_type not in (
                     ZIP_STORED,
                     ZIP_DEFLATED,
@@ -1092,12 +1099,6 @@ def _extract_zip_to_dir(
                             "Replace symlinks with regular files before uploading.",
                         ),
                     )
-                if (
-                    _is_ignored_parts(parts)
-                    or _is_raw_env_file(parts[-1])
-                    or parts[-1].lower() == ".ds_store"
-                ):
-                    continue
                 parsed.append((info, parts))
 
             strip_source = bool(parsed) and all(
@@ -1313,6 +1314,14 @@ def _extract_tar_to_dir(
                         )
                     if not parts:
                         continue
+                    if member.isdir():
+                        continue
+                    if (
+                        _is_ignored_parts(parts)
+                        or _is_raw_env_file(parts[-1])
+                        or parts[-1].lower() == ".ds_store"
+                    ):
+                        continue
                     if member.issym() or member.islnk():
                         linkname = str(member.linkname or "")
                         link_err = _validate_tar_link(
@@ -1328,8 +1337,6 @@ def _extract_tar_to_dir(
                             (parts, linkname, member.issym(), member.name)
                         )
                         continue
-                    if member.isdir():
-                        continue
                     if not member.isfile():
                         return (
                             None,
@@ -1340,12 +1347,6 @@ def _extract_tar_to_dir(
                                 "Remove special device or FIFO entries from the archive.",
                             ),
                         )
-                    if (
-                        _is_ignored_parts(parts)
-                        or _is_raw_env_file(parts[-1])
-                        or parts[-1].lower() == ".ds_store"
-                    ):
-                        continue
 
                     saw_file = True
                     can_strip = parts[0] == "source" and len(parts) > 1
@@ -2425,7 +2426,7 @@ _JS_IGNORED_ENV_NAMES = frozenset(
     }
 )
 _JS_ENV_PLACEHOLDER_RE = re.compile(
-    r"^(?:$|your[_ -]|add\s+your|replace[_ -]|changeme|placeholder|xxx+|"
+    r"^(?:your[_ -]|add\s+your|replace[_ -]|changeme|placeholder|xxx+|"
     r"sk-[.x*]+|pk-[.x*]+|<[^>]+>|enter[_ -]|paste[_ -]|put[_ -]|insert[_ -]|todo\b|"
     r"[a-z0-9_]*api[_ -]?key[_ -]?here)",
     re.IGNORECASE,
@@ -2838,9 +2839,10 @@ def _is_ignored_js_env(name: str) -> bool:
     return name.startswith(("NPM_", "BUN_", "PNPM_", "YARN_"))
 
 
-def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
+def _js_ts_env_reads_detailed(code: str) -> tuple[set[str], set[str], set[str]]:
     required: set[str] = set()
-    optional: set[str] = set()
+    explicit_optional: set[str] = set()
+    bare_optional: set[str] = set()
     var_guards: set[str] = set()
     for gmatch in re.finditer(
         r"""\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)\s*\)\s*(?:\{[^{}]{0,250}?)?(?:throw\b|process\.exit\s*\()""",
@@ -2861,7 +2863,7 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             if _JS_GUARD_THROW_RE.match(after):
                 required.add(name)
             else:
-                optional.add(name)
+                explicit_optional.add(name)
         elif _JS_EMPTY_STRING_FALLBACK_RE.match(after):
             bind_m = _JS_BIND_BEFORE_RE.search(before)
             if _JS_CRED_KEY_BEFORE_RE.search(before) or (
@@ -2869,13 +2871,13 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             ):
                 required.add(name)
             else:
-                optional.add(name)
+                explicit_optional.add(name)
         elif _JS_FALLBACK_OP_RE.match(after):
-            optional.add(name)
+            explicit_optional.add(name)
         elif _JS_IF_COND_BEFORE_RE.search(before):
-            optional.add(name)
+            explicit_optional.add(name)
         elif _JS_COMPARE_OP_RE.match(after):
-            optional.add(name)
+            explicit_optional.add(name)
         elif _JS_CRED_KEY_BEFORE_RE.search(before):
             required.add(name)
         else:
@@ -2883,7 +2885,7 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
             if bind_m is not None and bind_m.group(1) in var_guards:
                 required.add(name)
             else:
-                optional.add(name)
+                bare_optional.add(name)
 
     for dmatch in _JS_ENV_DESTRUCT_RE.finditer(code):
         for item in dmatch.group(1).split(","):
@@ -2895,12 +2897,21 @@ def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
                 continue
             bound_name = entry_m.group(2) or key
             if entry_m.group(3):
-                optional.add(key)
+                explicit_optional.add(key)
             elif bound_name in var_guards:
                 required.add(key)
             else:
-                optional.add(key)
-    return required, optional - required
+                bare_optional.add(key)
+    return (
+        required,
+        explicit_optional - required,
+        bare_optional - required - explicit_optional,
+    )
+
+
+def _js_ts_env_reads(code: str) -> tuple[set[str], set[str]]:
+    required, explicit_optional, bare_optional = _js_ts_env_reads_detailed(code)
+    return required, explicit_optional | bare_optional
 
 
 def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
@@ -2964,7 +2975,8 @@ def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
     next_api_routes: list[str] = []
     has_http_server = "next" in pkg_deps
     all_req_env: set[str] = set()
-    all_opt_env: set[str] = set()
+    all_explicit_opt_env: set[str] = set()
+    all_bare_opt_env: set[str] = set()
 
     for rel, code in js_files:
         if _JS_HTTP_SERVER_RE.search(code):
@@ -2974,9 +2986,10 @@ def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
         for fw_name, imp_re, call_re in _JS_FW_RULES:
             if imp_re.search(code) and call_re.search(code):
                 fw_hits.setdefault(fw_name, []).append(rel)
-        f_req, f_opt = _js_ts_env_reads(code)
+        f_req, f_exp_opt, f_bare_opt = _js_ts_env_reads_detailed(code)
         all_req_env |= f_req
-        all_opt_env |= f_opt
+        all_explicit_opt_env |= f_exp_opt
+        all_bare_opt_env |= f_bare_opt
 
     if not fw_hits:
         return None
@@ -3008,11 +3021,13 @@ def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
     )
     entrypoints = matched_files[:4]
 
-    placeholder_env, _default_env = _read_env_template_vars(target_dir)
-    code_env = all_req_env | all_opt_env
-    promoted_placeholders = placeholder_env & code_env
+    placeholder_env, default_env = _read_env_template_vars(target_dir)
+    all_opt_env = (all_explicit_opt_env | all_bare_opt_env) - all_req_env
+    promoted_placeholders = (
+        placeholder_env & (all_req_env | all_bare_opt_env)
+    ) - all_explicit_opt_env
     req_env = sorted(all_req_env | promoted_placeholders)
-    opt_env = sorted((all_opt_env | (placeholder_env - code_env)) - set(req_env))
+    opt_env = sorted((all_opt_env | placeholder_env | default_env) - set(req_env))
     all_env = sorted(set(req_env) | set(opt_env))
 
     if (target_dir / "bun.lock").is_file() or (target_dir / "bun.lockb").is_file():
@@ -3083,6 +3098,505 @@ def _detect_js_ts_agent_fallback(target_dir: Path) -> dict[str, Any] | None:
         "confidence": {"overall": "medium", "framework": "high"},
         "evidence": entrypoints[:3],
         "_analyzer_unavailable": False,
+    }
+
+
+_PY_FALLBACK_MAX_FILES = 300
+_PY_FALLBACK_MAX_FILE_BYTES = 256 * 1024
+_PY_FALLBACK_SKIP_DIRS = _JS_FALLBACK_SKIP_DIRS | frozenset(
+    {
+        "tests",
+        "test",
+        "__tests__",
+        "docs",
+        "doc",
+        "migrations",
+    }
+)
+_PY_PRIMARY_ENTRY_NAMES = frozenset(
+    {
+        "agent.py",
+        "main.py",
+        "app.py",
+        "server.py",
+        "graph.py",
+        "crew.py",
+        "bot.py",
+        "run.py",
+        "cli.py",
+    }
+)
+_PY_AGENT_FILENAME_STEMS = frozenset(
+    {"agent", "agents", "bot", "graph", "crew", "workflow", "assistant", "copilot"}
+)
+_PY_HTTP_IMPORTS = frozenset(
+    {
+        "fastapi",
+        "flask",
+        "starlette",
+        "aiohttp",
+        "uvicorn",
+        "gunicorn",
+        "gradio",
+        "streamlit",
+    }
+)
+_PY_FW_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
+    (
+        "langgraph",
+        frozenset({"langgraph"}),
+        frozenset({"StateGraph", "create_react_agent", "MessageGraph"}),
+    ),
+    ("crewai", frozenset({"crewai"}), frozenset({"Crew", "Agent"})),
+    ("openai_agents", frozenset({"agents"}), frozenset({"Agent", "Runner"})),
+    ("pydantic_ai", frozenset({"pydantic_ai"}), frozenset({"Agent"})),
+    ("google_adk", frozenset({"google"}), frozenset({"LlmAgent", "Agent"})),
+    (
+        "autogen",
+        frozenset({"autogen", "autogen_agentchat", "pyautogen"}),
+        frozenset(
+            {"AssistantAgent", "ConversableAgent", "GroupChat", "RoundRobinGroupChat"}
+        ),
+    ),
+    (
+        "llamaindex",
+        frozenset({"llama_index"}),
+        frozenset({"ReActAgent", "FunctionAgent", "OpenAIAgent", "AgentWorkflow"}),
+    ),
+    (
+        "livekit",
+        frozenset({"livekit"}),
+        frozenset({"Agent", "AgentSession", "VoicePipelineAgent", "JobContext"}),
+    ),
+    ("pipecat", frozenset({"pipecat"}), frozenset({"Pipeline", "PipelineTask"})),
+    (
+        "langchain",
+        frozenset(
+            {"langchain", "langchain_core", "langchain_openai", "langchain_anthropic"}
+        ),
+        frozenset(
+            {
+                "AgentExecutor",
+                "create_tool_calling_agent",
+                "create_openai_tools_agent",
+                "create_react_agent",
+                "bind_tools",
+            }
+        ),
+    ),
+    (
+        "anthropic_sdk",
+        frozenset({"anthropic"}),
+        frozenset({"Anthropic", "AsyncAnthropic"}),
+    ),
+    (
+        "custom_loop",
+        frozenset({"openai", "litellm", "groq", "mistralai"}),
+        frozenset({"OpenAI", "AsyncOpenAI", "completion", "Groq", "Mistral"}),
+    ),
+)
+_WEB_LLM_SIGNAL_TOKENS = frozenset(
+    {
+        "openai",
+        "anthropic",
+        "langgraph",
+        "langchain",
+        "langchain_core",
+        "langchain_openai",
+        "langchain_anthropic",
+        "crewai",
+        "pydantic_ai",
+        "autogen",
+        "autogen_agentchat",
+        "llama_index",
+        "llamaindex",
+        "livekit",
+        "pipecat",
+        "litellm",
+        "groq",
+        "mistralai",
+        "cohere",
+        "google_adk",
+        "adk",
+        "agents",
+        "agno",
+        "smolagents",
+        "strands",
+        "dspy",
+        "haystack",
+        "semantic_kernel",
+        "browser_use",
+        "vapi",
+        "retell",
+        "mcp",
+        "fastmcp",
+        "claude_agent_sdk",
+        "mastra",
+        "voltagent",
+        "ai",
+    }
+)
+_WEB_NON_PY_JS_EXTS = (".go", ".rs", ".java", ".kt", ".cs", ".rb", ".php", ".swift")
+_PY_IGNORED_ENV_NAMES = _JS_IGNORED_ENV_NAMES | frozenset(
+    {"PYTHONPATH", "PYTHONUNBUFFERED", "VIRTUAL_ENV", "USER", "SHELL", "LANG", "TERM"}
+)
+
+
+def _py_ast_inspect(
+    code: str,
+) -> tuple[set[str], set[str], set[str], set[str], bool, bool]:
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return set(), set(), set(), set(), False, False
+    imports: set[str] = set()
+    submodules: set[str] = set()
+    names: set[str] = set()
+    req_env: set[str] = set()
+    opt_env: set[str] = set()
+    has_main = False
+    guarded_nodes: set[int] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and node.handlers:
+            for stmt in node.body:
+                for sub in ast.walk(stmt):
+                    guarded_nodes.add(id(sub))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                imports.add(top)
+                submodules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                top = node.module.split(".")[0]
+                imports.add(top)
+                submodules.add(node.module)
+                if node.module == "google" and any(a.name == "adk" for a in node.names):
+                    submodules.add("google.adk")
+            for alias in node.names:
+                names.add(alias.name)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                names.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                names.add(node.func.attr)
+                if (
+                    node.func.attr == "getenv"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "os"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    env_name = node.args[0].value.strip()
+                    if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
+                        opt_env.add(env_name)
+                elif (
+                    node.func.attr == "get"
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "environ"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    env_name = node.args[0].value.strip()
+                    if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
+                        opt_env.add(env_name)
+        elif isinstance(node, ast.Subscript):
+            if (
+                isinstance(node.value, ast.Attribute)
+                and node.value.attr == "environ"
+                and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, str)
+            ):
+                env_name = node.slice.value.strip()
+                if env_name and env_name not in _PY_IGNORED_ENV_NAMES:
+                    if id(node) in guarded_nodes:
+                        opt_env.add(env_name)
+                    else:
+                        req_env.add(env_name)
+        elif isinstance(node, ast.If):
+            test = node.test
+            if (
+                isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name)
+                and test.left.id == "__name__"
+                and len(test.comparators) == 1
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value == "__main__"
+            ):
+                has_main = True
+
+    has_http = bool(imports & _PY_HTTP_IMPORTS)
+    return imports | submodules, names, req_env, opt_env - req_env, has_http, has_main
+
+
+def _manifest_has_web_llm_signal(target_dir: Path) -> bool:
+    for fname in (
+        "requirements.txt",
+        "requirements-dev.txt",
+        "pyproject.toml",
+        "package.json",
+    ):
+        cand = target_dir / fname
+        if not cand.is_file() or cand.is_symlink():
+            continue
+        text = _read_small_text(cand).lower()
+        for tok in _WEB_LLM_SIGNAL_TOKENS:
+            if tok == "ai":
+                if fname == "package.json" and '"ai"' in text:
+                    return True
+                continue
+            if re.search(
+                rf"(?<![a-z0-9_]){re.escape(tok.replace('_', '[-_]'))}(?![a-z0-9_])",
+                text,
+            ):
+                return True
+    return False
+
+
+def _detect_python_or_non_agent_fallback(target_dir: Path) -> dict[str, Any]:
+    fw_hits: dict[str, list[str]] = {}
+    all_req_env: set[str] = set()
+    all_opt_env: set[str] = set()
+    has_http = False
+    has_main = False
+    has_llm_signal = _manifest_has_web_llm_signal(target_dir)
+    has_other_runtime = False
+    has_subprojects = False
+    hit_file_cap = False
+    py_count = 0
+    js_count = 0
+    subproject_dirs: set[str] = set()
+
+    if (target_dir / "langgraph.json").is_file() or (
+        target_dir / "root_agent.yaml"
+    ).is_file():
+        has_llm_signal = True
+    if (target_dir / "Dockerfile").is_file():
+        has_other_runtime = True
+
+    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in _PY_FALLBACK_SKIP_DIRS and not d.startswith(".")
+        )
+        rel_dir = os.path.relpath(dirpath, target_dir)
+        for fname in sorted(filenames):
+            low = fname.lower()
+            full = Path(dirpath) / fname
+            if full.is_symlink() or not full.is_file():
+                continue
+            if rel_dir != "." and low in (
+                "pyproject.toml",
+                "package.json",
+                "requirements.txt",
+            ):
+                subproject_dirs.add(rel_dir.replace(os.sep, "/"))
+            if low.endswith(_WEB_NON_PY_JS_EXTS):
+                has_other_runtime = True
+                continue
+            if low.endswith(_JS_FALLBACK_SUFFIXES):
+                js_count += 1
+                if js_count > _JS_FALLBACK_MAX_FILES:
+                    hit_file_cap = True
+                    continue
+                if (
+                    ".test." not in low
+                    and ".spec." not in low
+                    and not low.endswith(".d.ts")
+                ):
+                    text = _read_small_text(full)
+                    for _fw, imp_re, _call_re in _JS_FW_RULES:
+                        if imp_re.search(text):
+                            has_llm_signal = True
+                continue
+            if not low.endswith(".py"):
+                continue
+            if (
+                low.startswith("test_")
+                or low.endswith("_test.py")
+                or low == "conftest.py"
+            ):
+                continue
+            stem = low[:-3]
+            if stem in _PY_AGENT_FILENAME_STEMS:
+                has_llm_signal = True
+            py_count += 1
+            if py_count > _PY_FALLBACK_MAX_FILES:
+                hit_file_cap = True
+                break
+            try:
+                if full.stat().st_size > _PY_FALLBACK_MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            rel = fname if rel_dir == "." else f"{rel_dir.replace(os.sep, '/')}/{fname}"
+            code = _read_small_text(full)
+            if not code:
+                continue
+            imports, names, f_req, f_opt, f_http, f_main = _py_ast_inspect(code)
+            has_http = has_http or f_http
+            has_main = has_main or f_main
+            all_req_env |= f_req
+            all_opt_env |= f_opt
+            top_imports = {imp.split(".")[0] for imp in imports}
+            if top_imports & _WEB_LLM_SIGNAL_TOKENS:
+                has_llm_signal = True
+            for fw_name, req_imps, req_names in _PY_FW_RULES:
+                if fw_name == "google_adk":
+                    matched_imp = "google.adk" in imports
+                else:
+                    matched_imp = bool(top_imports & req_imps)
+                if matched_imp and (names & req_names):
+                    fw_hits.setdefault(fw_name, []).append(rel)
+        if hit_file_cap:
+            break
+
+    has_subprojects = len(subproject_dirs) >= 2
+    if fw_hits:
+        primary_fw = next(
+            (fw_name for fw_name, _, _ in _PY_FW_RULES if fw_name in fw_hits),
+            next(iter(fw_hits)),
+        )
+        secondary_fws = [fw for fw in fw_hits if fw != primary_fw]
+        matched_files = sorted(
+            {rel for files in fw_hits.values() for rel in files},
+            key=lambda p: (
+                0 if posixpath.basename(p).lower() in _PY_PRIMARY_ENTRY_NAMES else 1,
+                p.count("/"),
+                p,
+            ),
+        )
+        entrypoints = matched_files[:4]
+        req_env = sorted(all_req_env)
+        opt_env = sorted(all_opt_env - set(req_env))
+        if (target_dir / "uv.lock").is_file():
+            install_family, install_cmd = "uv", "uv sync"
+        elif (target_dir / "poetry.lock").is_file():
+            install_family, install_cmd = "poetry", "poetry install"
+        elif (target_dir / "requirements.txt").is_file():
+            install_family, install_cmd = "pip", "pip install -r requirements.txt"
+        elif (target_dir / "pyproject.toml").is_file():
+            install_family, install_cmd = "pip", "pip install -e ."
+        else:
+            install_family, install_cmd = "none", ""
+        run_mode_kind = "http" if has_http else ("cli" if has_main else "library")
+        start_cmd = (
+            f"python {entrypoints[0]}"
+            if (entrypoints and has_main and not has_http)
+            else ""
+        )
+        return {
+            "agent_found": True,
+            "agent_confidence": "high" if primary_fw != "custom_loop" else "medium",
+            "has_llm_or_agent_signals": True,
+            "structural_negative_reason": "",
+            "entrypoints": entrypoints,
+            "candidate_entrypoints": matched_files[:10],
+            "framework": primary_fw,
+            "framework_version": None,
+            "secondary_frameworks": secondary_fws,
+            "tools": [],
+            "tool_names": [],
+            "prompt": {
+                "has_prompt": False,
+                "prompt_text": "",
+                "prompt_files": [],
+                "prompt_source": "",
+                "evidence": [],
+                "confidence": "low",
+            },
+            "env_vars": {
+                "required": req_env,
+                "optional": opt_env,
+                "either_or_groups": [],
+                "all_names": sorted(set(req_env) | set(opt_env)),
+                "evidence": {},
+                "confidence": "medium",
+            },
+            "run_mode": {
+                "mode": run_mode_kind,
+                "install_command": install_cmd,
+                "install_family": install_family,
+                "start_command": start_cmd,
+                "language": "python",
+                "runtime_version": None,
+                "port": None,
+                "has_dockerfile": (target_dir / "Dockerfile").is_file(),
+                "has_compose": (target_dir / "docker-compose.yml").is_file()
+                or (target_dir / "docker-compose.yaml").is_file(),
+                "runtime_supported": True,
+                "runtime_warnings": [],
+                "runtime_blocks": [],
+                "confidence": "medium",
+            },
+            "agents": [],
+            "truncated": False,
+            "confidence": {"overall": "medium"},
+            "evidence": [],
+        }
+
+    confident_non_agent = (
+        not hit_file_cap
+        and not has_llm_signal
+        and not has_other_runtime
+        and not has_subprojects
+    )
+    return {
+        "agent_found": False,
+        "agent_confidence": "high" if confident_non_agent else "low",
+        "has_llm_or_agent_signals": not confident_non_agent,
+        "structural_negative_reason": "",
+        "entrypoints": [],
+        "candidate_entrypoints": [],
+        "framework": "none",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "prompt_text": "",
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "high" if confident_non_agent else "low",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "high" if confident_non_agent else "low",
+        },
+        "run_mode": {
+            "mode": "none",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "python"
+            if py_count
+            else ("javascript" if js_count else "unknown"),
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": (target_dir / "Dockerfile").is_file(),
+            "has_compose": (target_dir / "docker-compose.yml").is_file()
+            or (target_dir / "docker-compose.yaml").is_file(),
+            "runtime_supported": True,
+            "runtime_warnings": [],
+            "runtime_blocks": [],
+            "confidence": "high" if confident_non_agent else "low",
+        },
+        "agents": [],
+        "truncated": hit_file_cap,
+        "confidence": {"overall": "high" if confident_non_agent else "low"},
+        "evidence": [],
     }
 
 
@@ -3318,6 +3832,7 @@ def _run_alk_static_analysis(
     needs_js_fallback = (
         not raw_result.get("agent_found")
         and not raw_result.get("structural_negative_reason")
+        and not raw_result.get("_analyzer_fault")
         and (
             bool(raw_result.get("_analyzer_unavailable"))
             or (not ran_via_subprocess and not _has_tree_sitter())
@@ -3327,6 +3842,8 @@ def _run_alk_static_analysis(
         js_fallback = _detect_js_ts_agent_fallback(target_dir)
         if js_fallback is not None:
             return js_fallback
+        if raw_result.get("_analyzer_unavailable"):
+            return _detect_python_or_non_agent_fallback(target_dir)
 
     return raw_result
 

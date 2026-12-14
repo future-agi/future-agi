@@ -856,7 +856,7 @@ def test_daytona_preflight_requires_only_the_provider_the_source_uses(settings):
         response = HostedHarnessProvider().preflight(request)
 
     assert response.status_code == 200
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["verdict"] == "warn"
     assert any(w["code"] == "missing_env_values" for w in response.data["warnings"])
     assert response.data["credentials"]["detected_connectors"] == ["livekit"]
@@ -908,7 +908,7 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
         return_value=(["livekit", "retell"], 3),
     ):
         ambiguous = HostedHarnessProvider().preflight(request)
-    assert ambiguous.data["ready_to_submit"] is True
+    assert ambiguous.data["ready_to_submit"] is False
     assert ambiguous.data["verdict"] == "warn"
     choice = ambiguous.data["credentials"]["credential_choices"][0]
     assert choice["satisfied"] is False
@@ -2738,7 +2738,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
         response = HostedHarnessProvider().preflight(request)
 
     assert response.status_code == 200
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["state"] == "connected"
     assert response.data["verdict"] == "warn"
     assert [item["id"] for item in response.data["checks"]] == [
@@ -2797,7 +2797,7 @@ def test_preflight_warns_on_an_api_key_the_code_reads_but_was_not_given(settings
 
     response, by_id = _preflight_with_api_keys({}, ["ANTHROPIC_API_KEY", "FI_API_KEY"])
 
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["state"] == "connected"
     assert response.data["verdict"] == "warn"
     assert by_id["credentials_present"]["status"] == "warn"
@@ -3363,7 +3363,7 @@ def test_code_reading_several_model_keys_warns_until_one_is_given(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["verdict"] == "warn"
     assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
@@ -3406,7 +3406,7 @@ def test_hard_python_reads_of_several_model_keys_stay_strictly_required(settings
         nullable_api_keys=[],
     )
 
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["verdict"] == "warn"
     assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
@@ -3452,7 +3452,7 @@ def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["verdict"] == "warn"
     assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == ["DEEPGRAM_API_KEY"]
@@ -3463,7 +3463,7 @@ def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
         nullable_api_keys=["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert empty_response.data["ready_to_submit"] is True
+    assert empty_response.data["ready_to_submit"] is False
     assert empty_response.data["verdict"] == "warn"
     assert empty_by_id["credentials_present"]["status"] == "warn"
     assert (
@@ -3486,7 +3486,7 @@ def test_a_model_key_the_code_does_not_read_does_not_satisfy_the_choice(settings
         nullable_api_keys=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
     )
 
-    assert response.data["ready_to_submit"] is True
+    assert response.data["ready_to_submit"] is False
     assert response.data["verdict"] == "warn"
     assert by_id["credentials_present"]["status"] == "warn"
     assert by_id["credentials_present"]["missing"] == [
@@ -3624,7 +3624,7 @@ def test_model_keys_read_with_a_fallback_form_one_choice(settings):
     assert given.data["credentials"]["credential_choices"] == [
         {**_MODEL_PROVIDER_CHOICE, "satisfied": True}
     ]
-    assert none.data["ready_to_submit"] is True
+    assert none.data["ready_to_submit"] is False
     assert none.data["verdict"] == "warn"
     assert none_by_id["credentials_present"]["status"] == "warn"
     assert none_by_id["credentials_present"]["missing"] == _FALLBACK_MODEL_KEYS
@@ -5320,7 +5320,7 @@ def test_preflight_warns_on_missing_env_but_blocks_on_401_rejected_key(settings)
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
 
     missing_resp, missing_by_id = _preflight_with_api_keys({}, ["OPENAI_API_KEY"])
-    assert missing_resp.data["ready_to_submit"] is True
+    assert missing_resp.data["ready_to_submit"] is False
     assert missing_resp.data["verdict"] == "warn"
     assert missing_by_id["credentials_present"]["status"] == "warn"
     assert any(w["code"] == "missing_env_values" for w in missing_resp.data["warnings"])

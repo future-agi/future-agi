@@ -893,8 +893,6 @@ def read_version(
                 }
                 if first_block.get("fix_suggestion"):
                     details["fix_suggestion"] = str(first_block["fix_suggestion"])
-                if block_code == "no_agent":
-                    details["can_override_with_entry"] = True
                 return ReadOutcome(
                     "failed",
                     code=block_code,

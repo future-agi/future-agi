@@ -2271,8 +2271,6 @@ _SOURCE_SCAN_SKIP_DIRS = (
 )
 _SOURCE_SCAN_MAX_FILE_BYTES = PREBUILD_MAX_FILE_BYTES
 _SOURCE_SCAN_MAX_FILES = PREBUILD_MAX_FILES
-_SOURCE_SCAN_MAX_TOTAL_BYTES = 64 * 1024 * 1024
-_SOURCE_SCAN_DEFAULT_MAX_ELAPSED_SECONDS = 15.0
 
 
 class _ConnectorSignature(NamedTuple):
@@ -2483,8 +2481,8 @@ def _source_texts(
     extra_suffixes: tuple[str, ...] = (),
     extra_names: AbstractSet[str] = frozenset(),
     member_observer: Callable[[str, int], None] | None = None,
-    max_elapsed_seconds: float | None = _SOURCE_SCAN_DEFAULT_MAX_ELAPSED_SECONDS,
-    max_total_bytes: int = _SOURCE_SCAN_MAX_TOTAL_BYTES,
+    max_elapsed_seconds: float | None = None,
+    max_total_bytes: int | None = None,
     truncated_out: list[bool] | None = None,
     skip_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
@@ -2533,12 +2531,16 @@ def _source_texts(
                 continue
             if skip_name is not None and skip_name(name):
                 continue
-            if scanned >= _SOURCE_SCAN_MAX_FILES or total_bytes >= max_total_bytes:
+            if scanned >= _SOURCE_SCAN_MAX_FILES or (
+                max_total_bytes is not None and total_bytes >= max_total_bytes
+            ):
                 if truncated_out is not None:
                     truncated_out.append(True)
                 return
-            remaining = max_total_bytes - total_bytes
-            if member.size > remaining:
+            remaining = (
+                max_total_bytes - total_bytes if max_total_bytes is not None else None
+            )
+            if remaining is not None and member.size > remaining:
                 if truncated_out is not None:
                     truncated_out.append(True)
                 return
@@ -2548,7 +2550,7 @@ def _source_texts(
             raw = handle.read()
             if len(raw) > _SOURCE_SCAN_MAX_FILE_BYTES:
                 continue
-            if len(raw) > remaining:
+            if remaining is not None and len(raw) > remaining:
                 if truncated_out is not None:
                     truncated_out.append(True)
                 return

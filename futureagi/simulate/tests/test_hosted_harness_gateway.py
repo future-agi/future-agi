@@ -13428,3 +13428,8 @@ def test_source_texts_bounds_cumulative_bytes_and_marks_truncated():
 
     assert [name for name, _text in yielded] == ["a.py"]
     assert truncated == [True]
+
+    unbounded_truncated: list[bool] = []
+    unbounded = list(_source_texts(archive, None, truncated_out=unbounded_truncated))
+    assert [name for name, _text in unbounded] == ["a.py", "b.py", "c.py"]
+    assert unbounded_truncated == []

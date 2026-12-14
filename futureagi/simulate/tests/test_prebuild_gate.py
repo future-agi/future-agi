@@ -553,11 +553,21 @@ def test_tar_extraction_streams_without_getmembers_validates_symlinks_and_accoun
             tar.addfile(sym)
         return buf.getvalue()
 
-    ignored_escape = evaluate_prebuild_gate(
-        _tar_with_symlink("source/node_modules/evil", "../../etc/passwd")
+    ignored_venv_symlink = evaluate_prebuild_gate(
+        _tar_with_symlink("source/.venv/bin/python", "/usr/bin/python3")
     )
-    assert ignored_escape["verdict"] == "block"
-    assert ignored_escape["blocks"][0]["code"] == "security_violation"
+    assert not any(
+        b.get("code") == "security_violation"
+        for b in ignored_venv_symlink.get("blocks") or []
+    )
+
+    ignored_nm_symlink = evaluate_prebuild_gate(
+        _tar_with_symlink("source/node_modules/.bin/tsc", "../../etc/passwd")
+    )
+    assert not any(
+        b.get("code") == "security_violation"
+        for b in ignored_nm_symlink.get("blocks") or []
+    )
 
     post_strip_escape = evaluate_prebuild_gate(
         _tar_with_symlink("source/evil", "../outside")
@@ -674,3 +684,166 @@ def test_overrides_entrypoint_traversal_blocked_and_runtime_blocks_enforced(
         "TAVILY_API_KEY",
     ]
     assert blocked["missing_env_prompt"]["all_optional"] == ["LOG_LEVEL"]
+
+
+def test_js_blank_env_example_entry_stays_optional_and_does_not_422_creation(
+    monkeypatch, settings, tmp_path
+):
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        agent_version_secret_ref,
+        check_creation_credentials,
+    )
+    from simulate.services.harness_provider import _SourceAnalysis
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    (tmp_path / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "js-blank-template-agent",
+                "private": True,
+                "scripts": {"start": "next start"},
+                "dependencies": {"ai": "^4.0.0", "next": "^15.0.0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / ".env.example").write_text(
+        "ENABLE_TRACING=\nOPTIONAL_MODE=\nREQUIRED_ASSERTED=\n",
+        encoding="utf-8",
+    )
+    route_dir = tmp_path / "src" / "app" / "api" / "chat"
+    route_dir.mkdir(parents=True)
+    (route_dir / "route.ts").write_text(
+        'import { streamText } from "ai";\n'
+        'const tracing = process.env.ENABLE_TRACING === "true";\n'
+        "const mode = process.env.OPTIONAL_MODE;\n"
+        "const key = process.env.REQUIRED_ASSERTED!;\n"
+        "export async function POST(req: Request) {\n"
+        "  return streamText({ model: key, prompt: `${tracing}:${mode}` });\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setitem(sys.modules, "fi.alk.harness.static_analyzer", None)
+    monkeypatch.delenv("ALK_RUNNER_PYTHON", raising=False)
+    monkeypatch.setattr(prebuild_gate, "_has_tree_sitter", lambda: False)
+
+    gate = evaluate_prebuild_gate(tmp_path)
+
+    assert gate["agent_found"] is True
+    assert gate["env_vars"]["required"] == ["REQUIRED_ASSERTED"]
+    assert "ENABLE_TRACING" in gate["env_vars"]["optional"]
+    assert "OPTIONAL_MODE" in gate["env_vars"]["optional"]
+    assert "ENABLE_TRACING" not in gate["env_vars"]["required"]
+    assert "OPTIONAL_MODE" not in gate["env_vars"]["required"]
+
+    analysis = _SourceAnalysis(
+        ([], [], 3, [], [], []),
+        prebuild_gate=gate,
+        gate_required_envs=list(gate["env_vars"]["required"]),
+        gate_optional_envs=list(gate["env_vars"]["optional"]),
+        gate_either_or_groups=[],
+    )
+    payload = {
+        "schema_version": 1,
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {
+                "REQUIRED_ASSERTED": agent_version_secret_ref("REQUIRED_ASSERTED")
+            },
+        },
+        "source": {"kind": "upload", "upload_id": "upload-blank-template"},
+        "runtime": {"engine": "hosted", "parallelism": 1},
+    }
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[],
+    ):
+        result = check_creation_credentials(
+            None,
+            payload,
+            SubmittedCredentials(
+                secret_set=CredentialSet(env={"REQUIRED_ASSERTED": "secret-val"}),
+                provider_secrets={},
+            ),
+            analysis,
+        )
+    assert result.required_variable_names == ["REQUIRED_ASSERTED"]
+
+
+def test_web_fallback_detects_python_agent_and_blocks_clear_non_agent_without_alk(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setitem(sys.modules, "fi.alk.harness.static_analyzer", None)
+    monkeypatch.setitem(sys.modules, "fi.alk.harness.scan_walk", None)
+    monkeypatch.delenv("ALK_RUNNER_PYTHON", raising=False)
+
+    py_agent = tmp_path / "py_agent"
+    py_agent.mkdir()
+    (py_agent / "requirements.txt").write_text("langgraph>=0.2\n", encoding="utf-8")
+    (py_agent / "app.py").write_text(
+        "import os\n"
+        "from langgraph.graph import StateGraph\n"
+        "KEY = os.environ['OPENAI_API_KEY']\n"
+        "OPT = os.getenv('SENTRY_DSN')\n"
+        "graph = StateGraph(dict).compile()\n"
+        "if __name__ == '__main__':\n"
+        "    print(graph)\n",
+        encoding="utf-8",
+    )
+
+    gate_agent = evaluate_prebuild_gate(py_agent)
+    assert gate_agent["agent_found"] is True
+    assert gate_agent["framework"] == "langgraph"
+    assert gate_agent["entrypoints"] == ["app.py"]
+    assert gate_agent["env_vars"]["required"] == ["OPENAI_API_KEY"]
+    assert "SENTRY_DSN" in gate_agent["env_vars"]["optional"]
+    assert gate_agent["verdict"] == "pass"
+
+    plain_lib = tmp_path / "plain_lib"
+    plain_lib.mkdir()
+    (plain_lib / "pyproject.toml").write_text(
+        '[project]\nname = "math-utils"\nversion = "1.0.0"\n', encoding="utf-8"
+    )
+    (plain_lib / "calc.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8"
+    )
+
+    gate_non_agent = evaluate_prebuild_gate(plain_lib)
+    assert gate_non_agent["agent_found"] is False
+    assert gate_non_agent["verdict"] == "block"
+    assert gate_non_agent["blocks"][0]["code"] == "no_agent"
+
+    ambiguous = tmp_path / "ambiguous"
+    ambiguous.mkdir()
+    (ambiguous / "requirements.txt").write_text("openai>=1.50\n", encoding="utf-8")
+    (ambiguous / "helper.py").write_text(
+        "import openai\ndef name():\n    return openai.__name__\n", encoding="utf-8"
+    )
+
+    gate_ambiguous = evaluate_prebuild_gate(ambiguous)
+    assert gate_ambiguous["agent_found"] is False
+    assert gate_ambiguous["verdict"] == "warn"
+
+
+def test_zip_skips_committed_venv_symlink_without_blocking(tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("source/calc.py", "def add(a, b): return a + b\n")
+        sym_info = zipfile.ZipInfo("source/.venv/bin/python")
+        sym_info.external_attr = 0o120777 << 16
+        zf.writestr(sym_info, "/usr/bin/python3")
+
+    dest = tmp_path / "zip_venv_out"
+    dest.mkdir()
+    stats, _suggestions, err = prebuild_gate._extract_zip_to_dir(
+        buf.getvalue(), dest, ""
+    )
+    assert err is None
+    assert stats is not None
+    assert stats["total_files"] == 1
