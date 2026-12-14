@@ -568,6 +568,58 @@ _RENDER_PDF_URL_RE = re.compile(
 )
 
 
+def _is_numeric_stat(value: object) -> bool:
+    """Return True only for real numeric stat values (excluding booleans)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _format_root_quick_stats(root: str, data: object) -> str:
+    """Format quick trace/session summary lines for system prompt scaffolding.
+
+    Dataset rows and other non-trace/session roots are never treated as
+    trace/session metadata, so user column values (for example a column named
+    ``span_count``) cannot be interpolated into system instructions.
+    """
+    if not isinstance(data, dict) or root not in ("trace", "session"):
+        return ""
+    if root == "trace":
+        span_count = data.get("span_count")
+        if not (_is_numeric_stat(span_count) and span_count > 0):
+            return ""
+        raw_errors = data.get("error_count", 0)
+        error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+        raw_latency = data.get("total_latency_ms", 0)
+        latency = raw_latency if _is_numeric_stat(raw_latency) else 0
+        out = f"  Spans: {span_count}, Errors: {error_count}, Latency: {latency}ms\n"
+        spans_list = data.get("spans")
+        if isinstance(spans_list, list) and spans_list:
+            type_counts: dict[str, int] = {}
+            for sp in spans_list:
+                if isinstance(sp, dict):
+                    obs_type = sp.get("observation_type", "?")
+                    if isinstance(obs_type, str):
+                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+            if type_counts:
+                out += f"  Span types: {json.dumps(type_counts)}\n"
+        return out
+
+    trace_count = data.get("trace_count")
+    if not (_is_numeric_stat(trace_count) and trace_count > 0):
+        return ""
+    raw_total_spans = data.get("total_spans", 0)
+    total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
+    raw_errors = data.get("error_count", 0)
+    error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+    raw_duration = data.get("duration_seconds")
+    duration = raw_duration if _is_numeric_stat(raw_duration) else "?"
+    return (
+        f"  Traces: {trace_count}, "
+        f"Total spans: {total_spans}, "
+        f"Errors: {error_count}, "
+        f"Duration: {duration}s\n"
+    )
+
+
 class AgentEvaluator:
     """
     Evaluation engine that uses Falcon AI's AgentLoop for multi-turn,
@@ -1263,31 +1315,8 @@ class AgentEvaluator:
                         if _hosted
                         else f"**{_root}**:\n"
                     )
-                    # Add quick stats if trace/session shaped
-                    if isinstance(_rd, dict):
-                        if _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Latency: {_rd.get('total_latency_ms', 0)}ms\n"
-                            )
-                            # Show span type breakdown if spans loaded
-                            _spans_list = _rd.get("spans", [])
-                            if _spans_list:
-                                _type_counts = {}
-                                for _sp in _spans_list:
-                                    _t = _sp.get("observation_type", "?")
-                                    _type_counts[_t] = _type_counts.get(_t, 0) + 1
-                                tool_scaffolding += (
-                                    f"  Span types: {_json_disc.dumps(_type_counts)}\n"
-                                )
-                        elif _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Total spans: {_rd.get('total_spans', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Duration: {_rd.get('duration_seconds', '?')}s\n"
-                            )
+                    # Add quick stats only for trusted trace/session roots with numeric metadata
+                    tool_scaffolding += _format_root_quick_stats(_root, _rd)
 
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
@@ -1371,15 +1400,25 @@ class AgentEvaluator:
                         else f"**{_root}**:\n"
                     )
                     if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
+                        if (
+                            _root == "trace"
+                            and _is_numeric_stat(_rd.get("span_count"))
+                            and _rd["span_count"] > 0
+                        ):
+                            _exp_err = _rd.get("error_count", 0)
+                            _exp_err = _exp_err if _is_numeric_stat(_exp_err) else 0
                             tool_scaffolding += (
                                 f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
+                                f"Errors: {_exp_err}\n"
                                 f"  Path: iterate `trace_context.spans[N]` (each has "
                                 f"`id`, `name`, `observation_type`, `status`) → "
                                 f'`span_detail` query="<id>" for input/output.\n'
                             )
-                        elif _root == "session" and _rd.get("trace_count"):
+                        elif (
+                            _root == "session"
+                            and _is_numeric_stat(_rd.get("trace_count"))
+                            and _rd["trace_count"] > 0
+                        ):
                             tool_scaffolding += (
                                 f"  Traces: {_rd['trace_count']}, "
                                 f"Spans: {_rd.get('total_spans', 0)}\n"
