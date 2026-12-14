@@ -2,7 +2,10 @@ import math
 import time
 from io import BytesIO
 
-import av
+try:
+    import av
+except ImportError:  # pragma: no cover - optional outside model_serving
+    av = None
 import structlog
 import urllib3
 from app.utils import outbound_guard
@@ -214,10 +217,10 @@ def download_audio_from_url(
         except (SsrfBlocked, BodyTooLarge):
             raise
         except (FetchError, TimeoutError, urllib3.exceptions.HTTPError) as e:
-            logger.exception(
+            logger.warning(
                 "audio_download_attempt_failed",
                 attempt=attempt + 1,
-                error=str(e),
+                error_type=type(e).__name__,
             )
             _remaining_budget(deadline)
             if attempt + 1 < max_retries:

@@ -17,7 +17,6 @@ from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.utils import get_request_organization
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -1852,12 +1851,9 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
-                    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
-
-                    # Actionable errors/refusals say why; generic failures keep fallback text.
                     if refusal is not None:
                         reason_text = str(refusal)
-                    elif error_message and error_message != EVALUATION_FAILED_REASON:
+                    elif error_message:
                         reason_text = error_message
                     else:
                         reason_text = (
@@ -3208,8 +3204,14 @@ class EvaluationRunner:
                 # provider the saved credentials belong to.
                 config["api_key"] = self._get_api_key(
                     config["model"],
-                    organization_id=getattr(self, "organization_id", None),
-                    workspace_id=getattr(self, "workspace_id", None),
+                    organization_id=(
+                        getattr(self, "organization_id", None)
+                        or config.get("organization_id")
+                    ),
+                    workspace_id=(
+                        getattr(self, "workspace_id", None)
+                        or config.get("workspace_id")
+                    ),
                 )
                 resolved_model = getattr(self, "_resolved_model", None)
                 if resolved_model:
@@ -3627,16 +3629,10 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
-                                from model_hub.views.utils.evals import (
-                                    EVALUATION_FAILED_REASON,
-                                )
-
                                 refusal = input_too_large_refusal(e)
                                 if refusal is not None:
                                     reason_text = str(refusal)
-                                elif (
-                                    error_msg and error_msg != EVALUATION_FAILED_REASON
-                                ):
+                                elif error_msg:
                                     reason_text = error_msg
                                 else:
                                     reason_text = "No reasoning available. Please rerun the evaluation."

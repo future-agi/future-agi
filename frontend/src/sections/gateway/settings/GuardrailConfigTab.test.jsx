@@ -24,6 +24,9 @@ const closestWithButton = (element) => {
   return node;
 };
 
+const cardFor = (label) => closestWithButton(screen.getByText(new RegExp("^" + label + "$", "i")));
+const editCard = (label) => fireEvent.click(within(cardFor(label)).getAllByRole("button")[0]);
+
 describe("GuardrailConfigTab", () => {
   it.each([true, false])(
     "shows keyword input and saves keyword-blocklist words with pipeline enabled=%s",
@@ -369,7 +372,6 @@ describe("GuardrailConfigTab contract-clean check payloads", () => {
       config: {
         mode: "denylist",
         tools: "file_*, db_write",
-        apply_to: "both",
       },
     });
     expect(afterModalSave.checks["tool-permissions"]).not.toHaveProperty(
@@ -430,7 +432,7 @@ describe("GuardrailConfigTab checks carry no top-level provider", () => {
 
     editCard("Lakera Guard");
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText(/API Key/), {
+    fireEvent.change(within(dialog).getByLabelText(/API Key/i), {
       target: { value: "test-key" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

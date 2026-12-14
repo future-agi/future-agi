@@ -126,7 +126,7 @@ export const filterAndSortProviders = (
   sortFn,
 ) => {
   const filtered = providers.filter((p) => {
-    if (!isVisibleProvider(p)) return false;
+    if (!isVisibleProvider(p) && !p?.hasKey && !p?.has_key) return false;
     const providerId = String(p?.provider || "").toLowerCase();
     if (DEPRECATED_PROVIDERS.includes(providerId) && !p?.hasKey && !p?.has_key) {
       return false;

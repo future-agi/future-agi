@@ -45,6 +45,7 @@ def _config(checks):
     )
 
 
+@pytest.mark.usefixtures("empty_metadata_properties")
 @patch("agentcc.services.config_push._inject_fi_credentials")
 @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])

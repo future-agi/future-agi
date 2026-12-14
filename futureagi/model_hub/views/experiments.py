@@ -64,7 +64,9 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentMessageResponseSerializer,
     ExperimentNameSuggestionResponseSerializer,
     ExperimentNameValidationResponseSerializer,
+    ExperimentRerunStartResponseSerializer,
     ExperimentRowDiffResponseSerializer,
+    ExperimentRunStartResponseSerializer,
     ExperimentStatsResponseSerializer,
     ExperimentStopResponseSerializer,
     ExperimentStringResultResponseSerializer,
@@ -576,7 +578,7 @@ class ExperimentsTableView(APIView):
     @validated_request(
         request_serializer=ExperimentsTableSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -3790,7 +3792,7 @@ class ExperimentRerunView(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -5982,7 +5984,7 @@ class ExperimentRerunV2View(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,

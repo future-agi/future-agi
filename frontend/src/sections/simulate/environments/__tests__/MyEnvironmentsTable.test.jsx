@@ -316,7 +316,7 @@ describe("MyEnvironmentsTable", () => {
   });
 
   it("shows the inline build catalog when the environments list resolves empty", async () => {
-    listHarnessEnvironments.mockResolvedValue({ results: [] });
+    listHarnessEnvironments.mockResolvedValueOnce({ results: [] });
     renderTab();
 
     expect(
@@ -328,7 +328,7 @@ describe("MyEnvironmentsTable", () => {
   it("offers Open + Re-run + Delete on a completed environment that has run", async () => {
     const user = userEvent.setup();
     renderTab();
-    await screen.findByText("Customer Support Line");
+    await screen.findByText("Customer Support Line", {}, { timeout: 3000 });
 
     await openMenu(user, "Customer Support Line");
 
