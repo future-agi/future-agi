@@ -21,10 +21,10 @@ interface ListPage { count: number; total_pages: number; results: PromptRow[] }
 interface DraftEnvelope { result: { root_template: string; name: string } }
 interface FolderEnvelope { result: { id: string; name: string } }
 
-test('PROMPT-E2E-003: search from All Prompts finds a prompt inside a folder', {
+test('PROMPT-E2E-004: search from All Prompts finds a prompt inside a folder', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'PROMPT-E2E-003', area: 'prompts',
+    id: 'PROMPT-E2E-004', area: 'prompts',
     userGoal: 'A user searching from All Prompts finds a prompt even though it lives inside a folder, and sees which folder that is',
     steps: ['seed a folder, a prompt inside it and a loose prompt sharing one minted token',
             'seed a decoy prompt that does not carry the token',

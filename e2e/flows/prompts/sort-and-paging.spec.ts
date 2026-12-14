@@ -25,10 +25,10 @@ interface ListPage { count: number; total_pages: number; results: PromptRow[] }
 interface DraftEnvelope { result: { root_template: string; name: string } }
 interface FolderEnvelope { result: { id: string; name: string } }
 
-test('PROMPT-E2E-004: sorting and paging the prompt list keeps it complete', {
+test('PROMPT-E2E-005: sorting and paging the prompt list keeps it complete', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'PROMPT-E2E-004', area: 'prompts',
+    id: 'PROMPT-E2E-005', area: 'prompts',
     userGoal: 'A user sorting and paging the prompt list gets a stable ordering with no row lost or repeated',
     steps: ['seed a folder and eleven prompts whose names sort unambiguously',
             'open All Prompts',

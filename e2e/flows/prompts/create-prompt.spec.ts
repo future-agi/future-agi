@@ -18,10 +18,10 @@ interface PromptRow { id: string; name: string; type: string }
 interface ListPage { count: number; total_pages: number; results: PromptRow[] }
 interface DraftEnvelope { result: { root_template: string; name: string } }
 
-test('PROMPT-E2E-001: a prompt created from the workbench appears in All Prompts', {
+test('PROMPT-E2E-002: a prompt created from the workbench appears in All Prompts', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'PROMPT-E2E-001', area: 'prompts',
+    id: 'PROMPT-E2E-002', area: 'prompts',
     userGoal: 'A user creates a new prompt from the workbench and finds it in the All Prompts list',
     steps: ['open All Prompts',
             'click Create prompt',

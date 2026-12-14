@@ -24,10 +24,10 @@ interface ListPage { count: number; total_pages: number; results: PromptRow[] }
 interface DraftEnvelope { result: { root_template: string; name: string } }
 interface FolderEnvelope { result: { id: string; name: string } }
 
-test('PROMPT-E2E-002: a prompt filed into a folder shows up under that folder', {
+test('PROMPT-E2E-003: a prompt filed into a folder shows up under that folder', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'PROMPT-E2E-002', area: 'prompts',
+    id: 'PROMPT-E2E-003', area: 'prompts',
     userGoal: 'A user files a prompt into a folder they created, and the folder shows that prompt rather than the whole library',
     steps: ['seed a prompt by API',
             'create a folder from the sidebar',
