@@ -3,6 +3,7 @@ Conftest for model_hub app tests.
 Provides fixtures specific to model_hub models and test data.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,11 +19,16 @@ def stub_provider_key_probe():
     """Saving a flat provider key probes the provider with a live litellm call
     (#10396). Keep every key save in these tests off the network: a returned
     response means the provider accepted the key. Tests of the reject path
-    patch the probe again inside their own body."""
+    patch the probe again inside their own body.
+
+    Only the probe module's own ``litellm`` name is replaced: patching
+    ``litellm.completion`` itself would also stub every other model call in
+    these tests (Bedrock signing, run prompt pricing)."""
+    mock_completion = MagicMock(return_value=MagicMock())
     with patch(
-        "model_hub.utils.provider_key_validation.litellm.completion",
-        return_value=MagicMock(),
-    ) as mock_completion:
+        "model_hub.utils.provider_key_validation.litellm",
+        SimpleNamespace(completion=mock_completion),
+    ):
         yield mock_completion
 
 
