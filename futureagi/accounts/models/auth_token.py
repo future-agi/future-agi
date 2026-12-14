@@ -42,7 +42,6 @@ class AuthToken(BaseModel):
         related_name="saml_auth_tokens",
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
-    refresh_family = models.UUIDField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"

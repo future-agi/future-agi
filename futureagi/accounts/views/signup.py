@@ -625,79 +625,39 @@ def user_logout(request):
         except AuthToken.DoesNotExist:
             return _gm.bad_request("Invalid token id.")
 
-        from sockets.membership import close_sockets_for_tokens
+        auth_token_obj.is_active = False
+        auth_token_obj.save()
+        cache.delete(f"access_token_{token_id}")
+        # Sockets opened with this token close; the user's other sessions
+        # keep theirs.
+        from sockets.membership import revalidate_user_sockets
 
-        retired_access_ids = {auth_token_obj.id}
-        retired_refresh_ids = set()
+        revalidate_user_sockets(auth_token_obj.user_id)
+
+        # The session's refresh credential, when the client sends it, ends with
+        # it. Only a refresh row of this same account is retired, so other
+        # sessions keep working; anything unreadable is ignored.
         encrypted_refresh = request.validated_data.get("refresh")
-        with transaction.atomic():
-            # Match refresh and pair issuance lock order: user first, then tokens.
-            User.objects.select_for_update(no_key=True).filter(
-                pk=auth_token_obj.user_id
-            ).first()
-            family_ids = set()
-            if auth_token_obj.refresh_family is not None:
-                family_ids.add(auth_token_obj.refresh_family)
-
-            AuthToken.objects.filter(id=auth_token_obj.id, is_active=True).update(
-                is_active=False
-            )
-
-            # The session's refresh credential, when the client sends it, ends with
-            # it. Only a refresh row of this same account is retired, so other
-            # sessions keep working; anything unreadable is ignored.
-            if encrypted_refresh:
-                try:
-                    refresh_id = decrypt_message(encrypted_refresh).get("id")
-                    if refresh_id:
-                        refresh_row = (
-                            AuthToken.objects.select_for_update()
-                            .filter(
-                                id=refresh_id,
-                                auth_type=AuthTokenType.REFRESH.value,
-                                user_id=auth_token_obj.user_id,
-                            )
-                            .first()
-                        )
-                        if refresh_row is not None:
-                            family_ids.add(refresh_row.refresh_family or refresh_row.id)
-                            if refresh_row.is_active:
-                                AuthToken.objects.filter(
-                                    id=refresh_row.id, is_active=True
-                                ).update(is_active=False)
-                                retired_refresh_ids.add(refresh_row.id)
-                except (
-                    AuthenticationFailed,
-                    AttributeError,
-                    TypeError,
-                    ValueError,
-                    ValidationError,
-                ) as e:
-                    # Not a refresh token of ours (undecryptable, or an id that is
-                    # not a UUID): nothing to retire.
-                    logger.warning("logout_refresh_not_retired", error=type(e).__name__)
-
-            if family_ids:
-                sibling_access_ids = list(
-                    AuthToken.objects.filter(
-                        user_id=auth_token_obj.user_id,
-                        auth_type=AuthTokenType.ACCESS.value,
-                        refresh_family__in=family_ids,
-                        is_active=True,
-                    ).values_list("id", flat=True)
-                )
-                if sibling_access_ids:
-                    AuthToken.objects.filter(id__in=sibling_access_ids).update(
-                        is_active=False
-                    )
-                    retired_access_ids.update(sibling_access_ids)
-
-            close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
-
-        for rid in retired_access_ids:
-            cache.delete(f"access_token_{rid}")
-        for rid in retired_refresh_ids:
-            cache.delete(f"refresh_token_{rid}")
+        if encrypted_refresh:
+            try:
+                refresh_id = decrypt_message(encrypted_refresh).get("id")
+                if refresh_id and AuthToken.objects.filter(
+                    id=refresh_id,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    user_id=auth_token_obj.user_id,
+                    is_active=True,
+                ).update(is_active=False):
+                    cache.delete(f"refresh_token_{refresh_id}")
+            except (
+                AuthenticationFailed,
+                AttributeError,
+                TypeError,
+                ValueError,
+                ValidationError,
+            ) as e:
+                # Not a refresh token of ours (undecryptable, or an id that is
+                # not a UUID): nothing to retire.
+                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:

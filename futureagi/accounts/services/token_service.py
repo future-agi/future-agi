@@ -1,5 +1,3 @@
-import uuid
-
 import structlog
 from django.core.cache import cache
 from django.db import transaction
@@ -57,12 +55,11 @@ def accept_pending_invites(user):
             )
 
 
-def _mint(user, token_type, timeout, auth_origin=None, refresh_family=None):
+def _mint(user, token_type, timeout, auth_origin=None):
     row = AuthToken.objects.create(
         user=user,
         auth_type=token_type.value,
         auth_origin=auth_origin,
-        refresh_family=refresh_family,
         last_used_at=timezone.now(),
         is_active=True,
     )
@@ -93,14 +90,9 @@ def issue_tokens(
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)
-    family = uuid.uuid4()
     return {
-        "refresh": _mint(
-            user, AuthTokenType.REFRESH, refresh_cache_seconds, refresh_family=family
-        ),
-        "access": _mint(
-            user, AuthTokenType.ACCESS, access_cache_seconds, refresh_family=family
-        ),
+        "refresh": _mint(user, AuthTokenType.REFRESH, refresh_cache_seconds),
+        "access": _mint(user, AuthTokenType.ACCESS, access_cache_seconds),
     }
 
 
@@ -112,20 +104,17 @@ def issue_sos_tokens(user):
     user's own sign-in.
     """
     user = lock_current_user(user)
-    family = uuid.uuid4()
     return {
         "refresh": _mint(
             user,
             AuthTokenType.REFRESH,
             REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
             auth_origin=SOS_ORIGIN,
-            refresh_family=family,
         ),
         "access": _mint(
             user,
             AuthTokenType.ACCESS,
             AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             auth_origin=SOS_ORIGIN,
-            refresh_family=family,
         ),
     }
