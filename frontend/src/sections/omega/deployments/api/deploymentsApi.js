@@ -228,11 +228,13 @@ export function createDeploymentsApi({
           headers: keyed(ensureIdempotencyKey(idempotencyKey)),
         }).then((body) => body?.deployment || body);
       }
-      return omegaJson(deploymentRoutes.rollbackLive(id), {
-        method: "POST",
-        json: { revision, ...(reason ? { reason } : {}) },
-        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
-      }).then((body) => body?.deployment || body);
+      // POST {D}/rollback is not an admitted route: refuse instead of calling
+      // it when the revision has no numeric id (OME-1937).
+      return Promise.reject(
+        new Error(
+          `Cannot roll back: revision "${String(revision)}" has no revision number.`,
+        ),
+      );
     },
     updateScaling: (id, scaling, { idempotencyKey } = {}) =>
       omegaJson(deploymentRoutes.scaling(id), {

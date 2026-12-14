@@ -1221,7 +1221,9 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setScalingNotice("");
     try {
       const expectedGeneration =
-        deployment.scale?.generation ?? deployment.generation;
+        nextScaling.generation ??
+        deployment.scale?.generation ??
+        deployment.generation;
       const scalePayload = {
         min: nextScaling.minReplicas,
         max: nextScaling.maxReplicas,
