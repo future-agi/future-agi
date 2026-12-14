@@ -447,6 +447,9 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
         organization=org,
         name="__ui_guardrails__",
         encrypted_check_configs=blob,
+        # The check the credential was saved for: a stored credential is filled
+        # only into the destination it was saved with (same_destination).
+        checks=[{"name": "external_partner", "config": {}}],
     )
 
     for _ in range(2):

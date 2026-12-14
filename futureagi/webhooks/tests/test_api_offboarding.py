@@ -262,17 +262,18 @@ def test_wt18b_the_sweep_covers_bulk_updates_and_ownerless_endpoints(
     assert reconcile_org(organization.id) == []
 
 
-def test_an_account_deleted_with_its_organization_is_offboarded_elsewhere(
+def test_an_account_whose_home_organization_is_deleted_keeps_its_endpoints_elsewhere(
     organization, workspace, keys
 ):
-    """Deleting an org deletes its people (``User.organization`` CASCADE). A person whose home org is deleted, and
-    who is a member here, has their endpoints here turned off, and the deletion itself commits: the offboarding writes
-    no row for the org being deleted (its endpoints go with it), which would fail the commit on its foreign key.
+    """Deleting an org no longer deletes its people (``User.organization`` is
+    SET_NULL, accounts 0040): the account stays, with no home organization.
+    Its endpoints in the deleted org go with the org; its endpoints in an org
+    where it is still a member stay on, and nothing is offboarded there.
 
-    The person's home membership is removed first. FA's own ``member.removed`` audit
-    (``accounts/signals/membership_signals.py``, ``post_delete``) writes a row for the org of every membership
-    deleted, so today an org that still has memberships cannot be deleted at all: the same foreign key fails its
-    commit (a finding outside webhooks)."""
+    The person's home membership is removed first: FA's own ``member.removed``
+    audit (``accounts/signals/membership_signals.py``, ``post_delete``) writes a
+    row for the org of every membership deleted, which an org being deleted
+    could not keep."""
     from accounts.models.workspace import WorkspaceMembership
 
     home = Organization.objects.create(name="Home org")
@@ -294,11 +295,12 @@ def test_an_account_deleted_with_its_organization_is_offboarded_elsewhere(
     )
     here = make_endpoint(organization, workspace, name="here", owner=member)
     at_home = make_endpoint(home, None, name="at-home", owner=member)
+    before = _state(here.id)
     OrganizationMembership.no_workspace_objects.filter(
         user=member, organization=home
     ).delete()
     Organization.objects.filter(id=home.id).delete()
-    assert not User.objects.filter(id=member.id).exists()
+    member.refresh_from_db()
+    assert member.organization_id is None
     assert not Endpoint.objects.filter(id=at_home.id).exists()
-    assert _state(here.id) == ("disabled_manual", "creator_removed")
-    assert _off_entry(here.id).organization_id == organization.id
+    assert _state(here.id) == before

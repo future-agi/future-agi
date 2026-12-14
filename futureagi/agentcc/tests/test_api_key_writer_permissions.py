@@ -428,6 +428,10 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
         org_role=OrganizationRoles.ADMIN,
     )
     key = _make_org_key(organization)
+    # A member changes keys of their own; another user's, and a sync of the
+    # organization's keys, need an organization Owner or Admin.
+    AgentccAPIKey._base_manager.filter(id=key.id).update(user=member)
+    key.refresh_from_db()
     now = timezone.now()
     created = AgentccAPIKey(
         gateway_key_id=f"gw-created-{uuid.uuid4().hex[:8]}",
@@ -467,7 +471,7 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     revoke_resp = member_client.post(f"{API_KEYS_URL}{key.id}/revoke/")
     assert revoke_resp.status_code == status.HTTP_200_OK
     sync_resp = member_client.post(f"{API_KEYS_URL}sync/")
-    assert sync_resp.status_code == status.HTTP_200_OK
+    assert sync_resp.status_code == status.HTTP_403_FORBIDDEN
     delete_resp = member_client.delete(f"{API_KEYS_URL}{key.id}/")
     assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 

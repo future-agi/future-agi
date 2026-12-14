@@ -359,6 +359,10 @@ class TestAgentccAPIKeyWorkspaceScope:
             organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
         )
         key = scoped_keys["key_a"]
+        # A member changes only a key of their own; another user's needs an
+        # organization Owner or Admin.
+        AgentccAPIKey._base_manager.filter(id=key.id).update(user=member)
+        key.refresh_from_db()
         detail_url = f"{API_KEYS_URL}{key.id}/"
         mock_bridge.update_key.return_value = key
         mock_bridge.revoke_key.return_value = (key, False)
@@ -408,7 +412,9 @@ class TestAgentccAPIKeyWorkspaceScope:
         assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(key)
-        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
+        # The key is retired through the gateway bridge (mocked here),
+        # which deletes it once the gateway has revoked it.
+        mock_bridge.retire_key.assert_called_once_with(key)
 
 
 class TestAgentccAPIKeyNoWorkspaceRule:
@@ -650,6 +656,8 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         mock_bridge.revoke_key.assert_not_called()
 
         own_key = scoped_keys["key_a"]
+        AgentccAPIKey._base_manager.filter(id=own_key.id).update(user=member)
+        own_key.refresh_from_db()
         own_url = f"{API_KEYS_URL}{own_key.id}/"
         mock_bridge.update_key.return_value = own_key
         mock_bridge.revoke_key.return_value = (own_key, False)
@@ -668,7 +676,9 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         assert revoke_resp.json()["result"]["id"] == str(own_key.id)
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(own_key)
-        assert AgentccAPIKey._base_manager.get(id=own_key.id).deleted is True
+        # The key is retired through the gateway bridge (mocked here),
+        # which deletes it once the gateway has revoked it.
+        mock_bridge.retire_key.assert_called_once_with(own_key)
 
     def test_default_workspace_member_and_admin_switch_scoped_through_real_http(
         self, organization, workspace, two_workspaces, scoped_keys
