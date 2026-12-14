@@ -327,6 +327,11 @@ def aws_credential_kwargs(config, provider):
     if _normalized_provider(provider) == "bedrock":
         api_key = _saved_api_key(config)
         if is_filled_secret(api_key):
+            from model_hub.utils.bedrock_auth_guard import (
+                install_bedrock_bearer_auth_guard,
+            )
+
+            install_bedrock_bearer_auth_guard()
             kwargs = {"api_key": api_key}
             if is_filled_secret(config.get("aws_region_name")):
                 kwargs["aws_region_name"] = config["aws_region_name"]
