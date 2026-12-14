@@ -72405,6 +72405,12 @@
                             "$ref": "#/definitions/ApiErrorWithDetailsResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
                         "schema": {
@@ -73178,6 +73184,12 @@
                             "$ref": "#/definitions/ApiErrorWithDetailsResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
                         "schema": {
@@ -73222,6 +73234,12 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorWithDetailsResponse"
@@ -80537,6 +80555,73 @@
                 },
                 {
                     "name": "nudge_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/observability/": {
+            "put": {
+                "operationId": "simulate_api_harness-environments_observability",
+                "description": "Toggle observability or link a tracing project for this environment's own agent.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentObservabilityRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentDefinitionEditResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProductionProjectConflictResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -103036,6 +103121,12 @@
                             "$ref": "#/definitions/ObservabilityProvider"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -103067,6 +103158,12 @@
                             "$ref": "#/definitions/ObservabilityProvider"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -103085,6 +103182,12 @@
                 "responses": {
                     "204": {
                         "description": ""
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -189541,6 +189644,11 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "managed_by_environment": {
+                    "title": "Managed by environment",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "environments": {
                     "type": "array",
                     "items": {
@@ -222858,6 +222966,37 @@
                         "yes",
                         "no"
                     ]
+                }
+            }
+        },
+        "HarnessEnvironmentObservabilityRequest": {
+            "type": "object",
+            "properties": {
+                "observability_enabled": {
+                    "title": "Observability enabled",
+                    "type": "boolean"
+                },
+                "production_project_id": {
+                    "title": "Production project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "production_project_name": {
+                    "title": "Production project name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "reserve_project": {
+                    "title": "Reserve project",
+                    "type": "boolean",
+                    "default": false
+                },
+                "confirm_move": {
+                    "title": "Confirm move",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
