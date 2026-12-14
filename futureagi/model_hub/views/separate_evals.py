@@ -158,13 +158,15 @@ from model_hub.utils.eval_playground_call_context import (
     build_eval_playground_scenario_context,
 )
 from model_hub.utils.eval_playground_span_context import (
-    build_span_context as _build_span_context,
-)
-from model_hub.utils.eval_playground_span_context import (
+    TraceSpansUnavailable,
+    read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
+)
+from model_hub.utils.eval_playground_span_context import (
+    build_span_context as _build_span_context,
 )
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
@@ -7780,6 +7782,28 @@ def _playground_trace_and_spans(trace_id, org):
     return trace, spans
 
 
+def _additive_trace_usage_spans(spans: list[Any]) -> list[Any]:
+    """Return spans whose usage contributes to trace totals."""
+    from tracer.services.clickhouse.query_builders.trace_usage import (
+        repeated_usage_summary_ids,
+    )
+
+    repeated_ids = repeated_usage_summary_ids([vars(s) for s in spans])
+    additive: list[Any] = []
+    for span in spans:
+        attrs = (
+            getattr(span, "span_attributes", None)
+            or getattr(span, "attrs_string", None)
+            or {}
+        )
+        if attrs.get("fi.usage.contribution") == "none":
+            continue
+        if span.observation_type != "llm" and span.id in repeated_ids:
+            continue
+        additive.append(span)
+    return additive
+
+
 def _chspan_to_eval_playground_view(ch_span):
     """Build a span-shaped namespace that `_build_span_context` can consume.
 
@@ -7970,8 +7994,9 @@ class EvalPlayGroundAPIView(APIView):
                         # Aggregate all live spans; only the inline list is capped.
                         _span_count = len(_ch_spans)
                         _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                        _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
-                        _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
+                        _additive = _additive_trace_usage_spans(_ch_spans)
+                        _total_tokens = sum((s.total_tokens or 0) for s in _additive)
+                        _total_cost = sum((s.cost or 0.0) for s in _additive)
                         _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
                         _start_times = [s.start_time for s in _ch_spans if s.start_time]
                         _end_times = [s.end_time for s in _ch_spans if s.end_time]
@@ -8032,13 +8057,30 @@ class EvalPlayGroundAPIView(APIView):
                         # handed over without them, as its spans are. Set
                         # only once checked, so a failed check hands over no
                         # trace context at all.
+                        _trace_span_views = [
+                            _chspan_to_eval_playground_view(s) for s in _ch_spans
+                        ]
+                        _trace_memo: dict = {}
+                        _trace_evidence = read_trace_context_evidence(
+                            _t.id,
+                            _t.project_id,
+                            org,
+                            spans=_trace_span_views,
+                            trace_metadata=_built_trace_context.get("metadata"),
+                            memo=_trace_memo,
+                        )
                         trace_context = trace_context_for_run(
                             _built_trace_context,
-                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            _trace_span_views,
                             org,
+                            memo=_trace_memo,
+                            span_evidence=_trace_evidence,
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no trace context then
+                    logger.warning(
+                        "playground_trace_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -8188,10 +8230,12 @@ class EvalPlayGroundAPIView(APIView):
                     # whose run keeps no recordings, or of a trace another span
                     # of which is, are read without them and with no URL at
                     # all: a path to one of their recordings reads as not
-                    # found. The decision here comes from the spans; unlike
-                    # the span id path above (``span_for_run``), a link held
-                    # only in the trace row's own metadata is not read, and
-                    # the trace row's own fields are served as they are.
+                    # found. Each trace is decided by its spans, by every
+                    # stored row of it (superseded and deleted versions
+                    # included) and by the trace row's own metadata, as the
+                    # trace id path above decides its trace context; the
+                    # trace row's own fields are served as they are. A failed
+                    # evidence read hands nothing over.
                     with span_recordings_withheld(org):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
@@ -8200,6 +8244,14 @@ class EvalPlayGroundAPIView(APIView):
                         )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except TraceSpansUnavailable as _unavailable:
+                    logger.warning(
+                        "playground_session_mapping_recordings_unavailable",
+                        error_type=type(_unavailable).__name__,
+                    )
+                    return self._gm.bad_request(
+                        f"Session {_session_id} could not be read"
+                    )
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={

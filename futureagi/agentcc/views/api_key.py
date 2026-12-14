@@ -6,7 +6,10 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
-from agentcc.permissions import CanManageGatewayAPIKeys
+from agentcc.permissions import (
+    CanManageGatewayAPIKeys,
+    GatewaySettingsWritePermissionMixin,
+)
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
@@ -25,18 +28,20 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccAPIKeyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated, CanManageGatewayAPIKeys]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        permissions = list(super().get_permissions())
         if self.action == "create":
             # A session support started for the user may not mint a gateway key.
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         """The organization's API keys visible to this request's workspace.

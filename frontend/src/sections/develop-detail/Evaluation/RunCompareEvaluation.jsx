@@ -1,4 +1,5 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import EvaluationTypes from "../Common/EvaluationType/EvaluationTypes";
@@ -12,7 +13,6 @@ import { enqueueSnackbar } from "notistack";
 import logger from "src/utils/logger";
 import { useGetJsonColumnSchema } from "src/api/develop/develop-detail";
 import { isMappingPath } from "src/sections/evals/utils/evalMappingPath";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 const RunEvaluationChild = ({
   onClose,
   allColumns,
@@ -276,13 +276,10 @@ const RunCompareEvaluation = ({
   const handleCancelClose = () => {
     setConfirmationModalOpen(false);
   };
-
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleClose}
       variant="persistent"
       PaperProps={{
@@ -338,7 +335,7 @@ const RunCompareEvaluation = ({
         title="Confirm Action"
         message="Are you sure you want to proceed?"
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

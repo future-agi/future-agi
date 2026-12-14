@@ -694,12 +694,12 @@ def test_the_explorer_reads_a_trace_marked_only_in_another_spans_resources(
     )
     withheld = fetch()
 
-    assert sent == ["resource_mark", "probe", "evidence"]
+    assert sent == ["probe", "evidence"]
     assert withheld is not None
     assert withheld["span_attributes"]["call.status"] == "ended"
     _assert_strict("explorer.withheld", _text(withheld))
 
-    # The unmarked twin: the probe alone, and the span as stored.
+    # The unmarked twin: unconditional trace-evidence probe + read, and the span as stored.
     fetch, sent = _explorer_span_in_trace(
         organization,
         workspace,
@@ -709,7 +709,7 @@ def test_the_explorer_reads_a_trace_marked_only_in_another_spans_resources(
     )
     served = fetch()
 
-    assert sent == ["resource_mark"]
+    assert sent == ["probe", "evidence"]
     assert served is not None
     assert served["span_attributes"]["recording_url"] == RECORDING_URL
     assert RECORDING_URL in served["input"]
@@ -737,7 +737,7 @@ def test_the_explorer_serves_no_span_where_the_resource_mark_probe_fails(
     assert fetch() is None
     with pytest.raises(SpanReadUnavailable):
         fetch(raise_unavailable=True)
-    assert sent == ["resource_mark", "resource_mark"]
+    assert sent == ["probe", "probe"]
 
 
 # --- The span gate -----------------------------------------------------------
