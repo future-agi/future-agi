@@ -1,5 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SourceReviewPanel from "../SourceReviewPanel";
 import { sourceReviewKey } from "src/api/simulate-environments/sourceImports";
@@ -26,6 +30,25 @@ const repair = {
   revision: 2,
   draft_digest: preview.draft_digest,
   preview,
+};
+const privateText = {
+  ...repair,
+  preview: {
+    ...preview,
+    sources: [
+      {
+        pin: { source_id: "private", role: "reference" },
+        filename: "Requests.txt",
+      },
+    ],
+    diagnostics: [
+      {
+        code: "source_privacy_unresolved",
+        severity: "blocking",
+        span: { source_id: "private", page: 3 },
+      },
+    ],
+  },
 };
 const policyId = "src_3bdd:page:1:statement";
 const orderRule = "Responses must include “order number”";
@@ -64,6 +87,7 @@ const policyPreview = {
 let serverReview;
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   serverReview = repair;
   api.get.mockReset().mockImplementation(async () => ({ data: serverReview }));
   api.post.mockReset();
@@ -122,7 +146,9 @@ describe("Prebuild source review", () => {
     expect(
       screen.queryByRole("combobox", { name: "Identify records by" }),
     ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Prepare again" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Prepare again|Apply/ }),
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Cancel review" })).toBeEnabled();
   });
 
@@ -171,7 +197,7 @@ describe("Prebuild source review", () => {
     fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
       key: "Escape",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     const approve = await screen.findByRole("button", {
       name: "Approve sources and start build",
     });
@@ -493,21 +519,43 @@ describe("Prebuild source review", () => {
     ["Replace (suggested)", "synthetic_text_sources"],
     ["Remove personal details", "redact_text_sources"],
   ])("repairs a flagged text source with %s", async (label, field) => {
+    serverReview = privateText;
+    api.post.mockResolvedValue({
+      data: { ...serverReview, state: "ready", revision: 3 },
+    });
+    mount();
+    expect(await screen.findByText("Personal data, your choice")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: label }));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    await screen.findByRole("button", {
+      name: "Approve sources and start build",
+    });
+    expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
+      expected_revision: 2,
+      idempotency_key: expect.any(String),
+      [field]: ["private"],
+    });
+  });
+
+  it("picks the suggested choice for every flagged file and applies them all with one button", async () => {
     serverReview = {
-      ...repair,
+      ...privateText,
       preview: {
-        ...preview,
+        ...privateText.preview,
         sources: [
+          ...privateText.preview.sources,
           {
-            pin: { source_id: "private", role: "reference" },
-            filename: "Requests.txt",
+            pin: { source_id: "faq", role: "reference" },
+            filename: "FAQ.txt",
           },
         ],
         diagnostics: [
+          ...privateText.preview.diagnostics,
           {
             code: "source_privacy_unresolved",
             severity: "blocking",
-            span: { source_id: "private", page: 3 },
+            span: { source_id: "faq", page: 1 },
           },
         ],
       },
@@ -516,22 +564,139 @@ describe("Prebuild source review", () => {
       data: { ...serverReview, state: "ready", revision: 3 },
     });
     mount();
-    expect(await screen.findByText(/detected on page 3/)).toBeVisible();
-    expect(screen.getByText("Personal data, your choice")).toBeVisible();
-    fireEvent.click(screen.getByRole("radio", { name: label }));
-    expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Apply personal data choice for Requests.txt",
+    const replaced = await screen.findAllByRole("radio", {
+      name: "Replace (suggested)",
+    });
+    expect(replaced).toHaveLength(2);
+    replaced.forEach((radio) => expect(radio).toBeChecked());
+    expect(
+      screen.queryByRole("button", { name: /Apply personal data choice/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getAllByRole("radio", { name: "Keep" })[1]);
+    const apply = screen.getByRole("button", { name: "Apply 2 fixes" });
+    expect(screen.getByText(/can't be changed in this review/)).toBeVisible();
+    fireEvent.click(apply);
+    await vi.waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
+        expected_revision: 2,
+        idempotency_key: expect.any(String),
+        synthetic_text_sources: ["private"],
+        keep_text_sources: ["faq"],
       }),
     );
-    await screen.findByRole("button", {
-      name: "Approve sources and start build",
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what was detected and what each choice does folded away until asked", async () => {
+    serverReview = privateText;
+    mount();
+    const about = await screen.findByRole("button", {
+      name: "About these choices",
     });
-    expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
-      expected_revision: 2,
-      idempotency_key: expect.any(String),
-      [field]: ["private"],
+    expect(screen.queryByText(/detected on page 3/)).toBeNull();
+    fireEvent.click(about);
+    expect(await screen.findByText(/detected on page 3/)).toBeVisible();
+    expect(
+      screen.getByText(
+        "Emails and phone numbers are swapped for made-up ones.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("brings back a changed choice after a reload", async () => {
+    serverReview = privateText;
+    const first = mount();
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    first.unmount();
+    mount();
+    expect(await screen.findByRole("radio", { name: "Keep" })).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: "Replace (suggested)" }),
+    ).not.toBeChecked();
+  });
+
+  it("keeps Apply busy and the old preview on screen while the sources are read again", async () => {
+    let answer;
+    api.post.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    mount();
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    const busy = () => {
+      expect(
+        screen.getByRole("button", { name: /Applying fixes/ }),
+      ).toBeDisabled();
+      expect(screen.getByText("orders.csv")).toBeInTheDocument();
+      expect(
+        screen.getByText("Reading the sources again with your changes…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Reading sources…")).toBeNull();
+    };
+    busy();
+    // The answer remounts the review; its "reading" state keeps the button busy.
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    serverReview = { ...repair, state: "reading", revision: 3 };
+    answer({ data: serverReview });
+    // The reading review hides the column controls once it has remounted.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: "Identify records by" }),
+      ).toBeNull(),
+    );
+    busy();
+  });
+
+  it("forgets Apply once its answer skips reading, so a later read isn't the button's", async () => {
+    api.post.mockImplementationOnce(async () => {
+      serverReview = { ...repair, revision: 3 };
+      return { data: serverReview };
+    });
+    mount();
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
+    try {
+      act(() => focusManager.setFocused(false));
+      serverReview = { ...repair, state: "reading", revision: 4 };
+      // Coming back to the tab refetches; the review is now being read for another reason.
+      act(() => focusManager.setFocused(true));
+      expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("a personal data Apply keeps its button busy while the files are read again", async () => {
+    serverReview = privateText;
+    api.post.mockImplementationOnce(async () => {
+      serverReview = { ...privateText, state: "reading", revision: 3 };
+      return { data: serverReview };
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.getByText("Reading the sources again with your changes…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Applying fixes/ }),
+      ).toBeDisabled();
+      expect(screen.queryByText("Reading sources…")).toBeNull();
     });
   });
 
@@ -585,8 +750,21 @@ describe("Prebuild source review", () => {
     expect(await screen.findByText(/3 empty columns/)).toBeVisible();
     expect(screen.getByText(/Suggested: order_id/)).toBeVisible();
     expect(screen.queryByText("source schema needs repair")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Treat all 3/ }));
-    expect(screen.getByRole("button", { name: "Prepare again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Apply 1 fix" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    await vi.waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(`${path}reprepare/`, {
+        expected_revision: 2,
+        idempotency_key: expect.any(String),
+        schema_repairs: [
+          {
+            source_id: "orders",
+            text_fields: dates,
+            identity_fields: ["order_id"],
+          },
+        ],
+      }),
+    );
   });
   it("changes the destination of the same ready review without allowing acceptance of old mappings", async () => {
     serverReview = {
@@ -747,6 +925,98 @@ describe("Prebuild source review", () => {
       api.post.mock.calls[0][1].decisions.record_reviews[0].personal_data_mode,
     ).toBe("keep");
   });
+  it("recomputes personal data modes after reprepare and blocks accept until every flagged file has Keep or Replace", async () => {
+    const onAcceptable = vi.fn();
+    serverReview = repair;
+    api.post.mockImplementationOnce(async () => {
+      serverReview = {
+        ...repair,
+        state: "ready",
+        revision: 2,
+        draft_digest: "sha256:after-repair",
+        preview: {
+          ...preview,
+          draft_digest: "sha256:after-repair",
+          sources: [
+            {
+              ...preview.sources[0],
+              fields: [
+                { source_field: "order_id" },
+                { source_field: "email", personal_data_suspected: true },
+              ],
+            },
+          ],
+          proposals: {
+            field_mappings: [
+              {
+                source_id: "orders",
+                mapping: {
+                  source_field: "order_id",
+                  target_field: "order_id",
+                  is_stable_id: true,
+                },
+              },
+              {
+                source_id: "orders",
+                mapping: {
+                  source_field: "email",
+                  target_field: "email",
+                },
+              },
+            ],
+          },
+        },
+      };
+      return { data: serverReview };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          defaultPersonalDataMode="none"
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    expect(
+      await screen.findByRole("radio", { name: "Keep" }),
+    ).toBeInTheDocument();
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({
+      state: "ready",
+      ready: false,
+      body: null,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Keep" }));
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({
+      state: "ready",
+      ready: true,
+      body: {
+        decisions: {
+          record_reviews: [
+            expect.objectContaining({
+              source_id: "orders",
+              personal_data_mode: "keep",
+            }),
+          ],
+        },
+      },
+    });
+  });
+
   it("keeps clipped policy wording as a reference passage without a tick", async () => {
     const text = "The response must contain " + "X".repeat(1974);
     serverReview = {
@@ -780,5 +1050,86 @@ describe("Prebuild source review", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Responses must include “X”" }),
     ).toBeNull();
+  });
+
+  it("keeps a personal data Keep choice across remounts in sessionStorage", async () => {
+    serverReview = {
+      ...repair,
+      state: "ready",
+      preview: {
+        ...preview,
+        sources: [
+          {
+            ...preview.sources[0],
+            fields: [
+              { source_field: "order_id" },
+              { source_field: "email", personal_data_suspected: true },
+            ],
+          },
+        ],
+        proposals: {
+          field_mappings: [
+            {
+              source_id: "orders",
+              mapping: {
+                source_field: "order_id",
+                target_field: "order_id",
+                is_stable_id: true,
+              },
+            },
+            {
+              source_id: "orders",
+              mapping: {
+                source_field: "email",
+                target_field: "email",
+              },
+            },
+          ],
+        },
+      },
+    };
+    const first = mount(undefined, undefined, false, "none");
+    fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
+    expect(screen.getByRole("radio", { name: "Keep" })).toBeChecked();
+
+    first.unmount();
+    mount(undefined, undefined, false, "none");
+
+    expect(await screen.findByRole("radio", { name: "Keep" })).toBeChecked();
+  });
+
+  it("hides the repair button when no fixes are chosen and uses an outlined approve button while changing tables", async () => {
+    serverReview = {
+      ...repair,
+      state: "ready",
+      scope: {
+        ...repair.scope,
+        kind: "environment",
+        target_table: "customers",
+      },
+      preview: {
+        ...preview,
+        destination_tables: ["customers", "orders"],
+        suggested_target_table: "orders",
+      },
+    };
+    mount();
+    const approve = await screen.findByRole("button", {
+      name: /Add \d+ changes?/,
+    });
+    expect(approve).toHaveClass("MuiButton-contained");
+    expect(
+      screen.queryByRole("button", { name: /Prepare again|Apply/ }),
+    ).toBeNull();
+
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "Scenario data table" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "orders" }));
+
+    expect(
+      screen.getByRole("button", { name: "Prepare for this table" }),
+    ).toHaveClass("MuiButton-contained");
+    expect(approve).toHaveClass("MuiButton-outlined");
   });
 });

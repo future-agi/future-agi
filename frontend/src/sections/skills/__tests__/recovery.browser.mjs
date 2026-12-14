@@ -18,6 +18,7 @@ export const useSkillsSpendPolicy = () => ({ data: { revision: 0, enabled: false
 export const useUpdateSkillsSpendPolicy = () => ({ mutateAsync: async (input) => input });
 export const getSkillErrorCode = (error) => error.code;
 export const useSaveSkillDraft = () => ({ mutateAsync: async (draft) => ({ ...draft, revision: draft.revision + 1 }) });
+export const useSkillsLimits = () => ({ data: undefined });
 `;
 const entry = `
 import React from 'react';

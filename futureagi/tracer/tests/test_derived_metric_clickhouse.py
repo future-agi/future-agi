@@ -4,10 +4,13 @@ DERIVED_METRIC_TEST_CHDB=1 runs the same plans in embedded ClickHouse (no Docker
 The default native path uses the repository's test-sidecar mutation guard.
 """
 
+import atexit
 import json
+import logging
 import os
 import re
 from collections import Counter
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +28,7 @@ from tracer.services.derived_metrics.queries import (
 )
 
 SCHEMA = Path(__file__).parents[1] / "services" / "clickhouse" / "v2" / "schema"
+logger = logging.getLogger(__name__)
 
 
 class EmbeddedClient:
@@ -64,6 +68,158 @@ class EmbeddedClient:
         return (rows, columns) if with_column_types else rows
 
 
+_VIEW_ENGINES = frozenset({"View", "MaterializedView", "LiveView", "WindowView"})
+
+
+class _WorkerMetricCHPool:
+    """Reuse one owned ClickHouse database per xdist worker with strict reset.
+
+    Each test gets a fresh native client connection (no leaked session settings).
+    At teardown, the pool checks ``system.tables`` and ``system.mutations``:
+    - Unchanged schema & no pending mutations: re-enables merges and runs
+      ``TRUNCATE TABLE ... SYNC`` on tables with active parts (~5 ms vs ~2 s
+      per CREATE/DROP DATABASE + DDL replay).
+    - Any DDL change, extra/dropped table or view, pending mutation, or reset
+      error marks the database dirty so the next test recreates it cleanly.
+    """
+
+    def __init__(self, *, client_factory=None):
+        self._client_factory = client_factory
+        self._database: str | None = None
+        self._env_sig: tuple[str, ...] | None = None
+        self._baseline_schema: tuple[tuple[str, str, str], ...] = ()
+        self._truncatable_tables: tuple[str, ...] = ()
+        self._dirty = False
+        self._atexit_registered = False
+
+    def _open_client(self, **kwargs):
+        if self._client_factory is not None:
+            return self._client_factory(**kwargs)
+        from conftest import _ch_test_native_client
+
+        return _ch_test_native_client(**kwargs)
+
+    @staticmethod
+    def _current_env_sig() -> tuple[str, ...]:
+        return (
+            os.environ.get("CH25_HOST", ""),
+            os.environ.get("FI_CH_TEST_SIDECAR_NATIVE_PORT", ""),
+            os.environ.get("CH25_USER", ""),
+            os.environ.get("CH_USERNAME", ""),
+        )
+
+    @staticmethod
+    def _read_schema(client) -> tuple[tuple[str, str, str], ...]:
+        rows = client.execute(
+            "SELECT name, engine, create_table_query FROM system.tables "
+            "WHERE database = currentDatabase() ORDER BY name"
+        )
+        return tuple((str(name), str(engine), str(ddl)) for name, engine, ddl in rows)
+
+    def _drop_current(self) -> None:
+        if self._database is None:
+            return
+        database = self._database
+        self._database = None
+        self._baseline_schema = ()
+        self._truncatable_tables = ()
+        self._dirty = False
+        try:
+            with self._open_client(owned_database=database) as admin:
+                admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+        except Exception as exc:
+            logger.warning("Failed to drop reusable metric_ch DB %s: %s", database, exc)
+
+    def _ensure_ready(self) -> str:
+        env_sig = self._current_env_sig()
+        if self._database is not None and (self._dirty or self._env_sig != env_sig):
+            self._drop_current()
+        if self._database is None:
+            database = f"test_urgent_metrics_{uuid4().hex}"
+            with self._open_client(owned_database=database) as admin:
+                admin.execute(f"CREATE DATABASE {database}")
+            try:
+                with self._open_client(database=database) as init_client:
+                    _apply_metric_schema(init_client)
+                    schema = self._read_schema(init_client)
+            except BaseException:
+                try:
+                    with self._open_client(owned_database=database) as admin:
+                        admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to clean up half-initialized metric_ch DB %s: %s",
+                        database,
+                        exc,
+                    )
+                raise
+            self._database = database
+            self._env_sig = env_sig
+            self._baseline_schema = schema
+            self._truncatable_tables = tuple(
+                name for name, engine, _ in schema if engine not in _VIEW_ENGINES
+            )
+            self._dirty = False
+            if not self._atexit_registered and self._client_factory is None:
+                atexit.register(self.close)
+                self._atexit_registered = True
+        return self._database
+
+    def _reset_or_mark_dirty(self) -> None:
+        if self._database is None or self._dirty:
+            return
+        try:
+            with self._open_client(database=self._database) as admin:
+                if self._read_schema(admin) != self._baseline_schema:
+                    self._dirty = True
+                    return
+                pending = admin.execute(
+                    "SELECT count() FROM system.mutations "
+                    "WHERE database = currentDatabase() AND is_done = 0"
+                )
+                if pending and int(pending[0][0]) > 0:
+                    self._dirty = True
+                    return
+                active_tables = [
+                    str(row[0])
+                    for row in admin.execute(
+                        "SELECT DISTINCT table FROM system.parts "
+                        "WHERE database = currentDatabase() AND active"
+                    )
+                ]
+                allowed = set(self._truncatable_tables)
+                if any(table not in allowed for table in active_tables):
+                    self._dirty = True
+                    return
+                for table in self._truncatable_tables:
+                    admin.execute(f"SYSTEM START MERGES `{table}`")
+                for table in active_tables:
+                    admin.execute(f"TRUNCATE TABLE `{table}` SYNC")
+        except Exception as exc:
+            logger.debug(
+                "Marking reusable metric_ch DB %s dirty after reset error: %s",
+                self._database,
+                exc,
+            )
+            self._dirty = True
+
+    @contextmanager
+    def acquire(self):
+        database = self._ensure_ready()
+        try:
+            with self._open_client(database=database) as client:
+                client.server_enforced_readonly = False
+                yield client
+        finally:
+            self._reset_or_mark_dirty()
+
+    def close(self) -> None:
+        self._drop_current()
+
+
+_WORKER_CH_POOL = _WorkerMetricCHPool()
+
+
 @pytest.fixture
 def metric_ch(tmp_path, settings):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
@@ -78,17 +234,11 @@ def metric_ch(tmp_path, settings):
         finally:
             session.close()
     else:
-        from conftest import _ch_test_native_client, _ch_test_owned_database
-
-        with (
-            _ch_test_owned_database("test_urgent_metrics_") as database,
-            _ch_test_native_client(database=database) as client,
-        ):
-            client.server_enforced_readonly = False
-            yield from _schema_client(client)
+        with _WORKER_CH_POOL.acquire() as client:
+            yield client
 
 
-def _schema_client(client):
+def _apply_metric_schema(client):
     # Minimal physical source fixture: column types mirror spans and eval logger
     # v2. Deployment schema application is covered separately, not implied here.
     client.execute("""CREATE TABLE spans (
@@ -118,6 +268,10 @@ def _schema_client(client):
     ]:
         for statement in split_statements((SCHEMA / filename).read_text()):
             client.execute(statement)
+
+
+def _schema_client(client):
+    _apply_metric_schema(client)
     yield client
 
 
@@ -1406,3 +1560,156 @@ def test_session_measures_skip_spans_that_reported_nothing(metric_ch):
     )[0]
     assert float(latest["value"]) == pytest.approx(2)
     assert int(latest["valid_count"]) == 1 and int(latest["missing_count"]) == 1
+
+
+def test_query_settings_legacy_analyzer_matches_new_analyzer(metric_ch):
+    """QUERY_SETTINGS runs with enable_analyzer=0 and JIT off, matching enable_analyzer=1."""
+    assert QUERY_SETTINGS["enable_analyzer"] == 0
+    assert QUERY_SETTINGS["compile_expressions"] == 0
+    assert QUERY_SETTINGS["compile_aggregate_expressions"] == 0
+    assert QUERY_SETTINGS["compile_sort_description"] == 0
+
+    scope = Scope(uuid4(), uuid4(), uuid4())
+    now = datetime.now(UTC).replace(microsecond=0)
+    at = now - timedelta(hours=1)
+    configs = [uuid4(), uuid4()]
+    sessions = [uuid4(), uuid4(), uuid4()]
+    user = uuid4()
+    for idx, (session_id, cohort, resolved, escalated, prob) in enumerate(
+        [
+            (sessions[0], "west", 1.0, 0.0, 0.5),
+            (sessions[1], "west", 0.0, 1.0, 0.25),
+            (sessions[2], "east", 1.0, 0.0, 1.0),
+        ]
+    ):
+        seed_span(
+            metric_ch,
+            scope,
+            f"parity-{idx}",
+            session_id,
+            user,
+            at,
+            resolved=int(resolved),
+            escalated=int(escalated),
+            cohort=cohort,
+        )
+        seed_eval(metric_ch, configs[0], session_id, at, resolved, prob)
+        seed_eval(metric_ch, configs[1], session_id, at, escalated, prob)
+
+    cases = [
+        (recipe(), "overall"),
+        (recipe(), "cohort"),
+        (recipe(configs=configs, weighting="inverse_probability"), "overall"),
+        (recipe(configs=configs, weighting="inverse_probability"), "cohort"),
+    ]
+    for definition, rollup in cases:
+        query, params = snapshot_select(
+            definition, scope, now - timedelta(days=1), now, now, [], ""
+        )
+        formula = compile_formula(
+            definition.formula, [item["alias"] for item in definition.inputs]
+        )
+        sql = aggregate_select(query, formula, rollup=rollup)
+        bound = {**params, **formula.parameters}
+        legacy_rows, legacy_cols = metric_ch.execute(
+            sql, bound, with_column_types=True, settings=QUERY_SETTINGS
+        )
+        new_rows, new_cols = metric_ch.execute(
+            sql,
+            bound,
+            with_column_types=True,
+            settings={**QUERY_SETTINGS, "enable_analyzer": 1},
+        )
+        assert legacy_cols == new_cols
+        col_names = [col[0] for col in legacy_cols]
+        legacy_dicts = sorted(
+            (dict(zip(col_names, row, strict=True)) for row in legacy_rows),
+            key=lambda item: str(item.get("group_key", "")),
+        )
+        new_dicts = sorted(
+            (dict(zip(col_names, row, strict=True)) for row in new_rows),
+            key=lambda item: str(item.get("group_key", "")),
+        )
+        assert legacy_dicts and len(legacy_dicts) == len(new_dicts)
+        for left, right in zip(legacy_dicts, new_dicts, strict=True):
+            for col in col_names:
+                lval, rval = left[col], right[col]
+                if isinstance(lval, float) and isinstance(rval, float):
+                    assert lval == pytest.approx(rval, nan_ok=True)
+                else:
+                    assert lval == rval
+
+
+def test_worker_metric_ch_pool_resets_clean_tables_and_rebuilds_on_ddl_drift():
+    """Unit check: clean tests reuse the worker DB; DDL changes force a fresh DB."""
+    baseline = [
+        ("derived_metric_inputs", "MergeTree", "CREATE TABLE derived_metric_inputs"),
+        ("derived_metrics", "View", "CREATE VIEW derived_metrics"),
+        ("spans", "ReplacingMergeTree", "CREATE TABLE spans"),
+    ]
+    state = {
+        "creates": [],
+        "drops": [],
+        "truncates": [],
+        "starts": [],
+        "schema": list(baseline),
+        "active_parts": [("spans",)],
+        "pending_mutations": [(0,)],
+    }
+
+    class FakeClient:
+        server_enforced_readonly = True
+
+        def execute(self, sql):
+            if sql.startswith("CREATE DATABASE "):
+                state["creates"].append(sql.split()[-1])
+                return []
+            if sql.startswith("DROP DATABASE IF EXISTS "):
+                state["drops"].append(sql.split()[4])
+                return []
+            if "FROM system.tables" in sql:
+                return list(state["schema"])
+            if "FROM system.mutations" in sql:
+                return list(state["pending_mutations"])
+            if "FROM system.parts" in sql:
+                return list(state["active_parts"])
+            if sql.startswith("SYSTEM START MERGES "):
+                state["starts"].append(sql)
+                return []
+            if sql.startswith("TRUNCATE TABLE "):
+                state["truncates"].append(sql)
+                return []
+            return []
+
+    @contextmanager
+    def factory(**_kwargs):
+        yield FakeClient()
+
+    pool = _WorkerMetricCHPool(client_factory=factory)
+    try:
+        # Test 1: clean run -> creates 1 DB, truncates only active table 'spans'.
+        with pool.acquire() as client:
+            assert client.server_enforced_readonly is False
+        assert len(state["creates"]) == 1
+        assert state["drops"] == []
+        assert state["truncates"] == ["TRUNCATE TABLE `spans` SYNC"]
+        assert len(state["starts"]) == 2
+
+        # Test 2: reuses the SAME DB, then mutates DDL (drops a view).
+        state["truncates"].clear()
+        with pool.acquire():
+            state["schema"] = [row for row in baseline if row[0] != "derived_metrics"]
+        assert len(state["creates"]) == 1
+        assert state["truncates"] == []
+        assert pool._dirty is True
+
+        # Test 3: dirty flag forces drop + fresh CREATE DATABASE cleanly.
+        state["schema"] = list(baseline)
+        with pool.acquire():
+            pass
+        assert len(state["drops"]) == 1
+        assert len(state["creates"]) == 2
+        assert state["drops"][0] == state["creates"][0]
+    finally:
+        pool.close()
+    assert len(state["drops"]) == 2

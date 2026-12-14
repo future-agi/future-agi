@@ -281,10 +281,10 @@ func TestInsertUnencodableDeadLetterWriteFails(t *testing.T) {
 			if strings.Contains(log, `"event":"chwriter_row_unencodable"`) {
 				t.Errorf("log %s claims the row was dead-lettered", log)
 			}
-			// Ids, columns and the write's error only: no field could hold a
-			// value of the row.
+			// Ids, columns, row counts and the write's error only: no field
+			// could hold a value of the row.
 			allowed := map[string]bool{"time": true, "level": true, "msg": true, "event": true, "table": true,
-				"trace_id": true, "span_id": true, "columns": true, "err": true, "suppressed": true}
+				"trace_id": true, "span_id": true, "columns": true, "err": true, "suppressed": true, "rows": true}
 			for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
 				var m map[string]any
 				if err := json.Unmarshal([]byte(line), &m); err != nil {

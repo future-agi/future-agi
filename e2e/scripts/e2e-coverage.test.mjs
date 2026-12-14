@@ -455,6 +455,23 @@ test("Skills has its own catalog prefix and uncovered-feature signal", () => {
   ]);
 });
 
+test("the Insights hub has its own area and a catalog prefix the flow id pattern accepts", () => {
+  assert.equal(FE_AREA["insights-hub"], "insights-hub");
+  assert.equal(AREA_OF_E2E_DIR["insights-hub"], "INSIGHTSHUB");
+  assert.match(`${AREA_OF_E2E_DIR["insights-hub"]}-E2E-001`, /^[A-Z]+-E2E-\d{3}$/);
+  assert.deepEqual(
+    classifyPath("frontend/src/sections/insights-hub/InsightsHubPage.jsx"),
+    { cls: "B2", area: "insights-hub" },
+  );
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/insights-hub/InsightsHubPage.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["insights-hub"]), [
+    "feat: PR in area insights-hub, which has no flows",
+  ]);
+});
+
 test("detectNewSurface fires on feat title in an area with no flows", () => {
   const signals = detectNewSurface(
     {

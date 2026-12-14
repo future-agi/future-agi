@@ -95,6 +95,7 @@ def test_readiness_takes_the_pairing_and_selection(registry):
         "environment_version_id",
         "suite_version_id",
         "keys",
+        "exclude_keys",
         "trials",
     }
 
@@ -150,7 +151,10 @@ def test_readiness_for_many_scenarios_and_its_cases(registry):
     cases = registry.get("list_environment_readiness_cases")
     records = registry.get("get_scenario_records")
 
-    assert "scenario_ids" in selection.input_schema["required"]
+    # Either list selects; with neither, the whole suite.
+    assert {"scenario_ids", "exclude_scenario_ids"} <= set(
+        selection.input_schema["properties"]
+    )
     assert {"bucket", "row", "cursor", "keys"} <= set(
         cases.request["parameters"]["query"]
     )

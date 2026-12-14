@@ -90,8 +90,9 @@ class Case:
         return da.decide(self.pr, self.reviews, self.events, self.edit_map(), self.permissions, APPROVER, tight, self.scan)
 
 
-def run_main(case, mode="devflow", extra=(), author_permission="write"):
-    """(exit code, gh calls, the decisions main() printed) with a fake gh."""
+def run_main(case, mode="devflow", extra=(), author_permission="write", trusted=None):
+    """(exit code, gh calls, the decisions main() printed) with a fake gh.
+    `trusted` is AUTO_APPROVE_LOGINS; None leaves it unset."""
     calls, printed, reads = [], [], []
     real_gh = da.gh
 
@@ -135,9 +136,13 @@ def run_main(case, mode="devflow", extra=(), author_permission="write"):
 
     da.gh = fake
     da.print = lambda *a, **k: printed.append(" ".join(map(str, a)))
-    env = {"DEVFLOW_APPROVER_BOT": APPROVER}
+    env = {"DEVFLOW_APPROVER_BOT": APPROVER, "AUTO_APPROVE_LOGINS": trusted}
     saved = {k: da.os.environ.get(k) for k in env}
-    da.os.environ.update(env)
+    for k, v in env.items():
+        if v is None:
+            da.os.environ.pop(k, None)
+        else:
+            da.os.environ[k] = v
     try:
         code = da.main(["--repo", REPO, *(extra or ["--pr", "1"]), "--mode", mode])
     finally:
@@ -176,6 +181,36 @@ class DecideTests(unittest.TestCase):
                 case = Case()
                 case.pr[key] = value
                 self.check(case, "skip", reason)
+
+    def test_a_batch_train_rollup_is_skipped_and_its_approval_kept(self):
+        # The approver App's approval of a rollup (devflow_train.py
+        # approve-rollup) carries no devflow verdict: a wait here would
+        # withdraw it. Only the train App's authorship marks a rollup.
+        case = Case()
+        case.reviews.append({**review(), "id": 9, "user": {"login": APPROVER}, "state": "APPROVED", "body": "ok"})
+        case.pr["user"] = {"login": "futureagi-devflow-train[bot]", "type": "Bot"}
+        case.pr["head"]["ref"] = "chore/devflow-train-20261207-1-2-3"
+        case.pr["labels"].append({"name": "devflow:rollup"})
+        out = self.check(case, "skip", "rollup")
+        self.assertEqual(out["withdraw"], [])
+
+    def test_a_writer_cannot_dress_a_pull_request_as_a_rollup(self):
+        # The label and the branch prefix are any writer's to set: with them,
+        # needs-human must still withdraw the approver App's approval.
+        for user in (
+            {"login": "author", "type": "User"},
+            {"login": "futureagi-devflow-train", "type": "User"},  # a person renamed to it
+            {"login": "futureagi-devflow-train[bot]", "type": "User"},
+            {"login": "other-app[bot]", "type": "Bot"},
+        ):
+            with self.subTest(user=user):
+                case = Case()
+                case.reviews.append({**review(), "id": 9, "user": {"login": APPROVER}, "state": "APPROVED", "body": "ok"})
+                case.pr["user"] = user
+                case.pr["head"]["ref"] = "chore/devflow-train-20261207-1-2-3"
+                case.pr["labels"] += [{"name": "devflow:rollup"}, {"name": "needs-human"}]
+                out = self.check(case, "wait", "needs-human")
+                self.assertEqual(out["withdraw"], [9])
 
     def test_draft_retarget_needs_human_and_hold_wait(self):
         for change, reason in [
@@ -530,6 +565,51 @@ class MainTests(unittest.TestCase):
                 posted = writes(run_main(case, author_permission=author_permission)[1])
                 self.assertEqual([p[3] for p in posted], [f"repos/{REPO}/pulls/1/reviews/{bot['id']}/dismissals"])
 
+    def kept(self, body, author_permission, trusted, editors=(), base="dev"):
+        """The ids a wait withdraws when the approver's only review has `body`."""
+        case = Case()
+        case.events = []
+        case.pr["base"]["ref"] = base
+        bot = review(APPROVER, state="APPROVED", body=body)
+        case.reviews = [bot]
+        case.edits = {bot["id"]: list(editors)}
+        code, calls, decisions = run_main(case, author_permission=author_permission, trusted=trusted)
+        self.assertEqual((code, decisions[0]["action"]), (0, "wait"))
+        withdrawn = [p[3] for p in writes(calls)]
+        self.assertEqual(withdrawn, [f"repos/{REPO}/pulls/1/reviews/{i}/dismissals" for i in decisions[0]["withdraw"]])
+        return decisions[0]["withdraw"] == []
+
+    def test_a_wait_keeps_the_trusted_rules_approval_on_a_listed_authors_pull_request(self):
+        for trusted in ("author", " AUTHOR ", "someone,\tAuthor"):
+            with self.subTest(trusted=trusted):
+                self.assertTrue(self.kept(da.TRUSTED_APPROVAL_BODY, "write", trusted))
+
+    def test_an_admin_moved_to_the_list_keeps_the_approval_already_there(self):
+        # Narrowing admin must not withdraw the admin rule's queued approvals.
+        self.assertTrue(self.kept(da.ADMIN_APPROVAL_BODY, "write", "author"))
+        self.assertTrue(self.kept(da.TRUSTED_APPROVAL_BODY, "admin", None))
+
+    def test_the_trusted_rules_approval_is_withdrawn_unless_the_author_qualifies(self):
+        own = "Approved automatically: a passing low-tier devflow agent review on this commit."
+        for name, body, permission, trusted, editors, base in [
+            ("unset list", da.TRUSTED_APPROVAL_BODY, "write", None, [], "dev"),
+            ("empty list", da.TRUSTED_APPROVAL_BODY, "write", " , ", [], "dev"),
+            ("another login listed", da.TRUSTED_APPROVAL_BODY, "write", "someone,authors", [], "dev"),
+            ("listed without write", da.TRUSTED_APPROVAL_BODY, "read", "author", [], "dev"),
+            ("edited by another login", da.TRUSTED_APPROVAL_BODY, "write", "author", ["someone"], "dev"),
+            ("forged body", da.TRUSTED_APPROVAL_BODY + " ", "write", "author", [], "dev"),
+            ("devflow's own approval", own, "write", "author", [], "dev"),
+            ("retargeted to main", da.TRUSTED_APPROVAL_BODY, "write", "author", [], "main"),
+            ("admin body, retargeted to main", da.ADMIN_APPROVAL_BODY, "write", "author", [], "main"),
+        ]:
+            with self.subTest(name=name):
+                self.assertFalse(self.kept(body, permission, trusted, editors, base))
+
+    def test_the_trusted_login_list_parses_like_the_workflow(self):
+        self.assertEqual(da.trusted_logins(None), frozenset())
+        self.assertEqual(da.trusted_logins(" ,, "), frozenset())
+        self.assertEqual(da.trusted_logins(" Ann ,bob\n\tCAROL dave"), {"ann", "bob", "carol", "dave"})
+
     def test_4d_a_draft_or_needs_human_at_write_time_gets_no_approval(self):
         for name, change in [
             ("draft", lambda pr: pr.update(draft=True)),
@@ -607,7 +687,15 @@ class WorkflowTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if "DEVFLOW_APPROVER_PRIVATE_KEY" in path.read_text():
                 with self.subTest(path=path.name):
-                    self.assertIn(path.name, {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml"})
+                    self.assertIn(
+                        path.name,
+                        {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml", "devflow-train.yml"},
+                    )
+        # The batch train reads it only in its approve job: a dispatch on dev.
+        train = (WORKFLOWS / "devflow-train.yml").read_text()
+        before, approve = train.split("\n  approve:\n", 1)
+        self.assertNotIn("DEVFLOW_APPROVER_PRIVATE_KEY", before)
+        self.assertIn("github.ref == 'refs/heads/dev'", approve.split("runs-on:", 1)[0])
 
     def test_3a_the_default_mode_approves_admins_only(self):
         admin, devflow = job(APPROVAL, "admin"), job(APPROVAL, "devflow")
@@ -618,8 +706,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("(vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe')", devflow)
         self.assertIn("vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe'", job(SWEEP, "sweep"))
 
-    def test_the_admin_rules_body_is_the_one_devflow_keeps(self):
-        self.assertIn(f'-f body="{da.ADMIN_APPROVAL_BODY}"', job(APPROVAL, "approve"))
+    def test_the_admin_rules_bodies_are_the_ones_devflow_keeps(self):
+        approve = job(APPROVAL, "approve")
+        self.assertIn(f'admin) body="{da.ADMIN_APPROVAL_BODY}" ;;', approve)
+        self.assertIn(f'trusted) body="{da.TRUSTED_APPROVAL_BODY}" ;;', approve)
+        self.assertEqual(da.RULE_BODIES, (da.ADMIN_APPROVAL_BODY, da.TRUSTED_APPROVAL_BODY))
+
+    def test_every_run_of_the_script_gets_the_trusted_author_list(self):
+        for text in (job(APPROVAL, "admin"), job(APPROVAL, "devflow"), job(SWEEP, "sweep")):
+            self.assertIn("AUTO_APPROVE_LOGINS: ${{ vars.AUTO_APPROVE_LOGINS }}", text)
 
     def test_8d_every_action_is_pinned_and_github_token_never_writes(self):
         for path in (APPROVAL, SWEEP):

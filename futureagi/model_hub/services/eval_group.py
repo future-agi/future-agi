@@ -4,7 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.models.choices import OwnerChoices, StatusType
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.develop_dataset import Dataset, KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup, History
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
@@ -16,6 +16,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.workspace_scope import workspace_filter
 from model_hub.views.utils.utils import (
     fetch_required_keys_for_eval_template,
     fetch_specific_mapping_for_specific_eval_template,
@@ -291,6 +292,17 @@ def apply_eval_group(
     handler_name = EVAL_GROUP_HANDLERS.get(PageType(page_id))
     if not handler_name:
         raise ValueError(f"Unknown page_id: {page_id}. Valid: {list(PageType)}")
+
+    # Every handler stores filters["kb_id"] on the configs it writes, so the
+    # knowledge base must belong to the caller's organization and be visible
+    # from the request workspace before any write.
+    kb_id = (filters or {}).get("kb_id")
+    if kb_id:
+        _org = get_current_organization() or user.organization
+        if not KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_filter(workspace), id=kb_id, organization=_org
+        ).exists():
+            raise ValueError("Knowledge base not found")
 
     handler = globals()[handler_name]
     return handler(
@@ -604,6 +616,9 @@ def apply_eval_group_to_simulate(
     except RunTest.DoesNotExist as e:
         raise Exception("Run test not found") from e
 
+    # Imported here: the simulate services import model_hub at load time.
+    from simulate.services.harness_evals import with_hosted_call_context
+
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
     # Count existing configs per template for versioning
@@ -636,16 +651,21 @@ def apply_eval_group_to_simulate(
                 name=name,
                 run_test=run_test,
                 eval_template=eval_template,
-                config=normalize_eval_runtime_config(
-                    eval_template.config,
-                    {
-                        "mapping": parsed_mapping,
-                        "reason_column": True,
-                        "config": {},
-                        "params": _filter_global_params_for_template(
-                            eval_template, params
-                        ),
-                    },
+                config=with_hosted_call_context(
+                    run_test.id,
+                    normalize_eval_runtime_config(
+                        eval_template.config,
+                        {
+                            "mapping": parsed_mapping,
+                            "reason_column": True,
+                            "config": {},
+                            "params": _filter_global_params_for_template(
+                                eval_template, params
+                            ),
+                        },
+                    ),
+                    eval_template,
+                    model,
                 ),
                 model=model,
                 error_localizer=error_localizer,

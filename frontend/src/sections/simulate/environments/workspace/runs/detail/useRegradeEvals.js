@@ -21,17 +21,29 @@ export const RUN_FALLBACK = "Grading may not have started. Try again.";
 export function useRegradeEvals({ envId, executionId }) {
   const runEvals = useRunNewEvals();
 
-  const regrade = (configs, { onSuccess } = {}) => {
-    const evalConfigIds = configs.map((c) => c.id);
+  /**
+   * @param {Array<{ id: string }>} configs
+   * @param {{ onSuccess?: () => void, enableToolEvaluation?: boolean }} [options]
+   */
+  const regrade = (configs, { onSuccess, enableToolEvaluation } = {}) => {
+    const evalConfigIds = (configs || []).map((c) => c.id);
     runEvals.mutate(
-      { id: envId, executionId, evalConfigIds },
+      {
+        id: envId,
+        executionId,
+        evalConfigIds,
+        ...(enableToolEvaluation !== undefined && { enableToolEvaluation }),
+      },
       {
         onSuccess: () => {
           const k = evalConfigIds.length;
-          enqueueSnackbar(
-            `Grading ${k} evaluation${k === 1 ? "" : "s"}. This run updates when grading finishes.`,
-            { variant: "success" },
-          );
+          const message =
+            k === 0 && enableToolEvaluation
+              ? "Turned on tool-call checks and started re-grading. This run updates when grading finishes."
+              : k > 0 && enableToolEvaluation
+                ? `Grading ${k} evaluation${k === 1 ? "" : "s"} and tool-call checks. This run updates when grading finishes.`
+                : `Grading ${k} evaluation${k === 1 ? "" : "s"}. This run updates when grading finishes.`;
+          enqueueSnackbar(message, { variant: "success" });
           onSuccess?.();
         },
         onError: (e) => {

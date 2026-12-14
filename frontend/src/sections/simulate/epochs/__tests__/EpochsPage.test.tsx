@@ -17,15 +17,24 @@ const RETURNS = { id: "env-returns", name: "Returns line", agent_type: "chat" };
 // An environment with epochs, none of them on the page: older than every one.
 const ARCHIVE = { id: "env-archive", name: "Archive line", agent_type: "chat" };
 
-const inEnv = (fix: AgentFixRunApi, env: typeof BOOKING, id: string) => ({
+const inEnv = (
+  fix: AgentFixRunApi,
+  env: typeof BOOKING,
+  id: string,
+): AgentFixRunApi => ({
   ...fix,
   id,
   environment_id: env.id,
-  environment: { ...fix.environment, name: env.name },
+  environment: {
+    ...(fix.environment ?? { version: 1, default_agent_version_id: "ver-1" }),
+    name: env.name,
+  },
 });
 
 // Newest first, as the server lists them: two environments, interleaved.
-const ready = FIX_RUN_FIXTURES.find((f: AgentFixRunApi) => f.state === "ready");
+const ready = FIX_RUN_FIXTURES.find(
+  (f: AgentFixRunApi) => f.state === "ready",
+)!;
 const ALL = [
   inEnv(ready, BOOKING, "fix-b2"),
   inEnv(ready, RETURNS, "fix-r1"),
@@ -65,11 +74,18 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   },
 }));
 
-// The drawer has its own reads; the page only opens it.
+// The drawers have their own reads; the page only opens them.
 vi.mock("../NewEpochDrawer", () => ({
   default: ({ open }: { open: boolean }) =>
     open ? <p>New epoch drawer</p> : null,
 }));
+vi.mock(
+  "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer",
+  () => ({
+    default: ({ open }: { open: boolean }) =>
+      open ? <p>Verify change drawer</p> : null,
+  }),
+);
 
 const { default: EpochsPage } = await import("../EpochsPage");
 
@@ -115,6 +131,10 @@ describe("EpochsPage", () => {
   it("groups the workspace's epochs under their environments, newest group first", () => {
     show();
 
+    expect(
+      screen.getByRole("columnheader", { name: "Pull request" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Hand-off" })).toBeNull();
     const booking = screen.getByTestId(`epoch-group-${BOOKING.id}`);
     const returns = screen.getByTestId(`epoch-group-${RETURNS.id}`);
     expect(within(booking).getByText("Booking line")).toBeInTheDocument();
@@ -312,5 +332,35 @@ describe("EpochsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "New epoch" }));
     expect(screen.getByText("New epoch drawer")).toBeInTheDocument();
+  });
+
+  it("opens the Verify a change drawer", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByRole("button", { name: "Verify a change" }));
+    expect(screen.getByText("Verify change drawer")).toBeInTheDocument();
+  });
+
+  it("shows queue rank next to Queued in EpochsTable", () => {
+    const queued = FIX_RUN_FIXTURES.find(
+      (f: AgentFixRunApi) => f.id === "fix-queued",
+    )!;
+    served = [
+      {
+        ...inEnv(queued, BOOKING, "fix-q1"),
+        queue: {
+          position: 2,
+          ahead: 1,
+          reason: "platform_capacity",
+          estimated_wait_seconds: 180,
+        },
+      },
+    ];
+    show();
+
+    expect(screen.getByTestId("epoch-queue-position-fix-q1")).toHaveTextContent(
+      "· #2",
+    );
   });
 });

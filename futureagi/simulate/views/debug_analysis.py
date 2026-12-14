@@ -31,7 +31,7 @@ class TestExecutionDebugAnalysisView(APIView):
             request.user, "organization", None
         )
         return get_object_or_404(
-            user_executions().select_related("run_test"),
+            user_executions().select_related("run_test", "run_test__agent_definition"),
             run_test_workspace_filter(request, "run_test"),
             id=test_execution_id,
             run_test__organization=organization,

@@ -14,7 +14,12 @@ import {
 import Iconify from "src/components/iconify";
 import { formatFileSize } from "src/utils/utils";
 import { BTN_SX, ROW_BOX_SX, T12, T13 } from "../../drawerStyles";
-import { BUILD_FILES_ACCEPT, extOf, readAsOf } from "./buildFiles";
+import {
+  BUILD_FILES_ACCEPT,
+  BUILD_FILES_KINDS,
+  extOf,
+  readAsOf,
+} from "./buildFiles";
 import { RETRYABLE_UPLOADS } from "./useFileUploads";
 
 function iconForFile(name) {
@@ -30,7 +35,7 @@ function iconForFile(name) {
 function uploadErrorText({ error, name }) {
   if (error === "too_large") return "Too large. Files can be up to 25 MB.";
   if (error === "unsupported")
-    return `Can't read .${extOf(name)} files. Use PDF, Excel, CSV, JSON or text.`;
+    return `Can't read .${extOf(name)} files. Use ${BUILD_FILES_KINDS}.`;
   if (error === "duplicate_name")
     return "Another file here has this name. Rename one, or remove the other and retry.";
   return "The upload didn't finish. Retry it, or remove it.";

@@ -225,6 +225,28 @@ describe("AgentVersionsPanel", () => {
     expect(report).toHaveTextContent("Rejected by the provider: REGION");
   });
 
+  it("says a key the provider could not check was not verified, not rejected", () => {
+    state.versions = {
+      ...VERSIONS,
+      agent: VERSIONS.agent.map((item) =>
+        item.id === "a7"
+          ? {
+              ...item,
+              preflight_report: {
+                ...REPORT,
+                invalid: [],
+                unverified: ["OPENAI_API_KEY"],
+              },
+            }
+          : item,
+      ),
+    };
+    render(<AgentVersionsPanel env={ENV} />);
+    const report = within(rowOf("a7")).getByTestId("preflight-report");
+    expect(report).toHaveTextContent("Couldn't verify OPENAI_API_KEY");
+    expect(report).not.toHaveTextContent("Rejected by the provider");
+  });
+
   it("explains in plain words why a passed version isn't the default", () => {
     state.versions = {
       ...VERSIONS,

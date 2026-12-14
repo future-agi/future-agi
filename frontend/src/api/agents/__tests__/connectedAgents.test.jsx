@@ -145,6 +145,7 @@ describe("mapConnectedAgent", () => {
         agent_kind: "source",
         source: "github",
         version_count: 1,
+        observe_project: { id: "proj-uber-01", name: "uber-voice-prod" },
         environment_count: 1,
         tested_by_environment: true,
         environments: [{ id: "e5391b8a", name: "ride-voice-agent" }],
@@ -155,15 +156,25 @@ describe("mapConnectedAgent", () => {
       description: "# ROLE\nYou are the Uber phone-booking assistant.",
       modality: "voice",
       direction: "inbound",
+      agentKind: "source",
       source: "github",
       latestLabel: "v1",
       versionCount: 1,
+      observeProject: { id: "proj-uber-01", name: "uber-voice-prod" },
       environments: [{ id: "e5391b8a", name: "ride-voice-agent" }],
       environmentCount: 1,
       testedByEnvironment: true,
+      managedByEnvironment: false,
       createdAt: "2026-10-14T11:50:22.093543Z",
       updatedAt: "2026-10-20T08:01:10.000000Z",
     });
+  });
+
+  it("maps an unlinked agent's observe_project to null", () => {
+    expect(
+      mapConnectedAgent({ observe_project: null }).observeProject,
+    ).toBeNull();
+    expect(mapConnectedAgent({}).observeProject).toBeNull();
   });
 
   it("gives a voice agent its direction from inbound", () => {

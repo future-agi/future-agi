@@ -227,10 +227,11 @@ export function useDecideReleaseRequest() {
 }
 // Executing moves the subject's label. For a skill, also refresh its adoption,
 // protection and move comparison (header chip, move card), as a direct label
-// move does.
+// move does. For a context, also refresh its release card comparison
+// (useContextComparison), which is keyed under 'contexts'.
 export function useExecuteReleaseRequest() {
   return useSkillV11Mutation({ send: async ({ requestId, revision, expectedFingerprint, idempotencyKey }, config) => {
     const result = skillV11Result(await axios.post(execute(requestId), { revision, expected_fingerprint: expectedFingerprint }, { ...config, headers: { ...config.headers, ...idempotencyHeaders(idempotencyKey) } }));
     return mapReleaseReceipt(result);
-  }, invalidate: (receipt) => [['release-request'], ['review-inbox'], ['agent_context'], ...(receipt?.subjectKind === 'skill' && receipt.subjectId ? ['adoption', 'protection', 'runtimeComparison'].map((part) => [receipt.subjectId, part]) : [])] });
+  }, invalidate: (receipt) => [['release-request'], ['review-inbox'], ['agent_context'], ...(receipt?.subjectKind === 'skill' && receipt.subjectId ? ['adoption', 'protection', 'runtimeComparison'].map((part) => [receipt.subjectId, part]) : []), ...(receipt?.subjectKind === 'agent_context' && receipt.subjectId ? [['contexts', receipt.subjectId, 'runtimeComparison']] : [])] });
 }

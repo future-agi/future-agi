@@ -11,10 +11,18 @@ import {
 } from "../scenarios.constants";
 
 const setTags = { mutate: vi.fn(), isPending: false };
-const changeTags = { mutate: vi.fn(), isPending: false };
+const changeTags = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 let known = { data: [], isLoading: false, isError: false };
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => {
+  const enqueueSnackbar = vi.fn();
+  const closeSnackbar = vi.fn();
+  return {
+    enqueueSnackbar,
+    closeSnackbar,
+    useSnackbar: () => ({ enqueueSnackbar, closeSnackbar }),
+  };
+});
 
 vi.mock("src/api/simulate-environments/scenarioTags", () => ({
   useEnvironmentTags: () => ({
@@ -123,7 +131,9 @@ describe("BulkTagMenu", () => {
         anchorEl={anchor}
         onClose={vi.fn()}
         count={2}
-        resolveKeys={resolveKeys}
+        resolveRows={async () =>
+          (await resolveKeys()).map((key) => ({ key, tags: [] }))
+        }
         onDone={onDone}
       />,
     );
@@ -169,6 +179,44 @@ describe("BulkTagMenu", () => {
         expect.any(Object),
       ),
     );
+  });
+
+  it("only undoes keys whose tags actually changed when resolveRows is provided", async () => {
+    known = { data: ["vip"], isLoading: false, isError: false };
+    let capturedAction;
+    enqueueSnackbar.mockImplementationOnce((_msg, options) => {
+      capturedAction = options?.action;
+    });
+    changeTags.mutate.mockImplementationOnce((_body, { onSuccess }) =>
+      onSuccess(),
+    );
+
+    render(
+      <BulkTagMenu
+        envId="e1"
+        anchorEl={anchor}
+        onClose={vi.fn()}
+        count={2}
+        resolveRows={() =>
+          Promise.resolve([
+            { key: "s1", tags: ["vip"] },
+            { key: "s2", tags: [] },
+          ])
+        }
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: C.add }));
+    await waitFor(() => expect(changeTags.mutate).toHaveBeenCalledTimes(1));
+    expect(capturedAction).toBeTypeOf("function");
+
+    const undoRender = render(capturedAction("toast-1"));
+    await userEvent.click(undoRender.getByRole("button", { name: C.undo }));
+    expect(changeTags.mutateAsync).toHaveBeenCalledWith({
+      scenarioKeys: ["s2"],
+      add: [],
+      remove: ["vip"],
+    });
   });
 
   it("removes a known tag", async () => {

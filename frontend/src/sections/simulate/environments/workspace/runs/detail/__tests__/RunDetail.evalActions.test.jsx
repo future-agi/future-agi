@@ -17,6 +17,21 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   useRunDetail: (...args) => useRunDetail(...args),
   useOptimizationRuns: () => ({ runs: [], isLoading: false }),
 }));
+vi.mock(
+  "src/api/simulate-environments/debugAnalysis",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useDebugAnalysis: () => ({
+      analysis: {
+        status: "not_requested",
+        isWorking: false,
+        cost: null,
+        scoringWarning: null,
+      },
+      isLoading: false,
+    }),
+  }),
+);
 
 // Left hanging, so the page can be looked at while the re-run is on its way.
 const runEvaluationsAgain = vi.fn();

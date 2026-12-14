@@ -1,5 +1,6 @@
 import {
   BUILD_FILES_ACCEPT,
+  BUILD_FILES_KINDS,
   extOf,
   readAsOf,
 } from "../buildDrawer/forms/shared/buildFiles";
@@ -16,7 +17,6 @@ export const READ_AT = {
   tools: 0.45,
   rules: 0.7,
   people: 0.82,
-  scenarios: 0.97,
 };
 
 // Records a description implies, with a line on what's in them.
@@ -185,7 +185,7 @@ function readFile(f) {
     return {
       ...f,
       unsupported: true,
-      note: `Can't read .${extOf(f.name)} files. Use PDF, Excel, CSV, JSON or text.`,
+      note: `Can't read .${extOf(f.name)} files. Use ${BUILD_FILES_KINDS}.`,
     };
   if (/scan/i.test(f.name))
     return {
@@ -397,7 +397,8 @@ export function designSummary(draft, now) {
     tools: shown("tools", toolRows),
     rules: shown("rules", rules),
     people: shown("people", people),
-    scenarios: shown("scenarios", scenarios),
+    // Not shown on the review page; the built environment starts with them.
+    scenarios,
     questions: readingParts.length ? [] : questions,
     suggestedName:
       readingParts.length || approveBlocked

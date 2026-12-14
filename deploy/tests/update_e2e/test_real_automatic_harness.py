@@ -867,6 +867,55 @@ class DiagnosticsTests(unittest.TestCase):
                                                   SimpleNamespace(returncode=2)), 'unavailable')
 
 
+class ContainerListingTests(unittest.TestCase):
+    """containers() lists, then inspects; Compose may remove a container in between."""
+
+    def listing(self, inspect_codes, still_listed=()):
+        from types import SimpleNamespace
+        calls = []
+
+        def docker(*args, check=True, **kwargs):
+            calls.append((args, check))
+            if args[:2] == ('ps', '-aq') and args[2] == '--filter':
+                return SimpleNamespace(returncode=0, stdout=b'aaa\nbbb\n')
+            if args[:3] == ('ps', '-aq', '--no-trunc'):
+                listed = args[4].removeprefix('id=') in still_listed
+                return SimpleNamespace(returncode=0, stdout=b'full-id\n' if listed else b'')
+            if args[0] == 'inspect':
+                code = inspect_codes[args[1]].pop(0)
+                if code and check:
+                    raise RuntimeError('docker inspect failed')
+                body = json.dumps([{'Id': args[1]}]).encode() if not code else b''
+                return SimpleNamespace(returncode=code, stdout=body)
+            raise AssertionError(args)
+
+        checkout = SimpleNamespace(project='fagi-upd-e2e-real-unit', docker=docker)
+        return real.ProductHarness.containers(checkout), calls
+
+    def test_a_container_removed_after_the_listing_is_skipped(self):
+        rows, calls = self.listing({'aaa': [0], 'bbb': [1]})
+        self.assertEqual(rows, [{'Id': 'aaa'}])
+        self.assertIn((('ps', '-aq', '--no-trunc', '--filter', 'id=bbb'), True), calls)
+        self.assertEqual([args for args, check in calls if args[0] == 'inspect'],
+                         [('inspect', 'aaa'), ('inspect', 'bbb')])
+
+    def test_a_container_still_listed_must_inspect_on_the_second_try(self):
+        rows, _ = self.listing({'aaa': [0], 'bbb': [1, 0]}, still_listed=('bbb',))
+        self.assertEqual(rows, [{'Id': 'aaa'}, {'Id': 'bbb'}])
+
+    def test_a_listed_container_that_still_fails_to_inspect_fails_the_listing(self):
+        with self.assertRaisesRegex(RuntimeError, 'docker inspect failed'):
+            self.listing({'aaa': [0], 'bbb': [1, 1]}, still_listed=('bbb',))
+
+    def test_no_containers_runs_no_inspect(self):
+        from types import SimpleNamespace
+        calls = []
+        checkout = SimpleNamespace(project='p', docker=lambda *args, **kwargs: calls.append(args)
+                                   or SimpleNamespace(returncode=0, stdout=b''))
+        self.assertEqual(real.ProductHarness.containers(checkout), [])
+        self.assertEqual(len(calls), 1)
+
+
 class FailedCommandDiagnosticsTests(unittest.TestCase):
     """A failed harness command leaves a redacted, bounded reason in the artifact."""
 

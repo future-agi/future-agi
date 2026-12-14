@@ -26,6 +26,20 @@ def _account_key(user_id, window):
     return f"2fa_rate:{user_id}:{window}"
 
 
+def _invalid_before_key(user_id):
+    return f"2fa_challenges_invalid_before:{user_id}"
+
+
+def _issued_before_invalidation(data) -> bool:
+    """Whether the challenge was created before its account's challenges were
+    last invalidated, e.g. by a password reset."""
+    cutoff: float | None = cache.get(_invalid_before_key(data.get("user_id")))
+    if cutoff is None:
+        return False
+    created_at: float = float(data.get("created_at") or 0)
+    return created_at <= cutoff
+
+
 def _count(key, timeout):
     """Add one to the counter at ``key`` and return the new count.
 
@@ -78,6 +92,10 @@ def validate_challenge(challenge_id, count_attempt=True):
 
     data = json.loads(raw)
 
+    if _issued_before_invalidation(data):
+        cache.delete(cache_key)
+        return None
+
     if not count_attempt:
         if cache.get(_attempts_key(challenge_id), 0) >= MAX_ATTEMPTS:
             cache.delete(cache_key)
@@ -105,6 +123,15 @@ def validate_challenge(challenge_id, count_attempt=True):
 def clear_account_limits(user):
     """Forget an account's counted attempts, after its password was reset."""
     cache.delete_many([_account_key(user.id, window) for _, window in ACCOUNT_LIMITS])
+
+
+def invalidate_challenges(user):
+    """End every challenge the account has open, after its password was reset.
+
+    Challenges are not indexed by account, so this records the moment instead:
+    a challenge created at or before it is refused. Any such challenge expires
+    within ``CHALLENGE_TTL``, so the marker need not outlive that."""
+    cache.set(_invalid_before_key(user.id), time.time(), timeout=CHALLENGE_TTL)
 
 
 def consume_challenge(challenge_id):

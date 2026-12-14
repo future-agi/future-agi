@@ -108,7 +108,7 @@ def main():
                         )
                     )
                 )
-                page.get_by_role("button", name="Continue", exact=True).click()
+                page.get_by_role("button", name="Log in", exact=True).click()
             result["login_status"] = login_response.value.status
             if result["login_status"] != 200:
                 raise AssertionError("login response was not successful")
@@ -125,7 +125,9 @@ def main():
                 # Perform it once through the UI; never seed a bypass flag or
                 # silently repeat it after an upgrade loses the account state.
                 stage = "first-login role"
-                expect(page.get_by_text("What's your role", exact=True)).to_be_visible()
+                expect(
+                    page.get_by_text("What\u2019s your role?", exact=True)
+                ).to_be_visible()
                 role = page.get_by_placeholder("Tell us about your role", exact=True)
                 role.fill("Platform Engineer")
                 expect(role).to_have_value("Platform Engineer")
@@ -146,7 +148,7 @@ def main():
                 if onboarding_response.value.status != 200:
                     raise AssertionError("onboarding response was not successful")
                 stage = "first-login organization"
-                page.get_by_label("Organization Name", exact=True).fill(
+                page.get_by_label("Organization name", exact=True).fill(
                     "GitOps Fixture"
                 )
                 with page.expect_response(

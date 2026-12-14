@@ -1,8 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type EpochSocketEvent,
+  useEpochSocket,
+} from "src/hooks/useEpochSocket";
 
 import type {
   AgentFixAttemptVerdictApi,
   AgentFixCodingAgentBriefApi,
+  AgentFixFailureApi,
   AgentFixRunApi,
   CapabilitiesResponseApi,
 } from "src/generated/api-contracts/api.schemas";
@@ -13,7 +19,12 @@ import {
 } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 
-import { FIX_LIVE_STATES, FIX_POLL_MS, OUR_FAILURES } from "./fixRuns";
+import {
+  FIX_LIVE_STATES,
+  FIX_POLL_DISCONNECTED_MS,
+  FIX_POLL_FALLBACK_MS,
+  OUR_FAILURES,
+} from "./fixRuns";
 
 // An Epoch as the attempt reads take it: its list read and its detail read both fit.
 type AttemptFix = Pick<AgentFixRunApi, "id" | "state" | "request">;
@@ -37,8 +48,39 @@ export function useCodingAgentAttemptsEnabled(): boolean {
 // An Epoch a coding agent's submitted change started. The first attempt has no
 // attempt_of_id, so the request's outside candidate is the mark.
 export const isOutsideAttempt = (
-  fix: Pick<AgentFixRunApi, "request"> | null | undefined,
+  fix: Partial<Pick<AgentFixRunApi, "request">> | null | undefined,
 ): boolean => fix?.request?.outside_candidate?.number != null;
+
+// Transient locks while another Epoch is running or starting in the environment:
+// the user can still copy the brief and fix locally, and submit once it ends.
+const ACTIVE_EPOCH_BLOCKER_CODES = new Set([
+  "fix_run_active",
+  "issue_epoch_measuring",
+]);
+
+type BriefBlocker =
+  | Pick<AgentFixFailureApi, "code" | "message">
+  | null
+  | undefined;
+
+type BriefCopyCandidate = Pick<
+  AgentFixCodingAgentBriefApi,
+  "blocked" | "instructions" | "targets" | "attempts"
+>;
+
+export const isActiveEpochBlocker = (blocked: BriefBlocker): boolean =>
+  Boolean(blocked?.code && ACTIVE_EPOCH_BLOCKER_CODES.has(blocked.code));
+
+export const isBriefCopyable = (
+  brief: BriefCopyCandidate | null | undefined,
+): boolean => {
+  if (!brief?.instructions?.trim()) return false;
+  if (!brief.targets?.length) return false;
+  if (!brief.attempts || brief.attempts.used >= brief.attempts.max) {
+    return false;
+  }
+  return !brief.blocked || isActiveEpochBlocker(brief.blocked);
+};
 
 export async function getCodingAgentBrief(
   sourceRunId: string,
@@ -49,17 +91,16 @@ export async function getCodingAgentBrief(
   return res.data;
 }
 
-// The setup a coding agent needs before it can follow the brief: the CLI, its login,
-// and, if it wants the brief and the verdict as tools, the MCP server.
+// The setup a coding agent needs before it can follow the brief: the Future AGI
+// MCP server (recommended, with submit_epoch_attempt) or the CLI and its login.
 export function codingAgentSetup(setupUrl: string): string {
   return [
     "## Set up Future AGI first",
     "",
-    "Skip this if the `fagi` command already works here.",
+    "Use the Future AGI MCP server (recommended) or the `fagi` CLI. Skip this if your coding agent is already connected.",
     "",
-    "1. Install the Future AGI CLI: `npm install -g @future-agi/cli`. To run it without installing, use `npx @future-agi/cli` in place of `fagi` in each command.",
-    "2. Sign in: `fagi auth login`.",
-    `3. Optional: add the Future AGI MCP server to your coding agent, so it can read this brief and the verdict as tools. The steps for Claude Code, Cursor and Codex are at ${setupUrl}.`,
+    `1. **MCP server (Claude Code plugin / Cursor / Codex):** connect the Future AGI MCP server using the steps at ${setupUrl}, then call the \`submit_epoch_attempt\` MCP tool to submit each fix version (each version becomes a candidate, up to ${OUTSIDE_ATTEMPTS_MAX}).`,
+    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx @future-agi/cli` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
   ].join("\n");
 }
 
@@ -94,18 +135,43 @@ export function useAttemptVerdict(
   fix: AttemptFix | null | undefined,
   { enabled }: { enabled: boolean },
 ): AttemptVerdictRead {
+  const queryClient = useQueryClient();
   const fixId = fix?.id;
+  const isEnabled = enabled && isOutsideAttempt(fix);
+  const [socketWanted, setSocketWanted] = useState(false);
+
+  const { connected } = useEpochSocket({
+    enabled: Boolean(fixId && isEnabled && socketWanted),
+    onEvent: (msg: EpochSocketEvent) => {
+      if (!fixId) return;
+      if (
+        msg.type === "reconnected" ||
+        (msg.type === "epoch_update" &&
+          String(msg.data.fix_run_id) === String(fixId))
+      ) {
+        queryClient.invalidateQueries({ queryKey: attemptVerdictKey(fixId) });
+      }
+    },
+  });
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: attemptVerdictKey(fixId),
     // Only enabled with an id (an outside attempt is a stored Epoch).
     queryFn: () => getAttemptVerdict(fixId as string),
-    enabled: enabled && isOutsideAttempt(fix),
+    enabled: isEnabled,
     refetchInterval: (query) =>
       FIX_LIVE_STATES.has(query.state.data?.state ?? fix?.state ?? "")
-        ? FIX_POLL_MS
+        ? connected
+          ? FIX_POLL_FALLBACK_MS
+          : FIX_POLL_DISCONNECTED_MS
         : false,
     meta: { errorHandled: true },
   });
+  const liveVerdict =
+    isEnabled && FIX_LIVE_STATES.has(data?.state ?? fix?.state ?? "");
+  useEffect(() => {
+    setSocketWanted(liveVerdict);
+  }, [liveVerdict]);
   return { verdict: data, isLoading, error, refetch };
 }
 
@@ -158,6 +224,7 @@ export function attemptNextStep({
 }: EndedAttempt): string | null {
   const sendAgain =
     state === "out_of_budget" ||
+    state === "out_of_time" ||
     (state === "failed" && (code === "fix_deadline" || failedOnOurSide(code)));
   if (!sendAgain) return null;
   if (usedTheRunsLastAttempt(number, counted)) return RUN_AGAIN;

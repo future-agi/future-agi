@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
 
@@ -63,7 +64,7 @@ describe("ScenarioTable — pinned checkbox column", () => {
 });
 
 describe("ScenarioTable columns", () => {
-  it("reads select, #, Scenario, Persona, Tags, Sub-goals, Brief, Passes when", () => {
+  it("reads select, #, Scenario, Actor, Suites, Sub-goals, Must pass, Recent runs, Brief, Passes when", () => {
     renderTable();
     const labels = screen
       .getAllByRole("columnheader")
@@ -72,9 +73,11 @@ describe("ScenarioTable columns", () => {
     expect(labels).toEqual([
       "#",
       "Scenario",
-      "Persona",
-      "Tags",
+      "Actor",
+      "Suites",
       "Sub-goals",
+      "Must pass",
+      "Recent runs",
       "Brief",
       "Passes when",
     ]);
@@ -82,14 +85,13 @@ describe("ScenarioTable columns", () => {
     expect(screen.queryByText("Ideal outcome")).toBeNull();
   });
 
-  it("keeps the Scenario column pinned beside the number while the table scrolls sideways", () => {
-    renderTable();
-    const header = screen.getByRole("columnheader", { name: "Scenario" });
-    expect(getComputedStyle(header).position).toBe("sticky");
-    expect(getComputedStyle(header).left).toBe("92px");
+  it("scrolls the Scenario column sideways but keeps the group heading put", () => {
+    renderTable({ groups: [{ id: "g1", label: "Group one", rows }] });
     const cell = screen.getByText(rows[0].name || rows[0].title).closest("td");
-    expect(getComputedStyle(cell).position).toBe("sticky");
-    expect(getComputedStyle(cell).left).toBe("92px");
+    expect(getComputedStyle(cell).position).not.toBe("sticky");
+    const heading = screen.getByText("Group one").parentElement;
+    expect(getComputedStyle(heading).position).toBe("sticky");
+    expect(getComputedStyle(heading).left).toBe("12px");
   });
 });
 
@@ -129,7 +131,7 @@ describe("ScenarioTable — opening a row", () => {
     onOpen.mockClear();
     fireEvent.click(boxes[1]);
     fireEvent.click(
-      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
     );
     expect(onOpen).not.toHaveBeenCalled();
   });
@@ -189,6 +191,49 @@ describe("ScenarioTable source chip", () => {
       batch: { version: built, latest: true, only: true },
     });
     expect(screen.getAllByText("Derived")).toHaveLength(1);
+  });
+
+  it("renders clickable provenance links for evidence-imported scenarios", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ScenarioTable
+          envId="env-42"
+          rows={[
+            {
+              ...rows[0],
+              evidenceOrigin: {
+                source_kind: "error_feed",
+                issue_cluster_id: "ISS-4563",
+                source_ids: ["tr-1"],
+              },
+            },
+            {
+              ...rows[1],
+              evidenceOrigin: {
+                source_kind: "failing_case",
+                run_number: 1,
+                source_ids: ["run-1:s1"],
+              },
+            },
+          ]}
+          batch={{ version: built, latest: true, only: true }}
+          onEdit={() => {}}
+          onRemove={() => {}}
+          onOpen={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const issueLink = screen.getByRole("link", { name: "From ISS-4563 ↗" });
+    expect(issueLink).toHaveAttribute("href", "/dashboard/error-feed/ISS-4563");
+    expect(issueLink).toHaveAttribute("target", "_blank");
+    const runLink = screen.getByRole("link", { name: "From Run #1 ↗" });
+    expect(runLink).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-42?tab=runs",
+    );
   });
 });
 
@@ -292,5 +337,27 @@ describe("scenario row buttons", () => {
     expect(SCENARIOS_COPY.removeNamed("refund_after_cancel")).toBe(
       "Remove refund_after_cancel from this environment",
     );
+  });
+});
+
+describe("ScenarioTable — scenario cell layout", () => {
+  it("gives the Scenario column enough default width and allows badges to wrap below long names", async () => {
+    const { DEFAULT_WIDTHS } = await import("../scenarioColumnWidths");
+    expect(DEFAULT_WIDTHS.Scenario).toBeGreaterThanOrEqual(260);
+
+    const longName =
+      "Customer requests full refund after missed cancellation window";
+    renderTable({
+      rows: [{ ...rows[0], name: longName, draftChange: "added" }],
+    });
+
+    const nameEl = screen.getByText(longName);
+    const titleStack = nameEl.closest(".MuiStack-root");
+    expect(getComputedStyle(titleStack).flexWrap).toBe("wrap");
+
+    const unsavedStack = screen
+      .getByText("Save to run")
+      .closest(".MuiStack-root");
+    expect(getComputedStyle(unsavedStack).flexWrap).toBe("wrap");
   });
 });

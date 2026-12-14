@@ -1096,6 +1096,7 @@ err_dict = {
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
+    "CANNOT_INVITE_ADDRESS": ["This email address cannot be invited."],
     "ALREADY_ORG_MEMBER": ["is already an active member of this organization."],
     "CANNOT_REMOVE_SELF": ["You cannot remove yourself."],
     "CANNOT_REACTIVATE_SELF": ["You cannot reactivate yourself."],
@@ -1103,6 +1104,14 @@ err_dict = {
         "You cannot reactivate a user at or above your own level."
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
+    "INVITE_MEMBERSHIP_REMOVED": [
+        "This user is no longer a member of this organization. An organization "
+        "Admin can reactivate them or invite them again."
+    ],
+    "INVITE_PENDING_EXPIRED": [
+        "This person's invitation has expired. Resend their organization invite, "
+        "then add them to workspaces."
+    ],
     "WS_ADMIN_REQUIRED": ["Workspace admin or organization admin access required."],
     "WS_ROLE_MODIFY_ORG_ADMIN": [
         "Cannot change workspace role for organization admins or owners. "

@@ -14,12 +14,6 @@ variable "E2E_STACK" {
   default = "distributed"
 }
 
-# The Skills cohort jobs set VITE_SKILL_TRACES=on to build the frontend with the Skills
-# trace UI; every other build keeps the Dockerfile's production default (off).
-variable "VITE_SKILL_TRACES" {
-  default = ""
-}
-
 variable "CACHE_REPO" {
   default = "ghcr.io/future-agi/future-agi/e2e-cache"
 }
@@ -69,12 +63,13 @@ target "fi-collector" {
   output     = ["type=docker"]
 }
 
+# One shared frontend image for every E2E leg (ordinary, Skills and Error Feed).
+# Runtime container env (VITE_HOST_API, VITE_INSIGHTS_HUB, VITE_SKILL_TRACES)
+# writes /config.js at container start via frontend/docker-entrypoint.sh, so
+# every leg reuses the single :frontend layer cache.
 target "frontend" {
   context    = "frontend"
   dockerfile = "Dockerfile"
-  args = {
-    VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" ? VITE_SKILL_TRACES : null
-  }
   tags       = ["futureagi/frontend:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:frontend"]
   output     = ["type=docker"]

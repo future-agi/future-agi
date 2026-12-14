@@ -301,6 +301,14 @@
       "location": "backend",
       "condition": "if_present",
       "migrations": true
+    },
+    {
+      "label": "workspace_config",
+      "module": "workspace_config",
+      "source_root": "workspace_config",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
     }
   ]
 }

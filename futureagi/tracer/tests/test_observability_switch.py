@@ -1294,7 +1294,7 @@ def test_agent_named_like_a_hidden_project_gets_the_tagged_project(
     assert _stored_agent(agent).observability_provider_id == row.pk
 
 
-def test_turn_on_after_a_deleted_row_tags_the_name_its_project_holds(
+def test_turn_on_after_a_deleted_row_reuses_live_production_project_and_tags_when_unlinked(
     organization, workspace, user
 ):
     name = f"Revived {uuid.uuid4().hex[:8]}"
@@ -1303,10 +1303,22 @@ def test_turn_on_after_a_deleted_row_tags_the_name_its_project_holds(
     assert _project_name(dead) == name
     _delete_row(agent)
 
+    # With production_project still linked to the live project, turning on
+    # reuses it instead of minting a second project.
+    reused = _turn_on(_stored_agent(agent), user, organization, workspace)
+    assert reused.pk != dead.pk
+    assert reused.project_id == dead.project_id
+    assert _stored_agent(agent).observability_provider_id == reused.pk
+
+    # Once both the row is deleted and production_project is cleared, the live
+    # project still holds the plain name so the fresh project gets tagged.
+    _delete_row(_stored_agent(agent))
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+        production_project=None
+    )
     row = _turn_on(_stored_agent(agent), user, organization, workspace)
 
-    # The dead row's project is live and still holds the name.
-    assert row.pk != dead.pk
+    assert row.pk != reused.pk
     assert row.project_id != dead.project_id
     assert _project_name(row) == f"{name} {_short_tag(agent)}"
     assert _project_name(dead) == name
@@ -1547,7 +1559,9 @@ def test_switch_writes_only_the_link_when_it_creates_the_row(
     with seams(make_summary(agent_definition_id=agent.id)), recording:
         _turn(agent, True, user, organization, workspace)
 
-    assert agent_update_columns(seen) == [{"observability_provider_id", "updated_at"}]
+    assert agent_update_columns(seen) == [
+        {"observability_provider_id", "production_project_id", "updated_at"}
+    ]
 
 
 def test_switch_writes_only_the_link_when_it_clears_a_deleted_projects_row(

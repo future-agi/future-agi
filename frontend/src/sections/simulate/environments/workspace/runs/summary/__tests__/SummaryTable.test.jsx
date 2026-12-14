@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { format } from "../../detail/analytics/DashboardCharts";
 
 vi.mock("../../StopRunControl", () => ({ default: () => null }));
@@ -40,6 +40,114 @@ describe("SummaryTable Pass column", () => {
     );
     expect(passCell("Run 3")).toHaveTextContent(format(66.67, "percent"));
     expect(passCell("Run 3")).not.toHaveTextContent("66.67");
+  });
+});
+
+describe("SummaryTable changes against the baseline run", () => {
+  it("measures scenario pass, call pass and flaky against defaultBaseline and marks the baseline row with Baseline", () => {
+    const defaultBaseline = {
+      id: "a",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 3 },
+    };
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "c",
+            executionId: "ex-3",
+            ordinal: 3,
+            label: "Run 3",
+            passRate: 85,
+            scenarioPassRate: 75,
+            scenarioCounts: { passed: 7, flaky: 1, failed: 2, scored: 10 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            ordinal: 1,
+            label: "Run 1",
+            passRate: 50,
+            scenarioPassRate: 40,
+            scenarioCounts: { passed: 4, flaky: 3, failed: 3, scored: 10 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
+          },
+        ]}
+      />,
+    );
+    const row = (label) =>
+      screen.getByText(new RegExp(`^${label}`)).closest("tr");
+    expect(within(row("Run 1")).getByText("Baseline")).toBeInTheDocument();
+    expect(within(row("Run 3")).queryByText("Baseline")).toBeNull();
+    // Run 3 compares against defaultBaseline (Run 1: 50 / 40 / 3).
+    expect(screen.getAllByLabelText("+35 pts vs Run 1")).toHaveLength(2);
+    expect(screen.getByLabelText("−2 vs Run 1")).toBeInTheDocument();
+  });
+
+  it("marks no change on a run that scored nothing or has no baseline", () => {
+    const defaultBaseline = {
+      id: "a",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 40,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 13 },
+    };
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "c",
+            executionId: "ex-3",
+            ordinal: 3,
+            label: "Run 3",
+            passRate: 80,
+            scenarioPassRate: 80,
+            scenarioCounts: { passed: 8, flaky: 0, failed: 2, scored: 10 },
+            environmentVersion: { id: "e2", label: "v2" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline: null,
+          },
+          {
+            id: "b",
+            executionId: "ex-2",
+            ordinal: 2,
+            label: "Run 2",
+            passRate: null,
+            scenarioPassRate: null,
+            scenarioCounts: { passed: 0, flaky: 0, failed: 0, scored: 0 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            ordinal: 1,
+            label: "Run 1",
+            passRate: 40,
+            scenarioPassRate: 40,
+            scenarioCounts: { passed: 2, flaky: 13, failed: 0, scored: 15 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByLabelText(/ vs /)).toBeNull();
   });
 });
 
@@ -108,5 +216,53 @@ describe("SummaryTable run label", () => {
     ).toBeInTheDocument();
     // A run from before versioning has neither to name.
     expect(screen.getByText("Run 1 · agent v1")).toBeInTheDocument();
+  });
+});
+
+describe("SummaryTable unfinished calls flag", () => {
+  it("shows the flag only on rows with unfinished calls and opens that run once on click", () => {
+    const onOpenRun = vi.fn();
+    const flaggedRow = buildSummaryRow({
+      id: "ex-flagged",
+      executionId: "ex-flagged",
+      label: "Run 2",
+      status: "cancelled",
+      runState: "cancelled",
+      unfinished: {
+        count: 1,
+        total: 4,
+        reasons: [{ reason: "stopped", count: 1 }],
+        resumable: true,
+      },
+    });
+    const cleanRow = buildSummaryRow({
+      id: "ex-clean",
+      executionId: "ex-clean",
+      label: "Run 1",
+      status: "passed",
+      runState: "finished",
+      unfinished: null,
+    });
+
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[flaggedRow, cleanRow]}
+        onOpenRun={onOpenRun}
+      />,
+    );
+
+    const row = (label) => screen.getByText(label).closest("tr");
+    const flagButton = within(row("Run 2")).getByRole("button", {
+      name: /1 of 4 calls did not finish/,
+    });
+    expect(flagButton).toBeInTheDocument();
+    expect(
+      within(row("Run 1")).queryByRole("button", { name: /did not finish/ }),
+    ).toBeNull();
+
+    fireEvent.click(flagButton);
+    expect(onOpenRun).toHaveBeenCalledTimes(1);
+    expect(onOpenRun).toHaveBeenCalledWith(flaggedRow);
   });
 });

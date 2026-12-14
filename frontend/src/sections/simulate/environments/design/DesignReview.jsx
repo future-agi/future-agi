@@ -26,6 +26,7 @@ import { ROLES } from "../workspace/sources/sources.constants";
 import AddFilesPanel from "./AddFilesPanel";
 import { STOPPED_BUILD } from "src/api/simulate-environments/designBuild";
 import DesignBuildView from "./DesignBuildView";
+import AgentTypeField from "./AgentTypeField";
 import { PlanLine, PlanRow, Quiet } from "./planParts";
 
 // What the page says under its title once the design is approved; the
@@ -67,9 +68,10 @@ const READS = {
 function FilePreview({ file, summary, onClose }) {
   const from = `From ${file?.name}`;
   const fromIt = (x) =>
-    file?.reviewed
+    !x.removed &&
+    (file?.reviewed
       ? x.sourceIds?.includes(file.id)
-      : x.src === from || x.src?.startsWith(`${from} ·`);
+      : x.src === from || x.src?.startsWith(`${from} ·`));
   const gave = [
     ...(summary.records || [])
       .filter(fromIt)
@@ -169,8 +171,8 @@ FilePreview.propTypes = {
 };
 
 /**
- * The proposed design: the brief, then the records, tools, rules, people and
- * scenarios, each line citing where it came from. Parts fill in as the files
+ * The proposed design: the brief, then the records, tools, rules and people,
+ * each line citing where it came from. Parts fill in as the files
  * are read. "Approve and build" is the one action; it waits for the reading
  * and for something to build. Once approved, the build shows above the design,
  * which stays read only unless a check sends it back.
@@ -193,8 +195,6 @@ export default function DesignReview({
 }) {
   const [adding, setAdding] = useState(false);
   const [openFile, setOpenFile] = useState(null);
-  // The first few cases, until asked for all of them.
-  const [allCases, setAllCases] = useState(false);
   const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
   const timeout = reduce ? 0 : undefined;
   const addRef = useRef(null);
@@ -256,7 +256,16 @@ export default function DesignReview({
           ],
         ]
       : []),
-    ["Channel", brief.channel],
+    brief.agentType
+      ? [
+          "Agent type",
+          <AgentTypeField
+            key={brief.agentType.askId}
+            {...brief.agentType}
+            disabled={!editable}
+          />,
+        ]
+      : ["Channel", brief.channel],
     ["Agent", brief.agent || "None yet. Connect one after you save."],
   ];
 
@@ -268,11 +277,7 @@ export default function DesignReview({
   const shownBlocker = useRef(blocker);
   if (blocker) shownBlocker.current = blocker;
 
-  const { records, tools, rules, people, scenarios } = summary;
-  const extraScenarios = Math.max(
-    0,
-    (brief.scenarioCount || 0) - (scenarios?.length || 0),
-  );
+  const { records, tools, rules, people } = summary;
 
   return (
     // The workspace pads the page, so it lines up with the source review step.
@@ -284,6 +289,7 @@ export default function DesignReview({
             ? summary.readingLine ||
               `Reading ${readingNames}. The design fills in as it's read.`
             : BUILD_LINE[build?.status] ||
+              summary.approveNote ||
               "Nothing is built until you approve. Then you review the build and save it as v1."
         }
         actions={
@@ -512,6 +518,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("records", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -544,6 +551,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("tools", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -577,6 +585,8 @@ export default function DesignReview({
                     key={r.index ?? `${r.src}-${r.text}`}
                     src={r.src}
                     actions={rowActions?.("rules", r)}
+                    removed={Boolean(r.removed)}
+                    wrap
                   >
                     {r.text}
                   </PlanLine>
@@ -593,64 +603,12 @@ export default function DesignReview({
               key={p.index ?? p.name}
               src={p.src}
               actions={rowActions?.("people", p)}
+              removed={Boolean(p.removed)}
             >
               {p.name}
               {p.note && <Quiet>{p.note}</Quiet>}
             </PlanLine>
           ))}
-        </PlanRow>
-
-        <PlanRow
-          label="Scenarios"
-          reading={pending("scenarios")}
-          count={(scenarios?.length || 0) + extraScenarios}
-        >
-          {scenarios?.length ? (
-            [
-              ...scenarios.slice(0, 6).map((s) => (
-                <PlanLine
-                  key={s.index ?? s.text}
-                  src={s.src}
-                  actions={rowActions?.("use_cases", s)}
-                >
-                  {s.text}
-                </PlanLine>
-              )),
-              scenarios.length > 6 && (
-                <Collapse key="rest" in={allCases} timeout={timeout}>
-                  {scenarios.slice(6).map((s) => (
-                    <PlanLine
-                      key={s.index ?? s.text}
-                      src={s.src}
-                      actions={rowActions?.("use_cases", s)}
-                    >
-                      {s.text}
-                    </PlanLine>
-                  ))}
-                </Collapse>
-              ),
-              scenarios.length > 6 && (
-                <PlanLine key="all" empty>
-                  <ButtonBase
-                    onClick={() => setAllCases((v) => !v)}
-                    aria-expanded={allCases}
-                    sx={linkSx}
-                  >
-                    {allCases
-                      ? "Show fewer"
-                      : `Show all ${scenarios.length}, written and checked when it builds`}
-                  </ButtonBase>
-                </PlanLine>
-              ),
-              extraScenarios > 0 && (
-                <PlanLine key="more" empty>
-                  {`${extraScenarios} more written when it builds`}
-                </PlanLine>
-              ),
-            ]
-          ) : (
-            <PlanLine empty>Written once it knows what the agent does</PlanLine>
-          )}
         </PlanRow>
         {afterParts}
       </Stack>

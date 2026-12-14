@@ -5,59 +5,42 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/rpm"
 	"github.com/redis/go-redis/v9"
 )
 
-// slidingWindowScript implements a sliding-window rate limiter in a single
-// atomic Lua evaluation.  It uses two keys (previous + current window) and
-// a weighted formula to approximate a true sliding window, avoiding the
-// 2x burst problem of fixed-window counters.
-//
-// KEYS[1] = current window key
-// KEYS[2] = previous window key
-// ARGV[1] = limit (int)
-// ARGV[2] = window size in seconds (int)
-// ARGV[3] = current unix timestamp (int)
-//
-// Returns {allowed (0/1), total_count, ttl_seconds, prev_count, curr_count}.
-// The two counts let a refusal say when the window reopens; the TTL is the
-// counter key's expiry (twice the window), not that.
+// slidingWindowScript checks all budgets before incrementing any of them.
+// KEYS holds (current, previous) pairs; ARGV holds window, now, then limits.
+// Each result tuple is (headroom before admission, prev count, curr count, TTL).
+// On rejection the counts, not the counter TTL, determine when to retry.
 var slidingWindowScript = redis.NewScript(`
-local curr_key  = KEYS[1]
-local prev_key  = KEYS[2]
-local limit     = tonumber(ARGV[1])
-local window    = tonumber(ARGV[2])
-local now       = tonumber(ARGV[3])
-
-local elapsed   = now % window
-local weight    = (window - elapsed) / window
-
-local prev = tonumber(redis.call('GET', prev_key) or "0")
-local curr = tonumber(redis.call('GET', curr_key) or "0")
-
--- Weighted total approximates a sliding window.
-local total = math.floor(prev * weight) + curr
-
-if total >= limit then
-    -- Over limit — do NOT increment.
-    local ttl = redis.call('TTL', curr_key)
-    if ttl < 0 then ttl = window end
-    return {0, total, ttl, prev, curr}
+local window = tonumber(ARGV[1])
+local weight = (window - tonumber(ARGV[2]) % window) / window
+local result = {}
+local allowed = true
+for i = 1, #KEYS / 2 do
+    local curr = tonumber(redis.call('GET', KEYS[2*i-1]) or '0')
+    local prev = tonumber(redis.call('GET', KEYS[2*i]) or '0')
+    local remaining = tonumber(ARGV[2+i]) - (math.floor(prev * weight) + curr)
+    if remaining <= 0 then allowed = false end
+    table.insert(result, remaining)
+    table.insert(result, prev)
+    table.insert(result, curr)
+    table.insert(result, 0)
 end
-
--- Under limit — increment current window.
-curr = redis.call('INCR', curr_key)
-if curr == 1 then
-    redis.call('EXPIRE', curr_key, window * 2)
+if allowed then
+    for i = 1, #KEYS / 2 do
+        local key = KEYS[2*i-1]
+        if redis.call('INCR', key) == 1 then
+            redis.call('EXPIRE', key, window * 2)
+        end
+        result[4*i] = redis.call('TTL', key)
+    end
 end
-
-total = math.floor(prev * weight) + curr
-local ttl = redis.call('TTL', curr_key)
-if ttl < 0 then ttl = window end
-
-return {1, total, ttl, prev, curr}
+return result
 `)
 
 const windowSeconds = 60 // 60-second windows for RPM
@@ -72,10 +55,22 @@ type RateLimiter struct {
 
 // LocalLimiter is satisfied by the in-memory ratelimit.RateLimiter.
 type LocalLimiter interface {
-	Allow(key string, limit int) (allowed bool, remaining int, resetSeconds int)
+	AllowRequests(budgets ...rpm.Budget) rpm.Decision
 	AllowTokens(key string, limit int) (allowed bool, remaining int, resetSeconds int)
 	AddTokens(key string, tokens int)
 	Stop()
+}
+
+// counterKey names a budget's counter. Counters written before key and
+// organization budgets had their own namespaces were stored as prefix+rawKeyID,
+// so any name that starts with prefix could equal some legacy raw key id. The
+// version is therefore folded into the prefix itself: with prefix "a:rl:" new
+// counters live under "a:rl2:", which no legacy name (all "a:rl:...") can match.
+func counterKey(prefix, budgetKey string) string {
+	if strings.HasSuffix(prefix, ":") {
+		return strings.TrimSuffix(prefix, ":") + "2:" + budgetKey
+	}
+	return prefix + "2:" + budgetKey
 }
 
 // NewRateLimiter creates a Redis-backed rate limiter.
@@ -90,62 +85,61 @@ func NewRateLimiter(client *Client, local LocalLimiter, prefix string) *RateLimi
 // Allow checks the rate limit. Returns (allowed, remaining, resetSeconds).
 // On Redis failure, falls back to the local limiter.
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
+	d := r.AllowRequests(rpm.Budget{Key: key, Limit: limit})
+	return d.Allowed, d.Remaining, d.ResetSeconds
+}
+
+// AllowRequests makes one atomic decision, including when falling back to local.
+func (r *RateLimiter) AllowRequests(budgets ...rpm.Budget) rpm.Decision {
+	return r.allowRequestsAt(time.Now().Unix(), budgets...)
+}
+
+func (r *RateLimiter) allowRequestsAt(now int64, budgets ...rpm.Budget) rpm.Decision {
 	if r.client == nil || !r.client.Available() {
-		return r.local.Allow(key, limit)
+		return r.local.AllowRequests(budgets...)
 	}
 
-	now := time.Now().Unix()
 	windowStart := now - (now % windowSeconds)
-	currKey := r.prefix + key + ":" + strconv.FormatInt(windowStart, 10)
-	prevKey := r.prefix + key + ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
+	curr := ":" + strconv.FormatInt(windowStart, 10)
+	prev := ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
+	keys := make([]string, 0, 2*len(budgets))
+	args := []any{windowSeconds, now}
+	for _, budget := range budgets {
+		key := counterKey(r.prefix, budget.Key)
+		keys = append(keys, key+curr, key+prev)
+		args = append(args, budget.Limit)
+	}
 
 	var result []int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
-		res, err := slidingWindowScript.Run(ctx, rdb,
-			[]string{currKey, prevKey},
-			limit, windowSeconds, now,
-		).Int64Slice()
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
+		var err error
+		result, err = slidingWindowScript.Run(ctx, rdb, keys, args...).Int64Slice()
+		return err
 	})
-
-	if err != nil {
-		slog.Debug("redis rate limit fallback to local", "key", key, "error", err)
-		return r.local.Allow(key, limit)
+	if err != nil || len(result) != 4*len(budgets) {
+		slog.Debug("redis rate limit fallback to local", "error", err)
+		return r.local.AllowRequests(budgets...)
 	}
 
-	if len(result) < 5 {
-		return r.local.Allow(key, limit)
+	decision := rpm.Decision{Allowed: true}
+	for i, budget := range budgets {
+		row := result[4*i : 4*i+4]
+		d := rpm.Decision{Limit: budget.Limit, Allowed: row[0] > 0}
+		if d.Allowed {
+			d.Remaining = int(row[0] - 1)
+			d.ResetSeconds = max(1, int(row[3]))
+		} else {
+			d.ResetSeconds = secondsUntilAdmitted(row[1], row[2], budget.Limit, now)
+		}
+		if i == 0 {
+			decision = d
+		} else {
+			decision = decision.Binding(d)
+		}
 	}
-
-	allowed := result[0] == 1
-	total := int(result[1])
-	ttl := int(result[2])
-
-	remaining := limit - total
-	if remaining < 0 {
-		remaining = 0
-	}
-	if ttl < 1 {
-		ttl = 1
-	}
-
-	// Write-through: also update local limiter so it stays warm for fallback.
-	// We skip this for now — local will catch up on its own.
-
-	if !allowed {
-		// A refusal's reset is sent as Retry-After. The key's TTL is twice the
-		// window from its first request, so it told callers to wait up to
-		// 120 s for a window that reopens within about 60.
-		return false, remaining, secondsUntilAdmitted(result[3], result[4], limit, now)
-	}
-	return allowed, remaining, ttl
+	return decision
 }
 
 // slidingTotal is the script's weighted count at a second elapsed into a

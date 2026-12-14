@@ -35,11 +35,14 @@ func (l *ProbeLease) Abandon() {
 
 // Complete classifies the raw upstream outcome before cleanup cancellation or
 // conversion to a client-facing error. The context belongs to the call lifetime.
+// A gateway tool refusal made no upstream call, so it releases the lease
+// without recording an outcome, like a dispatch rejection.
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
-	if DispatchRejection(err) != nil || errors.Is(ctx.Err(), context.Canceled) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) ||
+		errors.Is(ctx.Err(), context.Canceled) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}

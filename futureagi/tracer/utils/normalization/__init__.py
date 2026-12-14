@@ -20,6 +20,17 @@ KIND_KEYS = (
     "llm.request.type",
     "openinference.span.kind",
 )
+# Profiles whose spans use presence-based native GenAI content (an explicit
+# empty or redacted value is kept, never replaced by other content).
+CONTENT_PRESENCE_PROFILES = frozenset(
+    p["id"] for p in CONTRACT["profiles"] if p.get("content_presence")
+)
+
+
+def uses_content_presence(attributes: dict[str, Any]) -> bool:
+    """True when the span's normalization profile opts in to content presence."""
+    profile = attributes.get("fi.normalization.profile")
+    return isinstance(profile, str) and profile in CONTENT_PRESENCE_PROFILES
 
 
 def requires_immutable_admission(attributes: dict[str, Any]) -> bool:
@@ -81,9 +92,16 @@ def normalize_attributes(
         ):
             result["fi.span.kind"] = "INTERNAL"
             result["fi.observation.category"] = "timing"
+        # By default a falsy session.id ("", 0, False) still takes the fallback.
+        # With session_presence, any explicit session.id blocks it; None counts
+        # as absent, matching OTLP ingestion, which drops empty values.
         session = result.get(profile["session_fallback"])
+        if profile.get("session_presence"):
+            needs_session = result.get("session.id") is None
+        else:
+            needs_session = not result.get("session.id")
         if (
-            not result.get("session.id")
+            needs_session
             and isinstance(session, str)
             and 0 < len(session.encode("utf-8")) <= 4096
         ):

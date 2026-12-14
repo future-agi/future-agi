@@ -17,6 +17,7 @@ export default function ScenarioTagCell({
   tags = NO_TAGS,
   locked,
   lockTooltip,
+  emptyLabel = "",
 }) {
   const [shown, setShown] = useState(tags);
   const [opened, setOpened] = useState(false);
@@ -53,6 +54,7 @@ export default function ScenarioTagCell({
       disabled={locked || !scenarioKey}
       disabledReason={locked ? lockTooltip : ""}
       maxTagLength={MAX_TAG_LENGTH}
+      emptyLabel={emptyLabel}
     />
   );
 }
@@ -63,4 +65,5 @@ ScenarioTagCell.propTypes = {
   tags: PropTypes.arrayOf(PropTypes.string),
   locked: PropTypes.bool,
   lockTooltip: PropTypes.string,
+  emptyLabel: PropTypes.string,
 };

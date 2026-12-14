@@ -9,6 +9,7 @@ except ImportError:
         return 0
 
 
+from evaluations.engine.refusals import input_too_large_refusal
 from simulate.constants.csat_score_prompt import CSAT_SCORE_PROMPT
 from simulate.models import (  # SimulatorAgent
     CallExecution,
@@ -115,7 +116,8 @@ def _calculate_csat_score(transcript: str) -> float | None:
     prompt as the native voice CSAT path
     (``ee.voice.temporal.activities.voice_xl.calculate_voice_csat_score``) so
     scoring is consistent across chat and voice. Returns a float 1-10 or None
-    if calculation fails.
+    if calculation fails. The evaluator's refusal of a transcript too large to
+    grade is raised, so the caller can record it as its own reason.
     """
     try:
         if not transcript or not transcript.strip():
@@ -139,11 +141,13 @@ def _calculate_csat_score(transcript: str) -> float | None:
         logger.info("csat_evaluation_result", csat_score=score_value)
         return score_value
 
-    except (ValueError, TypeError, IndexError, KeyError) as e:
-        logger.warning("csat_evaluation_parse_failed", error=str(e))
-        return None
     except Exception as e:
-        logger.exception("error_calculating_csat", error=str(e))
+        if input_too_large_refusal(e) is not None:
+            raise
+        if isinstance(e, (ValueError, TypeError, IndexError, KeyError)):
+            logger.warning("csat_evaluation_parse_failed", error=str(e))
+        else:
+            logger.exception("error_calculating_csat", error=str(e))
         return None
 
 
@@ -179,7 +183,14 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
 
         # Build transcript and calculate CSAT
         transcript = _build_chat_transcript(chat_messages)
-        csat_score = _calculate_csat_score(transcript)
+        csat_refused = False
+        try:
+            csat_score = _calculate_csat_score(transcript)
+        except Exception as e:
+            if input_too_large_refusal(e) is None:
+                raise
+            csat_score = None
+            csat_refused = True
 
         # For chat agents, overall_score is the CSAT score
         if csat_score is not None:
@@ -194,6 +205,8 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
             "turn_count": turn_count,
             "csat_score": csat_score,
         }
+        if csat_refused:
+            _record_csat_input_too_large(call_execution)
 
         logger.info(
             "chat_metrics_aggregated",
@@ -212,6 +225,30 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
             call_execution_id=str(call_execution.id),
             error=str(e),
         )
+
+
+def _record_csat_input_too_large(call_execution: CallExecution) -> None:
+    """Record that CSAT was not scored because the transcript is too large.
+
+    Written under a row lock and put on the caller's copy, so the caller's
+    later whole-column save keeps it.
+    """
+    from simulate.services.scoring_status import (
+        REASON_CSAT_INPUT_TOO_LARGE,
+        locked_call_metadata_update,
+    )
+
+    def _mark(metadata: dict) -> None:
+        metadata["csat_status"] = "skipped"
+        metadata["csat_error"] = REASON_CSAT_INPUT_TOO_LARGE
+
+    written = locked_call_metadata_update(call_execution.id, _mark)
+    if written is not None:
+        call_execution.call_metadata = written
+    logger.info(
+        "chat_csat_skipped_input_too_large",
+        call_execution_id=str(call_execution.id),
+    )
 
 
 # Normalize roles inside `content` to match our DB/dashboard convention.

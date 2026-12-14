@@ -52,10 +52,11 @@ func New(cfg config.OTelConfig) *Plugin {
 		exp = otelpkg.NewStdoutExporter(os.Stdout)
 	case "otlp":
 		otlp, err := otelpkg.NewOTLPExporter(otelpkg.OTLPOptions{
-			Endpoint:    cfg.Endpoint,
-			ServiceName: cfg.ServiceName,
-			Resource:    cfg.Attributes,
-			Headers:     cfg.Headers,
+			Endpoint:      cfg.Endpoint,
+			ServiceName:   cfg.ServiceName,
+			Resource:      cfg.Attributes,
+			Headers:       cfg.Headers,
+			FlushInterval: cfg.FlushInterval,
 		})
 		if err != nil {
 			// Config.Validate rejects a bad endpoint at startup, so reaching
@@ -310,7 +311,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 // status, as in the request log: a vendor's error text can quote the
 // decision's content back.
 func spanError(rc *models.RequestContext) string {
-	return models.LoggedError(rc.EndpointType, rc.Errors[0])
+	return rc.LoggedError(rc.Errors[0])
 }
 
 // endpointKinds maps the gateway's endpoint types onto the platform's span

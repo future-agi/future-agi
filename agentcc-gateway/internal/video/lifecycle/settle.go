@@ -183,9 +183,9 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 			rc.Metadata["key_org_id"] = j.OrgID
 			rc.Metadata["auth_key_id"] = j.KeyID
 			rc.Metadata["key_type"] = j.KeyType
-			rc.Metadata["video_id"] = j.ID
-			rc.Metadata["video_settlement"] = "direct"
-			rc.Metadata["video_cost_usd"] = fmt.Sprintf("%.6f", j.Cost)
+			rc.Metadata[models.MetadataVideoID] = j.ID
+			rc.Metadata[models.MetadataVideoSettlement] = models.VideoSettlementDirect
+			rc.Metadata[models.MetadataVideoCostUSD] = fmt.Sprintf("%.6f", j.Cost)
 			s.engine.RunPostPlugins(ctx, rc)
 		}
 	}

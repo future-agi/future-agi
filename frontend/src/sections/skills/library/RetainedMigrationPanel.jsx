@@ -6,13 +6,16 @@ import { useNavigate } from 'react-router-dom';
 import { paths } from 'src/routes/paths';
 import { useMigrationDecision, useMigrationPreview, useMigrationPublish, useMigrationPlanReload } from 'src/api/skills/migration';
 import { useSkillV11Scope } from 'src/api/skills/testing';
+import { useSkillsLimits } from 'src/api/skills';
+import { effectiveLimits } from 'src/sections/skills/constants';
+import { formatBytes } from 'src/sections/skills/utils/format';
 import ImportFooter from "./ImportFooter";
 import TechnicalDetails from "../components/TechnicalDetails";
 import ContentSkeleton from 'src/components/content-skeleton';
 import MigrationPlanPanel from './MigrationPlanPanel';
 import MigrationBatchReview from './MigrationBatchReview';
 import { retainPlan } from './migration-batch';
-import { packetSources } from './migration-packet';
+import { packetSources, readFileText } from './migration-packet';
 
 
 const kindOfSource = (input) => (input.exportData ? 'langfuse' : 'folder');
@@ -37,6 +40,7 @@ export default function RetainedMigrationPanel({ onBusyChange, onClose, initialP
   const decision = useMigrationDecision();
   const publish = useMigrationPublish();
   const reload = useMigrationPlanReload();
+  const limits = effectiveLimits(useSkillsLimits().data);
   const folder = useRef(null);
   const upload = useRef(null);
   const packetInput = useRef(null);
@@ -72,8 +76,8 @@ export default function RetainedMigrationPanel({ onBusyChange, onClose, initialP
     try {
       let input;
       if (kind === 'langfuse') {
-        if (files.length !== 1 || files[0].size > 20 * 1024 * 1024) throw new Error('Choose one versioned exchange JSON file, at most 20 MiB.');
-        input = { exportData: JSON.parse(await files[0].text()) };
+        if (files.length !== 1 || files[0].size > limits.MAX_UNZIPPED_BYTES) throw new Error(`Choose one versioned exchange JSON file, at most ${formatBytes(limits.MAX_UNZIPPED_BYTES)}.`);
+        input = { exportData: JSON.parse(await readFileText(files[0])) };
       } else {
         const form = new FormData();
         files.forEach((file) => form.append('files', file, file.webkitRelativePath || file.name));

@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { OBSERVATION_TYPE, stepObservationLine } from '../../lib/skill-cohort-request';
 
 // Exercise the registered implementation, not a duplicate successful lifecycle.
 // This is explicitly a partial-driver qualification: the protected runner still
@@ -66,6 +67,35 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
   const signal = AbortSignal.timeout(2_250_000); const job = getJob('J5');
   const missingLoad: string[] = []; const storage: unknown[] = []; const qualifiedChecks: string[] = [];
   let cleanup;
+  // SKILLS-E2E-055 timing (TH-12228): allowlisted step lines only, recorded pass or fail.
+  // Measurement never fails or changes the test; SDK totals wrap the driver's own batch prototype.
+  const timed = id === 'SKILLS-E2E-055';
+  const observeStep = (step: string, elapsedMs: number) => { if (timed) testInfo.annotations.push({ type: OBSERVATION_TYPE, description: stepObservationLine(`e055.${step}`, elapsedMs) }); };
+  const perform = async (stage: any) => {
+    const started = Date.now();
+    try { return await driver.perform(stage, { ledger, signal }); } finally { observeStep(`stage.${stage.id}`, Date.now() - started); }
+  };
+  const sdkTotals = new Map<string, { n: number; ms: number }>();
+  let batchProto: any; const batchOriginals: Record<string, any> = {};
+  if (timed) {
+    try {
+      batchProto = Object.getPrototypeOf(driver.batch());
+      const wrap = (method: string, key: (args: any[]) => string) => {
+        const original = batchProto[method];
+        if (typeof original !== 'function') return;
+        batchOriginals[method] = original;
+        batchProto[method] = function (this: unknown, ...args: any[]) {
+          const started = Date.now(); const name = key(args);
+          return original.apply(this, args).finally(() => {
+            const row = sdkTotals.get(name) ?? { n: 0, ms: 0 }; row.n += 1; row.ms += Date.now() - started; sdkTotals.set(name, row);
+          });
+        };
+      };
+      wrap('sdk', (args) => `sdk.${typeof args[0]?.[0] === 'string' && /^[a-z]{1,16}$/.test(args[0][0]) ? args[0][0] : 'other'}`);
+      wrap('planAll', () => 'batch.planall'); wrap('applyAll', () => 'batch.applyall');
+    } catch { /* best effort: a missing patch shows as e055.sdk.unobserved */ }
+  }
+  let checksStarted: number | undefined;
   try {
     for (const stage of job.steps) {
       // The configured cohort skips cold stages exactly as the runner does.
@@ -73,7 +103,7 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
       const boundary = ledger.events().at(-1)?.sequence ?? 0;
       if (['review-merge-install-load', 'second-update', 'reverse-plan'].includes(stage.id)) {
         if (native) {
-          await driver.perform(stage, { ledger, signal });
+          await perform(stage);
           const events = ledger.events();
           const receipt = events.find((event: any) => event.type === 'stage' && event.step === stage.id);
           expect(receipt.source).toBe('model_boundary');
@@ -86,7 +116,7 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
             expect(new Set(reviews.flatMap((event: any) => event.items)).size).toBe(40);
           }
         } else {
-          await expect(driver.perform(stage, { ledger, signal })).rejects.toThrow('native_discovery_unobserved');
+          await expect(perform(stage)).rejects.toThrow('native_discovery_unobserved');
           expect(ledger.events().some((event: any) => event.type === 'stage' && event.step === stage.id)).toBe(false);
           missingLoad.push(stage.id);
         }
@@ -124,7 +154,7 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
         await mkdir(join(evidence, 'shots'), { recursive: true });
         await page.screenshot({ path: join(evidence, 'shots', `j5-driver-${campaign.label}.png`), animations: 'disabled' });
       } else {
-        await driver.perform(stage, { ledger, signal });
+        await perform(stage);
         const events = ledger.events();
         const receipt = events.find((event: any) => event.type === 'stage' && event.step === stage.id);
         expect(receipt).toBeTruthy();
@@ -166,6 +196,7 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
         }
       }
     }
+    checksStarted = Date.now();
     const targetsCheck = job.checks.find((check: any) => check.id === 'exact-forty-targets');
     const membership = await driver.observe(targetsCheck, { signal });
     const ids = driver.repos.map((repo: any) => repo.id);
@@ -289,7 +320,15 @@ test(`${id}: registered campaign driver ${configured ? 'reaches the configured p
     await expect(driver.observe(job.checks.find((check: any) => check.id === 'real-github-conformance'), { signal }))
       .rejects.toThrow('external_real_github_conformance_not_supplied');
   } finally {
-    cleanup = await driver.teardown(); ledger.close();
+    if (checksStarted !== undefined) observeStep('checks', Date.now() - checksStarted);
+    const teardownStarted = Date.now();
+    try { cleanup = await driver.teardown(); } finally {
+      observeStep('teardown', Date.now() - teardownStarted);
+      if (batchProto) Object.assign(batchProto, batchOriginals);
+      for (const [name, { n, ms }] of sdkTotals) observeStep(`${name}.n${n}`, ms);
+      if (![...sdkTotals.keys()].some((name) => name.startsWith('sdk.'))) observeStep('sdk.unobserved', 0);
+    }
+    ledger.close();
     if (before.url === undefined) delete process.env.J5_HUB_URL; else process.env.J5_HUB_URL = before.url;
     if (before.headers === undefined) delete process.env.J5_HUB_HEADERS_JSON; else process.env.J5_HUB_HEADERS_JSON = before.headers;
     await writeFile(join(evidence, 'driver-prefix.json'), JSON.stringify({ evidence_class: 'synthetic fixture', complete_job: false,

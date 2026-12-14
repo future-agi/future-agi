@@ -619,6 +619,41 @@ class TestLineage:
         assert agent_version_pickable(first, theirs.id)
         assert not agent_version_pickable(second, theirs.id)
 
+    def test_a_pick_of_anothers_version_logs_why_and_reads_the_same(
+        self, client, user, workspace, gates
+    ):
+        from structlog.testing import capture_logs
+
+        first = _job(_post(client, workspace, _vapi()))
+        second = _job(_post(client, workspace, _vapi()))
+        theirs = create_agent_version(
+            first.agent_version.agent_definition,
+            parent=first.agent_version,
+            env=first,
+            secret_values={"VAPI_API_KEY": "val-vapi-2"},
+            trigger="credentials",
+            activate=False,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=theirs
+        ).update(preflight_status="passed")
+
+        with capture_logs() as logs, pytest.raises(HostedHarnessError) as refused:
+            service.require_agent_pick(second, theirs.id, refusal="not pickable")
+
+        assert refused.value.status_code == 422
+        assert refused.value.as_dict() == hosted_harness.not_pickable("agent").as_dict()
+        refusals = [entry for entry in logs if entry["event"] == "harness_pick_refused"]
+        assert refusals == [
+            {
+                "event": "harness_pick_refused",
+                "log_level": "info",
+                "job_id": str(second.id),
+                "piece": "agent",
+                "reason": "held_by_other_env",
+            }
+        ]
+
     def test_a_creation_onto_anothers_version_takes_none_of_its_ancestors(
         self, client, user, workspace, gates
     ):

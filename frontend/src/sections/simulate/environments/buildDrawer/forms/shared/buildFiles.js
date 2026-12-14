@@ -6,6 +6,9 @@ export const BUILD_TEST_MIN = 10;
 
 export const BUILD_FILES_ACCEPT =
   ".csv,.tsv,.json,.jsonl,.xlsx,.txt,.md,.pdf,.docx";
+// The same list in words, as the upload API names it.
+export const BUILD_FILES_KINDS =
+  "PDF, Word, Excel, CSV, TSV, JSON, JSONL, Markdown or text";
 
 export const extOf = (name) =>
   String(name || "")

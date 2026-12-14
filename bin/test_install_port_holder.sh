@@ -12,7 +12,7 @@ trap 'rm -rf "$TMP"' EXIT
 # lsof and ss are deliberately absent so the netstat branch is taken.
 STUB="$TMP/stubbin"
 mkdir -p "$STUB"
-for tool in awk bash grep sed tail cut uname; do
+for tool in awk bash grep sed tail cut uname mktemp mv rm; do
   ln -s "$(command -v "$tool")" "$STUB/$tool"
 done
 cat >"$STUB/netstat" <<'EOF'

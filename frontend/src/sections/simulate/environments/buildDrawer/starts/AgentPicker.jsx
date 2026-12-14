@@ -11,7 +11,14 @@ import { agentIconOf, agentMetaOf, uiOnlyToast } from "./startUtils";
 const AGENTS_LIMIT = 100;
 
 // `meta` replaces the line under the name.
-export function AgentRow({ agent, divider, selected, disabled, onClick, meta }) {
+export function AgentRow({
+  agent,
+  divider,
+  selected,
+  disabled,
+  onClick,
+  meta,
+}) {
   return (
     <ButtonBase
       role="radio"
@@ -114,6 +121,7 @@ export default function AgentPicker({
   title = "Agent",
   subtitle = null,
   connectHref = null,
+  onConnect = null,
   modality = null,
   disabled = false,
 }) {
@@ -160,7 +168,7 @@ export default function AgentPicker({
                 target: "_blank",
                 rel: "noopener noreferrer",
               }
-            : { onClick: connectAgent })}
+            : { onClick: onConnect || connectAgent })}
           startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
@@ -214,6 +222,7 @@ AgentPicker.propTypes = {
   title: PropTypes.string,
   subtitle: PropTypes.string,
   connectHref: PropTypes.string,
+  onConnect: PropTypes.func,
   modality: PropTypes.oneOf(["voice", "text"]),
   disabled: PropTypes.bool,
 };

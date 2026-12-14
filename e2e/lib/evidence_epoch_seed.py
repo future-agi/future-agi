@@ -1,9 +1,9 @@
 """Stand in for the builder and the runner behind an evidence import's Run Epoch.
 
 ``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no builder sandbox and no simulation runner, so these
-operations do what each would report, through the platform's own services. The
-operation is chosen by ``SEED_OPERATION``:
+runs it there. The stack starts no builder sandbox, and the Standalone stack no
+simulation runner, so these operations do what each would report, through the
+platform's own services. The operation is chosen by ``SEED_OPERATION``:
 
 ``land_batch``
     The builder finished the import's drafting batch and saved one scenario per case:
@@ -15,13 +15,14 @@ operation is chosen by ``SEED_OPERATION``:
 ``end_baseline``
     The runner never takes the epoch's baseline run: it fails as a run that could not
     be scheduled (``fail_unscheduled_run``), and ``advance_issue_job`` ends the job, as
-    the job's workflow does on its next tick.
+    the job's workflow does on its next tick. Standalone only: on Distributed the
+    runner serves the job's workflow and ends it itself.
 ``baseline``
     Read only: the import's newest epoch's baseline run, the scenarios it was frozen
     with, and its dispatch, the gateway workflow ``dispatch_run`` starts in Temporal
     (``hosted-harness-<run id>``), which the e2e probe cannot read.
 
-Prints one JSON line.
+Prints one JSON line, then exits without interpreter shutdown (see the bottom).
 """
 
 import json
@@ -98,12 +99,12 @@ def land_batch(evidence_import):
         emitted_at=timezone.now(),
     )
     evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
-    # The landing schedules the forget activity, which settles the batch. On this stack
-    # the turn's sandbox start never returns a sandbox (the seeded agent's repository is
-    # not reachable), and its retries and the runtime recovery keep renewing the start's
-    # placeholder claim, which forget waits out until its deadline. Time is planted, not
-    # waited out: each pass ages the claim to now, then settles the batch as the sweep
-    # does (forget), unless the activity already did.
+    # The landing schedules the forget activity, which settles the batch. On these stacks
+    # the turn's sandbox start never returns a sandbox (no stack runs the builder's guest;
+    # on Distributed the seeded source is refused before any fetch). Until a start ends, its
+    # placeholder claim stays live, and forget waits a live claim out until its deadline.
+    # Time is planted, not waited out: each pass ages the claim to now, then settles the
+    # batch as the sweep does (forget), unless the activity already did.
     for _ in range(150):
         HostedHarnessConversationLease._base_manager.filter(
             conversation=conversation, provider_ref__startswith="pending:"
@@ -143,6 +144,10 @@ def end_baseline(evidence_import):
     advance_issue_job(str(job.id))
     job.refresh_from_db()
     run.refresh_from_db()
+    if not job.ending:
+        # The stand-in's whole job: a run left unfailed, or a job not ended, is a
+        # failure here, not a result for the flow to trip over later.
+        raise RuntimeError(f"the job did not end (baseline {run.state})")
     return {"jobId": str(job.id), "baseline": run.state, "ending": job.ending}
 
 
@@ -206,4 +211,24 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Exit at once after the result is out, never through interpreter shutdown.
+    # Django setup and these operations leave gRPC's native threads running (the
+    # crash's loaded-extension list names grpc._cython.cygrpc, whose background
+    # polling threads call into Python), and one of them doing so while the
+    # interpreter finalizes aborts the process ("PyGILState_Release: thread state
+    # ... must be current when releasing", SIM-E2E-054 on Standalone), failing the
+    # docker exec after the result was printed. Every write above is committed already (autocommit, and each
+    # on_commit callback ran with it), so nothing is left for shutdown to do.
+    # stdout is a pipe under docker exec: flush before os._exit, which skips it.
+    import traceback
+
+    try:
+        main()
+    except BaseException:  # noqa: BLE001 - reported, then a failing exit status
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)

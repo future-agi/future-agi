@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
@@ -10,7 +11,9 @@ import {
 } from "@mui/material";
 
 import CodeBlock from "src/components/code-block";
+import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 
 import SideDrawer from "../../components/SideDrawer";
@@ -20,7 +23,9 @@ import {
   type RunFromCodeBlock,
   type RunFromCodeInput,
   type RunFromCodeStep,
+  type RunFromCodeTab,
   type RunFromCodeTabId,
+  type SdkUrls,
 } from "./runFromCode";
 
 interface RunFromCodeDrawerProps {
@@ -29,6 +34,8 @@ interface RunFromCodeDrawerProps {
   env: { id: string; name?: string };
   // The header's Repeats pill, so the code runs the same number of repeats.
   trials: number;
+  /** Optional per-run credit limit override; otherwise reads workspace policy max. */
+  maxCredits?: number | null;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -45,7 +52,11 @@ function Blocks({ blocks }: { blocks: RunFromCodeBlock[] }) {
     <Stack spacing={2}>
       {blocks.map((block) => (
         <Section key={block.title} title={block.title}>
-          <CodeBlock code={block.code} ariaLabel={`Copy: ${block.title}`} />
+          <CodeBlock
+            code={block.code}
+            ariaLabel={`Copy: ${block.title}`}
+            quietScrollbar
+          />
         </Section>
       ))}
     </Stack>
@@ -84,7 +95,12 @@ function Steps({ steps }: { steps: RunFromCodeStep[] }) {
             >
               {step.body}
             </Typography>
-            <CodeBlock code={step.cmd} ariaLabel={`Copy: ${step.title}`} />
+            <CodeBlock
+              code={step.cmd}
+              ariaLabel={`Copy: ${step.title}`}
+              wrap
+              hangingIndent
+            />
             {step.hint && (
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
@@ -121,119 +137,173 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
+interface TabBodyProps {
+  tab: RunFromCodeTab;
+  input: RunFromCodeInput;
+}
+
+// The open tab's code, with the SDK URLs it was given.
+function TabBody({
+  tab,
+  input,
+  sdkUrls,
+}: TabBodyProps & { sdkUrls: SdkUrls | null }) {
+  const withUrls: RunFromCodeInput = { ...input, sdkUrls };
+  switch (tab.kind) {
+    case "blocks":
+      return <Blocks blocks={tab.blocks(withUrls)} />;
+    case "steps":
+      return (
+        <Stack spacing={1.5}>
+          {tab.intro && (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {tab.intro}
+            </Typography>
+          )}
+          <Steps steps={tab.steps(withUrls)} />
+        </Stack>
+      );
+    case "prompt":
+      return <AgentPrompt prompt={tab.prompt(withUrls)} />;
+  }
+}
+
+// TabBody plus this install's SDK URLs. It mounts only while the drawer is
+// open, so the read waits until then, and only under a query client.
+function TabBodyWithSdkUrls(props: TabBodyProps) {
+  const sdkUrls = useSdkUrls();
+  return <TabBody {...props} sdkUrls={sdkUrls} />;
+}
+
+function PolicyBackedMaxCredits({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: (maxCredits: number | null) => ReactNode;
+}) {
+  const { data: runPolicy } = useSimulationRunPolicy({ enabled: open });
+  const maxCredits = runPolicy?.billing_active
+    ? runPolicy.max_run_credits
+    : null;
+  return <>{children(maxCredits)}</>;
+}
+
 // Run from code (opened from Run simulation ▾): the same run as Run here, from
-// the SDKs, the CLI's Epoch commands or a coding agent over MCP. Tabs whose
-// client is not there yet (CLI runs, CI, Environment release) are left out.
+// the CLI, SDKs, or a coding agent over MCP. Tabs whose client is not there
+// yet (CI, Environment release) are left out.
 export default function RunFromCodeDrawer({
   open,
   onClose,
   env,
   trials,
+  maxCredits,
 }: RunFromCodeDrawerProps) {
+  const queryClient = useContext(QueryClientContext);
   const { allowed: epochs } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const tabs = visibleTabs(epochs);
-  const [tab, setTab] = useState<RunFromCodeTabId>("python");
+  const [tab, setTab] = useState<RunFromCodeTabId>("cli");
   // Reset on close, so it reopens on the first tab without showing the last
   // one first; a tab that went away falls back to the first.
   const close = () => {
-    setTab("python");
+    setTab("cli");
     onClose();
   };
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
-  const input: RunFromCodeInput = {
-    envId: env.id,
-    envName: env.name,
-    trials,
-    epochs,
+
+  const renderDrawer = (effectiveMaxCredits: number | null) => {
+    const input: RunFromCodeInput = {
+      envId: env.id,
+      envName: env.name,
+      trials,
+      epochs,
+      maxCredits: effectiveMaxCredits,
+    };
+
+    return (
+      <SideDrawer open={open} onClose={close} width={640}>
+        <Stack
+          role="dialog"
+          aria-label={COPY.title}
+          sx={{ height: "100%", minHeight: 0 }}
+        >
+          <Box
+            sx={{
+              px: 2.5,
+              py: 2,
+              pr: 6,
+              borderBottom: 1,
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
+          >
+            <Typography component="h2" sx={{ typography: "m1" }}>
+              {COPY.title}
+            </Typography>
+            <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+              {COPY.subtitle}
+            </Typography>
+          </Box>
+          <Box
+            sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2.5, py: 2 }}
+          >
+            <Stack spacing={2.5}>
+              <Box>
+                <Typography
+                  sx={{ typography: "s3", color: "text.tertiary", mb: 0.5 }}
+                >
+                  {COPY.envId}
+                </Typography>
+                <CodeBlock
+                  code={env.id}
+                  ariaLabel={COPY.copyEnvId}
+                  wrap
+                  hangingIndent
+                />
+              </Box>
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={current.id}
+                onChange={(_, value: RunFromCodeTabId | null) =>
+                  value && setTab(value)
+                }
+                aria-label={COPY.tabs}
+              >
+                {tabs.map((t) => (
+                  <ToggleButton key={t.id} value={t.id}>
+                    {t.label}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+              <Stack spacing={1.5}>
+                {current.needs && (
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {COPY.needs(current.needs)}
+                  </Typography>
+                )}
+                {current.usesRunId && (
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {COPY.runId}
+                  </Typography>
+                )}
+                {queryClient ? (
+                  <TabBodyWithSdkUrls tab={current} input={input} />
+                ) : (
+                  <TabBody tab={current} input={input} sdkUrls={null} />
+                )}
+              </Stack>
+            </Stack>
+          </Box>
+        </Stack>
+      </SideDrawer>
+    );
   };
 
-  let body: ReactNode;
-  switch (current.kind) {
-    case "blocks":
-      body = <Blocks blocks={current.blocks(input)} />;
-      break;
-    case "steps":
-      body = (
-        <Stack spacing={1.5}>
-          {current.intro && (
-            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-              {current.intro}
-            </Typography>
-          )}
-          <Steps steps={current.steps(input)} />
-        </Stack>
-      );
-      break;
-    case "prompt":
-      body = <AgentPrompt prompt={current.prompt(input)} />;
-      break;
+  if (maxCredits !== undefined || !queryClient) {
+    return renderDrawer(maxCredits ?? null);
   }
-
   return (
-    <SideDrawer open={open} onClose={close} width={640}>
-      <Stack
-        role="dialog"
-        aria-label={COPY.title}
-        sx={{ height: "100%", minHeight: 0 }}
-      >
-        <Box
-          sx={{
-            px: 2.5,
-            py: 2,
-            pr: 6,
-            borderBottom: 1,
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Typography component="h2" sx={{ typography: "m1" }}>
-            {COPY.title}
-          </Typography>
-          <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
-            {COPY.subtitle}
-          </Typography>
-        </Box>
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2.5, py: 2 }}>
-          <Stack spacing={2.5}>
-            <Box>
-              <Typography
-                sx={{ typography: "s3", color: "text.tertiary", mb: 0.5 }}
-              >
-                {COPY.envId}
-              </Typography>
-              <CodeBlock code={env.id} ariaLabel={COPY.copyEnvId} />
-            </Box>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={current.id}
-              onChange={(_, value: RunFromCodeTabId | null) =>
-                value && setTab(value)
-              }
-              aria-label={COPY.tabs}
-            >
-              {tabs.map((t) => (
-                <ToggleButton key={t.id} value={t.id}>
-                  {t.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            <Stack spacing={1.5}>
-              {current.needs && (
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  {COPY.needs(current.needs)}
-                </Typography>
-              )}
-              {current.usesRunId && (
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  {COPY.runId}
-                </Typography>
-              )}
-              {body}
-            </Stack>
-          </Stack>
-        </Box>
-      </Stack>
-    </SideDrawer>
+    <PolicyBackedMaxCredits open={open}>{renderDrawer}</PolicyBackedMaxCredits>
   );
 }

@@ -74,6 +74,8 @@ describe("IDE & coding agents", () => {
     render(<CodingAgentSetup />);
     const section = screen.getByTestId("coding-agent-setup");
     expect(section).toHaveTextContent("IDE & coding agents");
+    expect(section).toHaveTextContent("submit_epoch_attempt");
+    expect(section).toHaveTextContent("up to 4");
     expect(section).toHaveTextContent("npm install -g @future-agi/cli");
     expect(section).toHaveTextContent("npx @future-agi/cli");
     expect(section).toHaveTextContent("fagi auth login");

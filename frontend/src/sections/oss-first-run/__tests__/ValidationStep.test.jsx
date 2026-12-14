@@ -16,7 +16,15 @@ vi.mock("src/api/ossSetup/oss-setup", () => ({
   }),
 }));
 
-// The URL the browser reaches the API on: the SDK's FI_BASE_URL.
+// The server's SDK URLs (deployment-info): null from a server that predates
+// them, which leaves the fallbacks below.
+let mockSdkUrls = null;
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: () => mockSdkUrls,
+}));
+
+// The URL the browser reaches the API on: the SDK's FI_BASE_URL when the
+// server does not say.
 vi.mock("src/config-global", async (importOriginal) => ({
   ...(await importOriginal()),
   HOST_API: "http://localhost:8100/",
@@ -73,6 +81,7 @@ const SSL_LOCAL = check({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockSdkUrls = null;
   mockData = {
     status: "issues",
     mode: "live",
@@ -252,6 +261,29 @@ describe("ValidationStep", () => {
       screen.getByText("FI_BASE_URL=http://localhost:8100"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/localhost:4318/)).toBeNull();
+  });
+
+  it("shows the SDK URLs the server hands every hint, over the local guesses", async () => {
+    mockSdkUrls = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    mockData = {
+      status: "ok",
+      mode: "live",
+      setup: "standalone",
+      collector_http_url: "http://localhost:4320",
+      checks: [check()],
+    };
+    renderStep();
+    expect(
+      await screen.findByText("FI_BASE_URL=https://fi.acme.test"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("FI_TRACES_URL=https://otlp.acme.test"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/localhost:8100/)).toBeNull();
+    expect(screen.queryByText(/localhost:4320/)).toBeNull();
   });
 
   it("does not ask a signed-in operator to create an account", async () => {

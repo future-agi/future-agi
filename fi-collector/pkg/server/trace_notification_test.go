@@ -68,3 +68,38 @@ func TestRootNotificationFollowsSuccessfulCanonicalInsert(t *testing.T) {
 		})
 	}
 }
+
+func TestSimulatedTraceSkipsOnlyItsOwnProjectRoots(t *testing.T) {
+	stored := false
+	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stored = true
+		w.WriteHeader(200)
+	}))
+	defer ch.Close()
+	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, Database: "default", Table: "spans", MaxRetries: 1,
+		RequestTimeout: time.Second, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifier := &rootNotifierStub{stored: &stored, t: t}
+	s := New(Config{BatchMaxRows: 100}, writer, nil, nil, nil, WithTraceNotifier(notifier))
+	org, simProject, prodProject, trace := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	// One payload, one trace id in two projects; only simProject's copy is simulated.
+	rows := []map[string]any{
+		{"id": "root000000000001", "trace_id": trace, "project_id": simProject,
+			"parent_span_id": "", "end_time": "2026-09-12 12:00:00"},
+		{"id": "chld000000000002", "trace_id": trace, "project_id": simProject,
+			"parent_span_id": "root000000000001", "end_time": "2026-09-12 12:00:00",
+			"attrs_string": map[string]string{"fi.simulation.origin": "simulation"}},
+		{"id": "prod000000000001", "trace_id": trace, "project_id": prodProject,
+			"parent_span_id": "", "end_time": "2026-09-12 12:00:00"},
+	}
+	s.enqueueScoped(rows, nil, org, "", map[string]struct{}{simProject: {}, prodProject: {}})
+	s.drainNow(context.Background())
+	if len(notifier.roots) != 1 {
+		t.Fatalf("notifications=%d want=1: %+v", len(notifier.roots), notifier.roots)
+	}
+	if got := notifier.roots[0]; got.ProjectID != prodProject || got.TraceID != trace || got.SpanID != "prod000000000001" {
+		t.Fatalf("expected only project %s root notified, got %+v", prodProject, got)
+	}
+}

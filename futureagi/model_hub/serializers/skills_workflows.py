@@ -6,15 +6,17 @@ from model_hub.serializers import skills_hub as legacy
 from model_hub.serializers import skills_hub_v11 as v11
 from model_hub.serializers import skills_hub_v12 as v12
 from model_hub.serializers.skills_hub_r3 import HumanAnnotation, RetainedPlanAcceptance
+from model_hub.services.skills_hub import limits
 
 
 class IntakePreviewInput(legacy.ImportPreviewRequest):
     source_identities = s.JSONField(required=False)
 
     def validate_source_identities(self, value):
-        if not isinstance(value, dict) or len(value) > 50:
+        if not isinstance(value, dict) or len(value) > limits.MAX_IMPORT_SKILLS:
             raise s.ValidationError(
-                "Supply at most 50 source identities keyed by package."
+                f"Supply at most {limits.MAX_IMPORT_SKILLS} source identities keyed "
+                "by package."
             )
         for source in value.values():
             serializer = IntakeSource(data=source)

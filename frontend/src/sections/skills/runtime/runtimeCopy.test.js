@@ -47,6 +47,7 @@ const DIAGNOSES = [
   { state: 'no_tracing_project', consumers: [] },
   { state: 'no_readable_projects', consumers: [] },
   { state: 'never_fetched', consumers: [] },
+  { state: 'not_fetched_in_window', consumers: [] },
   { state: 'sdk_cannot_record', consumers: [{ label: 'k', channel: 'sdk', sdkVersion: '0.9.2', tracingMode: 'on', canRecord: false }] },
   { state: 'tracing_unavailable', consumers: [{ label: 'k', channel: 'sdk', sdkVersion: '1.4.0', tracingMode: 'off', canRecord: false }, { label: 'j', channel: 'sdk', sdkVersion: '1.4.0', tracingMode: 'no_otel', canRecord: false }] },
   { state: 'non_sdk_fetches', fetches: 4, consumers: [{ label: 'm', channel: 'mcp', canRecord: false }] },
@@ -81,8 +82,9 @@ describe('runtime copy (§2.1, UX-06)', () => {
       ...Object.values(copy.TRACING_FIX), ...Object.values(copy.VERDICT_TEXT),
       ...Object.values(copy.DIAGNOSIS).filter((value) => typeof value === 'string'),
       copy.DIAGNOSIS.neverFetched('skill'),
-      copy.DIAGNOSIS.olderSdk({ count: 3, kind: 'skill', days: 7, minVersion: '1.4.0' }),
-      copy.DIAGNOSIS.tracingUnavailable({ count: 3, kind: 'skill', days: 7, off: 2, noOtel: 1 }),
+      copy.DIAGNOSIS.notFetchedInWindow({ kind: 'skill', windowValue: '30d' }),
+      copy.DIAGNOSIS.olderSdk({ count: 3, kind: 'skill', windowValue: '7d', minVersion: '1.4.0' }),
+      copy.DIAGNOSIS.tracingUnavailable({ count: 3, kind: 'skill', windowValue: '7d', off: 2, noOtel: 1 }),
       copy.DIAGNOSIS.nonSdk({ fetches: 212, channels: 'MCP and download' }),
       copy.DIAGNOSIS.partial({ agents: 2, others: 3, kind: 'skill' }),
       copy.leadSentence({ subject: 'v4', agents: 6, projects: 3, compare: { agents: 5, metric: 'failed_requests', aText: '2.1%', bText: '0.8%', versionA: 4, versionB: 3 } }),
@@ -195,5 +197,62 @@ describe('display names for producer-reported values', () => {
     expect(copy.ownName(copy.EVIDENCE, 'agent_read')).toBe('Read by the agent');
     expect(copy.ownName(copy.EVIDENCE, undefined, 'fallback')).toBe('fallback');
     expect(copy.ownName(copy.EVIDENCE, 42, 'fallback')).toBe('fallback');
+  });
+});
+
+describe('move verdict text', () => {
+  const counts = (before, after) => ({ metrics: [{ metric: 'failed_requests', beforeTraces: before, afterTraces: after }] });
+  const closed = (overrides) => ({ eventId: 'event-1', fromVersion: 3, toVersion: 4, allAgents: counts(300, 240), ...overrides });
+  const CAUSES = [
+    ['too_few_moved_to', closed({ allAgents: counts(300, 29) }), 'v4 was loaded too few times after the move to judge it'],
+    ['too_few_before', closed({ allAgents: counts(10, 500) }), 'v3 was loaded too few times before the move to compare'],
+    ['too_few_both', closed({ allAgents: counts(29, 29) }), 'Too few loads before and after the move to judge it'],
+    ['no_earlier_version', closed({ fromVersion: null, allAgents: counts(0, 5000) }), 'There was no version before v4 to compare with'],
+    ['no_moved_to_version', closed({ toVersion: null, allAgents: counts(300, 0) }), 'This move has no new version to judge'],
+    ['no_eligible_agent', closed({ allAgents: counts(300, 240) }), 'Not enough traces to compare'],
+    ['unknown', closed({ allAgents: undefined }), 'Not enough traces to compare'],
+  ];
+
+  it.each(CAUSES)('selects the %s reason from the comparison and words it', (reason, move, text) => {
+    expect(copy.notEnoughDataReason(move)).toBe(reason);
+    expect(copy.verdictText('not_enough_data', move)).toBe(text);
+    expect(copy.forbiddenRuntimeWords(text)).toEqual([]);
+  });
+
+  it('names the moved-to version only when its side is the short one', () => {
+    const named = CAUSES.filter(([, move]) => /loaded too few times after the move/.test(copy.verdictText('not_enough_data', move)));
+    expect(named.map(([reason]) => reason)).toEqual(['too_few_moved_to']);
+    // A first release or a short before side never blames the moved-to version.
+    expect(copy.verdictText('not_enough_data', closed({ fromVersion: null, allAgents: counts(0, 5000) }))).not.toMatch(/v4 was loaded too few times/);
+    expect(copy.verdictText('not_enough_data', closed({ allAgents: counts(10, 500) }))).not.toMatch(/v4 was loaded/);
+  });
+
+  it('counts the minimum on each side, as the backend does', () => {
+    expect(copy.MIN_TRACES).toBe(30);
+    expect(copy.notEnoughDataReason(closed({ allAgents: counts(30, 29) }))).toBe('too_few_moved_to');
+    expect(copy.notEnoughDataReason(closed({ allAgents: counts(29, 30) }))).toBe('too_few_before');
+    expect(copy.notEnoughDataReason(closed({ allAgents: counts(30, 30) }))).toBe('no_eligible_agent');
+  });
+
+  it.each([
+    ['a first release', { fromVersion: null, allAgents: counts(0, 5000) }, 'There was no version before v4 to compare with'],
+    ['a short before side', { allAgents: counts(10, 500) }, 'v3 was loaded too few times before the move to compare'],
+    ['a short moved-to side', { allAgents: counts(300, 12) }, 'v4 was loaded too few times after the move to judge it'],
+    ['a removal', { toVersion: null, toVersionId: null, allAgents: counts(300, 0) }, 'This move has no new version to judge'],
+  ])('the receipt words not enough data on %s by its cause', (_name, overrides, text) => {
+    hooks.comparison.mockReturnValue(success({ ...MOVE, complete: true, soFar: false, verdict: 'not_enough_data', trigger: null, primaryAction: null, ...overrides }));
+    renderRuntime(h(ReceiptLoadsLine, { subjectId: SKILL.id, eventId: 'event-1' }));
+    expect(screen.getByRole('link', { name: `Loaded by 2 agents since the move · ${text}` })).toBeInTheDocument();
+  });
+
+  it('keeps the moved-to sentence for numbered and unnumbered versions', () => {
+    expect(copy.notEnoughDataText(4)).toBe('v4 was loaded too few times after the move to judge it');
+    expect(copy.notEnoughDataText(null)).toBe('The new version was loaded too few times after the move to judge it');
+  });
+
+  it('keeps the other verdict labels', () => {
+    expect(copy.verdictText('worse', 4)).toBe(copy.VERDICT_TEXT.worse);
+    expect(copy.verdictText('no_change', 4)).toBe(copy.VERDICT_TEXT.no_change);
+    expect(copy.verdictText('unknown', 4)).toBeNull();
   });
 });

@@ -110,12 +110,12 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
           <FailedLoadsLine failedLoads={data.failedLoads} name={skill.name} windowValue={windowValue} />
           <ContentsWarningLine mismatch={data.mismatch} />
           {rows.length === 0 ? (
-            <RuntimeDiagnosis empty diagnosis={data.diagnosis} subjectId={skill.id} days={7} onCheckTracing={onCheckTracing} />
+            <RuntimeDiagnosis empty diagnosis={data.diagnosis} subjectId={skill.id} windowValue={windowValue} onCheckTracing={onCheckTracing} />
           ) : (
             <>
               <Typography variant="s1" data-line="lead">{runtimeLead(skill.name, data.summary)}</Typography>
               {data.diagnosis?.state === 'partially_recording' && (
-                <RuntimeDiagnosis diagnosis={data.diagnosis} subjectId={skill.id} loadsAgents={data.summary?.agents ?? agentRows.length} onCheckTracing={onCheckTracing} />
+                <RuntimeDiagnosis diagnosis={data.diagnosis} subjectId={skill.id} windowValue={windowValue} loadsAgents={data.summary?.agents ?? agentRows.length} onCheckTracing={onCheckTracing} />
               )}
               <RuntimeStrip summary={data.summary} />
               {moveId && <ProductionMoveCard skillId={skill.id} eventId={moveId} window={moveWindow} onRollback={onRollback} projectIds={projectIds} />}

@@ -8,7 +8,8 @@
     {"job":"J3","driver_status":"incomplete","driver_module":"./drivers/j3.mjs","flow_id":"SKILLS-E2E-030","flow":"j3-accepted-dependency.spec.ts","complete_job_qualified":false},
     {"job":"J4","driver_status":"incomplete","driver_module":"./drivers/j4.mjs","flow_id":"SKILLS-E2E-040","flow":"j4-reviewer-receipt.spec.ts","complete_job_qualified":false},
     {"job":"J5","driver_status":"incomplete","driver_module":"./drivers/j5.mjs","flow_id":"SKILLS-E2E-050","flow":"j5-inventory-gate.spec.ts","complete_job_qualified":false},
-    {"job":"J6","driver_status":"missing","driver_module":null,"flow_id":"SKILLS-E2E-060","flow":"j6-recovery-coverage.spec.ts","complete_job_qualified":false}
+    {"job":"J6","driver_status":"missing","driver_module":null,"flow_id":"SKILLS-E2E-060","flow":"j6-recovery-coverage.spec.ts","complete_job_qualified":false},
+    {"job":"J7","driver_status":"missing","driver_module":null,"flow_id":"SKILLS-E2E-130","flow":"install-turn.spec.ts","complete_job_qualified":false}
   ],
   "foundation_base": "3d15feb6a783dbd15fe905089ec91838de58aaa7",
   "foundation_contract": "F12-interfaces.md r3.2 plus F12b corrections: consumption/auth/lease, immutable persistence, selected-origin internal helpers, editor and source serializers exist. Complete context authoring/review/native/session endpoints and runtime qualification are not provided.",
@@ -66,11 +67,12 @@
     "Released SDK/application wheel and npm artifacts with hashes; actual native binaries and observable delivery",
     "Customer environment, retained external tracing/CI access, independent competitor reviewer and measured comparator runs",
     "Checkpoint P before J5 campaigns; separately authorized bounded real-GitHub conformance",
+    "J7 pinned host probes with exact host versions and runtime digests, and hosted verified-load evidence per pinned host; no J7 driver exists",
     "Human-time/success/comprehension/cost study before product acceptance"
   ],
   "limitations": [
-    "SKILLS-E2E-010/020/030/040/050/060 are registered prerequisite subsets under the reserved round-4 IDs; catalog inclusion is not execution evidence or complete-job qualification",
-    "44 one-sided oracle self-tests prove harness fallibility, not backend product coverage",
+    "SKILLS-E2E-010/020/030/040/050/060 are registered prerequisite subsets under the reserved round-4 IDs, and SKILLS-E2E-130 is the J7 prerequisite subset; catalog inclusion is not execution evidence or complete-job qualification",
+    "51 one-sided oracle self-tests prove harness fallibility, not backend product coverage",
     "Provider/Git fixtures do not qualify real provider transport, permissions, GitHub semantics or business behavior",
     "Worker barriers/clock are injection primitives, not production state mutations or an alternative scheduler",
     "Native preflight qualifies topology/pins only; it does not launch a guest or manufacture release evidence",

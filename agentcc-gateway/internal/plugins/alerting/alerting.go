@@ -124,9 +124,10 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 	}
 
 	// Build channels from org config. Their URLs are the org's, so requests go
-	// through netguard, which refuses internal addresses, redirects included.
-	// The transport is shared, so a manager dropped by InvalidateOrg leaves
-	// no idle connections of its own behind.
+	// through netguard, which refuses internal addresses. The channels never
+	// follow a redirect (alerting.NewWebhookChannel, NewSlackChannel). The
+	// transport is shared, so a manager dropped by InvalidateOrg leaves no
+	// idle connections of its own behind.
 	channels := make(map[string]alertpkg.Channel, len(alertCfg.Channels))
 	for _, ch := range alertCfg.Channels {
 		if ch == nil {

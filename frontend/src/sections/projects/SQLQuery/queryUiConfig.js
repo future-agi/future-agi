@@ -1,14 +1,14 @@
 export const CONTROL_HEIGHT = 32;
-// Neutral contained actions follow annotations/queues/annotate/review-panel.jsx.
+// The view's one main action: purple in light theme, white in dark (DS decision D1).
 export const PRIMARY_BUTTON_PROPS = {
   variant: "contained",
-  color: "inherit",
+  color: "primary",
   size: "small",
 };
 export const PRIMARY_BUTTON_SX = {
   height: CONTROL_HEIGHT,
   typography: "s2",
-  fontWeight: "fontWeightBold",
+  fontWeight: "fontWeightSemiBold",
   whiteSpace: "nowrap",
 };
 // Secondary actions: the theme's neutral outlined button.

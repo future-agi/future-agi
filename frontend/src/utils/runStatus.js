@@ -83,6 +83,7 @@ export const RUN_STATUS = {
   disconnected: { role: "neutral", label: "Disconnected" },
   open: { role: "warning", label: "Open" },
   escalating: { role: "danger", label: "Escalating" },
+  reopened: { role: "danger", label: "Reopened" },
   acknowledged: { role: "neutral", label: "Acknowledged" },
   for_review: { role: "warning", label: "For review" },
   in_review: { role: "warning", label: "In review" },

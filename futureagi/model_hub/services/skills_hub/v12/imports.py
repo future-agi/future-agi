@@ -22,6 +22,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import (
     MAX_FILES,
     MAX_VERSION_BYTES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.r3.import_plans import (
     accept_retained_item,
@@ -257,7 +258,8 @@ def accept_context_import(
     ):
         raise SkillsHubError(
             "context_closure_too_large",
-            "The owned files plus generated descriptor exceed 2 MiB.",
+            "The owned files plus generated descriptor exceed "
+            f"{format_bytes(MAX_VERSION_BYTES)}.",
             status=422,
         )
     return accept_retained_item(

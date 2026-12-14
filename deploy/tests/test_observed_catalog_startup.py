@@ -41,6 +41,7 @@ PRODUCTION_ENV = {
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }
@@ -729,7 +730,9 @@ function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
             check=False,
         )
 

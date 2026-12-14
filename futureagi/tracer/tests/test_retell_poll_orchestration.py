@@ -50,6 +50,7 @@ def _page(
     listed=None,
     consumed=None,
     indices=None,
+    target=None,
 ) -> RetellPage:
     """A fully hydrated page by default: every listed item came back as a call,
     at consecutive indices, and the digest is the one the fetcher would have
@@ -76,6 +77,7 @@ def _page(
         else consumed,
         indices=tuple(range(len(calls))) if indices is None else tuple(indices),
         drops=drops,
+        listing_id=target,
     )
 
 
@@ -2386,6 +2388,72 @@ def test_a_restart_forgets_the_mismatches_of_the_page_it_abandons(
     assert state["window"]["restarts"] == 1
 
 
+def test_each_page_is_fetched_for_the_retell_agent_the_window_listed(
+    fake_table, monkeypatch
+):
+    # The window keeps the agent its first page was listed for and hands it to
+    # every later fetch, so the fetcher can refuse a cursor meant for another.
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    row = _FakeRow(
+        id=pid,
+        last_fetched_at=now - timedelta(hours=1),
+        poll_state={"retell": {"bootstrapped": True}},
+    )
+    fake_table[pid] = row
+    _freeze_now(monkeypatch, now)
+    pages = [
+        _page(_calls(1, "p1"), has_more=True, next_key="cursor-1", target="agent-a"),
+        _page(_calls(1, "p2"), has_more=False, target="agent-a"),
+    ]
+    expected = []
+
+    def fake_fetch(prov, start, end, *, expected_listing_id=None, **kwargs):
+        expected.append(expected_listing_id)
+        return pages[len(expected) - 1]
+
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", fake_fetch)
+    monkeypatch.setattr(op, "process_and_store_logs", _store_each())
+
+    assert op._poll_retell_provider(_retell_provider(row)) == op.StoreOutcome(1, 0, 0)
+    assert expected == [None, "agent-a"]
+
+
+@pytest.mark.parametrize("prior_listing", [None, "agent-before"])
+def test_an_offset_is_never_carried_over_to_another_retell_agent(
+    fake_table, monkeypatch, prior_listing
+):
+    # A version naming another Retell agent became production between two
+    # offset pages. The fetcher refuses the kept offset, and the window starts
+    # over from its first page for the new agent instead of skipping into its
+    # listing; the watermark does not move.
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    window = _in_progress_window(now, key=None)
+    window["skip"] = op.RETELL_LIST_PAGE_LIMIT
+    if prior_listing is not None:
+        window["listing_id"] = prior_listing
+    row = _windowed_row(pid, now, window)
+    fake_table[pid] = row
+    _freeze_now(monkeypatch, now)
+    expected = []
+
+    def moved(*a, expected_listing_id=None, **k):
+        expected.append(expected_listing_id)
+        raise op.RetellCursorRejected(cause="target_changed")
+
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", moved)
+
+    assert op._poll_retell_provider(_retell_provider(row)) is None
+    assert expected == [prior_listing or ""]
+    window = fake_table[pid].poll_state["retell"]["window"]
+    assert window["skip"] == 0
+    assert window["pages_stored"] == 0
+    assert window["restarts"] == 1
+    assert "listing_id" not in window
+    assert fake_table[pid].last_fetched_at == now - timedelta(minutes=30)
+
+
 @pytest.mark.parametrize("pages_stored", [1, 0])
 def test_an_empty_listing_on_a_resume_is_a_paging_fault_not_a_mismatch(
     fake_table, monkeypatch, pages_stored
@@ -4157,14 +4225,40 @@ def test_parse_returns_aware_datetime():
 # --------------------------------------------------------------------------
 
 
+def _vapi_connection(pid, watermark, monkeypatch):
+    from simulate.services import voice_binding
+
+    # No database here: the resolver's answer for a definition key saved before
+    # bindings, which import reads as before while re-entry is not enforced.
+    monkeypatch.setattr(
+        voice_binding,
+        "resolve_voice_binding",
+        lambda **_kwargs: voice_binding.Refused(voice_binding.Reason.AMBIGUOUS),
+    )
+    return SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.VAPI,
+        last_fetched_at=watermark,
+        organization_id=uuid.uuid4(),
+        workspace=SimpleNamespace(pk=uuid.uuid4()),
+        agent_definition=SimpleNamespace(
+            pk=uuid.uuid4(),
+            provider="vapi",
+            active_version=None,
+            latest_version=None,
+            deleted=False,
+            api_key="test-key",
+            assistant_id="test-assistant",
+        ),
+    )
+
+
 def test_other_provider_advances_after_store_unconditionally(fake_table, monkeypatch):
     pid = uuid.uuid4()
     now = _dt(2026, 1, 1, 12, 0, 0)
     row = _FakeRow(id=pid, last_fetched_at=now - timedelta(hours=1))
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=row.last_fetched_at
-    )
+    provider = _vapi_connection(pid, row.last_fetched_at, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4186,9 +4280,7 @@ def test_other_provider_store_exception_does_not_advance_and_propagates(
     wm = now - timedelta(hours=1)
     row = _FakeRow(id=pid, last_fetched_at=wm)
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=wm
-    )
+    provider = _vapi_connection(pid, wm, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4229,7 +4321,12 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     wm = now - timedelta(hours=1)
     fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
     project = SimpleNamespace(
-        id=uuid.uuid4(), name="voice", organization_id=uuid.uuid4(), metadata=None
+        id=uuid.uuid4(),
+        name="voice",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=None,
+        metadata=None,
     )
     provider = SimpleNamespace(
         id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm, project=project
@@ -4242,7 +4339,7 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     monkeypatch.setattr(
         op,
         "get_pii_settings_for_projects",
-        lambda names, _org: dict.fromkeys(names, True),
+        lambda pairs, _org, _workspace: {name: True for name, _type in pairs},
     )
     monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: False)
     normalised: list[dict] = []

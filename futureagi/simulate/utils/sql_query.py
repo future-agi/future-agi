@@ -80,6 +80,7 @@ def get_combined_call_executions_and_snapshots_query(
         JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
         WHERE te.run_test_id = %s
+        AND ce.deleted = false
         {search_conditions}
         {status_conditions}
 
@@ -98,6 +99,8 @@ def get_combined_call_executions_and_snapshots_query(
         JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
         WHERE te2.run_test_id = %s
+        AND ce2.deleted = false
+        AND ces.deleted = false
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -156,6 +159,7 @@ def get_combined_call_executions_and_snapshots_count_query(
         JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
         WHERE te.run_test_id = %s
+        AND ce.deleted = false
         {search_conditions}
         {status_conditions}
 
@@ -166,6 +170,8 @@ def get_combined_call_executions_and_snapshots_count_query(
         JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
         WHERE te2.run_test_id = %s
+        AND ce2.deleted = false
+        AND ces.deleted = false
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -185,169 +191,6 @@ def get_combined_call_executions_and_snapshots_count_query(
     return count_query, params
 
 
-def get_kpi_eval_metrics_query(test_execution_id):
-    """
-    Aggregate eval_outputs for a test execution using SQL jsonb_each.
-
-    Returns two result sets via UNION ALL:
-      1. Scalar metrics (Pass/Fail, score) -- already averaged per metric_name.
-      2. Choice metrics -- one row per (metric_id, metric_name, choice_value)
-         with the count of occurrences.
-
-    Each row has: metric_id, metric_name, output_type, avg_value, choice_value, choice_count
-
-    Returns:
-        tuple: (query, params)
-    """
-    query = """
-    WITH eval_entries AS (
-        SELECT
-            e.key                                              AS metric_id,
-            COALESCE(e.value->>'name', 'metric_' || e.key)    AS metric_name,
-            e.value->>'output_type'                            AS output_type,
-            e.value->'output'                                  AS output_raw,
-            e.value->>'output'                                 AS output_text
-        FROM simulate_call_execution ce,
-             jsonb_each(ce.eval_outputs) AS e(key, value)
-        WHERE ce.test_execution_id = %s
-          AND ce.eval_outputs IS NOT NULL
-          AND jsonb_typeof(ce.eval_outputs) = 'object'
-          AND e.value ? 'output'
-          AND e.value ? 'output_type'
-          -- Exclude soft-deleted eval configs: eval_outputs is not pruned
-          -- when an eval is deleted, so its keys still linger here.
-          --
-          -- This guard is deliberately soft-deleted-only. It does NOT require a
-          -- backing config row to exist: KPI aggregation intentionally surfaces
-          -- every eval_outputs key whose config isn't explicitly soft-deleted,
-          -- including keys with no config row. Flipping to
-          -- EXISTS (...deleted = false) (inner-join semantics) would also drop
-          -- orphaned/config-less keys -- stricter, but it changes that contract
-          -- and drops legitimately-surfaced evals.
-          AND NOT EXISTS (
-              SELECT 1
-              FROM simulate_eval_config ec
-              WHERE ec.id::text = e.key
-                AND ec.deleted = true
-          )
-    ),
-
-    -- Pass/Fail and score: aggregate to a single avg per metric_name
-    scalar_agg AS (
-        SELECT
-            metric_id,
-            metric_name,
-            output_type,
-            ROUND(AVG(
-                CASE
-                    WHEN output_type = 'Pass/Fail' AND output_text = 'Passed' THEN 100.0
-                    WHEN output_type = 'Pass/Fail' AND output_text = 'Failed' THEN 0.0
-                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) IN ('number')
-                         THEN (output_text)::numeric * 100
-                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) = 'object'
-                         AND jsonb_typeof(output_raw->'score') = 'number'
-                         THEN (output_raw->>'score')::numeric * 100
-                END
-            )::numeric, 1) AS avg_value,
-            NULL::text AS choice_value,
-            0 AS choice_count
-        FROM eval_entries
-        WHERE output_type IN ('Pass/Fail', 'score')
-        GROUP BY metric_id, metric_name, output_type
-    ),
-
-    choice_rows AS (
-        -- string values
-        SELECT metric_id, metric_name,
-               TRIM(BOTH ' []' FROM output_text) AS choice_value
-        FROM eval_entries
-        WHERE output_type = 'choices' AND jsonb_typeof(output_raw) = 'string'
-
-        UNION ALL
-
-        -- array values: unnest each element
-        SELECT metric_id, metric_name,
-               elem AS choice_value
-        FROM eval_entries,
-             jsonb_array_elements_text(output_raw) AS elem
-        WHERE output_type = 'choices' AND jsonb_typeof(output_raw) = 'array'
-
-        UNION ALL
-
-        SELECT metric_id, metric_name,
-               output_raw->>'choice' AS choice_value
-        FROM eval_entries
-        WHERE output_type = 'choices' AND jsonb_typeof(output_raw) = 'object'
-              AND output_raw ? 'choice'
-              AND NOT (output_raw ? 'choices')
-
-        UNION ALL
-
-        SELECT metric_id, metric_name,
-               elem AS choice_value
-        FROM eval_entries,
-             jsonb_array_elements_text(output_raw->'choices') AS elem
-        WHERE output_type = 'choices' AND jsonb_typeof(output_raw) = 'object'
-              AND output_raw ? 'choices'
-              AND jsonb_typeof(output_raw->'choices') = 'array'
-    ),
-
-    choice_agg AS (
-        SELECT
-            metric_id,
-            metric_name,
-            'choices' AS output_type,
-            NULL::numeric AS avg_value,
-            choice_value,
-            COUNT(*)::int AS choice_count
-        FROM choice_rows
-        GROUP BY metric_id, metric_name, choice_value
-    ),
-
-    -- Choices that are numeric (no choice_value, just avg the number)
-    choice_numeric_agg AS (
-        SELECT
-            metric_id,
-            metric_name,
-            'choices' AS output_type,
-            ROUND(AVG((output_text)::numeric)::numeric, 1) AS avg_value,
-            NULL::text AS choice_value,
-            0 AS choice_count
-        FROM eval_entries
-        WHERE output_type = 'choices' AND jsonb_typeof(output_raw) = 'number'
-        GROUP BY metric_id, metric_name
-    ),
-
-    -- Choices metrics where every entry has null output: emit a zero row
-    -- so the handler can register the metric instead of dropping it.
-    choice_errored_agg AS (
-        SELECT
-            metric_id,
-            metric_name,
-            'choices' AS output_type,
-            NULL::numeric AS avg_value,
-            NULL::text AS choice_value,
-            0 AS choice_count
-        FROM eval_entries
-        WHERE output_type = 'choices'
-        GROUP BY metric_id, metric_name
-        HAVING bool_and(
-            output_raw IS NULL OR jsonb_typeof(output_raw) = 'null'
-        )
-    )
-
-    SELECT * FROM scalar_agg
-    UNION ALL
-    SELECT * FROM choice_agg
-    UNION ALL
-    SELECT * FROM choice_numeric_agg
-    UNION ALL
-    SELECT * FROM choice_errored_agg
-    """
-    params = [str(test_execution_id)]
-    return query, params
-
-
 def get_kpi_metrics_query(test_execution_id):
     """
     Aggregate all KPI metrics for a test execution in a single SQL query.
@@ -363,7 +206,8 @@ def get_kpi_metrics_query(test_execution_id):
         -- Counts
         COUNT(*) AS total_calls,
         COUNT(*) FILTER (WHERE status = 'pending') AS pending_calls,
-        COUNT(*) FILTER (WHERE status = 'registered') AS queued_calls,
+        -- 'queued' is the stored value of CallExecution.CallStatus.REGISTERED
+        COUNT(*) FILTER (WHERE status = 'queued') AS queued_calls,
         COUNT(*) FILTER (WHERE status = 'failed') AS failed_calls,
         COUNT(*) FILTER (WHERE status = 'completed') AS completed_calls,
         COUNT(*) FILTER (WHERE duration_seconds > 0) AS connected_voice_calls,
@@ -396,6 +240,7 @@ def get_kpi_metrics_query(test_execution_id):
         ROUND(AVG((conversation_metrics_data->>'csat_score')::numeric), 2) AS avg_csat_score
     FROM simulate_call_execution
     WHERE test_execution_id = %s
+      AND deleted = false
     """
     params = [str(test_execution_id)]
     return query, params

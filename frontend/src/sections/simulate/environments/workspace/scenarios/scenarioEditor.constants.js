@@ -8,13 +8,20 @@
 export const EDITOR_COPY = {
   title: "Edit scenario",
   subtitle:
-    "Editable fields are saved to the suite; the rest were set when the scenario was written.",
+    "Changes apply to this environment's copy, not the pack it came from.",
   cancel: "Cancel",
   discardTitle: "Discard changes?",
   discardBody:
     "Your edits to this scenario won't be saved if you open the builder chat now.",
   discard: "Discard",
   save: "Save scenario",
+  directlyEditableSection: "Directly editable",
+  directlyEditableHint:
+    "These don't affect verification, so they save directly — as a new version.",
+  identityFootnote: "Ask the builder on the left to change these.",
+  mustNotDoSection: "Must not do",
+  mustNotDoHint:
+    "Wrong tool behaviours this scenario's checks must catch. Editing these re-proves the scenario.",
   scenarioSection: "Scenario",
   personaSection: "Persona",
   callerSection: "Caller",
