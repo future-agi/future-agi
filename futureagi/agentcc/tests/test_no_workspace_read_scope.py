@@ -379,3 +379,26 @@ class TestSharedMixinWithoutWorkspace:
 
         assert response.status_code == status.HTTP_200_OK
         assert [row["id"] for row in response.data["result"]] == [str(config.id)]
+
+    def test_organization_settings_read_nothing_without_organization(
+        self, organization, two_workspaces, member_without_workspace
+    ):
+        workspace_a, _ = two_workspaces
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace_a,
+            version=1,
+            is_active=True,
+        )
+
+        response = _get(
+            AgentccOrgConfigViewSet,
+            "list",
+            "/agentcc/org-configs/",
+            member_without_workspace,
+            organization=None,
+            workspace=None,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"] == []
