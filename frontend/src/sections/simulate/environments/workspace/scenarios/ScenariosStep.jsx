@@ -11,7 +11,8 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { useSnackbar } from "notistack";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
 import { filterKeyOf } from "src/components/filter-panel/filterKeys";
@@ -42,7 +43,10 @@ import {
   useEnvironmentTags,
 } from "src/api/simulate-environments/scenarioTags";
 import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
-import { useEvidenceImports } from "src/api/simulate-environments/evidenceImports";
+import {
+  evidenceImportsKey,
+  useEvidenceImports,
+} from "src/api/simulate-environments/evidenceImports";
 import {
   QUALITY_REVIEW_STATUS,
   buildQualityReviewSummary,
@@ -57,9 +61,15 @@ import AddScenariosDrawer from "./AddScenariosDrawer";
 import ScenarioEditor from "./ScenarioEditor";
 import ScenarioDrawer from "./ScenarioDrawer";
 import EvidenceReviewDrawer from "../../evidence/EvidenceReviewDrawer";
+import BlockedHandoffAlert from "../../evidence/BlockedHandoffAlert";
 import DraftImports from "../../evidence/DraftImports";
 import { IMPORT_PARAM } from "../../evidence/evidence.constants";
-import { ADD_PARAM, HANDOFF_PARAMS } from "../../evidence/sourcePanel";
+import {
+  ADD_PARAM,
+  HANDOFF_PARAMS,
+  readHandoff,
+} from "../../evidence/sourcePanel";
+import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -97,6 +107,7 @@ import usePlanSelectionSync, {
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 import BulkTagMenu from "./BulkTagMenu";
+import { refusalText } from "../evals/refusalText";
 import BulkSuitePopover from "./BulkSuitePopover";
 import BulkActionConfirmDialog from "./BulkActionConfirmDialog";
 import GroupsBar from "./GroupsBar";
@@ -237,10 +248,14 @@ export default function ScenariosStep({
   onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
+  onOpenOverview,
 }) {
   // An evidence import opened from Observe or a dataset, or a transcript added
   // here, lands as `?import=`.
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [blockedHandoff, setBlockedHandoff] = useState(null);
   const evidenceEnvId =
     env?.supportsEvidenceImports === false ||
     env?.designBuild ||
@@ -386,18 +401,32 @@ export default function ScenariosStep({
   const closeAdding = (reviewId) => {
     setAdding(false);
     setResumeId(null);
+    if (evidenceEnvId) {
+      queryClient.invalidateQueries({
+        queryKey: evidenceImportsKey(evidenceEnvId),
+      });
+    }
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
     if (reviewId) next.set(IMPORT_PARAM, reviewId);
     if (next.toString() !== searchParams.toString())
       setSearchParams(next, { replace: !reviewId });
   };
-  // A hand-off this person can't act on would sit in the URL: drop it.
-  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  // A hand-off this environment can't accept yet: capture it into a visible
+  // warning before clearing the URL params so selected traces are never
+  // silently dropped.
+  const staleHandoff = Boolean(addLockReason) && searchParams.has(ADD_PARAM);
   useEffect(() => {
-    if (staleHandoff) closeAdding();
+    if (!staleHandoff || !env?.id) return;
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
+    closeAdding();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleHandoff]);
+  }, [staleHandoff, env?.id]);
+  const activeBlockedHandoff =
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
+      ? blockedHandoff.handoff
+      : null;
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -480,6 +509,26 @@ export default function ScenariosStep({
   const drawerRow = openRow
     ? pageData.rows.find((one) => one.id === openRow.id) ?? openRow
     : null;
+  // `?scenario=<key>` (Review changes' Open) opens that scenario, wherever the list's page is.
+  // A review change names the scenario's folder, which is its name, else its key.
+  const openKey = searchParams.get(SCENARIO_PARAM);
+  const openLookup = useHarnessScenarios({
+    jobId: openKey ? env?.id : null,
+    search: openKey ?? "",
+    pageSize: 10,
+  });
+  useEffect(() => {
+    if (!openKey || !openLookup.isFetched || openLookup.isPlaceholderData)
+      return;
+    const row = openLookup.data?.rows?.find(
+      (one) => one.name === openKey || one.scenarioKey === openKey,
+    );
+    if (row) setOpenRow(row);
+    const next = new URLSearchParams(searchParams);
+    next.delete(SCENARIO_PARAM);
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the lookup for this key answers
+  }, [openKey, openLookup.isFetched, openLookup.isPlaceholderData]);
   const retryLoad = () => {
     if (pageData.isError) pageData.refetch();
     if (suiteQuery.isError) suiteQuery.refetch();
@@ -1468,8 +1517,10 @@ export default function ScenariosStep({
               : `Deleted ${names.length} scenarios`,
           );
         },
-        onError: () =>
-          enqueueSnackbar("Couldn't delete. Try again", { variant: "error" }),
+        onError: (error) =>
+          enqueueSnackbar(refusalText(error, "Couldn't delete. Try again"), {
+            variant: "error",
+          }),
       },
     );
   };
@@ -1486,9 +1537,10 @@ export default function ScenariosStep({
         (one) => one.outcome === "refused",
       );
       return { refused, failed: false };
-    } catch {
-      enqueueSnackbar("Couldn't save. Try again", { variant: "error" });
-      return { refused: [], failed: true };
+    } catch (error) {
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
@@ -1499,6 +1551,22 @@ export default function ScenariosStep({
     <Box
       sx={{ p: 2, height: "100%", display: "flex", flexDirection: "column" }}
     >
+      {activeBlockedHandoff ? (
+        <BlockedHandoffAlert
+          handoff={activeBlockedHandoff}
+          buildStatus={env?.buildStatus}
+          lockReason={addLockReason}
+          onOpenOverview={
+            onOpenOverview
+              ? () => {
+                  setBlockedHandoff(null);
+                  onOpenOverview();
+                }
+              : undefined
+          }
+          onDismiss={() => setBlockedHandoff(null)}
+        />
+      ) : null}
       {loadFailed && !pageData.rows.length ? (
         <EmptyState
           icon="solar:danger-triangle-linear"
@@ -1881,6 +1949,9 @@ export default function ScenariosStep({
                 onPageChange={setPage}
                 query={query}
                 filters={listFilters}
+                suiteHasBatches={Boolean(
+                  suiteQuery.data?.rows?.some((row) => Boolean(row.batch)),
+                )}
                 isValidating={(row) => isBeingValidated(row, runningValidation)}
                 groupBy={activeGroupBy}
                 locked={rowsLocked}
@@ -1921,6 +1992,7 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        worldSurface={env?.worldSurface || null}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,
@@ -2121,4 +2193,6 @@ ScenariosStep.propTypes = {
   canRun: PropTypes.bool,
   // Why it can't run yet; Run shows disabled with this instead of hiding.
   runBlockedReason: PropTypes.string,
+  // Navigates to the environment's Overview tab (e.g. from a blocked hand-off alert).
+  onOpenOverview: PropTypes.func,
 };

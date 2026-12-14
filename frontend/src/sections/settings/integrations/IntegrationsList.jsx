@@ -28,12 +28,12 @@ import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getErrorMessage } from "./utils";
 import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
-const isAppPath = (path) => path?.startsWith("/") && !path.startsWith("//");
 
 export default function IntegrationsList() {
   const { role } = useAuthContext();
@@ -63,9 +63,11 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
-      const returnTo = sessionStorage.getItem(SLACK_RETURN_TO_KEY);
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(SLACK_RETURN_TO_KEY),
+      );
       sessionStorage.removeItem(SLACK_RETURN_TO_KEY);
-      if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
+      if (returnTo) {
         navigate(
           `${returnTo}${returnTo.includes("?") ? "&" : "?"}resume_alert=1`,
           { replace: true },
@@ -91,9 +93,11 @@ export default function IntegrationsList() {
         setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
         return;
       }
-      const returnTo = sessionStorage.getItem(GITHUB_RETURN_TO_KEY);
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(GITHUB_RETURN_TO_KEY),
+      );
       sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
-      if (isAppPath(returnTo)) {
+      if (returnTo) {
         navigate(
           `${returnTo}${returnTo.includes("?") ? "&" : "?"}github=${outcome}`,
           { replace: true },
@@ -146,8 +150,10 @@ export default function IntegrationsList() {
     (platformId) => {
       const flow = INSTALL_FLOWS[platformId];
       setInstallMessage(null);
-      const returnTo = new URLSearchParams(location.search).get("return_to");
-      if (isAppPath(returnTo)) {
+      const returnTo = safeInAppPath(
+        new URLSearchParams(location.search).get("return_to"),
+      );
+      if (returnTo) {
         sessionStorage.setItem(
           platformId === "github" ? GITHUB_RETURN_TO_KEY : SLACK_RETURN_TO_KEY,
           returnTo,

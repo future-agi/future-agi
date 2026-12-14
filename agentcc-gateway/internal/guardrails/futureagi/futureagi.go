@@ -281,7 +281,7 @@ func (g *FutureAGIGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 		return guardrails.ExecutionFailure("futureagi guardrail: missing api_key or secret_key")
 	}
 	if len(g.evalIDs) == 0 {
-		return guardrails.ExecutionFailure("futureagi guardrail: missing eval_id")
+		return guardrails.ConfigurationFailure("futureagi guardrail: missing eval_id")
 	}
 
 	// Determine text to evaluate.

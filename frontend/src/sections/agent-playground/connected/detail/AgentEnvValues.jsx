@@ -12,8 +12,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   pollWhileChecking,
@@ -116,6 +116,7 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
       inputProps={{
         spellCheck: false,
         "aria-label": row.name,
+        "aria-required": Boolean(row.required),
         "data-testid": `agent-env-value-${row.name}`,
       }}
       sx={monoInputSx}
@@ -174,25 +175,21 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {row.required && (
             <Box
               component="span"
-              aria-label="Required"
-              sx={{ color: "status.danger.fg", typography: "s2" }}
+              aria-hidden="true"
+              data-testid="required-mark"
+              sx={{
+                color: "status.danger.fg",
+                typography: "s2",
+                flexShrink: 0,
+              }}
             >
               *
             </Box>
           )}
-          {isSecretName(row.name) && (
-            <CustomTooltip
-              show
-              arrow
-              size="small"
-              title="A secret: stored encrypted and never shown again"
-            >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.secondary", flexShrink: 0, ml: 0.25 }}
-              />
-            </CustomTooltip>
+          {row.required && row.file && (
+            <Box component="span" sx={visuallyHidden}>
+              (required)
+            </Box>
           )}
         </Stack>
         <Box flex={1} minWidth={0}>
@@ -588,7 +585,9 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               sx={{
                 typography: "s2",
                 fontWeight: 400,
-                color: "text.secondary",
+                color: count.missing.length
+                  ? "status.danger.fg"
+                  : "status.success.fg",
                 ml: 0.75,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -623,7 +622,6 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               ref={envFileRef}
               type="file"
               hidden
-              accept=".env,text/plain"
               aria-label="Upload .env"
               onChange={(e) => {
                 onEnvFile(e.target.files?.[0]);
@@ -735,6 +733,19 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
             />
           ))}
         </Box>
+      )}
+
+      {!loading && count.missing.length > 0 && (
+        <Typography
+          role="alert"
+          data-testid="agent-env-missing-summary"
+          sx={{ typography: "s2", color: "status.danger.fg", mt: 0.75 }}
+        >
+          Missing required:{" "}
+          <Box component="span" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+            {count.missing.join(", ")}
+          </Box>
+        </Typography>
       )}
 
       {(editable || rows.some((row) => row.file)) && (

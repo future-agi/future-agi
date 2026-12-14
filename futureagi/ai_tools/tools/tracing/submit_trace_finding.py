@@ -7,7 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 
 class SubmitTraceFindingInput(PydanticBaseModel):
@@ -116,6 +116,12 @@ class SubmitTraceFindingTool(BaseTool):
             )
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
+
+        # Reading the trace is enough to find it; storing a finding needs
+        # write access to the caller's workspace.
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
 
         with transaction.atomic():
             analysis = None

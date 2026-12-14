@@ -115,13 +115,16 @@ function ProjectEditor({
   value,
   onChange,
   disabled,
+  allowNone = true,
 }: {
   agentName: string;
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
   disabled?: boolean;
+  allowNone?: boolean;
 }) {
-  const isCreate = value.mode !== "existing";
+  const isNone = value.mode === "none";
+  const isCreate = !isNone && value.mode !== "existing";
   const slug = agentName.trim() ? observeSlugOf(agentName) : "";
   const pickedOption: ObserveProjectOption | null =
     !isCreate && value.projectId
@@ -147,7 +150,10 @@ function ProjectEditor({
         sx={{
           display: "grid",
           gap: 1,
-          gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+          gridTemplateColumns: {
+            xs: "1fr",
+            sm: allowNone ? "repeat(3, 1fr)" : "1fr 1fr",
+          },
         }}
       >
         <ChoiceCard
@@ -162,7 +168,7 @@ function ProjectEditor({
           }
         />
         <ChoiceCard
-          selected={!isCreate}
+          selected={value.mode === "existing"}
           title="Use an existing project"
           description="Pick a tracing project from Tracing."
           onSelect={() =>
@@ -173,9 +179,24 @@ function ProjectEditor({
             })
           }
         />
+        {allowNone && (
+          <ChoiceCard
+            selected={isNone}
+            title="No tracing project"
+            description="Connect without one. You can link one later."
+            onSelect={() =>
+              onChange({
+                mode: "none",
+                projectName: value.projectName,
+                projectId: value.projectId,
+                existingName: value.existingName,
+              })
+            }
+          />
+        )}
       </Box>
 
-      {isCreate ? (
+      {isNone ? null : isCreate ? (
         <TextField
           size="small"
           fullWidth
@@ -298,7 +319,9 @@ export default function ConnectTracingProjectLine({
   );
 
   let summary;
-  if (value.mode === "existing" && value.projectId) {
+  if (value.mode === "none") {
+    summary = "None. You can link one later from the agent's page.";
+  } else if (value.mode === "existing" && value.projectId) {
     summary = (
       <>
         Traces go to{" "}
@@ -476,6 +499,13 @@ export function HostedObservabilityRow({
   }, [options, value, prefillProjectId, prefillProjectName, slug]);
 
   const isExisting = value.mode === "existing" && Boolean(value.projectId);
+  const noProject = !observabilityEnabled && value.mode === "none";
+  const changeObservability = (enabled: boolean) => {
+    if (enabled && value.mode === "none") {
+      onChange({ mode: "create", projectName: value.projectName || "" });
+    }
+    onObservabilityChange(enabled);
+  };
 
   return (
     <Box
@@ -501,7 +531,9 @@ export function HostedObservabilityRow({
           <Typography
             sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
           >
-            {observabilityEnabled ? (
+            {noProject ? (
+              "Off. No tracing project is linked. You can link one and turn observability on later."
+            ) : observabilityEnabled ? (
               isExisting || hasTypedName ? (
                 <>
                   {"Pull its production calls into tracing project "}
@@ -556,7 +588,7 @@ export function HostedObservabilityRow({
           size="small"
           checked={observabilityEnabled}
           disabled={disabled}
-          onChange={(e) => onObservabilityChange(e.target.checked)}
+          onChange={(e) => changeObservability(e.target.checked)}
           inputProps={{ "aria-label": "Enable observability" }}
         />
       </Stack>
@@ -567,6 +599,7 @@ export function HostedObservabilityRow({
           value={value}
           onChange={onChange}
           disabled={disabled}
+          allowNone={!observabilityEnabled}
         />
       )}
 

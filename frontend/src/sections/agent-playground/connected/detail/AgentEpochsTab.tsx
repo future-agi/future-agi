@@ -124,12 +124,13 @@ export default function AgentEpochsTab() {
     change({ page: next > 0 ? String(next + 1) : null });
   const backTo = `${location.pathname}${location.search}`;
 
+  const noEnvironments = agent?.environmentCount === 0;
   const {
     fixes,
     count,
     environmentCounts,
     environments: listed,
-    isLoading,
+    isLoading: runsLoading,
     error,
     refetch,
   } = useWorkspaceFixRuns({
@@ -139,8 +140,9 @@ export default function AgentEpochsTab() {
     pageSize,
     states: option.states,
     search,
-    enabled: !!agentId,
+    enabled: Boolean(agentId && agent && !noEnvironments),
   });
+  const isLoading = !noEnvironments && (!agent || runsLoading);
   const environments = useLastEnvironments(agentId, listed as EnvironmentRow[]);
 
   useEffect(() => {

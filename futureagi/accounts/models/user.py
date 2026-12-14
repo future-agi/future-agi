@@ -1,6 +1,10 @@
+import copy
 import datetime
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial
+from typing import Any
 
 from django.contrib.auth.models import (
     AbstractBaseUser,
@@ -46,6 +50,34 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 
 # ``User.deactivation_source`` for an account turned off through staff tooling:
 # unticking "active" in the Django admin records it (CustomUserAdmin).
+# Invocation-scoped memo for active membership lookups during a single
+# authorization check. Remains ``None`` outside ``scoped_membership_read_memo()``
+# so direct calls always query live rows.
+_MEMBERSHIP_READ_MEMO: ContextVar[dict[tuple[str, Any, Any], Any] | None] = ContextVar(
+    "_membership_read_memo", default=None
+)
+
+
+@contextmanager
+def scoped_membership_read_memo():
+    """Deduplicate identical active-membership reads within one check step."""
+    token = _MEMBERSHIP_READ_MEMO.set({})
+    try:
+        yield
+    finally:
+        _MEMBERSHIP_READ_MEMO.reset(token)
+
+
+@contextmanager
+def uncached_membership_reads():
+    """Ensure live database membership reads inside an outer memo scope."""
+    token = _MEMBERSHIP_READ_MEMO.set(None)
+    try:
+        yield
+    finally:
+        _MEMBERSHIP_READ_MEMO.reset(token)
+
+
 DEACTIVATION_SOURCE_STAFF = "staff"
 
 # When ``User.activated_at`` was added. An accepted invite that does not record
@@ -78,8 +110,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=64, null=True, blank=True, editable=False
     )
     is_staff = models.BooleanField(default=False)
+    # Removing the inviter keeps the accounts they invited; only the link goes.
     invited_by = models.ForeignKey(
-        "self", on_delete=models.CASCADE, null=True, default=None
+        "self", on_delete=models.SET_NULL, null=True, default=None
     )
 
     organization_role = models.CharField(
@@ -90,9 +123,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    # The legacy primary organization. Removing it leaves the account, which
+    # may belong to other organizations through OrganizationMembership.
     organization = models.ForeignKey(
         Organization,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="members",
@@ -145,8 +180,48 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return self.email
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if "config" in field_names:
+            instance._loaded_config = copy.deepcopy(instance.config)
+        return instance
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if fields is None or "config" in fields:
+            self._loaded_config = copy.deepcopy(self.config)
+
     @pg_response_save
     def save(self, *args, **kwargs):
+        force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
+        update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        deferred = self.get_deferred_fields()
+        # Whole-row saves on an existing account must not overwrite concurrent
+        # User.config updates (for example from manage.py changepassword) when
+        # the caller has not modified config on this instance.
+        if (
+            update_fields is None
+            and not self._state.adding
+            and not force_insert
+            and (
+                "config" in deferred
+                or (
+                    hasattr(self, "_loaded_config")
+                    and self.config == self._loaded_config
+                )
+            )
+        ):
+            update_fields = frozenset(
+                f.name
+                for f in self._meta.concrete_fields
+                if not f.primary_key and f.name != "config" and f.name not in deferred
+            )
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
+
         if self.is_active:
             # Stamp the first activation, and forget who turned the account off
             # once it is active again. A partial save does this only when it
@@ -157,9 +232,6 @@ class User(AbstractBaseUser, PermissionsMixin):
             if self.deactivation_source is not None:
                 changes["deactivation_source"] = None
             if changes:
-                update_fields = kwargs.get(
-                    "update_fields", args[3] if len(args) > 3 else None
-                )
                 if update_fields is None:
                     for name, value in changes.items():
                         setattr(self, name, value)
@@ -175,7 +247,12 @@ class User(AbstractBaseUser, PermissionsMixin):
                         kwargs["update_fields"] = update_fields
                     else:
                         args = (*args[:3], update_fields, *args[4:])
-        return super().save(*args, **kwargs)
+        result = super().save(*args, **kwargs)
+        if "config" not in self.get_deferred_fields() and (
+            update_fields is None or "config" in update_fields
+        ):
+            self._loaded_config = copy.deepcopy(self.config)
+        return result
 
     @property
     def ever_activated(self):
@@ -280,17 +357,22 @@ class User(AbstractBaseUser, PermissionsMixin):
         the source it has, so a later caller cannot claim it and turn it back
         on. Returns whether this call turned the account off.
         """
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
         with transaction.atomic():
-            locked = (
-                type(self)
-                .objects.select_for_update(no_key=True)
-                .filter(pk=self.pk, is_active=True)
-                .first()
-            )
-            if locked is not None:
-                locked.is_active = False
-                locked.deactivation_source = str(source)
-                locked.save(update_fields=["is_active", "deactivation_source"])
+            with cooperative_pg_response_writer():
+                locked = (
+                    type(self)
+                    .objects.select_for_update(no_key=True)
+                    .filter(pk=self.pk, is_active=True)
+                    .first()
+                )
+                if locked is not None:
+                    locked.is_active = False
+                    locked.deactivation_source = str(source)
+                    locked.save(update_fields=["is_active", "deactivation_source"])
         self.refresh_from_db(fields=["is_active", "deactivation_source"])
         return locked is not None
 
@@ -315,6 +397,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         )
         type(self).objects.filter(pk=self.pk).update(config=merged)
         self.config = {**(self.config or {}), **changes}
+        self._loaded_config = copy.deepcopy(self.config)
 
     # --- Multi-org helpers ---
 
@@ -322,15 +405,28 @@ class User(AbstractBaseUser, PermissionsMixin):
         """Get the active OrganizationMembership for a specific org, or None.
 
         Membership changes can happen during invite, removal, and org-switch
-        flows. Always query the current active row so access-control decisions
-        do not reuse stale per-instance state after a membership is changed.
+        flows. Always query the current active row outside an explicit
+        ``scoped_membership_read_memo()`` block so access-control decisions do
+        not reuse stale per-instance state after a membership is changed.
         """
+        memo = _MEMBERSHIP_READ_MEMO.get()
+        org_id = getattr(organization, "pk", organization)
+        key = (
+            ("org", self.pk, org_id)
+            if memo is not None and self.pk is not None and org_id is not None
+            else None
+        )
+        if memo is not None and key is not None and key in memo:
+            return memo[key]
         try:
-            return OrganizationMembership.no_workspace_objects.get(
+            membership = OrganizationMembership.no_workspace_objects.get(
                 user=self, organization=organization, is_active=True
             )
         except OrganizationMembership.DoesNotExist:
-            return None
+            membership = None
+        if key is not None and memo is not None:
+            memo[key] = membership
+        return membership
 
     def get_membership_level(self, organization):
         """Get integer RBAC level for a specific org."""
@@ -348,7 +444,11 @@ class User(AbstractBaseUser, PermissionsMixin):
             if not has_any_membership:
                 from tfc.constants.levels import Level
 
-                return Level.STRING_TO_LEVEL.get(self.organization_role, Level.VIEWER)
+                # Organization scope: a workspace role string here reads as
+                # Member at most, never as organization Admin.
+                return Level.ORG_STRING_TO_LEVEL.get(
+                    self.organization_role, Level.VIEWER
+                )
         return None
 
     # --- Organization access ---
@@ -365,9 +465,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_organization_role(self, organization=None):
         """Get user's role in the given organization.
 
-        Queries OrganizationMembership for the target org.
-        Falls back to legacy user.organization_role only for truly legacy accounts
-        (users with no membership records at all for this org).
+        Use the active target membership's effective level, or its role text
+        when no level is set. The primary organization role is a fallback only
+        when there is no membership record for that organization.
         """
         target_org = organization or self.organization
         if not target_org:
@@ -375,6 +475,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         membership = self.get_membership(target_org)
         if membership:
+            if membership.level is not None:
+                from tfc.constants.levels import Level
+
+                return Level.LEVEL_TO_ORG_STRING.get(membership.level_or_legacy)
             return membership.role
 
         # Fallback: legacy field (only for truly legacy accounts)
@@ -398,7 +502,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level >= Level.ADMIN
+            # level_or_legacy, not the raw level, so the level 8 the old data
+            # migration stored on "workspace_admin" rows does not grant access
+            # to every workspace.
+            return membership.level_or_legacy >= Level.ADMIN
 
         # Without a numeric level, only an organization-wide role grants access.
         role = membership.role if membership else self.get_organization_role(target_org)
@@ -415,6 +522,33 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     # --- Workspace access ---
 
+    def _get_active_workspace_membership(self, workspace):
+        """Get the active WorkspaceMembership for ``workspace``, or None.
+
+        Memoizes within an active ``scoped_membership_read_memo()`` block so
+        chained workspace access and role checks execute one lookup.
+        """
+        from accounts.models.workspace import WorkspaceMembership
+
+        memo = _MEMBERSHIP_READ_MEMO.get()
+        ws_id = getattr(workspace, "pk", workspace)
+        key = (
+            ("ws", self.pk, ws_id)
+            if memo is not None and self.pk is not None and ws_id is not None
+            else None
+        )
+        if memo is not None and key is not None and key in memo:
+            return memo[key]
+        try:
+            membership = WorkspaceMembership.no_workspace_objects.get(
+                user=self, workspace=workspace, is_active=True
+            )
+        except WorkspaceMembership.DoesNotExist:
+            membership = None
+        if key is not None and memo is not None:
+            memo[key] = membership
+        return membership
+
     def can_access_workspace(self, workspace):
         """Check if user can access a specific workspace."""
         from accounts.models.workspace import WorkspaceMembership
@@ -426,6 +560,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         if self.has_global_workspace_access(org):
             return True
+
+        if _MEMBERSHIP_READ_MEMO.get() is not None:
+            try:
+                return self._get_active_workspace_membership(workspace) is not None
+            except WorkspaceMembership.MultipleObjectsReturned:
+                return True
 
         # Use no_workspace_objects to avoid workspace-scoped filtering,
         # which would prevent cross-workspace access checks.
@@ -444,11 +584,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         # Check specific workspace membership (use no_workspace_objects to
         # avoid workspace-scoped filtering during cross-workspace checks)
         try:
-            from accounts.models.workspace import WorkspaceMembership
-
-            membership = WorkspaceMembership.no_workspace_objects.get(
-                user=self, workspace=workspace, is_active=True
-            )
+            membership = self._get_active_workspace_membership(workspace)
+            if membership is None:
+                return None
             # Prefer level-based role (new RBAC) over legacy role string
             if membership.level is not None:
                 from tfc.constants.levels import Level
@@ -506,6 +644,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class OrgApiKey(BaseModel):
+    disable_auto_workspace_assignment = False
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)

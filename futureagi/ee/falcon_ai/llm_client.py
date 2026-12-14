@@ -78,6 +78,31 @@ def _seconds_retry_after(value: str | None) -> float | None:
         return None
 
 
+_COUNTED_USAGE = ("prompt_tokens", "completion_tokens")
+
+
+def _usage_change(chunk, reported):
+    """Return the chunk with only its usage change, and the counts passed on.
+
+    ``reported`` holds the counts one model call has passed on so far, or None
+    before its first usage report. The first report passes unchanged. A later
+    one carries its difference from ``reported``, or no usage when nothing
+    changed; a count it omits keeps its last value.
+    """
+    usage = chunk["usage"]
+    if reported is None:
+        return chunk, {key: usage.get(key) or 0 for key in _COUNTED_USAGE}
+    latest = {
+        key: reported[key] if usage.get(key) is None else usage[key]
+        for key in _COUNTED_USAGE
+    }
+    change = {key: latest[key] - reported[key] for key in _COUNTED_USAGE}
+    chunk = {key: value for key, value in chunk.items() if key != "usage"}
+    if any(change.values()):
+        chunk["usage"] = {**change, "total_tokens": sum(change.values())}
+    return chunk, latest
+
+
 class EmptyStreamError(RuntimeError):
     """Raised when an upstream streaming response closes without events."""
 
@@ -211,11 +236,19 @@ class FalconLLMClient:
                 )
                 payload["response_format"] = self.response_format
 
+        # The gateway relays the provider's usage, then repeats its latest
+        # usage in the final frame (the one with agentcc_metadata). Callers
+        # add every usage they see, so each report passes on only its change
+        # from what this call has passed on: the yielded usage sums to the
+        # latest report, and a call stopped midway keeps what it counted.
+        reported = None
         async with aclosing(stream_chat_completion(payload)) as stream:
             async for chunk in stream:
                 metadata = chunk.get("agentcc_metadata")
                 if metadata:
                     self._gateway_cost += metadata.get("cost", 0)
+                if chunk.get("usage"):
+                    chunk, reported = _usage_change(chunk, reported)
 
                 for choice in chunk.get("choices") or []:
                     if choice.get("finish_reason") == "length":

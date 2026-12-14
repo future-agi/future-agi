@@ -1,154 +1,95 @@
 package anthropicfmt
 
 import (
-	"bytes"
 	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// An Anthropic stream carries its counts at the two ends — input in
-// message_start, output in message_delta — so both ends are enough, and
-// buffering whole responses to bill them would not be.
-const maxUsageScanBytes = 16 << 10
+// UsageUpdate distinguishes an omitted counter from a revision to zero.
+type UsageUpdate struct {
+	InputTokens              *int `json:"input_tokens"`
+	OutputTokens             *int `json:"output_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	CacheCreation            *struct {
+		FiveMinuteTokens *int `json:"ephemeral_5m_input_tokens"`
+		OneHourTokens    *int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+	ServerToolUse *models.ServerToolUsage `json:"server_tool_use"`
+}
 
-// StreamUsageScanner collects token counts from a relayed SSE stream without
-// buffering it. Priced at zero, a stream would be logged as if that were its
-// real cost — worse than not billing it.
+func (d UsageUpdate) HasInput() bool {
+	return d.InputTokens != nil || d.CacheReadInputTokens != nil || d.CacheCreationInputTokens != nil || d.CacheCreation != nil
+}
+
+func (d UsageUpdate) Apply(u *Usage) {
+	if d.ServerToolUse != nil {
+		u.ServerToolUse = d.ServerToolUse
+	}
+	if d.InputTokens != nil {
+		u.InputTokens = *d.InputTokens
+	}
+	if d.OutputTokens != nil {
+		u.OutputTokens = *d.OutputTokens
+	}
+	if d.CacheReadInputTokens != nil {
+		u.CacheReadInputTokens = *d.CacheReadInputTokens
+	}
+	if d.CacheCreationInputTokens != nil {
+		u.CacheCreationInputTokens = *d.CacheCreationInputTokens
+	}
+	if d.CacheCreation != nil {
+		// Do not mutate the breakdown on a previously emitted chunk.
+		var c models.CacheCreation
+		if u.CacheCreation != nil {
+			c = *u.CacheCreation
+		}
+		if n := d.CacheCreation.FiveMinuteTokens; n != nil {
+			c.FiveMinuteTokens = *n
+		}
+		if n := d.CacheCreation.OneHourTokens; n != nil {
+			c.OneHourTokens = *n
+		}
+		u.CacheCreation = &c
+	}
+}
+
+// StreamUsageScanner retains just the latest counters, not the relayed body.
 type StreamUsageScanner struct {
-	head    []byte
-	tail    []byte
-	sawHead bool
+	counts   Usage
+	seen     bool
+	finished bool
+	model    string
 }
 
-// Write feeds a relayed chunk in. An unparseable stream yields no usage, which
-// the caller can tell apart from a genuine zero.
-func (s *StreamUsageScanner) Write(chunk []byte) {
-	if !s.sawHead {
-		room := maxUsageScanBytes - len(s.head)
-		if room > 0 {
-			if len(chunk) < room {
-				room = len(chunk)
-			}
-			s.head = append(s.head, chunk[:room]...)
-		}
-		if len(s.head) >= maxUsageScanBytes {
-			s.sawHead = true
-		}
+// Observe consumes the joined data payload of one SSE event.
+func (s *StreamUsageScanner) Observe(data []byte) {
+	var ev struct {
+		Type    string      `json:"type"`
+		Usage   UsageUpdate `json:"usage"`
+		Message struct {
+			Model string      `json:"model"`
+			Usage UsageUpdate `json:"usage"`
+		} `json:"message"`
 	}
-
-	s.tail = append(s.tail, chunk...)
-	if len(s.tail) > maxUsageScanBytes {
-		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
+	if json.Unmarshal(data, &ev) != nil {
+		return
 	}
+	d := ev.Usage
+	switch ev.Type {
+	case "message_start":
+		s.model = ev.Message.Model
+		d = ev.Message.Usage
+	case "message_delta":
+		s.finished = s.finished || d.OutputTokens != nil
+	default:
+		return
+	}
+	d.Apply(&s.counts)
+	s.seen = s.seen || d.HasInput() || d.OutputTokens != nil
 }
 
-// Usage returns the counts seen. input_tokens comes from the first usage object
-// and output_tokens from the last: Anthropic states input once, then revises
-// output as the message grows.
-func (s *StreamUsageScanner) Usage() (inputTokens, outputTokens int, ok bool) {
-	if in, found := firstUsageField(s.head, "input_tokens"); found {
-		inputTokens, ok = in, true
-	}
-	if out, found := lastUsageField(s.tail, "output_tokens"); found {
-		outputTokens, ok = out, true
-	}
-	return inputTokens, outputTokens, ok
-}
-
-// Finished reports whether the stream reached message_delta, which carries the
-// final output_tokens. Before it, output_tokens is message_start's placeholder.
-func (s *StreamUsageScanner) Finished() bool {
-	for _, data := range sseDataLines(s.tail) {
-		var ev struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(data, &ev) == nil && ev.Type == "message_delta" {
-			return true
-		}
-	}
-	return false
-}
-
-// Model returns the model from message_start, if still in the retained head.
-func (s *StreamUsageScanner) Model() string {
-	for _, data := range sseDataLines(s.head) {
-		var ev struct {
-			Message struct {
-				Model string `json:"model"`
-			} `json:"message"`
-		}
-		if err := json.Unmarshal(data, &ev); err == nil && ev.Message.Model != "" {
-			return ev.Message.Model
-		}
-	}
-	return ""
-}
-
-// usage is nested one level deeper on message_start than on message_delta.
-type usageEvent struct {
-	Usage struct {
-		InputTokens  *int `json:"input_tokens"`
-		OutputTokens *int `json:"output_tokens"`
-	} `json:"usage"`
-	Message struct {
-		Usage struct {
-			InputTokens  *int `json:"input_tokens"`
-			OutputTokens *int `json:"output_tokens"`
-		} `json:"usage"`
-	} `json:"message"`
-}
-
-func firstUsageField(buf []byte, field string) (int, bool) {
-	for _, data := range sseDataLines(buf) {
-		if v, ok := usageField(data, field); ok {
-			return v, true
-		}
-	}
-	return 0, false
-}
-
-func lastUsageField(buf []byte, field string) (int, bool) {
-	lines := sseDataLines(buf)
-	for i := len(lines) - 1; i >= 0; i-- {
-		if v, ok := usageField(lines[i], field); ok {
-			return v, true
-		}
-	}
-	return 0, false
-}
-
-func usageField(data []byte, field string) (int, bool) {
-	var ev usageEvent
-	if err := json.Unmarshal(data, &ev); err != nil {
-		return 0, false
-	}
-	for _, candidate := range [][2]*int{
-		{ev.Usage.InputTokens, ev.Usage.OutputTokens},
-		{ev.Message.Usage.InputTokens, ev.Message.Usage.OutputTokens},
-	} {
-		v := candidate[0]
-		if field == "output_tokens" {
-			v = candidate[1]
-		}
-		if v != nil {
-			return *v, true
-		}
-	}
-	return 0, false
-}
-
-// A retained window starts mid-stream, so a partial line at either edge is
-// expected and is dropped by the JSON parse.
-func sseDataLines(buf []byte) [][]byte {
-	var out [][]byte
-	for _, line := range bytes.Split(buf, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if !bytes.HasPrefix(line, []byte("data:")) {
-			continue
-		}
-		payload := bytes.TrimSpace(line[len("data:"):])
-		if len(payload) > 0 && payload[0] == '{' {
-			out = append(out, payload)
-		}
-	}
-	return out
-}
+func (s *StreamUsageScanner) Usage() (*models.Usage, bool) { return s.counts.Canonical(), s.seen }
+func (s *StreamUsageScanner) Finished() bool               { return s.finished }
+func (s *StreamUsageScanner) Model() string                { return s.model }

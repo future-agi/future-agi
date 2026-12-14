@@ -37,7 +37,7 @@ func keyPolicyCacheServer(t *testing.T, mode string) (send func(key, prompt stri
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 	store := tenant.NewStore()
-	policy = &tenant.KeyGuardrailPolicy{ID: "pol-a", Name: "a only", Mode: mode, KeyIDs: []string{"key_1"},
+	policy = &tenant.KeyGuardrailPolicy{ID: "pol-a", Name: "a only", Mode: mode, KeyIDs: []string{"cfg_1"},
 		Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
 	store.Set("org-kp-cache", &tenant.OrgConfig{
 		Cache:      &tenant.CacheConfig{Enabled: true},
@@ -52,7 +52,9 @@ func keyPolicyCacheServer(t *testing.T, mode string) (send func(key, prompt stri
 	keys := auth.NewKeyStore(cfg.Auth)
 	cachePlugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
 	cachePlugin.SetTenantStore(store) // as cmd/agentcc/main.go wires it
-	engine := pipeline.NewEngine(authplugin.New(keys, true), cachePlugin, guardrails.NewPlugin(grEngine, registry, nil, nil, store))
+	guardrailPlugin := guardrails.NewPlugin(grEngine, registry, nil, nil, store)
+	cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+	engine := pipeline.NewEngine(authplugin.New(keys, true), cachePlugin, guardrailPlugin)
 	srv := New(cfg, "", providersRegistry, engine, keys, grEngine, nil, nil, testModelDBPtr(), store, nil)
 	srv.ready.Store(true)
 	send = func(key, prompt string) *httptest.ResponseRecorder {

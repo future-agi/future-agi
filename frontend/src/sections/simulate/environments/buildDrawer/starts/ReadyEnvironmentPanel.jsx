@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,6 +32,11 @@ import {
   createHarnessCustomization,
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
+import {
+  containerImageRuntimeLabel,
+  formatInspectDate,
+  shortImageDigest,
+} from "src/api/simulate-environments/containerImageWorlds";
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
@@ -32,6 +44,7 @@ import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
+import { MONO } from "../forms/formBits";
 import { modalityOfWorld } from "../worlds";
 import ReadyAgentConnectSidebar, {
   READY_CONNECT_PARAM,
@@ -40,6 +53,8 @@ import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
 import { useAdaptedVersion, useFit } from "./useAgentFit";
+import BuildSourceFields from "../forms/shared/BuildSourceFields";
+import useBuildSources from "../forms/shared/useBuildSources";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
 
 const footSx = {
@@ -62,9 +77,11 @@ function Row({ label, children }) {
       sx={{
         px: 2,
         py: 1.25,
-        borderTop: "1px solid",
+        // A line under each row but the last: the card's head already draws the
+        // line above the first one.
+        borderBottom: "1px solid",
         borderColor: "divider",
-        "&:first-of-type": { borderTop: "none" },
+        "&:last-child": { borderBottom: "none" },
       }}
     >
       <Typography
@@ -87,14 +104,37 @@ const firstOf = (items, more) =>
 function WorldTab({ world, onUse }) {
   const [details, setDetails] = useState(false);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
+  const imageProvenance = world.containerImage || null;
+  const inspectedDate = imageProvenance?.inspectedAt
+    ? formatInspectDate(imageProvenance.inspectedAt)
+    : null;
+  const runtimeLabel = imageProvenance?.runtime
+    ? containerImageRuntimeLabel(imageProvenance.runtime)
+    : null;
   return (
     <Stack spacing={2}>
+      {world.lock && (
+        <Alert
+          severity="info"
+          icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
+        >
+          Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
+          tasks. The source tasks and scoring checks are fixed. Customize
+          creates an unlocked private copy.
+        </Alert>
+      )}
+      {world.copyOf && !world.lock && (
+        <Alert severity="info">
+          This is an unlocked private copy. Its scores have a separate baseline
+          from the source release.
+        </Alert>
+      )}
       <Box>
         {world.tagline && (
           <Typography sx={{ ...T13 }}>{world.tagline}</Typography>
         )}
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.5 }}>
-          {`Future AGI catalogue · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
+          {`${imageProvenance ? "Private container image" : "Future AGI catalogue"} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
         </Typography>
         {world.exampleRequests[0] && (
           <Typography
@@ -138,6 +178,24 @@ function WorldTab({ world, onUse }) {
         <Row label="Scenarios">
           {`${world.scenarioCount} in the base suite, each proved on this world`}
         </Row>
+        {imageProvenance?.digest && (
+          <Row label="Image digest">
+            <Tooltip
+              arrow
+              title={imageProvenance.imageRef || imageProvenance.digest}
+            >
+              <Typography
+                component="span"
+                tabIndex={0}
+                sx={{ ...T13, fontFamily: MONO, display: "inline-block" }}
+              >
+                {shortImageDigest(imageProvenance.digest)}
+              </Typography>
+            </Tooltip>
+          </Row>
+        )}
+        {runtimeLabel && <Row label="Runtime">{runtimeLabel}</Row>}
+        {inspectedDate && <Row label="Inspected">{inspectedDate}</Row>}
       </StartCard>
 
       <Button
@@ -274,11 +332,13 @@ function Preparing({ jobId, onFailed, onClose }) {
   const current = STEP_OF_STATE[status?.state] ?? (result ? 2 : 0);
   useEffect(() => {
     if (run) {
-      navigate(
-        paths.dashboard.simulate.environments.execution(
-          compositionId,
-          run.run_test_id,
-          run.test_execution_id,
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.execution(
+            compositionId,
+            run.run_test_id,
+            run.test_execution_id,
+          ),
         ),
       );
     } else if (ended) {
@@ -525,8 +585,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       if (mode === "review") {
         onBusyChange?.(false);
-        navigate(
-          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        startTransition(() =>
+          navigate(
+            paths.dashboard.simulate.environments.detail(created.job.job_id),
+          ),
         );
       } else {
         setJob({ id: created.job.job_id });
@@ -565,12 +627,17 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     fitQuery.isFetching ||
     Boolean(blocked) ||
     submitting;
+  // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
+  const fewMeasurable =
+    verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = none
     ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : "";
+    : fewMeasurable
+      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+      : "";
 
   return (
-    <StartCard title="Use it with your agent">
+    <StartCard title="Use with my agent">
       <Stack sx={{ p: 2 }} spacing={2}>
         <AgentPicker
           agents={agents}
@@ -701,9 +768,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   size="small"
                   color="inherit"
                   onClick={() =>
-                    navigate(
-                      paths.dashboard.simulate.environments.detail(
-                        error.compositionId,
+                    startTransition(() =>
+                      navigate(
+                        paths.dashboard.simulate.environments.detail(
+                          error.compositionId,
+                        ),
                       ),
                     )
                   }
@@ -859,30 +928,47 @@ function CustomizeTab({ world }) {
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const [change, setChange] = useState("");
+  const sources = useBuildSources();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-  // One key per attempt: sending the same copy again is the same job.
-  const [key, setKey] = useState(harnessIdempotencyKey);
-  const ready = canEdit && Boolean(change.trim()) && !submitting;
+  // Retry an unchanged request; edits to the text or sources start a new request.
+  const submission = useRef(null);
+  const ready =
+    canEdit &&
+    Boolean(change.trim() || sources.selection) &&
+    !sources.blocked &&
+    !submitting;
   const why =
-    canEdit && !change.trim() ? "Say what should change in the copy." : "";
+    canEdit && !change.trim() && !sources.selection
+      ? "Describe a change or attach your policies."
+      : "";
   const build = async () => {
     setSubmitting(true);
     setError(null);
     try {
-      const created = await createHarnessCustomization({
+      const payload = {
         suite_id: world.suite.id,
         name: `${world.name} copy`,
         change: change.trim(),
-        idempotency_key: key,
+        ...(sources.selection ? { source_selection: sources.selection } : {}),
+      };
+      const signature = JSON.stringify(payload);
+      if (submission.current?.signature !== signature) {
+        submission.current = { signature, key: harnessIdempotencyKey() };
+      }
+      const created = await createHarnessCustomization({
+        ...payload,
+        idempotency_key: submission.current.key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      navigate(
-        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
       );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
-        setKey(harnessIdempotencyKey());
+        submission.current = null;
       setError(errorMessage(requestError));
       setSubmitting(false);
     }
@@ -893,6 +979,13 @@ function CustomizeTab({ world }) {
       subtitle="Your own editable copy. Its scores won't compare with this release."
     >
       <Stack sx={{ p: 2 }} spacing={1.5}>
+        {world.lock && (
+          <Alert severity="info">
+            You will create an unlocked private copy. The locked source stays
+            unchanged; validate and lock the resulting environment separately
+            for a new comparison baseline.
+          </Alert>
+        )}
         <TextField
           multiline
           minRows={3}
@@ -905,10 +998,14 @@ function CustomizeTab({ world }) {
           inputProps={{ "aria-label": "What should change", maxLength: 4000 }}
           sx={INPUT_SX}
         />
+        <BuildSourceFields
+          sources={sources}
+          disabled={submitting || !canEdit}
+        />
         <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {
-            "The builder starts from this world's records, tools and rules, adds your change, and shows the design for you to approve before it builds. The copy is your organization's; use it with any agent once it's saved."
-          }
+          You approve the design before it builds, then use the copy with any
+          agent. Attached sources are reviewed first, including how personal
+          data is handled.
         </Typography>
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>
@@ -941,7 +1038,7 @@ CustomizeTab.propTypes = { world: PropTypes.object.isRequired };
 
 /**
  * A ready environment, opened from its card: World, Use with my agent and Customize.
- * RL access comes with locked releases and splits (plan T30).
+ * Published locks expose verified splits; RL endpoints are a separate capability.
  */
 export default function ReadyEnvironmentPanel({
   item,
@@ -954,6 +1051,31 @@ export default function ReadyEnvironmentPanel({
     params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
   );
   const [busy, setBusy] = useState(false);
+  // A tab stays mounted once opened, so what was typed or picked there is still
+  // there on the way back.
+  const [opened, setOpened] = useState(() => new Set([tab]));
+  const show = (next) => {
+    setTab(next);
+    setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  };
+  const ids = (id) => ({ tab: `ready-tab-${id}`, panel: `ready-panel-${id}` });
+  const tabProps = (id) => ({
+    value: id,
+    id: ids(id).tab,
+    "aria-controls": ids(id).panel,
+    disabled: busy,
+  });
+  const panel = (id, node) =>
+    opened.has(id) && (
+      <Box
+        role="tabpanel"
+        id={ids(id).panel}
+        aria-labelledby={ids(id).tab}
+        hidden={tab !== id}
+      >
+        {node}
+      </Box>
+    );
   const busyChanged = useCallback(
     (next) => {
       setBusy(next);
@@ -963,22 +1085,21 @@ export default function ReadyEnvironmentPanel({
   );
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-        <Tab value="world" label="World" disabled={busy} />
-        <Tab value="start" label="Use with my agent" disabled={busy} />
-        <Tab value="customize" label="Customize" disabled={busy} />
+      <Tabs value={tab} onChange={(_, v) => show(v)}>
+        <Tab label="World" {...tabProps("world")} />
+        <Tab label="Use with my agent" {...tabProps("start")} />
+        <Tab label="Customize" {...tabProps("customize")} />
       </Tabs>
-      {tab === "world" && (
-        <WorldTab world={world} onUse={() => setTab("start")} />
-      )}
-      {tab === "start" && (
+      {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
+      {panel(
+        "start",
         <UseTab
           world={world}
           onBusyChange={busyChanged}
           onOtherWorld={onOtherWorld}
-        />
+        />,
       )}
-      {tab === "customize" && <CustomizeTab world={world} />}
+      {panel("customize", <CustomizeTab world={world} />)}
     </Stack>
   );
 }

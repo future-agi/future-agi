@@ -325,8 +325,19 @@ const renderSource = ({ getValue }) => {
   );
 };
 
-const renderVersion = ({ getValue }) => {
+const renderVersion = ({ getValue, row: tableRow }) => {
   const v = getValue();
+  if (tableRow?.original?.detail?.working_copy || v === "Working copy") {
+    return (
+      <Typography
+        variant="s3"
+        noWrap
+        sx={{ color: "status.warning.fg", fontWeight: 500 }}
+      >
+        Working copy
+      </Typography>
+    );
+  }
   if (v == null || v === "")
     return (
       <Typography variant="s2" color="text.disabled">
@@ -427,7 +438,7 @@ const COLUMN_DEFS = {
   input: { meta: { flex: 2 }, minSize: 200, cell: renderInput },
   reason: { meta: { flex: 1.5 }, minSize: 150, cell: renderReason },
   source: { size: 100, cell: renderSource },
-  version: { size: 80, cell: renderVersion },
+  version: { size: 105, cell: renderVersion },
   feedback: {
     header: "",
     size: 50,

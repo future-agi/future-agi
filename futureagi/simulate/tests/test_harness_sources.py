@@ -7,6 +7,8 @@ from unittest import mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from minio.error import S3Error
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
@@ -15,6 +17,7 @@ from simulate.services import harness_source_generation, harness_sources
 from simulate.services import harness_source_reviews as reviews
 from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
+from simulate.services.harness_versioning.draft_pieces import piece_files
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_unpinned_runs import _held
@@ -911,6 +914,53 @@ def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
     }
 
 
+def test_evaluator_only_import_is_stored_without_generating_scenarios(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-evaluator-only")
+    http, prepared, accept_args = _prepare_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    # "Make approved source facts visible to the tested agent" turned off.
+    accept_args["review"]["reference_reviews"][0]["audience"]["tested_agent"] = False
+
+    accepted = harness_sources.accept_source_import(http, environment, **accept_args)
+
+    # Stored as before: the draft pins the snapshot with its evaluator-only facts.
+    assert accepted["draft"]["revision"] == 1
+    run = SimpleNamespace(
+        environment_id=environment.id,
+        organization_id=environment.organization_id,
+        workspace_id=workspace.id,
+        environment_version=drafts.fresh_draft(environment, "environment"),
+    )
+    resolved = harness_sources.resolve_evaluator_sources(run)
+    assert resolved["snapshot_digest"] == accepted["snapshot_digest"]
+    assert b"reference 1" in harness_sources._canonical(resolved)
+    review = reviews.get_review(http, prepared["import_ref"])
+    assert review["state"] == "accepted"
+    assert review["preview"]["sources"][0]["visibility"] == "evaluator_only"
+    assert review["scenario_generation"] is None
+    # Accepting it again queues nothing either.
+    again = harness_sources.accept_source_import(http, environment, **accept_args)
+    assert again["draft"] == accepted["draft"]
+    # No generation was queued, so none runs on facts the agent cannot see.
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=environment
+    ).exists()
+    with pytest.raises(HostedHarnessError) as skipped:
+        harness_source_generation.state_for_request(http, prepared["import_ref"])
+    assert skipped.value.code == "source_generation_not_found"
+    assert "visible to the tested agent" in skipped.value.message
+
+    # An import the tested agent sees still queues its generation.
+    visible = _import_reference(
+        storage, source_processor, environment, user, workspace, "faq.txt"
+    )
+    assert visible.state == "queued"
+
+
 def _edit_scenarios(environment, user, processor):
     """A Scenarios-tab edit: never resealed, so no bundle carries the edited suite."""
     first, *rest = versions.suite_documents(drafts.edit_sides(environment)["suite"])
@@ -953,6 +1003,71 @@ def test_scenario_edits_refuse_a_source_import_up_front(
     ).exists()
     assert drafts.fresh_draft(environment, "suite").revision == edited.revision
     assert drafts.fresh_draft(environment, "environment") is None
+
+
+def _save_unsealed_scenario_edit(environment, user, processor, key):
+    """A Scenarios-tab edit saved on its own: the saved pair has no sealed bundle."""
+    _edit_scenarios(environment, user, processor)
+    saved = _save_scenario_edits(environment, user, key)
+    environment.refresh_from_db()
+    assert set(saved["saved"]) == {"suite"}
+    assert drafts.fresh_draft(environment, "suite") is None
+    assert environment.payload["metadata"]["default_pair_sealed"] is False
+
+
+def test_suite_only_save_without_bundle_refuses_import_before_generation(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-import-unsealed")
+    _save_unsealed_scenario_edit(
+        environment, user, source_processor, "save-unsealed-edit"
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _prepare_reference(
+            storage, source_processor, environment, user, workspace, "guide.txt"
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "source_import_default_unsealed",
+        409,
+    )
+    # Nothing was prepared, accepted, queued or spent.
+    assert source_processor.calls == []
+    assert not reviews.HarnessSourceReview.objects.filter(owner=environment).exists()
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=environment
+    ).exists()
+
+
+def test_queued_import_on_a_saved_pair_without_bundle_fails_before_generation(
+    user, workspace, request, source_processor, monkeypatch
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-queued-unsealed")
+    _save_unsealed_scenario_edit(
+        environment, user, source_processor, "save-unsealed-queued"
+    )
+    # A job queued before the up-front refusal existed, or past it.
+    monkeypatch.setattr(
+        harness_source_generation,
+        "require_no_unsaved_scenario_edits",
+        lambda owner: None,
+    )
+    generation = _import_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+
+    failed = harness_source_generation.process(generation.id)
+
+    assert (failed["state"], failed["error"]) == (
+        "failed",
+        "source_generation_unsealed",
+    )
+    assert failed[harness_source_generation.BEFORE_GENERATION] is True
+    # Refused before the scenario model, the writer sandbox or the reseal ran.
+    assert not _PAID & set(source_processor.calls)
 
 
 def test_scenario_edit_after_prepare_refuses_the_accept(
@@ -1701,7 +1816,7 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     sandbox.delete.side_effect = ConnectionError("sandbox cleanup interrupted")
     sandbox.process.exec.return_value.exit_code = writer_exit
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
-    sandbox.fs.download_file.return_value = archives.pack_archive(files)
+    sandbox.fs.download_file_stream.return_value = (archives.pack_archive(files),)
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
@@ -1716,6 +1831,48 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
         assert exc.value.code == "source_writer_failed"
     else:
         assert writer.author_additions(owner, files, {}, []) == files
+    sandbox.delete.assert_called_once()
+
+
+def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
+    from unittest.mock import Mock
+
+    from simulate.services import harness_source_writer as writer
+
+    closed = []
+
+    def chunks(path, timeout):
+        assert (path, timeout) == ("/work/additions.tgz", 300)
+        try:
+            yield b"1234"
+            yield b"5"
+            pytest.fail("read past the additions limit")
+        finally:
+            closed.append(True)
+
+    provider = Mock(name="provider", max_egress_domains=8)
+    provider.name = "e2b"
+    sandbox = provider.create.return_value
+    sandbox.process.exec.return_value.exit_code = 0
+    # The guest decides the archive's size, so it is never read whole.
+    sandbox.fs.download_file.side_effect = AssertionError("additions read whole")
+    sandbox.fs.download_file_stream.side_effect = chunks
+    monkeypatch.setattr(writer, "ADDITIONS_MAX_BYTES", 4)
+    monkeypatch.setattr(
+        writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
+    )
+    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    owner = SimpleNamespace(
+        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+    )
+    files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
+
+    with pytest.raises(HostedHarnessError) as exc:
+        writer.author_additions(owner, files, {}, [])
+
+    assert (exc.value.code, exc.value.status_code) == ("source_writer_failed", 422)
+    assert closed == [True]
     sandbox.delete.assert_called_once()
 
 
@@ -1763,6 +1920,9 @@ def test_source_generation_reports_exhausted_activity_retries(
     def offline(*args):
         raise error
 
+    # The fixture's Environment has no sealed bundle, which generation now refuses
+    # before the paid call; this test is about the paid call failing.
+    monkeypatch.setattr(harness_source_generation, "_suite_bundle", lambda owner: None)
     monkeypatch.setattr(harness_source_generation, "_generate", offline)
     env = ActivityEnvironment()
     for attempt in (1, 2):
@@ -2116,3 +2276,123 @@ def test_world_snapshot_is_read_from_the_environment_files(user, workspace, requ
     assert (
         _REAL_WORLD_SNAPSHOT_MISSING(_built(user, workspace, "snapshot-read")) is True
     )
+
+
+def _no_such_key(resource: str = "/bucket/missing.tar.gz"):
+    return S3Error(
+        code="NoSuchKey",
+        message="The specified key does not exist.",
+        resource=resource,
+        request_id="req-1",
+        host_id="host-1",
+        response=SimpleNamespace(status=404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_and_sources_endpoint_handle_missing_minio_archive_key(
+    user, workspace, request, auth_client, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "missing-archive")
+
+    monkeypatch.setattr(
+        archives,
+        "get_archive",
+        lambda key: (_ for _ in ()).throw(_no_such_key(key)),
+    )
+
+    with capture_logs() as piece_logs, pytest.raises(HostedHarnessError) as refused:
+        piece_files(environment, "environment", environment.environment_version)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "version_archive_missing",
+        409,
+    )
+    assert any(
+        entry.get("event") == "harness_version_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in piece_logs
+    )
+
+    with capture_logs() as summary_logs:
+        response = auth_client.get(
+            f"/simulate/api/harness-environments/{environment.id}/sources/"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "draft": False,
+        "snapshot_digest": None,
+        "sources": [],
+        "validation_status": None,
+    }
+    assert any(
+        entry.get("event") == "harness_source_summary_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in summary_logs
+    )
+
+
+def _s3_error(code: str, resource: str = "/bucket/archive.tar.gz"):
+    return S3Error(
+        code=code,
+        message=f"S3 error: {code}",
+        resource=resource,
+        request_id="req-2",
+        host_id="host-2",
+        response=SimpleNamespace(status=403 if code == "AccessDenied" else 404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_preserves_non_missing_s3_error_when_fallback_is_missing(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "denied-archive")
+    primary_key = environment.environment_version.archive_object_key
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _s3_error("AccessDenied", key)
+        raise _no_such_key(key)
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    with pytest.raises(S3Error) as exc_info:
+        piece_files(environment, "environment", environment.environment_version)
+    assert exc_info.value.code == "AccessDenied"
+
+    with pytest.raises(S3Error) as summary_exc:
+        harness_sources.source_summary(environment)
+    assert summary_exc.value.code == "AccessDenied"
+
+
+@pytest.mark.django_db
+def test_piece_files_falls_back_when_primary_missing_and_fallback_exists(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "fallback-archive")
+    primary_key = environment.environment_version.archive_object_key
+    real_get = archives.get_archive
+    fallback_bytes = real_get(primary_key)
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _no_such_key(key)
+        return fallback_bytes
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    files = piece_files(environment, "environment", environment.environment_version)
+    assert "contract.json" in files

@@ -36,10 +36,17 @@ export interface TracingAgentSummary {
   agentKind?: string | null;
   source?: string | null;
   provider?: string | null;
+  observabilityEnabled?: boolean | null;
   observeProject?: {
     id: string;
     name: string;
     hasTraces?: boolean | null;
+  } | null;
+  tracingSetup?: {
+    entry?: string | null;
+    instrumentorPackages?: string[];
+    githubWriteAccess?: boolean | null;
+    githubAppConfigured?: boolean;
   } | null;
 }
 
@@ -56,11 +63,13 @@ function ModeOption({
   title,
   description,
   onSelect,
+  disabled = false,
 }: {
   selected: boolean;
   title: string;
   description: string;
   onSelect: () => void;
+  disabled?: boolean;
 }) {
   return (
     <Stack
@@ -75,7 +84,7 @@ function ModeOption({
         border: "1px solid",
         borderColor: selected ? "text.primary" : "divider",
         bgcolor: selected ? "action.selected" : "transparent",
-        cursor: "pointer",
+        cursor: disabled ? "default" : "pointer",
       }}
     >
       <Radio
@@ -83,10 +92,17 @@ function ModeOption({
         name="link-tracing-project-mode"
         checked={selected}
         onChange={onSelect}
+        disabled={disabled}
         sx={{ p: 0, mt: 0.25 }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+        <Typography
+          sx={{
+            typography: "s2",
+            fontWeight: 600,
+            color: disabled ? "text.disabled" : "text.primary",
+          }}
+        >
           {title}
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -118,7 +134,7 @@ export default function LinkTracingProjectPanel({
   const isHosted = isHostedPollingSource(agent.source, agent.provider);
   const defaultSlug = observeSlugOf(agent.name);
 
-  const [choiceMode, setChoiceMode] = useState<"create" | "existing">(
+  const [choiceMode, setChoiceMode] = useState<"create" | "existing" | "none">(
     linked ? "existing" : "create",
   );
   const [projectName, setProjectName] = useState(defaultSlug);
@@ -141,6 +157,8 @@ export default function LinkTracingProjectPanel({
       : choiceMode === "create"
         ? projectName.trim() || defaultSlug
         : picked?.name || defaultSlug;
+
+  const unlinkBlocked = isHosted && Boolean(agent.observabilityEnabled);
 
   const ownedByOther =
     choiceMode === "existing" &&
@@ -178,7 +196,25 @@ export default function LinkTracingProjectPanel({
           },
           onError: (err) => {
             setSubmitError(
-              errorMessage(err) || "Couldn't create that tracing project.",
+              errorMessage(err, "Couldn't create that tracing project."),
+            );
+          },
+        },
+      );
+      return;
+    }
+
+    if (choiceMode === "none") {
+      link.mutate(
+        { projectId: null },
+        {
+          onSuccess: () => {
+            enqueueSnackbar("Tracing project unlinked", { variant: "success" });
+            onClose();
+          },
+          onError: (err) => {
+            setSubmitError(
+              errorMessage(err) || "Couldn't unlink the tracing project.",
             );
           },
         },
@@ -201,7 +237,7 @@ export default function LinkTracingProjectPanel({
             return;
           }
           setSubmitError(
-            errorMessage(err) || "Couldn't link that tracing project.",
+            errorMessage(err, "Couldn't link that tracing project."),
           );
         },
       },
@@ -213,7 +249,9 @@ export default function LinkTracingProjectPanel({
     !link.isPending &&
     (choiceMode === "create"
       ? Boolean(projectName.trim())
-      : Boolean(picked) && picked?.id !== linked?.id);
+      : choiceMode === "none"
+        ? Boolean(linked) && !unlinkBlocked
+        : Boolean(picked) && picked?.id !== linked?.id);
 
   return (
     <Box
@@ -270,6 +308,10 @@ export default function LinkTracingProjectPanel({
               agentKind={agent.agentKind}
               source={agent.source}
               provider={agent.provider}
+              entry={agent.tracingSetup?.entry}
+              instrumentorPackages={agent.tracingSetup?.instrumentorPackages}
+              githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+              githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
               canEdit={canEdit}
               hasLinkedProject={Boolean(linked)}
             />
@@ -287,7 +329,10 @@ export default function LinkTracingProjectPanel({
               sx={{
                 display: "grid",
                 gap: 1,
-                gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                gridTemplateColumns: {
+                  xs: "1fr",
+                  sm: linked ? "repeat(3, 1fr)" : "1fr 1fr",
+                },
               }}
             >
               <ModeOption
@@ -302,9 +347,22 @@ export default function LinkTracingProjectPanel({
                 description="Pick the tracing project this agent already sends to."
                 onSelect={() => setChoiceMode("existing")}
               />
+              {linked && (
+                <ModeOption
+                  selected={choiceMode === "none"}
+                  title="None"
+                  description={
+                    unlinkBlocked
+                      ? "Turn off observability first. It pulls calls into this project."
+                      : "Unlink it from this agent. You can link one again later."
+                  }
+                  disabled={unlinkBlocked}
+                  onSelect={() => setChoiceMode("none")}
+                />
+              )}
             </Box>
 
-            {choiceMode === "create" ? (
+            {choiceMode === "none" ? null : choiceMode === "create" ? (
               <TextField
                 size="small"
                 fullWidth
@@ -390,11 +448,13 @@ export default function LinkTracingProjectPanel({
                 disabled={!canSave || Boolean(conflict?.activePoller)}
                 onClick={() => submitSave(false)}
               >
-                {choiceMode === "create"
-                  ? "Save project"
-                  : ownedByOther
-                    ? `Move ${picked?.name} here`
-                    : "Save project"}
+                {choiceMode === "none"
+                  ? "Unlink project"
+                  : choiceMode === "create"
+                    ? "Save project"
+                    : ownedByOther
+                      ? `Move ${picked?.name} here`
+                      : "Save project"}
               </Button>
             </Stack>
 
@@ -420,6 +480,12 @@ export default function LinkTracingProjectPanel({
                   agentKind={agent.agentKind}
                   source={agent.source}
                   provider={agent.provider}
+                  entry={agent.tracingSetup?.entry}
+                  instrumentorPackages={
+                    agent.tracingSetup?.instrumentorPackages
+                  }
+                  githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+                  githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
                   canEdit={canEdit}
                   hasLinkedProject={false}
                 />

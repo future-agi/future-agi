@@ -3,6 +3,7 @@ package futureagi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -431,6 +432,22 @@ func TestFutureAGI_MissingEvalID(t *testing.T) {
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
 	if result.Pass || result.Err == nil {
 		t.Fatal("expected typed execution failure: missing eval_id")
+	}
+	if !errors.Is(result.Err, guardrails.ErrMisconfigured) {
+		t.Errorf("missing eval_id error = %v, want it marked as a configuration failure", result.Err)
+	}
+}
+
+// Missing credentials stay an ordinary unavailable failure; only a missing
+// eval id is a configuration failure.
+func TestFutureAGI_MissingAPIKeyIsNotMisconfigured(t *testing.T) {
+	g := New("test", map[string]interface{}{
+		"provider": "futureagi", "eval_id": "15",
+		"api_key": "", "secret_key": "s",
+	})
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+	if result.Err == nil || errors.Is(result.Err, guardrails.ErrMisconfigured) {
+		t.Errorf("missing api_key error = %v, want an unavailable failure", result.Err)
 	}
 }
 

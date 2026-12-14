@@ -492,3 +492,56 @@ class TestNames:
         assert short_ref("HEAD") is None
         assert short_ref(None) is None
         assert short_ref("") is None
+
+
+class TestOrgInstallationLookup:
+    def test_looks_up_active_github_installation_at_organization_level(self):
+        from integrations.models import (
+            ConnectionStatus,
+            IntegrationConnection,
+            IntegrationPlatform,
+        )
+
+        seen_filters = []
+        seen_order_by = []
+
+        class _FakeValues:
+            def first(self):
+                return "42"
+
+        class _FakeQS:
+            def order_by(self, *fields):
+                seen_order_by.append(fields)
+                return self
+
+            def values_list(self, field, flat=False):
+                assert field == "external_project_name"
+                assert flat is True
+                return _FakeValues()
+
+        def _fake_filter(**kwargs):
+            seen_filters.append(kwargs)
+            return _FakeQS()
+
+        with patch.object(
+            IntegrationConnection.no_workspace_objects,
+            "filter",
+            side_effect=_fake_filter,
+        ):
+            assert github._workspace_installation("org-1", "ws-other") == "42"
+            assert github._workspace_installation("org-1") == "42"
+            assert github._workspace_installation(None, "ws-other") is None
+
+        assert seen_filters == [
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+            {
+                "organization_id": "org-1",
+                "platform": IntegrationPlatform.GITHUB,
+                "status": ConnectionStatus.ACTIVE,
+            },
+        ]
+        assert seen_order_by == [("-created_at", "id"), ("-created_at", "id")]

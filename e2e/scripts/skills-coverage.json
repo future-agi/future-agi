@@ -2,23 +2,8 @@
   "host": [
     "OBS-E2E-069",
     "OBS-E2E-070",
-    "SKILLS-E2E-001",
-    "SKILLS-E2E-002",
-    "SKILLS-E2E-003",
-    "SKILLS-E2E-004",
-    "SKILLS-E2E-010",
-    "SKILLS-E2E-011",
-    "SKILLS-E2E-012",
-    "SKILLS-E2E-013",
-    "SKILLS-E2E-014",
-    "SKILLS-E2E-020",
     "SKILLS-E2E-021",
-    "SKILLS-E2E-030",
-    "SKILLS-E2E-040",
-    "SKILLS-E2E-041",
     "SKILLS-E2E-050",
-    "SKILLS-E2E-060",
-    "SKILLS-E2E-062",
     "SKILLS-E2E-101",
     "SKILLS-E2E-103",
     "SKILLS-E2E-104",
@@ -35,6 +20,7 @@
     "SKILLS-E2E-117",
     "SKILLS-E2E-118",
     "SKILLS-E2E-119",
+    "SKILLS-E2E-132",
     "harness/skills-r3/r7-contexts-capture.spec.ts › R7 context surface states"
   ],
   "typescript": [
@@ -45,7 +31,9 @@
     "SKILLS-E2E-051"
   ],
   "campaign-sdk": [
-    "SKILLS-E2E-052",
+    "SKILLS-E2E-052"
+  ],
+  "campaign-installation-only": [
     "SKILLS-E2E-053"
   ],
   "campaign-cold": [
@@ -82,6 +70,21 @@
     "SKILLS-E2E-059"
   ],
   "application": [
-    "SKILLS-E2E-061"
+    "SKILLS-E2E-001",
+    "SKILLS-E2E-002",
+    "SKILLS-E2E-003",
+    "SKILLS-E2E-004",
+    "SKILLS-E2E-010",
+    "SKILLS-E2E-011",
+    "SKILLS-E2E-012",
+    "SKILLS-E2E-013",
+    "SKILLS-E2E-014",
+    "SKILLS-E2E-020",
+    "SKILLS-E2E-030",
+    "SKILLS-E2E-040",
+    "SKILLS-E2E-041",
+    "SKILLS-E2E-060",
+    "SKILLS-E2E-061",
+    "SKILLS-E2E-062"
   ]
 }

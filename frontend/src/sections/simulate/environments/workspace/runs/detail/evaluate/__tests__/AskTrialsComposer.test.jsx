@@ -356,4 +356,128 @@ describe("AskTrialsComposer", () => {
     expect(evaluateButton()).toBeDisabled();
     expect(checkAsk).not.toHaveBeenCalled();
   });
+
+  // B1
+  it("asks about the selected trials by their ids", async () => {
+    const user = userEvent.setup();
+    renderComposer({ selectedIds: ["c2", "c3"] });
+
+    expect(
+      screen.getByRole("combobox", { name: "Which trials" }),
+    ).toHaveTextContent("Selected trials · 2");
+    expect(evaluateButton()).toHaveTextContent("Evaluate 2 trials");
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+
+    await waitFor(() => expect(checkAsk).toHaveBeenCalled(), SLOW);
+    expect(checkAsk.mock.calls.at(-1)[1].selection).toEqual({
+      kind: "calls",
+      call_ids: ["c2", "c3"],
+      note: "Selected trials",
+    });
+  });
+
+  // B2 (guard: passes on the base)
+  it("offers no Selected option without ticked calls", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole("combobox", { name: "Which trials" }));
+
+    expect(
+      screen.queryByRole("option", { name: /Selected trials/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /All trials · 3/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /Failed trials · 1/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /Passed trials · 2/ }),
+    ).toBeInTheDocument();
+  });
+
+  // B3
+  it("asking again about selected trials picks no scope", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      initial: {
+        selection_kind: "calls",
+        note: "Selected trials",
+        questions: [
+          {
+            name: "Was the caller upset?",
+            answer_type: "yes_no",
+            kinds: ["transcript"],
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByTestId("ask-scope-lost")).toHaveTextContent(
+      "Pick which trials to read. The earlier ask's selection isn't kept.",
+    );
+    // Past the check's debounce: still nothing sent.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(checkAsk).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: "Which trials" }));
+    await user.click(screen.getByRole("option", { name: /All trials · 3/ }));
+
+    await waitFor(() => expect(checkAsk).toHaveBeenCalled(), SLOW);
+    expect(checkAsk.mock.calls.at(-1)[1].selection).toEqual({ kind: "runs" });
+    expect(screen.queryByTestId("ask-scope-lost")).not.toBeInTheDocument();
+  });
+
+  // B4
+  it("says the selected trials were used once it launches on them", async () => {
+    const user = userEvent.setup();
+    const onSelectionUsed = vi.fn();
+    const { onLaunched } = renderComposer({
+      selectedIds: ["c2", "c3"],
+      onSelectionUsed,
+    });
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+
+    await user.click(evaluateButton());
+
+    await waitFor(
+      () => expect(onLaunched).toHaveBeenCalledWith("ask-new"),
+      SLOW,
+    );
+    expect(onSelectionUsed).toHaveBeenCalledTimes(1);
+  });
+
+  // B5 (guard: passes on the base)
+  it("doesn't say the selection was used when it launches on All", async () => {
+    const user = userEvent.setup();
+    const onSelectionUsed = vi.fn();
+    const { onLaunched } = renderComposer({
+      selectedIds: ["c2"],
+      onSelectionUsed,
+    });
+    await user.click(screen.getByRole("combobox", { name: "Which trials" }));
+    await user.click(screen.getByRole("option", { name: /All trials · 3/ }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+
+    await user.click(evaluateButton());
+
+    await waitFor(
+      () => expect(onLaunched).toHaveBeenCalledWith("ask-new"),
+      SLOW,
+    );
+    expect(onSelectionUsed).not.toHaveBeenCalled();
+  });
 });
