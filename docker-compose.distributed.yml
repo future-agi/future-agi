@@ -351,7 +351,7 @@ services:
   frontend:
     image: futureagi/frontend:${FRONTEND_VERSION:-latest}
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FRONTEND_PORT:-3000}:8080"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).

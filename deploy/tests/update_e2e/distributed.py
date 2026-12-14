@@ -236,7 +236,7 @@ services:
   frontend:
     image: @REGISTRY@/futureagi/frontend:${FRONTEND_VERSION:-latest}
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FRONTEND_PORT:-3000}:8080"
     environment:
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
     depends_on:
