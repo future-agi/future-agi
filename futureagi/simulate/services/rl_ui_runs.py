@@ -917,7 +917,7 @@ def list_workspace_runs(
     its creation when it was never locked (``active_lock`` null too).
 
     Cost: a fixed number of queries however many environments the workspace has. The runs of
-    every ever-locked environment are read together, one query per kind (TH-15322), then
+    every ever-locked environment are read together, one query per kind, then
     grouped, sorted and paged in memory; a never-locked one has no run, since a run needs a
     lock."""
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(

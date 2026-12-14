@@ -2317,7 +2317,7 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
 def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments(
     signed_in_client, user, workspace, lock, storage
 ):
-    """Every environment's runs are read together (TH-15322): one locked environment and
+    """Every environment's runs are read together: one locked environment and
     five, each with runs and an untagged attempt, cost the same queries, and a never-locked
     one adds none. Each environment's rows stay the ones its own runs list shows."""
     from django.db import connection
