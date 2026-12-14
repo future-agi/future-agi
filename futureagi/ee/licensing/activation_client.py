@@ -71,6 +71,7 @@ class ServiceToken:
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
+    heartbeat_secret: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def refresh_due(self) -> bool:
@@ -194,6 +195,24 @@ def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     return None
 
 
+def get_heartbeat_secret() -> bytes | None:
+    """Return the per-instance heartbeat secret issued during activation, if any.
+
+    Reads the cached token only, so a heartbeat never starts an activation, and
+    ignores a token activated for another license key.
+    """
+    with _lock:
+        token = _cached_token
+    if token is None or not token.heartbeat_secret:
+        return None
+    if (
+        token.activation_config is not None
+        and token.activation_config != _activation_config()
+    ):
+        return None
+    return token.heartbeat_secret.encode()
+
+
 def invalidate_token() -> None:
     global _cached_token
     with _lock:
@@ -313,6 +332,12 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
     if not access_token:
         return None
 
+    raw_hb_secret = data.get("heartbeat_secret")
+    hb_secret = (
+        raw_hb_secret.strip()
+        if isinstance(raw_hb_secret, str) and raw_hb_secret.strip()
+        else None
+    )
     return ServiceToken(
         access_token=access_token,
         gateway_url=data.get("gateway_url", "https://gateway.futureagi.com"),
@@ -322,6 +347,7 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         scope=data.get("scope", "oss"),
         organization_id=_organization_claim(data),
         activation_config=config,
+        heartbeat_secret=hb_secret,
     )
 
 

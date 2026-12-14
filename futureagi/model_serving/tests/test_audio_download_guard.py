@@ -5,8 +5,21 @@ from unittest.mock import Mock, patch
 
 import pytest
 import urllib3
-from app.utils import utils
+from app.utils import outbound_guard, utils
 from structlog.testing import capture_logs
+
+# The guard refuses configured storage endpoints, so each test names one it
+# resolves to an address of its own.
+STORAGE_HOST = "files.example.test"
+STORAGE_IP = "93.184.216.40"
+CDN_IP = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def _storage_endpoint(monkeypatch):
+    for name in ("S3_ENDPOINT", "S3_ENDPOINT_URL", "S3_SECURE", "STORAGE_BACKEND"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("MINIO_URL", f"https://{STORAGE_HOST}")
 
 
 @pytest.mark.parametrize(
@@ -28,18 +41,20 @@ def test_download_audio_from_url_blocks_metadata_and_private_targets(
     url, named_metadata
 ):
     def _forbid_dns(host, *args, **kwargs):
+        if host == STORAGE_HOST:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (STORAGE_IP, 0))]
         if named_metadata:
             raise AssertionError(f"DNS lookup attempted for metadata host {host!r}")
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host.strip("[]"), 0))]
 
     with (
-        patch.object(utils.socket, "getaddrinfo", side_effect=_forbid_dns),
+        patch.object(outbound_guard.socket, "getaddrinfo", side_effect=_forbid_dns),
         patch.object(utils.urllib3, "HTTPConnectionPool") as http_pool,
         patch.object(utils.urllib3, "HTTPSConnectionPool") as https_pool,
         patch.object(utils.time, "sleep") as mock_sleep,
         capture_logs() as logs,
     ):
-        with pytest.raises(ValueError, match="private/internal address"):
+        with pytest.raises(utils.AudioFetchBlockedError, match="not allowed"):
             utils.download_audio_from_url(url, max_retries=3)
 
     http_pool.assert_not_called()
@@ -59,16 +74,18 @@ def test_download_audio_from_url_blocks_redirect_to_metadata_host():
 
     def _resolve(host, *args, **kwargs):
         if host == "cdn.example.test":
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (CDN_IP, 0))]
+        if host == STORAGE_HOST:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (STORAGE_IP, 0))]
         raise AssertionError(f"Unexpected DNS lookup for {host!r}")
 
     with (
-        patch.object(utils.socket, "getaddrinfo", side_effect=_resolve),
-        patch.object(utils, "_open_pinned_pool") as open_pool,
+        patch.object(outbound_guard.socket, "getaddrinfo", side_effect=_resolve),
+        patch.object(outbound_guard, "_open_pinned_pool") as open_pool,
         patch.object(utils.time, "sleep") as mock_sleep,
     ):
         open_pool.return_value.request.return_value = redirect_resp
-        with pytest.raises(ValueError, match="private/internal address"):
+        with pytest.raises(utils.AudioFetchBlockedError, match="not allowed"):
             utils.download_audio_from_url(
                 "https://cdn.example.test/start.mp3",
                 max_retries=3,
@@ -98,15 +115,14 @@ def test_download_audio_from_url_redacts_malformed_and_retry_errors():
         "HTTPSConnectionPool(host='cdn.example.test', port=443): "
         "Max retries exceeded with url: /priv-dir/clip.mp3?X-Amz-Signature=retry_sig_88"
     )
+
+    def _resolve_public(host, *args, **kwargs):
+        ip = STORAGE_IP if host == STORAGE_HOST else CDN_IP
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))]
+
     with (
-        patch.object(
-            utils.socket,
-            "getaddrinfo",
-            return_value=[
-                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
-            ],
-        ),
-        patch.object(utils, "_open_pinned_pool") as open_pool,
+        patch.object(outbound_guard.socket, "getaddrinfo", side_effect=_resolve_public),
+        patch.object(outbound_guard, "_open_pinned_pool") as open_pool,
         patch.object(utils.time, "sleep"),
         capture_logs() as retry_logs,
     ):

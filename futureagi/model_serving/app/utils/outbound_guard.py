@@ -658,7 +658,10 @@ def _exchange(
         return SsrfResponse(response.status, response.headers, content, url)
     except urllib3.exceptions.HTTPError as e:
         _remaining(deadline)
-        logger.warning("outbound_fetch_transport_error", host=host, error=str(e))
+        # urllib3's text carries the request path and query; log the type only.
+        logger.warning(
+            "outbound_fetch_transport_error", host=host, error_type=type(e).__name__
+        )
         raise FetchError(_FETCH_FAILED_MESSAGE) from None
     finally:
         if response is not None:

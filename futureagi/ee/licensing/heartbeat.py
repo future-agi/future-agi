@@ -111,6 +111,7 @@ def send_heartbeat() -> bool:
         if not _configured_license_key():
             return False
 
+        from ee.licensing.activation_client import get_heartbeat_secret
         from ee.licensing.state import get_snapshot
         from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
@@ -144,7 +145,15 @@ def send_heartbeat() -> bool:
         license_key = _configured_license_key()
         if not license_key:
             return False
-        heartbeat_secret = derive_heartbeat_key(license_key)
+        instance_secret = get_heartbeat_secret()
+        if instance_secret is not None:
+            heartbeat_secret = instance_secret
+            key_scheme = "instance-secret"
+        else:
+            # Domain-separated key from the raw license key, so the stored
+            # sha256 verifier can never be used to forge heartbeats.
+            heartbeat_secret = derive_heartbeat_key(license_key)
+            key_scheme = "hmac-v2"
 
         import httpx
 
@@ -152,7 +161,7 @@ def send_heartbeat() -> bool:
         body = json.dumps(payload, separators=(",", ":")).encode()
         headers = {
             "Content-Type": "application/json",
-            "X-FutureAGI-Heartbeat-Key-Scheme": "hmac-v2",
+            "X-FutureAGI-Heartbeat-Key-Scheme": key_scheme,
             "X-FutureAGI-Heartbeat-Signature": hmac.new(
                 heartbeat_secret,
                 body,

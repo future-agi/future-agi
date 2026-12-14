@@ -1,6 +1,7 @@
 import math
 import time
 from io import BytesIO
+from urllib.parse import urlsplit
 
 import av
 import structlog
@@ -139,7 +140,7 @@ def download_audio_from_url(
                 try:
                     audio_input = BytesIO(audio_data)
                     if (
-                        audio_url.lower().endswith(".mp3")
+                        urlsplit(audio_url).path.lower().endswith(".mp3")
                         or resp_headers.get("Content-Type", "").lower() == "audio/mpeg"
                     ):
                         try:
@@ -214,10 +215,11 @@ def download_audio_from_url(
         except (SsrfBlocked, BodyTooLarge):
             raise
         except (FetchError, TimeoutError, urllib3.exceptions.HTTPError) as e:
-            logger.exception(
+            # No traceback or urllib3 text: either can carry the signed URL.
+            logger.error(
                 "audio_download_attempt_failed",
                 attempt=attempt + 1,
-                error=str(e),
+                error_type=type(e).__name__,
             )
             _remaining_budget(deadline)
             if attempt + 1 < max_retries:

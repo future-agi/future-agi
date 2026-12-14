@@ -4,6 +4,7 @@ import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from contextlib import aclosing
 from typing import Any
 
 import structlog
@@ -523,71 +524,77 @@ class AgentLoop:
                 )
 
             try:
-                async for chunk in self.llm_client.stream_with_retry(
-                    messages, openai_tools if openai_tools else None
-                ):
-                    choices = chunk.get("choices", [])
-                    if not choices:
-                        # Track token usage from chunk
+                # Close the stream in this task on any early exit.
+                async with aclosing(
+                    self.llm_client.stream_with_retry(
+                        messages, openai_tools if openai_tools else None
+                    )
+                ) as stream:
+                    async for chunk in stream:
+                        choices = chunk.get("choices", [])
+                        if not choices:
+                            # Track token usage from chunk
+                            usage = chunk.get("usage")
+                            if usage:
+                                self.total_input_tokens += usage.get("prompt_tokens", 0)
+                                self.total_output_tokens += usage.get(
+                                    "completion_tokens", 0
+                                )
+                            continue
+                        delta = choices[0].get("delta", {})
+                        finish_reason = choices[0].get("finish_reason")
+                        model_used = chunk.get("model", model_used)
+                        self.model_used = model_used
+
+                        # Track usage if present in chunk
                         usage = chunk.get("usage")
                         if usage:
                             self.total_input_tokens += usage.get("prompt_tokens", 0)
                             self.total_output_tokens += usage.get(
                                 "completion_tokens", 0
                             )
-                        continue
-                    delta = choices[0].get("delta", {})
-                    finish_reason = choices[0].get("finish_reason")
-                    model_used = chunk.get("model", model_used)
-                    self.model_used = model_used
 
-                    # Track usage if present in chunk
-                    usage = chunk.get("usage")
-                    if usage:
-                        self.total_input_tokens += usage.get("prompt_tokens", 0)
-                        self.total_output_tokens += usage.get("completion_tokens", 0)
-
-                    # Handle text content
-                    if delta.get("content"):
-                        text = delta["content"]
-                        current_content += text
-                        await send_callback(
-                            {
-                                "type": "text_delta",
-                                "data": {
-                                    "delta": text,
-                                    "message_id": assistant_message_id,
-                                },
-                            }
-                        )
-
-                    # Handle tool calls
-                    if delta.get("tool_calls"):
-                        for tc in delta["tool_calls"]:
-                            idx = tc.get("index", 0)
-                            if idx not in tool_calls_accumulator:
-                                tool_calls_accumulator[idx] = {
-                                    "id": tc.get("id", ""),
-                                    "name": "",
-                                    "arguments": "",
+                        # Handle text content
+                        if delta.get("content"):
+                            text = delta["content"]
+                            current_content += text
+                            await send_callback(
+                                {
+                                    "type": "text_delta",
+                                    "data": {
+                                        "delta": text,
+                                        "message_id": assistant_message_id,
+                                    },
                                 }
-                            if tc.get("function", {}).get("name"):
-                                tool_calls_accumulator[idx]["name"] = tc["function"][
-                                    "name"
-                                ]
-                            if tc.get("function", {}).get("arguments"):
-                                tool_calls_accumulator[idx]["arguments"] += tc[
-                                    "function"
-                                ]["arguments"]
+                            )
 
-                    # Drain trailing usage chunks before starting tool execution.
-                    if finish_reason == "tool_calls":
-                        continue
-                    # stop / end_turn / max_tokens — continue draining
-                    # the stream so we capture the trailing usage chunk
-                    # (sent by stream_options.include_usage).
-                    if finish_reason in ("stop", "end_turn", "max_tokens"):
-                        continue
+                        # Handle tool calls
+                        if delta.get("tool_calls"):
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_accumulator:
+                                    tool_calls_accumulator[idx] = {
+                                        "id": tc.get("id", ""),
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                if tc.get("function", {}).get("name"):
+                                    tool_calls_accumulator[idx]["name"] = tc[
+                                        "function"
+                                    ]["name"]
+                                if tc.get("function", {}).get("arguments"):
+                                    tool_calls_accumulator[idx]["arguments"] += tc[
+                                        "function"
+                                    ]["arguments"]
+
+                        # Drain trailing usage chunks before starting tool execution.
+                        if finish_reason == "tool_calls":
+                            continue
+                        # stop / end_turn / max_tokens — continue draining
+                        # the stream so we capture the trailing usage chunk
+                        # (sent by stream_options.include_usage).
+                        if finish_reason in ("stop", "end_turn", "max_tokens"):
+                            continue
             except ManagedServiceError:
                 raise
             except Exception as e:
@@ -694,12 +701,9 @@ class AgentLoop:
                             self.tools.append(tool)
                             self._cached_openai_tools = None
                 else:
-                    tool = tool_registry.get(tool_name)
-                    # Fall back to agent's own tool list (for MCP tools not in registry)
-                    if not tool:
-                        tool = next(
-                            (t for t in self.tools if t.name == tool_name), None
-                        )
+                    # Resolve only from this turn's allowed active/deferred tools so
+                    # calls outside the current mode or override list cannot run.
+                    tool = next((t for t in self.tools if t.name == tool_name), None)
                     # Deferred tool loading: if not in active tools, check full list
                     deferred = False
                     if (
@@ -711,8 +715,8 @@ class AgentLoop:
                             (t for t in self._all_tools if t.name == tool_name), None
                         )
                         deferred = tool is not None
-                    # The registry holds the whole catalog, so the model can name a
-                    # tool the plan check dropped at load. A denial here is final.
+                    # The model can name a tool the plan check dropped at load.
+                    # A denial here is final.
                     if tool and not await self._entitled(tool):
                         tool = None
                     if tool and deferred:
@@ -1126,19 +1130,22 @@ class AgentLoop:
                 },
             ]
             title_parts = []
-            async for chunk in self.llm_client.stream_with_retry(
-                title_messages, tools=None, max_retries=1
-            ):
-                usage = chunk.get("usage")
-                if usage:
-                    self.total_input_tokens += usage.get("prompt_tokens", 0)
-                    self.total_output_tokens += usage.get("completion_tokens", 0)
+            async with aclosing(
+                self.llm_client.stream_with_retry(
+                    title_messages, tools=None, max_retries=1
+                )
+            ) as stream:
+                async for chunk in stream:
+                    usage = chunk.get("usage")
+                    if usage:
+                        self.total_input_tokens += usage.get("prompt_tokens", 0)
+                        self.total_output_tokens += usage.get("completion_tokens", 0)
 
-                choices = chunk.get("choices", [])
-                if choices:
-                    delta = choices[0].get("delta", {})
-                    if delta.get("content"):
-                        title_parts.append(delta["content"])
+                    choices = chunk.get("choices", [])
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        if delta.get("content"):
+                            title_parts.append(delta["content"])
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:

@@ -11,7 +11,11 @@ import httpx
 import pytest
 
 from ee.licensing import activation_client, heartbeat
-from ee.licensing.validator import hash_key
+from ee.licensing.validator import (
+    derive_activation_proof,
+    derive_heartbeat_key,
+    hash_key,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -30,16 +34,16 @@ def test_activation_proves_key_possession_and_hides_heartbeat_secret():
     instance_id = "11111111-2222-3333-4444-555555555555"
     state = SimpleNamespace(instance_id=instance_id)
 
-    def _fake_post(url, *, json, timeout):
-        assert "license_key_hash" not in json
-        assert json["license_key"] == raw_key
-        ts = json["activation_timestamp"]
-        assert isinstance(ts, int)
-        expected_proof = activation_client.compute_activation_proof(
-            raw_key, instance_id, ts
-        )
-        assert json["activation_proof"] == expected_proof
-        assert json["activation_proof"] != hash_key(raw_key)
+    def _fake_post(url, *, json, headers, timeout):
+        # The raw key never leaves the instance: the body names its verifier
+        # and the headers carry a timestamped, domain-separated proof.
+        assert raw_key not in str(json)
+        assert raw_key not in str(headers)
+        assert json["license_key_hash"] == hash_key(raw_key)
+        ts = headers["X-FutureAGI-Activation-Timestamp"]
+        expected_proof = derive_activation_proof(raw_key, instance_id, ts)
+        assert headers["X-FutureAGI-Activation-Proof"] == expected_proof
+        assert expected_proof != hash_key(raw_key)
         return httpx.Response(
             200,
             json={
@@ -149,9 +153,9 @@ def test_heartbeat_fallback_derives_key_distinct_from_stored_hash():
     headers = captured["headers"]
     assert isinstance(body, bytes)
     assert isinstance(headers, dict)
-    assert headers["X-FutureAGI-Heartbeat-Key-Scheme"] == "derived-v2"
+    assert headers["X-FutureAGI-Heartbeat-Key-Scheme"] == "hmac-v2"
     expected_sig = hmac.new(
-        heartbeat.derive_heartbeat_key(raw_key), body, hashlib.sha256
+        derive_heartbeat_key(raw_key), body, hashlib.sha256
     ).hexdigest()
     legacy_hash_sig = hmac.new(
         hash_key(raw_key).encode(), body, hashlib.sha256

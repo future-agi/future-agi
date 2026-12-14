@@ -22,6 +22,7 @@ from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
 from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -229,7 +230,7 @@ def build_eval_instance(
 ):
     """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
     _, eval_instance, _, _ = _build_eval_setup(
-        config,
+        without_call_context_urls(config) if isinstance(config, dict) else config,
         template,
         org,
         model=model,
@@ -339,8 +340,15 @@ def run_eval_func(
         source = kwargs.get("source", "eval_playground")
         with_examples = kwargs.get("with_examples", True)
 
+        # Clean any call_context carried inside config/params before evaluator
+        # setup, usage logging, or code-eval kwargs injection without mutating
+        # the caller's dict.
+        safe_config = (
+            without_call_context_urls(config) if isinstance(config, dict) else config
+        )
+
         runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
-            config,
+            safe_config,
             template,
             org,
             model=model,
@@ -358,8 +366,8 @@ def run_eval_func(
             # evaluator as template variables.
             eval_instance.read_inputs_as_text = True
 
-        if not mappings:
-            for key, value in config.items():
+        if not mappings and isinstance(safe_config, dict):
+            for key, value in safe_config.items():
                 # Exclude "mapping" to avoid a self-reference cycle: the view
                 # passes `mappings` as a reference to `config["mapping"]`
                 # when no top-level mapping is provided; copying that key
@@ -410,7 +418,11 @@ def run_eval_func(
                 required_field=param_keys,
                 mapping=param_values,
                 eval_template=template,
-                config=config.get("config") if kwargs.get("test", False) else {},
+                config=(
+                    safe_config.get("config")
+                    if kwargs.get("test", False) and isinstance(safe_config, dict)
+                    else {}
+                ),
                 bypass=kwargs.get("test", False),
             )
 
@@ -441,7 +453,7 @@ def run_eval_func(
         # written after the caller's keys. The caller's dict is not modified.
         source_config = merge_under_server_fields(
             source_config,
-            config,
+            safe_config,
             server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
         )
         if kwargs.get("read_inputs_as_text"):
@@ -473,7 +485,9 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model, template=template, runtime_config=config)
+            else _get_api_call_type(
+                model, template=template, runtime_config=safe_config
+            )
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -522,6 +536,16 @@ def run_eval_func(
         # evaluator will substitute "(... data not provided)" placeholders
         # for references it can't resolve.
         _run_kwargs = dict(updated_mapping)
+        # For code evals, inject static user-defined params as kwargs so
+        # the user's evaluate() function can receive them via **kwargs.
+        # Params use cleaned call_context values and are merged before
+        # server-resolved auto-context kwargs so params cannot replace them.
+        if _is_code_eval:
+            code_eval_params = (
+                safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
+            )
+            if isinstance(code_eval_params, dict):
+                _run_kwargs.update(code_eval_params)
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -532,13 +556,6 @@ def run_eval_func(
             _run_kwargs["session_context"] = session_context
         if call_context is not None:
             _run_kwargs["call_context"] = call_context
-
-        # For code evals, inject static user-defined params as kwargs so
-        # the user's evaluate() function can receive them via **kwargs.
-        if _is_code_eval:
-            code_eval_params = config.get("params", {})
-            if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
 
         if with_examples:
             GroundTruthService.inject_context(
