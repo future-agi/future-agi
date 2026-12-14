@@ -27,6 +27,7 @@ const {
   trialCallIds,
   uniqueScenarioKeys,
   useRerunCallsInRun,
+  useRerunEvalsInRun,
   useResumeRun,
 } = await import("../rerunScenarios");
 const { runSummaryKey } = await import("../runCalls");
@@ -185,6 +186,55 @@ describe("useRerunCallsInRun", () => {
       "this run is still running or grading; re-run its calls once it finishes",
       { variant: "error" },
     );
+  });
+});
+
+describe("useRerunEvalsInRun", () => {
+  beforeEach(() => {
+    vi.mocked(enqueueSnackbar).mockReset();
+    axios.post.mockReset();
+  });
+
+  const renderRegrade = () => {
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    return renderHook(() => useRerunEvalsInRun("ex1"), { wrapper });
+  };
+
+  it("asks for an eval-only re-run of exactly these calls", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 2 } });
+    const { result } = renderRegrade();
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1", "c2"]);
+    });
+
+    expect(axios.post).toHaveBeenCalledWith(
+      endpoints.testExecutions.rerunExecution("ex1"),
+      { rerun_type: "eval_only", call_execution_ids: ["c1", "c2"] },
+    );
+  });
+
+  it("tells the user once why the run refused the eval re-run", async () => {
+    axios.post.mockRejectedValueOnce({
+      error: "rerun_in_progress",
+      message: "this run is still grading",
+      statusCode: 409,
+    });
+    const { result } = renderRegrade();
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1"]).catch(() => {});
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("this run is still grading", {
+      variant: "error",
+    });
   });
 });
 

@@ -44,6 +44,7 @@ import {
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
+  useRerunEvalsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
 import {
@@ -293,6 +294,7 @@ export default function RunDetail({
   // either holds both.
   const evalRun = useRunEvalActions({ envId: env?.id, executionId });
   const rerunInRun = useRerunCallsInRun(executionId);
+  const rerunEvalsInRun = useRerunEvalsInRun(executionId);
   const access = useSimulationAccess();
 
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -1161,8 +1163,9 @@ export default function RunDetail({
                     : null
                 }
                 initialFilters={tableHandoff.filters}
-                // Ticked calls re-run either inside this run (their rows are
-                // refilled in place) or as a new simulation, through the same
+                // Ticked calls re-run inside this run (their rows are refilled
+                // in place), are graded again inside it (evals only, no new
+                // calls), or re-run as a new simulation, through the same
                 // start as any run: that one opens the new run. It opens on All
                 // scenarios with the ticked ones, as a split runs whole.
                 onRerunScenarios={
@@ -1178,6 +1181,7 @@ export default function RunDetail({
                     : null
                 }
                 onRerunInRun={fixRun ? null : rerunInRun.mutate}
+                onRerunEvalsInRun={fixRun ? null : rerunEvalsInRun.mutate}
                 onAskCalls={backed && !fixRun ? askCalls : null}
                 askDisabledReason={askDisabledReason}
                 onLoadErrorChange={setCallsError}
@@ -1192,7 +1196,9 @@ export default function RunDetail({
                         ? "Starting the run…"
                         : rerunInRun.isPending
                           ? "Starting the re-run…"
-                          : null
+                          : rerunEvalsInRun.isPending
+                            ? "Starting the eval re-run…"
+                            : null
                 }
               />
             </>

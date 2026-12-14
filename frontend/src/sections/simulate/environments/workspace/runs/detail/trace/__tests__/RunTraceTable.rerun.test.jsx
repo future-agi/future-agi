@@ -553,6 +553,55 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     expect(rowBox("refund · Trial 2")).not.toBeChecked();
   });
 
+  it("grades the ticked calls again inside this run, then clears the selection", async () => {
+    const user = userEvent.setup();
+    const onRerunInRun = vi.fn();
+    const onRerunEvalsInRun = vi.fn((_ids, { onSuccess }) => onSuccess());
+    const { onRerunScenarios } = renderTable({
+      onRerunInRun,
+      onRerunEvalsInRun,
+    });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 2"));
+    await user.click(rowBox("escalate · Trial 1"));
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitem", { name: /Re-run evals/ }));
+
+    expect(onRerunEvalsInRun).toHaveBeenCalledWith(["r2", "e1"], {
+      onSuccess: expect.any(Function),
+    });
+    expect(onRerunInRun).not.toHaveBeenCalled();
+    expect(onRerunScenarios).not.toHaveBeenCalled();
+    expect(rowBox("refund · Trial 2")).not.toBeChecked();
+  });
+
+  it("keeps the ticks when the eval re-run is refused", async () => {
+    const user = userEvent.setup();
+    const onRerunEvalsInRun = vi.fn();
+    renderTable({ onRerunEvalsInRun });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 2"));
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitem", { name: /Re-run evals/ }));
+
+    expect(onRerunEvalsInRun).toHaveBeenCalledWith(["r2"], {
+      onSuccess: expect.any(Function),
+    });
+    expect(rowBox("refund · Trial 2")).toBeChecked();
+  });
+
+  it("offers no eval re-run when the page gives no way to grade again", async () => {
+    const user = userEvent.setup();
+    renderTable();
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 2"));
+    await openMenu(user);
+
+    expect(screen.queryByRole("menuitem", { name: /Re-run evals/ })).toBeNull();
+  });
+
   it("shows the latest scenario count when the menu is reopened mid-count", async () => {
     const user = userEvent.setup();
     total = 120;
