@@ -670,3 +670,111 @@ describe("known Sentry protocol URL fields", () => {
     expect(scrubSamlRecordingEvent(custom)).toEqual(custom);
   });
 });
+
+describe("path-segment token URL normalization", () => {
+  const uid = "uid-9f8e7d6c";
+  const secretToken = "tok-a1b2c3d4e5f6g7h8";
+
+  it.each([
+    [
+      `/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+    [
+      `https://app.owned.invalid/auth/jwt/invitation/set-password/${uid}/${secretToken}?keep=1`,
+      "https://app.owned.invalid/auth/jwt/invitation/set-password/[redacted]/[redacted]?keep=1",
+    ],
+    [
+      `GET https://app.owned.invalid/auth/jwt/verify/${uid}/${secretToken}`,
+      "GET https://app.owned.invalid/auth/jwt/verify/[redacted]/[redacted]",
+    ],
+    [
+      `https://api.owned.invalid/accounts/accept-invitation/${uid}/${secretToken}/`,
+      "https://api.owned.invalid/accounts/accept-invitation/[redacted]/[redacted]/",
+    ],
+    [
+      `/accounts/password-reset-confirm/${uid}/${secretToken}`,
+      "/accounts/password-reset-confirm/[redacted]/[redacted]",
+    ],
+    [
+      `https://app.owned.invalid/shared/${secretToken}?tab=overview`,
+      "https://app.owned.invalid/shared/[redacted]?tab=overview",
+    ],
+    [
+      `https://app.owned.invalid/shared/${secretToken}%2Fextra`,
+      "https://app.owned.invalid/shared/[redacted]",
+    ],
+    [
+      `/app/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "/app/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+    [
+      `Failed to load https://app.owned.invalid/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "[Filtered protocol URL]",
+    ],
+    [
+      `/dashboard?next=%2Fauth%2Fjwt%2Finvitation%2Faccept%2F${uid}%2F${secretToken}`,
+      "[Filtered protocol URL]",
+    ],
+  ])("replaces path segments for %s", (input, expected) => {
+    const result = scrubProtocolUrl(input);
+    expect(result).toBe(expected);
+    expect(result).not.toContain(secretToken);
+  });
+
+  it.each([
+    "/dashboard/projects/123",
+    "https://app.owned.invalid/dashboard/shared/123",
+    "/auth/jwt/login",
+    "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    "/shared/[redacted]",
+  ])("leaves unrelated or already-normalized URL %s unchanged", (input) => {
+    expect(scrubProtocolUrl(input)).toBe(input);
+  });
+
+  it("normalizes breadcrumbs, transactions, spans, and request URLs on invitation routes", () => {
+    const inviteUrl = `https://app.owned.invalid/auth/jwt/invitation/accept/${uid}/${secretToken}`;
+    const sharedUrl = `https://app.owned.invalid/shared/${secretToken}`;
+
+    const breadcrumb = scrubSamlBreadcrumb({
+      category: "navigation",
+      data: { from: "/dashboard", to: inviteUrl },
+    });
+    expect(breadcrumb.data.to).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+    expect(breadcrumb.data.from).toBe("/dashboard");
+
+    const span = scrubSamlSpan({
+      description: `GET ${sharedUrl}`,
+      data: { "http.url": sharedUrl },
+      attributes: { "url.full": inviteUrl },
+    });
+    expect(span.description).toBe(
+      "GET https://app.owned.invalid/shared/[redacted]",
+    );
+    expect(span.data["http.url"]).toBe(
+      "https://app.owned.invalid/shared/[redacted]",
+    );
+    expect(span.attributes["url.full"]).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+
+    const event = scrubSamlTelemetryEvent({
+      transaction: inviteUrl,
+      request: { url: inviteUrl },
+      breadcrumbs: [{ category: "navigation", data: { to: sharedUrl } }],
+      spans: [{ description: `GET ${inviteUrl}` }],
+      urls: [inviteUrl, "/dashboard/projects"],
+    });
+    expect(JSON.stringify(event)).not.toContain(secretToken);
+    expect(JSON.stringify(event)).not.toContain(uid);
+    expect(event.transaction).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+    expect(event.urls).toEqual([
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+      "/dashboard/projects",
+    ]);
+  });
+});
