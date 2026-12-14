@@ -27,13 +27,7 @@ import {
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import {
-  ChipsInput,
-  LaunchBudget,
-  LaunchGuards,
-  Row,
-  selectSx,
-} from "./LaunchLimits";
+import { ChipsInput, LaunchBudget, LaunchGuards, Row } from "./LaunchLimits";
 import MayChangeRow from "./MayChangeRow";
 import ScenarioPicker from "./ScenarioPicker";
 import {
@@ -188,6 +182,14 @@ export const RunEpochButton = (props) => (
 // agent field), in the same place, so it keeps its focus as the form appears;
 // ``idle`` ({ body, action }) stands in for the form while there is no run to
 // set up. ``navigateState`` goes with every move this setup makes.
+// Sized like the launch form's other selects (LaunchLimits).
+const PROPOSER_SELECT_SX = {
+  height: 34,
+  width: 280,
+  typography: "s2",
+  "& .MuiSelect-select": { typography: "s2", py: 0.75 },
+};
+
 export function LaunchFixSetup({
   open,
   onClose,
@@ -678,7 +680,7 @@ export function LaunchFixSetup({
                 value={proposerModel}
                 displayEmpty
                 onChange={(e) => setProposerModel(e.target.value)}
-                sx={{ ...selectSx, width: 280 }}
+                sx={PROPOSER_SELECT_SX}
                 inputProps={{ "aria-label": "Proposer model" }}
               >
                 <MenuItem value="" sx={{ typography: "s2" }}>
