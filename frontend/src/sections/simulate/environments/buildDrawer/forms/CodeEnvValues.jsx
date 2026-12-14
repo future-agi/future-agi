@@ -14,7 +14,12 @@ import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
-import { ENV_ACTION_LABELS, envValuesNote } from "../../panels/preflightCopy";
+import {
+  ENV_ACTION_LABELS,
+  LIVEKIT_NAME,
+  envValuesNote,
+  livekitValuesNote,
+} from "../../panels/preflightCopy";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
@@ -285,6 +290,17 @@ export default function CodeEnvValues({
           withCredentialFile: Boolean(onSecretFiles),
         })}
       </Alert>
+
+      {baseNames.some((name) => LIVEKIT_NAME.test(name)) && (
+        <Alert
+          severity="info"
+          role="note"
+          data-testid="env-livekit-note"
+          sx={{ ...T12, mb: 1 }}
+        >
+          {livekitValuesNote}
+        </Alert>
+      )}
 
       {rows.length > 0 && (
         <Box

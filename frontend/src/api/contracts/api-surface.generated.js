@@ -1298,6 +1298,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/": [
         "post",
       ],
+      "/simulate/api/harness-environments/{id}/observability/": ["put"],
       "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
       "/simulate/api/harness-environments/{id}/run/": ["post"],
       "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/":
@@ -1465,6 +1466,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl-access/{environment_id}/": ["get"],
       "/simulate/api/rl/v1/evaluations/": ["post"],
       "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
       "/simulate/api/rl/v1/runs/": ["get", "post"],
@@ -3154,6 +3156,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/nudges/": ["get"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": ["post"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/": ["post"],
+  "/simulate/api/harness-environments/{id}/observability/": ["put"],
   "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
   "/simulate/api/harness-environments/{id}/run/": ["post"],
   "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/": [
@@ -3304,6 +3307,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl-access/{environment_id}/": ["get"],
   "/simulate/api/rl/v1/evaluations/": ["post"],
   "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
   "/simulate/api/rl/v1/runs/": ["get", "post"],

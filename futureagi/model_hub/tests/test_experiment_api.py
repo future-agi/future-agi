@@ -1571,6 +1571,114 @@ class TestAddExperimentEvalView:
             source_id=str(other_experiment.id),
         ).exists()
 
+    def test_add_experiment_eval_rejects_non_snapshot_column_id(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """Mapping UUIDs from base dataset or outside snapshot dataset return 400 naming invalid IDs."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        snapshot_col = Column.objects.create(
+            name="Snapshot Output",
+            dataset=snapshot,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        unknown_uuid = str(uuid.uuid4())
+        bad_payload = {
+            "name": "bad-col-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {
+                    "output": str(output_column.id),
+                    "context": f"{unknown_uuid}.text",
+                }
+            },
+        }
+
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            bad_payload,
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        msg = str(resp.data)
+        assert str(output_column.id) in msg
+        assert unknown_uuid in msg
+        assert not UserEvalMetric.objects.filter(
+            name="bad-col-eval", source_id=str(exp.id)
+        ).exists()
+
+        # Valid snapshot column UUID (and special 'output' / 'prompt_chain') succeeds.
+        good_payload = {
+            "name": "good-snapshot-col-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {
+                    "output": str(snapshot_col.id),
+                    "context": "prompt_chain",
+                }
+            },
+        }
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            good_resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                good_payload,
+                format="json",
+            )
+        assert good_resp.status_code == status.HTTP_200_OK, good_resp.data
+
+    def test_add_experiment_eval_rejects_invalid_column_id_in_list(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 2",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 2",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        bad_id = str(uuid.uuid4())
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            {
+                "name": "bad-list-col-eval",
+                "template_id": str(eval_template.id),
+                "config": {"mapping": {"output": [bad_id]}},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert bad_id in str(resp.data)
+
 
 @pytest.fixture
 def own_knowledge_base(db, organization, workspace):
@@ -3885,3 +3993,42 @@ class TestExperimentDatasetStatusCascade:
         assert check_and_update_experiment_dataset_status(experiment_dataset.id) is True
         experiment_dataset.refresh_from_db()
         assert experiment_dataset.status == StatusType.COMPLETED.value
+
+    def test_all_error_and_partial_error_eval_columns_update_column_status(
+        self, experiment_dataset, eval_cells, dataset
+    ):
+        from model_hub.views.experiment_runner import (
+            check_and_update_experiment_dataset_status,
+        )
+
+        # Case 1: all cells errored -> column becomes Failed (not Completed)
+        col = eval_cells[0].column
+        col.status = StatusType.RUNNING.value
+        col.save(update_fields=["status"])
+        experiment_dataset.status = StatusType.RUNNING.value
+        experiment_dataset.save(update_fields=["status"])
+        Cell.objects.filter(column=col, deleted=False).update(
+            status=CellStatus.ERROR.value
+        )
+
+        assert check_and_update_experiment_dataset_status(experiment_dataset.id) is True
+        col.refresh_from_db()
+        assert col.status == StatusType.FAILED.value
+
+        # Case 2: mixed pass and error -> PartialCompleted
+        row2 = Row.objects.create(dataset=col.dataset, order=2)
+        Cell.objects.create(
+            dataset=col.dataset,
+            row=row2,
+            column=col,
+            status=CellStatus.PASS.value,
+            value="Passed",
+        )
+        col.status = StatusType.RUNNING.value
+        col.save(update_fields=["status"])
+        experiment_dataset.status = StatusType.RUNNING.value
+        experiment_dataset.save(update_fields=["status"])
+
+        assert check_and_update_experiment_dataset_status(experiment_dataset.id) is True
+        col.refresh_from_db()
+        assert col.status == StatusType.PARTIAL_COMPLETED.value

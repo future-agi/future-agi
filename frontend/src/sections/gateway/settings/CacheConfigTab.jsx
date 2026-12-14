@@ -14,6 +14,7 @@ import {
   Box,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
 // ---------- Collapsible section ----------
 const CollapsibleSection = ({
@@ -514,7 +515,7 @@ const L2_BACKEND_CONFIGS = {
 };
 
 // ---------- Main component ----------
-const CacheConfigTab = ({ cache, onChange }) => {
+const CacheConfigTab = ({ cache, onChange, gatewayCacheEnabled }) => {
   const config = cache || {};
   const semantic = config.semantic || {};
   const edge = config.edge || {};
@@ -559,6 +560,7 @@ const CacheConfigTab = ({ cache, onChange }) => {
 
   return (
     <Stack spacing={2}>
+      <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheEnabled} />
       {/* ===================== CACHE ENABLED + BASICS ===================== */}
       <CollapsibleSection
         title="Cache Settings"

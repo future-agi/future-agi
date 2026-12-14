@@ -312,6 +312,10 @@ def _auto_create_queue_items_for_default_queues(
             defaults={
                 "organization": queue.organization,
                 "workspace": queue.workspace,
+                "project_id": (
+                    getattr(project, "id", None)
+                    or getattr(source_obj, "project_id", None)
+                ),
                 "status": QueueItemStatus.PENDING.value,
             },
         )
