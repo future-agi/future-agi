@@ -22174,6 +22174,8 @@ export const datasetImportsCreateBodySourceFiltersConditionsItemValueMax = 1000;
 
 export const datasetImportsCreateBodyTargetNewNameMax = 200;
 
+export const datasetImportsCreateBodyTargetNewKindMax = 40;
+
 export const datasetImportsCreateBodyEstimateOnlyDefault = false;
 export const datasetImportsCreateBodyTempIdsItemMax = 64;
 
@@ -22268,6 +22270,11 @@ export const DatasetImportsCreateBody = zod.object({
     new: zod
       .object({
         name: zod.string().min(1).max(datasetImportsCreateBodyTargetNewNameMax),
+        kind: zod
+          .string()
+          .min(1)
+          .max(datasetImportsCreateBodyTargetNewKindMax)
+          .optional(),
       })
       .optional(),
   }),
@@ -22329,7 +22336,7 @@ export const DatasetImportsCreateBody = zod.object({
     .max(datasetImportsCreateBodyMaxTrialsMax)
     .optional(),
   granularity: zod.enum(["per_trace"]).optional(),
-  dedupe: zod.enum(["none"]).optional(),
+  dedupe: zod.enum(["none", "source_session_id", "source_trace_id"]).optional(),
 });
 
 export const datasetImportsCreateResponseResultTotalMin = 0;
@@ -26751,6 +26758,8 @@ export const datasetImportSourcesListResponseResultSourcesItemImportSourceFilter
 
 export const datasetImportSourcesListResponseResultSourcesItemImportTargetNewNameMax = 200;
 
+export const datasetImportSourcesListResponseResultSourcesItemImportTargetNewKindMax = 40;
+
 export const datasetImportSourcesListResponseResultSourcesItemImportEstimateOnlyDefault =
   false;
 export const datasetImportSourcesListResponseResultSourcesItemImportTempIdsItemMax = 64;
@@ -26904,6 +26913,13 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .max(
                     datasetImportSourcesListResponseResultSourcesItemImportTargetNewNameMax,
                   ),
+                kind: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesListResponseResultSourcesItemImportTargetNewKindMax,
+                  )
+                  .optional(),
               })
               .optional(),
           }),
@@ -26990,7 +27006,9 @@ export const DatasetImportSourcesListResponse = zod.object({
             )
             .optional(),
           granularity: zod.enum(["per_trace"]).optional(),
-          dedupe: zod.enum(["none"]).optional(),
+          dedupe: zod
+            .enum(["none", "source_session_id", "source_trace_id"])
+            .optional(),
         }),
       }),
     ),
@@ -27038,6 +27056,8 @@ export const datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemKeyM
 export const datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemValueMax = 1000;
 
 export const datasetImportSourcesCreateBodyImportTargetNewNameMax = 200;
+
+export const datasetImportSourcesCreateBodyImportTargetNewKindMax = 40;
 
 export const datasetImportSourcesCreateBodyImportEstimateOnlyDefault = false;
 export const datasetImportSourcesCreateBodyImportTempIdsItemMax = 64;
@@ -27155,6 +27175,11 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .string()
             .min(1)
             .max(datasetImportSourcesCreateBodyImportTargetNewNameMax),
+          kind: zod
+            .string()
+            .min(1)
+            .max(datasetImportSourcesCreateBodyImportTargetNewKindMax)
+            .optional(),
         })
         .optional(),
     }),
@@ -27221,7 +27246,9 @@ export const DatasetImportSourcesCreateBody = zod.object({
       .max(datasetImportSourcesCreateBodyImportMaxTrialsMax)
       .optional(),
     granularity: zod.enum(["per_trace"]).optional(),
-    dedupe: zod.enum(["none"]).optional(),
+    dedupe: zod
+      .enum(["none", "source_session_id", "source_trace_id"])
+      .optional(),
   }),
 });
 
@@ -27271,6 +27298,8 @@ export const datasetImportSourceUpdateResponseResultImportSourceFiltersCondition
 export const datasetImportSourceUpdateResponseResultImportSourceFiltersConditionsItemValueMax = 1000;
 
 export const datasetImportSourceUpdateResponseResultImportTargetNewNameMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportTargetNewKindMax = 40;
 
 export const datasetImportSourceUpdateResponseResultImportEstimateOnlyDefault =
   false;
@@ -27403,6 +27432,13 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .max(
                 datasetImportSourceUpdateResponseResultImportTargetNewNameMax,
               ),
+            kind: zod
+              .string()
+              .min(1)
+              .max(
+                datasetImportSourceUpdateResponseResultImportTargetNewKindMax,
+              )
+              .optional(),
           })
           .optional(),
       }),
@@ -27475,7 +27511,9 @@ export const DatasetImportSourceUpdateResponse = zod.object({
         .max(datasetImportSourceUpdateResponseResultImportMaxTrialsMax)
         .optional(),
       granularity: zod.enum(["per_trace"]).optional(),
-      dedupe: zod.enum(["none"]).optional(),
+      dedupe: zod
+        .enum(["none", "source_session_id", "source_trace_id"])
+        .optional(),
     }),
   }),
 });
