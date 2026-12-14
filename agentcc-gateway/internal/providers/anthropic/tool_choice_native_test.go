@@ -142,6 +142,10 @@ func TestTranslateRequest_UnknownToolChoiceIsRejected(t *testing.T) {
 		// Flat and nested names that disagree select no function.
 		`{"type":"function","name":"lookup_order","function":{"name":"cancel_order"}}`,
 		`{"type":"tool","name":"lookup_order","function":{"name":"cancel_order"}}`,
+		// A non-boolean disable_parallel_tool_use is invalid, not absent.
+		`{"type":"any","disable_parallel_tool_use":null}`,
+		`{"type":"auto","disable_parallel_tool_use":"true"}`,
+		`{"type":"tool","name":"lookup_order","disable_parallel_tool_use":1}`,
 	} {
 		t.Run(choice, func(t *testing.T) {
 			ar, err := translateRequest(toolChoiceRequest(choice))
