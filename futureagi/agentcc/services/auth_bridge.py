@@ -162,8 +162,8 @@ class BulkKeyRow:
     __slots__ = BULK_KEY_VALUE_FIELDS
 
     def __init__(self, **fields):
-        for field in BULK_KEY_VALUE_FIELDS:
-            setattr(self, field, fields[field])
+        for field_name in BULK_KEY_VALUE_FIELDS:
+            setattr(self, field_name, fields[field_name])
 
 
 def has_live_hashless_keys(org: "Organization | None" = None) -> bool:
