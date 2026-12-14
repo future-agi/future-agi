@@ -119,6 +119,17 @@ module.exports = {
         "ds-no-bare-dialog": "off",
       },
     },
+    {
+      // SideDrawer is built on MUI Drawer. The baseline lists screens that
+      // still use a raw right Drawer; it can only shrink.
+      files: [
+        "src/components/side-drawer/**",
+        ...require("./scripts/eslint-rules/right-drawer-baseline.cjs"),
+      ],
+      rules: {
+        "ds-no-bare-right-drawer": "off",
+      },
+    },
   ],
   rules: {
     "react/prop-types": "off",
@@ -153,6 +164,7 @@ module.exports = {
       },
     ],
     "ds-no-bare-dialog": "error",
+    "ds-no-bare-right-drawer": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };
