@@ -408,7 +408,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("gemini: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -490,7 +490,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -625,7 +625,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: streaming request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: streaming request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: streaming request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode >= 400 {
@@ -658,7 +658,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %s", common.TransportCause(err)))
 	}
 	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
 }
