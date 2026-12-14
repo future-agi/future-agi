@@ -666,9 +666,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["AGENTCC_HARNESS_API_KEY"]
-    default = "empty (falls back to `AGENTCC_INTERNAL_API_KEY`)"
+    default = "empty"
     setups = ["S", "D", "H"]
-    text = "Platform-owned gateway key for sandbox authoring."
+    text = "Platform-owned gateway key for every model and speech call a sandbox makes: authoring, the simulated caller and grading. Give it access to only the models those calls need. A sandbox never gets `AGENTCC_INTERNAL_API_KEY` in its place: while a gateway URL is set and this is empty, every job that starts a sandbox is refused with `503 agentcc_not_configured`. The installer does not create one."
 
     [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]

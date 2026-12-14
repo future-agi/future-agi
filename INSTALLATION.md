@@ -1342,6 +1342,20 @@ asks. Unless you want that (see [Reset a password](#reset-a-password)), delete
 the line from your `.env` and run `docker compose up -d`. `./bin/install`
 warns while the line is there.
 
+**Sandbox gateway key.** A sandbox no longer falls back to
+`AGENTCC_INTERNAL_API_KEY` when `AGENTCC_HARNESS_API_KEY` is empty. While a
+gateway URL is set for sandboxes (`ALK_HOSTED_AGENTCC_BASE_URL` or
+`AGENTCC_BASE_URL`), every job that starts a sandbox (simulation runs,
+environment authoring, RL environment sessions) is refused with
+`503 agentcc_not_configured` until you set that key, and the installer does
+not create one. Create a gateway API key with access to only the models
+sandboxes call (authoring, the simulated caller and grading), set
+`AGENTCC_HARNESS_API_KEY` to it in `.env` and run `docker compose up -d`. On
+Helm, put it in `secrets.extra` (or a Secret named in `config.extraEnvFrom`)
+and run `helm upgrade`. See the
+[configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
+for the row.
+
 **Simulation environment versioning.** `HARNESS_VERSIONING_ENABLED` is off
 by default. Before you turn it on, give the environments you already have
 their first versions (in Standalone, use `app` in place of `backend`):

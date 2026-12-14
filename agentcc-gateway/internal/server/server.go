@@ -581,9 +581,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	})
 	router.handleInspected("GET", "/v1/realtime", realtimeHandler.HandleRealtime, RouteInspection{Auth: inspectionAuthRealtime})
 
+	// GET routes that hold their connection for a whole session. They bypass
+	// the in-flight request gate (see middleware.InFlightLimit).
+	sessionStreams := sessionStreamRoutes{}
+
 	// Speech vendors' own streaming APIs (Deepgram, Cartesia), each under the vendor's name.
 	for _, ep := range speech.Endpoints() {
-		router.handleInspected("GET", "/"+ep.Vendor+ep.Path, handlers.SpeechRelay(ep.Vendor, ep.Path), RouteInspection{Auth: inspectionAuthSpeech})
+		path := "/" + ep.Vendor + ep.Path
+		router.handleInspected("GET", path, handlers.SpeechRelay(ep.Vendor, ep.Path), RouteInspection{Auth: inspectionAuthSpeech})
+		sessionStreams.add(path)
 	}
 
 	// Video Generation API.
@@ -855,6 +861,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 		router.handleInspected("POST", endpoint, mcpServer.HandlePost, RouteInspection{Auth: inspectionAuthMCP})
 		router.handleInspected("GET", endpoint, mcpServer.HandleSSE, RouteInspection{Auth: inspectionAuthMiddleware})
+		sessionStreams.add(endpoint)
 
 		// Admin endpoints for MCP.
 		adminRouter.Handle("GET", "/-/mcp/status", func(w http.ResponseWriter, r *http.Request) {
@@ -1064,7 +1071,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	var handler http.Handler = router
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
-	handler = middleware.InFlightLimit(cfg.Server.MaxInFlight)(handler)
+	handler = middleware.InFlightLimit(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
