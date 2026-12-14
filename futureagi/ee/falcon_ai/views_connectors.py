@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import encrypt_token
 from agentcc.services.org_config_secrets import mask_url
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
 from ee.falcon_ai.serializers_connectors import (
@@ -45,6 +46,9 @@ _gm = GeneralMethods()
 
 CONNECTOR_MANAGE_DENIED = (
     "Only the person who added this connector or a workspace admin can manage it."
+)
+SERVER_URL_REENTRY_REQUIRED = (
+    "The server URL has hidden parts. Enter the full URL to change it."
 )
 
 
@@ -322,6 +326,10 @@ class MCPConnectorDetailView(APIView):
                 if field == "server_url" and value == mask_url(connector.server_url):
                     # A settings form can echo the displayed URL on a rename.
                     continue
+                if field == "server_url" and ENCRYPTED_SENTINEL in value:
+                    # An edited copy of the masked URL would store the
+                    # placeholder in place of the hidden parts.
+                    return _gm.bad_request(SERVER_URL_REENTRY_REQUIRED)
                 unchanged = value == getattr(connector, field)
                 if field in ("server_url", "transport") and unchanged:
                     # Repeating the stored server writes nothing.

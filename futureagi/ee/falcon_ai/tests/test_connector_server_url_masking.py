@@ -195,6 +195,39 @@ class TestMCPConnectorServerUrlMasking:
         connector.refresh_from_db()
         assert connector.server_url == updated_url
 
+    def test_patch_with_edited_masked_url_is_refused(self, workspace, user):
+        client = password_sign_in(user, workspace)
+        create_url = "https://mcp.example.com/mcp?api_key=sk_x&mode=read"
+        create_resp = client.post(
+            LIST_URL,
+            {
+                "name": "Masked Edit MCP",
+                "server_url": create_url,
+                "transport": "streamable_http",
+                "auth_type": "none",
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.data
+        connector_id = create_resp.data["result"]["id"]
+
+        detail = client.get(_detail_url(connector_id))
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        displayed_url = detail.data["result"]["server_url"]
+        assert ENCRYPTED_SENTINEL in displayed_url
+
+        edited = displayed_url.replace("mode=read", "mode=write")
+        resp = client.patch(
+            _detail_url(connector_id),
+            {"name": "Renamed Masked Edit MCP", "server_url": edited},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+
+        connector = MCPConnector.no_workspace_objects.get(pk=connector_id)
+        assert connector.server_url == create_url
+        assert connector.name == "Masked Edit MCP"
+
     @pytest.mark.parametrize(
         "clean_url",
         [
