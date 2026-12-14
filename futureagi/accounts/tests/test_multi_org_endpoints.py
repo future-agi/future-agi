@@ -546,3 +546,34 @@ def test_org_list_from_a_non_session_caller_leaves_the_invite_pending(
     invite.refresh_from_db()
     assert membership.is_active is False
     assert invite.status == InviteStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_org_list_from_a_support_session_leaves_the_invite_pending(multi_user):
+    """A session support started for the user is not the user saying yes.
+
+    It signs in as the user, so the org list answers, but a pending invite
+    stays pending and no membership starts. The user's own session accepts
+    the same invite (test_open_session_org_list_accepts_pending_invite).
+    """
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services.sos_service import start_sos_session
+
+    access = start_sos_session(multi_user, source="test")["access"]
+    other, other_ws, membership, invite = _pending_invite_into_new_org(multi_user)
+
+    response = APIClient().get(
+        "/accounts/organizations/", HTTP_AUTHORIZATION=f"Bearer {access}"
+    )
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json().get("result", response.json())
+    assert str(other.id) not in {org["id"] for org in result["organizations"]}
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
+        user=multi_user, workspace=other_ws
+    )
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING

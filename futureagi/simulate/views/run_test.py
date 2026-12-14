@@ -626,6 +626,27 @@ def _soft_delete_run_test_eval_configs(run_test):
     )
 
 
+def _environment_owned_refusal(gm, run_test):
+    """A 409 while an environment owns the run test, else None. Deleting it would
+    drop the environment's evals and hide its runs while it still accepts new ones.
+
+    Only the authored parent counts: deleting an environment hides it but leaves
+    its run jobs live, and those must not keep the run test undeletable."""
+    from simulate.models import HostedHarnessJob
+
+    owned = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test.id, environment__isnull=True
+    ).exists()
+    if not owned:
+        return None
+    return gm.custom_error_response(
+        status.HTTP_409_CONFLICT,
+        "This run test belongs to an environment, so it can't be deleted."
+        " Delete the environment instead.",
+        code="run_test_in_use",
+    )
+
+
 class RecordingVerdictUnavailable(RuntimeError):
     """Whether a read's runs keep their call recordings could not be answered."""
 
@@ -1100,6 +1121,10 @@ class RunTestDetailView(APIView):
             run_test = get_object_or_404(
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)
@@ -2959,6 +2984,39 @@ class ExecutionStatusOnlyView(APIView):
         return Response({"status": execution.status})
 
 
+def _save_column_order(
+    test_execution: TestExecution,
+    column_order: list[Any],
+    *,
+    mark_provider: bool = False,
+    touch_updated_at: bool = False,
+) -> None:
+    """Store ``column_order`` (and the ``Provider`` flag when asked) on the
+    execution's row as it is now, leaving its other metadata keys alone.
+
+    The instance may have been loaded before a runner stamped another key, such
+    as ``result_sink``; saving that stale copy whole would drop the stamp. Call
+    only on an execution already found within the caller's scope.
+    """
+    update_fields = ["execution_metadata"]
+    if touch_updated_at:
+        update_fields.append("updated_at")
+    with transaction.atomic():
+        current = (
+            TestExecution.all_objects.select_for_update()
+            .only("execution_metadata")
+            .get(pk=test_execution.pk)
+        )
+        stored = current.execution_metadata
+        metadata = dict(stored) if isinstance(stored, dict) else {}
+        metadata["column_order"] = column_order
+        if mark_provider:
+            metadata["Provider"] = True
+        current.execution_metadata = metadata
+        current.save(update_fields=update_fields)
+    test_execution.execution_metadata = metadata
+
+
 class TestExecutionDetailView(APIView):
     """
     API View to retrieve a specific test execution with all its details and paginated call executions
@@ -3107,8 +3165,7 @@ class TestExecutionDetailView(APIView):
                     _col["id"] = LEGACY_SIM_COLUMN_ID_MAP[legacy_id]
                     column_order_mutated = True
             if column_order_mutated:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
+                _save_column_order(test_execution, column_order)
 
             if not column_order or not test_execution.execution_metadata.get(
                 "Provider", False
@@ -3125,9 +3182,7 @@ class TestExecutionDetailView(APIView):
                     default_columns.append(build_eval_column(eval_config))
 
                 # Save the default column order
-                test_execution.execution_metadata["column_order"] = default_columns
-                test_execution.execution_metadata["Provider"] = True
-                test_execution.save(update_fields=["execution_metadata"])
+                _save_column_order(test_execution, default_columns, mark_provider=True)
                 column_order = default_columns
 
             column_order, scenario_columns_changed = reconcile_scenario_column_order(
@@ -3136,8 +3191,7 @@ class TestExecutionDetailView(APIView):
                 column_order=column_order,
             )
             if scenario_columns_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
+                _save_column_order(test_execution, column_order)
 
             evaluated_eval_ids = set()
             harness_eval_outputs = {}
@@ -3161,8 +3215,7 @@ class TestExecutionDetailView(APIView):
                 harness_eval_outputs=harness_eval_outputs,
             )
             if eval_columns_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
+                _save_column_order(test_execution, column_order)
 
             # Collect any missing tool evaluation columns from call executions' evaluation_data
             # This ensures that tool columns that were added during execution are included
@@ -3204,8 +3257,7 @@ class TestExecutionDetailView(APIView):
                 if missing_tool_columns:
                     column_order.extend(missing_tool_columns)
                     # Update test_execution's column_order with the missing columns
-                    test_execution.execution_metadata["column_order"] = column_order
-                    test_execution.save(update_fields=["execution_metadata"])
+                    _save_column_order(test_execution, column_order)
 
             # CSAT is the user-facing meaning of overall_score for simulation
             # calls.  Older executions persisted this column as hidden and
@@ -3222,8 +3274,7 @@ class TestExecutionDetailView(APIView):
                     col["visible"] = True
                     csat_column_changed = True
             if csat_column_changed:
-                test_execution.execution_metadata["column_order"] = column_order
-                test_execution.save(update_fields=["execution_metadata"])
+                _save_column_order(test_execution, column_order)
 
             # Ensure voice executions always expose per-call system metric columns.
             if agent_type == AgentDefinition.AgentTypeChoices.VOICE:
@@ -3279,8 +3330,7 @@ class TestExecutionDetailView(APIView):
                         did_update_columns = True
 
                 if did_update_columns:
-                    test_execution.execution_metadata["column_order"] = column_order
-                    test_execution.save(update_fields=["execution_metadata"])
+                    _save_column_order(test_execution, column_order)
 
             # Apply search
             call_executions = self.utils._apply_search(call_executions, search_query)
@@ -4369,7 +4419,7 @@ class CallExecutionDetailView(APIView):
                 f"Failed to retrieve call execution: {str(e)}"
             )
 
-    # used only for marking call failed.
+    # used only for marking call completed, failed, or cancelled.
     @validated_request(
         request_serializer=CallExecutionStatusUpdateSerializer,
         responses={
@@ -4383,6 +4433,12 @@ class CallExecutionDetailView(APIView):
     def patch(self, request, call_execution_id, *args, **kwargs):
         """Update the status of a specific call execution"""
         try:
+            from simulate.services.alk_simulate_ingestion import (
+                FINISHED_CALL_WRITE_REFUSAL,
+                is_terminal_call,
+            )
+            from simulate.views.chat_simulation import exclude_platform_owned_calls
+
             # Get the organization of the logged-in user
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -4391,27 +4447,56 @@ class CallExecutionDetailView(APIView):
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user")
 
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            new_status = request.validated_data["status"]
+            caller_settable_statuses = (
+                CallExecution.CallStatus.COMPLETED,
+                CallExecution.CallStatus.FAILED,
+                CallExecution.CallStatus.CANCELLED,
+            )
+            if not is_internal_runner and new_status not in caller_settable_statuses:
+                return self.gm.bad_request(
+                    "Status must be one of completed, failed, or cancelled"
+                )
+
             # Get the call execution
+            calls_qs = (
+                CallExecution.objects.all()
+                if is_internal_runner
+                else exclude_platform_owned_calls(CallExecution.objects.all())
+            )
             get_object_or_404(
-                CallExecution,
+                calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
+                deleted=False,
                 test_execution__run_test__organization=user_organization,
                 test_execution__run_test__deleted=False,
             )
 
-            new_status = request.validated_data["status"]
             # Do NOT persist raw error details from the client into DB.
             # Use a safe generic reason instead (prevents leaking internal errors/stacktraces).
             generic_failure_reason = "Error processing simulation"
             ended_reason = request.validated_data.get("ended_reason")
 
-            # Update status atomically
+            # Update status atomically. Only the call row is locked, so a status
+            # update never waits on work holding its run or execution rows.
             with transaction.atomic():
-                # Lock the call execution to prevent race conditions
-                call_execution_locked = CallExecution.objects.select_for_update().get(
-                    id=call_execution_id
-                )
+                locked_qs = CallExecution.objects.select_for_update(of=("self",))
+                if not is_internal_runner:
+                    locked_qs = exclude_platform_owned_calls(locked_qs)
+                call_execution_locked = locked_qs.filter(
+                    id=call_execution_id,
+                    deleted=False,
+                    test_execution__run_test__organization=user_organization,
+                    test_execution__run_test__deleted=False,
+                ).first()
+                if call_execution_locked is None:
+                    return self.gm.not_found("Call execution not found")
+                if not is_internal_runner and is_terminal_call(call_execution_locked):
+                    return self.gm.custom_error_response(
+                        409, FINISHED_CALL_WRITE_REFUSAL
+                    )
 
                 old_status = call_execution_locked.status
                 call_execution_locked.status = new_status
@@ -4752,8 +4837,7 @@ class TestExecutionColumnOrderView(APIView):
 
             # Update column order in execution_metadata
             column_order = request.validated_data["column_order"]
-            test_execution.execution_metadata["column_order"] = column_order
-            test_execution.save()
+            _save_column_order(test_execution, column_order, touch_updated_at=True)
 
             return Response(
                 {
@@ -5068,6 +5152,10 @@ class RunTestDeleteView(APIView):
                 return self.gm.bad_request(
                     "Cannot delete a run test that has test executions currently running."
                 )
+
+            refusal = _environment_owned_refusal(self.gm, run_test)
+            if refusal is not None:
+                return refusal
 
             # Soft delete the run test
             _soft_delete_run_test_eval_configs(run_test)
@@ -7927,10 +8015,6 @@ class CallExecutionRerunView(APIView):
                                 # voice_settings / phone. The hosted runner ignores
                                 # it and drives the released SDK instead.
                                 _create_rerun_call_execution(call_execution)
-
-                        # Mark as pending - will be launched via Temporal below
-                        call_execution.status = CallExecution.CallStatus.PENDING
-                        call_execution.save()
 
                         has_pending_calls = True
                         logger.info(

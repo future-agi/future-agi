@@ -238,7 +238,10 @@ def test_call_serializer_keeps_the_recording_where_kept(organization, workspace,
     assert data["recording_url"] == RECORDING_URL
     assert data["stereo_recording_url"] == STEREO_URL
     assert data["provider_call_data"] == _provider_call_data()
-    assert data["call_metadata"] == _call_metadata()
+    assert "user_api_key" not in data["call_metadata"]
+    assert data["call_metadata"] == {
+        k: v for k, v in _call_metadata().items() if k != "user_api_key"
+    }
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)

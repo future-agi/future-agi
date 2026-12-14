@@ -34,11 +34,14 @@ def _validate_uuid(value):
         return False
 
 
-def _saml_scope_allows(request, organization_id):
-    """Keep SAML sessions inside their signing organization before any write."""
-
-    auth_scope = getattr(request, "auth_scope", None)
-    return auth_scope is None or str(auth_scope.org_id) == str(organization_id)
+def _selection_write_refusal(request, organization_id):
+    """Refuse API-key writes and cross-organization switches before any lookup."""
+    if getattr(request, "org_api_key", None) is not None:
+        return "Organization API keys cannot change the saved organization selection."
+    bound_id = credential_organization_id(request)
+    if bound_id is not None and str(bound_id) != str(organization_id):
+        return "You don't have access to this organization"
+    return None
 
 
 class OrganizationSelectionView(APIView):
@@ -58,10 +61,9 @@ class OrganizationSelectionView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -150,11 +152,15 @@ class OrganizationSelectionView(APIView):
             # Loading the org list is the request that session already makes,
             # so a pending invite is accepted here before the list is built.
             # Only the person's own signed-in session accepts: an API key or
-            # another automated caller is not the user saying yes.
-            from accounts.authentication import is_browser_session
+            # another automated caller is not the user saying yes, and neither
+            # is a session support started for the user.
+            from accounts.authentication import (
+                is_browser_session,
+                is_support_session,
+            )
             from accounts.services.token_service import accept_pending_invites
 
-            if is_browser_session(request):
+            if is_browser_session(request) and not is_support_session(request):
                 accept_pending_invites(user)
 
             # Get all active memberships (primary source of truth)
@@ -234,10 +240,9 @@ class SwitchOrganizationView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -380,8 +385,11 @@ def get_current_organization(request):
 
     try:
         user = request.user
-        # Use the org resolved by authentication (already handles priority)
-        if hasattr(request, "organization"):
+        bound_id = credential_organization_id(request)
+        if bound_id is not None:
+            selected_org = Organization.objects.filter(pk=bound_id).first()
+            source = "resolved"
+        elif hasattr(request, "organization"):
             selected_org = request.organization
             source = "resolved"
         else:
@@ -408,7 +416,7 @@ def get_current_organization(request):
                 source = "primary"
 
         membership = user.get_membership(selected_org) if selected_org else None
-        if membership is not None:
+        if selected_org is not None and membership is not None:
             return _gm.success_response(
                 {
                     "organization": {

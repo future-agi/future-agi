@@ -55,6 +55,15 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_s",
         description="Recover eval tasks whose drain stopped",
     ),
+    ScheduleConfig(
+        schedule_id="sweep-eval-clustering",
+        activity_name="sweep_eval_clustering",
+        interval_seconds=env_int(
+            "FI_SCHEDULE_SWEEP_EVAL_CLUSTERING_SECONDS", 900, minimum=1
+        ),
+        queue="tasks_s",
+        description="Dispatch coalesced eval-clustering drains for recent projects",
+    ),
     # A Recalculate runs in the user's request; this finishes one whose
     # request died mid-eval, which would otherwise leave the result retired:
     # an eval-task result with its replacement running for ever, or a result

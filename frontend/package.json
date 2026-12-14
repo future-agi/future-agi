@@ -16,6 +16,7 @@
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:ds": "eslint --no-eslintrc --rulesdir scripts/eslint-rules -c .eslintrc.ds.cjs \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:ds:changed": "node scripts/lint-ds-changed.mjs",
+    "lint:ds:baseline": "node scripts/check-ds-baseline.mjs",
     "ds:optouts": "node scripts/ds-optouts.mjs",
     "tokens:build": "python3 -I design-system/tools/build_tokens.py",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\"",
@@ -28,7 +29,7 @@
     "test:watch": "vitest --watch",
     "test:coverage": "node --max-old-space-size=4096 ./node_modules/.bin/vitest run --coverage",
     "test:unit": "vitest run --reporter=verbose --testNamePattern=\"unit|Unit\"",
-    "test:contracts-codegen": "node --test scripts/openapi-typescript.test.mjs scripts/contract-debt.test.mjs scripts/ci-relock-wiring.test.mjs scripts/no-quill1-lockfile.test.mjs scripts/attachment-client.test.mjs",
+    "test:contracts-codegen": "node --test scripts/openapi-typescript.test.mjs scripts/contract-debt.test.mjs scripts/ci-relock-wiring.test.mjs scripts/no-quill1-lockfile.test.mjs scripts/openapi-dangling-ref.test.mjs scripts/attachment-client.test.mjs",
     "test:integration": "vitest run --reporter=verbose --testNamePattern=\"integration|Integration\"",
     "test:api-journeys": "node scripts/api-journeys/run.mjs",
     "test:api-journeys:preflight": "node scripts/api-journeys/preflight.mjs",
@@ -62,7 +63,7 @@
     "@mui/x-data-grid": "^6.18.1",
     "@mui/x-date-pickers": "^6.18.1",
     "@sentry-internal/replay": "9.28.1",
-    "@sentry/react": "^9.28.1",
+    "@sentry/react": "9.28.1",
     "@sentry/vite-plugin": "^3.5.0",
     "@simplewebauthn/browser": "^13.2.2",
     "@stripe/stripe-js": "^5.2.0",
@@ -154,6 +155,7 @@
     "tar": "7.5.22"
   },
   "overrides": {
+    "strip-ansi": "6.0.1",
     "protobufjs": "^7.5.5",
     "form-data": "^4.0.6",
     "tar": "7.5.22"

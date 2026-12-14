@@ -70,6 +70,11 @@ def _selector():
     selector._deadline = 10.0
     selector._gates_values = True
     selector._values_unverified = False
+    # No caller wall, no reserve and no collecting sink: the check reads in the
+    # selector's own wall, as a value read with no caller does.
+    selector._recording_check_deadline = None
+    selector._recording_check_reserve_ms = 0
+    selector._recording_keys_sink = None
     return selector
 
 

@@ -2729,9 +2729,9 @@ class CHSpanReader:
         Ordered so the first parentless span per trace wins."""
         if not trace_ids:
             return {}
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
-            "is_deleted = 0",
             "(parent_span_id IS NULL OR parent_span_id = '')",
         ]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
@@ -2739,11 +2739,12 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT id, toString(trace_id) AS trace_id, "
-            "toString(project_id) AS project_id FROM spans FINAL "
+            "SELECT id, toString(trace_id) AS trace_id_str, "
+            "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
 
         def _norm(v: Any) -> str | None:
@@ -2796,7 +2797,7 @@ class CHSpanReader:
         # below ClickHouse's default max_query_size for large Feed clusters.
         for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
             rows = self._client.query(
-                f"SELECT toString(trace_id) AS trace_id, toString({resolved_ts}) AS tsid "
+                f"SELECT toString(trace_id) AS trace_id_str, toString({resolved_ts}) AS tsid "
                 f"FROM spans FINAL {join} "
                 f"WHERE {' AND '.join(where)} "
                 "ORDER BY trace_id, start_time, id",
