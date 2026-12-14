@@ -50,6 +50,14 @@ describe("frontend runtime environment contract", () => {
     },
   );
 
+  it.each(["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"])(
+    "exposes and documents %s through the container entrypoint",
+    (name) => {
+      expect(containerEntrypointSource).toMatch(new RegExp(`^${name}$`, "m"));
+      expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
+    },
+  );
+
   it.each(runtimeNames)("documents %s in the example environment", (name) => {
     expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
   });
