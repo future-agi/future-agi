@@ -690,6 +690,17 @@ def merge_definition_identity(agent, values, plan):
 @contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     """Validate before the definition save; publish from its edited fields afterward."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    # An edit can rewrite the current version's provider row in place, which would
+    # change the environment's checked version without a new one.
+    if environment_owned(agent.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)

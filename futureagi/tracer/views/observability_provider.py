@@ -1,6 +1,8 @@
 import math
 
 import structlog
+from django.utils.decorators import method_decorator
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -14,7 +16,9 @@ from simulate.services.agent_definition import (
     is_masked,
     resolve_stored_api_key,
 )
+from simulate.services.harness_agent_versions import environment_owned
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
@@ -38,6 +42,34 @@ from tracer.utils.otel import get_or_create_project
 logger = structlog.get_logger(__name__)
 
 
+def _environment_managed_refusal(provider) -> Response | None:
+    # The environment that made an agent decides its observability; turning off or
+    # removing its poller here would also drop the poller its production link needs.
+    agent_ids = AgentDefinition.no_workspace_objects.filter(
+        observability_provider=provider,
+        organization_id=provider.organization_id,
+    ).values_list("pk", flat=True)
+    if not any(environment_owned(agent_id) for agent_id in agent_ids):
+        return None
+    return Response(
+        build_error_envelope(
+            "An environment manages this agent; change it from there",
+            status_code=status.HTTP_409_CONFLICT,
+            code="managed_by_environment",
+        ),
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+# Adds the refusal above to the documented responses; the defaults stay.
+environment_managed_errors = swagger_auto_schema(
+    responses={409: ApiErrorResponseSerializer}
+)
+
+
+@method_decorator(name="update", decorator=environment_managed_errors)
+@method_decorator(name="partial_update", decorator=environment_managed_errors)
+@method_decorator(name="destroy", decorator=environment_managed_errors)
 class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """
     API endpoints for managing Observability Providers.
@@ -133,6 +165,9 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             serializer = self.get_serializer(instance, data=request.data, partial=True)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -157,6 +192,9 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             self.perform_destroy(instance)
             return self._gm.success_response(
                 "Observability provider deleted successfully."

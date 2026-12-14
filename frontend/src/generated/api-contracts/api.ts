@@ -767,6 +767,7 @@ import type {
   HarnessEnvironmentFileRoleApi,
   HarnessEnvironmentFileUploadedApi,
   HarnessEnvironmentListResponseApi,
+  HarnessEnvironmentObservabilityRequestApi,
   HarnessEnvironmentRenameApi,
   HarnessEnvironmentRunEvaluationQueuedApi,
   HarnessEnvironmentRunEvaluationsApi,
@@ -80544,6 +80545,11 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsVersionsRestoreCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -80551,7 +80557,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponse500 = {
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsVersionsRestoreCreateResponseSuccess =
@@ -80562,6 +80568,7 @@ export type simulateAgentDefinitionsVersionsRestoreCreateResponseError = (
   | simulateAgentDefinitionsVersionsRestoreCreateResponse400
   | simulateAgentDefinitionsVersionsRestoreCreateResponse403
   | simulateAgentDefinitionsVersionsRestoreCreateResponse404
+  | simulateAgentDefinitionsVersionsRestoreCreateResponse409
   | simulateAgentDefinitionsVersionsRestoreCreateResponse500
   | simulateAgentDefinitionsVersionsRestoreCreateResponseDefault
 ) & {
@@ -81371,6 +81378,11 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -81378,7 +81390,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
@@ -81388,6 +81400,7 @@ export type simulateApiAgentDefinitionOperationsUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsUpdateResponse400
   | simulateApiAgentDefinitionOperationsUpdateResponse404
+  | simulateApiAgentDefinitionOperationsUpdateResponse409
   | simulateApiAgentDefinitionOperationsUpdateResponse500
   | simulateApiAgentDefinitionOperationsUpdateResponseDefault
 ) & {
@@ -81435,6 +81448,11 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateApiAgentDefinitionOperationsPartialUpdateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -81442,7 +81460,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponse500 = {
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
@@ -81452,6 +81470,7 @@ export type simulateApiAgentDefinitionOperationsPartialUpdateResponseSuccess =
 export type simulateApiAgentDefinitionOperationsPartialUpdateResponseError = (
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse400
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse404
+  | simulateApiAgentDefinitionOperationsPartialUpdateResponse409
   | simulateApiAgentDefinitionOperationsPartialUpdateResponse500
   | simulateApiAgentDefinitionOperationsPartialUpdateResponseDefault
 ) & {
@@ -90044,6 +90063,79 @@ export const simulateApiHarnessEnvironmentsNudgesStopNudge = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse200 = {
+  data: AgentDefinitionEditResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponseSuccess =
+  simulateApiHarnessEnvironmentsObservabilityResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsObservabilityResponseError = (
+  | simulateApiHarnessEnvironmentsObservabilityResponse400
+  | simulateApiHarnessEnvironmentsObservabilityResponse403
+  | simulateApiHarnessEnvironmentsObservabilityResponse404
+  | simulateApiHarnessEnvironmentsObservabilityResponse409
+  | simulateApiHarnessEnvironmentsObservabilityResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsObservabilityResponse =
+  | simulateApiHarnessEnvironmentsObservabilityResponseSuccess
+  | simulateApiHarnessEnvironmentsObservabilityResponseError;
+
+export const getSimulateApiHarnessEnvironmentsObservabilityUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/observability/`;
+};
+
+/**
+ * Toggle observability or link a tracing project for this environment's own agent.
+ */
+export const simulateApiHarnessEnvironmentsObservability = async (
+  id: string,
+  harnessEnvironmentObservabilityRequestApi: HarnessEnvironmentObservabilityRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsObservabilityResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsObservabilityResponse>(
+    getSimulateApiHarnessEnvironmentsObservabilityUrl(id),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentObservabilityRequestApi),
     },
   );
 };
@@ -115496,19 +115588,26 @@ export type tracerObservabilityProviderUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderUpdateResponseSuccess =
   tracerObservabilityProviderUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderUpdateResponseError =
-  tracerObservabilityProviderUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderUpdateResponseError = (
+  | tracerObservabilityProviderUpdateResponse409
+  | tracerObservabilityProviderUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderUpdateResponse =
   | tracerObservabilityProviderUpdateResponseSuccess
@@ -115542,19 +115641,26 @@ export type tracerObservabilityProviderPartialUpdateResponse200 = {
   status: 200;
 };
 
+export type tracerObservabilityProviderPartialUpdateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
 };
 
 export type tracerObservabilityProviderPartialUpdateResponseSuccess =
   tracerObservabilityProviderPartialUpdateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderPartialUpdateResponseError =
-  tracerObservabilityProviderPartialUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderPartialUpdateResponseError = (
+  | tracerObservabilityProviderPartialUpdateResponse409
+  | tracerObservabilityProviderPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderPartialUpdateResponse =
   | tracerObservabilityProviderPartialUpdateResponseSuccess
@@ -115588,19 +115694,26 @@ export type tracerObservabilityProviderDeleteResponse204 = {
   status: 204;
 };
 
+export type tracerObservabilityProviderDeleteResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerObservabilityProviderDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
+  status: Exclude<HTTPStatusCodes, 204 | 409>;
 };
 
 export type tracerObservabilityProviderDeleteResponseSuccess =
   tracerObservabilityProviderDeleteResponse204 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservabilityProviderDeleteResponseError =
-  tracerObservabilityProviderDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservabilityProviderDeleteResponseError = (
+  | tracerObservabilityProviderDeleteResponse409
+  | tracerObservabilityProviderDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservabilityProviderDeleteResponse =
   | tracerObservabilityProviderDeleteResponseSuccess

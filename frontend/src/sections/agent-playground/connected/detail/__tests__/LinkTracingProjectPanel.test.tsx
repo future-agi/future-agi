@@ -30,7 +30,11 @@ const LINKED: TracingAgentSummary = {
   observeProject: { id: "p-1", name: "refund-bot" },
 };
 
-const renderPanel = (agent: TracingAgentSummary, onClose = vi.fn()) => {
+const renderPanel = (
+  agent: TracingAgentSummary,
+  onClose = vi.fn(),
+  mode: "link" | "setup" = "link",
+) => {
   render(
     <QueryClientProvider
       client={
@@ -39,7 +43,7 @@ const renderPanel = (agent: TracingAgentSummary, onClose = vi.fn()) => {
     >
       <LinkTracingProjectPanel
         agent={agent}
-        mode="link"
+        mode={mode}
         canEdit
         onModeChange={vi.fn()}
         onClose={onClose}
@@ -115,5 +119,13 @@ describe("LinkTracingProjectPanel None", () => {
     renderPanel({ ...LINKED, observeProject: null });
 
     expect(screen.queryByRole("radio", { name: /^None/ })).toBeNull();
+  });
+
+  it("disables Change project in setup mode for environment-managed agents", () => {
+    renderPanel({ ...LINKED, managedByEnvironment: true }, vi.fn(), "setup");
+
+    expect(
+      screen.getByRole("button", { name: "Change project" }),
+    ).toBeDisabled();
   });
 });

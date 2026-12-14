@@ -365,6 +365,58 @@ describe("ProjectAgentLink", () => {
     ).toBeInTheDocument();
   });
 
+  it("disables a code agent an environment manages and never saves it through the edit route", async () => {
+    (axios.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: {
+        count: 2,
+        results: [
+          {
+            id: "agent-managed",
+            agent_name: "Billing Assistant",
+            source: "github",
+            agent_kind: "source",
+            managed_by_environment: true,
+            observe_project: { id: "proj-env", name: "env-project" },
+            environments: [],
+            environment_count: 1,
+          },
+          {
+            id: "agent-unlinked",
+            agent_name: "Clinic Desk",
+            source: "archive",
+            agent_kind: "source",
+            observe_project: null,
+            environments: [],
+            environment_count: 0,
+          },
+        ],
+      },
+    });
+    renderLink({ linkedAgent: null });
+
+    fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
+    const dialog = await screen.findByRole("dialog");
+    const options = await within(dialog).findAllByRole("option");
+    expect(options).toHaveLength(2);
+
+    // The managed agent ranks after the linkable one even with an exact name match.
+    const managedOption = options[1];
+    expect(
+      within(managedOption).getByText("Billing Assistant"),
+    ).toBeInTheDocument();
+    expect(managedOption).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(managedOption).getByText(
+        /An environment manages this agent; change it from there\./,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(managedOption);
+    expect(
+      within(dialog).getByRole("button", { name: "Link agent" }),
+    ).toBeDisabled();
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
   it("hides the Link an agent trigger for read-only viewers and missing auth roles", () => {
     mocks.auth = { authenticated: true, role: "Viewer", user: { id: "u-2" } };
     const view = renderLink({ linkedAgent: null });
