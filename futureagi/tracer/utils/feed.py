@@ -107,7 +107,6 @@ def update_feed_issue(
             cluster_id=cluster_id,
             status=payload.status,
             severity=payload.severity,
-            assignee=payload.assignee,
         )
     return detail
 

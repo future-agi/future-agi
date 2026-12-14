@@ -4988,6 +4988,9 @@ class TestHostedRerunHandsOverOnlyItsCalls:
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "result_digest": _HELD_DIGESTS[0],
+                    "persona": {"name": "Caller 0"},
+                    "scenario": "Situation 0",
+                    "ideal_outcome": "Outcome 0",
                 },
                 format="json",
             )

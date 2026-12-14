@@ -18,13 +18,14 @@ Which mechanism each route reaches (``webhooks.api_offboarding``):
 from __future__ import annotations
 
 import pytest
+from django.db import transaction
 
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from tfc.constants.levels import Level
-from webhooks.api_offboarding import reconcile_org
+from webhooks.api_offboarding import _on_user_deleting, reconcile_org
 from webhooks.models import Endpoint, Policy
 from webhooks.tests.api_support import EP, client_for, person, workspace_in
 from webhooks.tests.factories import make_endpoint, use_test_keys
@@ -265,14 +266,10 @@ def test_wt18b_the_sweep_covers_bulk_updates_and_ownerless_endpoints(
 def test_an_account_deleted_with_its_organization_is_offboarded_elsewhere(
     organization, workspace, keys
 ):
-    """Deleting an org deletes its people (``User.organization`` CASCADE). A person whose home org is deleted, and
-    who is a member here, has their endpoints here turned off, and the deletion itself commits: the offboarding writes
-    no row for the org being deleted (its endpoints go with it), which would fail the commit on its foreign key.
-
-    The person's home membership is removed first. FA's own ``member.removed`` audit
-    (``accounts/signals/membership_signals.py``, ``post_delete``) writes a row for the org of every membership
-    deleted, so today an org that still has memberships cannot be deleted at all: the same foreign key fails its
-    commit (a finding outside webhooks)."""
+    """Deleting a person's legacy home org leaves the account (``User.organization`` is SET_NULL), so their
+    endpoints in other orgs stay enabled while the home org's endpoints are deleted. When ``pre_delete`` runs
+    with an organization deletion ``origin``, offboarding turns off endpoints in other orgs and writes no audit
+    row for the org being deleted (which would fail commit on its foreign key)."""
     from accounts.models.workspace import WorkspaceMembership
 
     home = Organization.objects.create(name="Home org")
@@ -298,7 +295,27 @@ def test_an_account_deleted_with_its_organization_is_offboarded_elsewhere(
         user=member, organization=home
     ).delete()
     Organization.objects.filter(id=home.id).delete()
-    assert not User.objects.filter(id=member.id).exists()
+
+    member.refresh_from_db()
+    assert member.organization_id is None
+    assert member.is_active is True
     assert not Endpoint.objects.filter(id=at_home.id).exists()
+    assert _state(here.id) == ("enabled", "")
+    assert reconcile_org(organization.id) == []
+
+    doomed = Organization.objects.create(name="Doomed org")
+    at_doomed = make_endpoint(doomed, None, name="at-doomed", owner=member)
+    with transaction.atomic():
+        _on_user_deleting(
+            User,
+            member,
+            origin=Organization.objects.filter(id=doomed.id),
+        )
+        assert not AuditLog.objects.filter(
+            scope="webhooks", organization_id=doomed.id
+        ).exists()
+        assert _state(at_doomed.id) == ("enabled", "")
+        Organization.objects.filter(id=doomed.id).delete()
+    assert not Endpoint.objects.filter(id=at_doomed.id).exists()
     assert _state(here.id) == ("disabled_manual", "creator_removed")
     assert _off_entry(here.id).organization_id == organization.id
