@@ -108,6 +108,12 @@ import { BUILD_QUESTION_COPY, WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
+import {
+  BUILD_AGENT_TYPE_PARAM,
+  BUILD_PARAM,
+  REPLACES_PARAM,
+} from "../buildDrawer/buildDraft";
+import { hostedWayFor } from "../hostedPlatforms";
 import ReplacedEnvPrompt from "./ReplacedEnvPrompt";
 import {
   HELD_FOR_CHECK_STAGE,
@@ -172,6 +178,18 @@ function refusalReason(refusal) {
  * link to `runs/:testId/:executionId` renders the run detail as its own full
  * page instead (the workspace chrome is replaced by the nested Outlet).
  */
+// New build on a stopped hosted build: its way and agent type, and the stopped one to replace.
+function newBuildHrefFor(connector, envId) {
+  const target = hostedWayFor(connector);
+  if (!target) return null;
+  const q = new URLSearchParams({
+    [BUILD_PARAM]: target.way,
+    [BUILD_AGENT_TYPE_PARAM]: target.agentType,
+    [REPLACES_PARAM]: envId,
+  });
+  return `${paths.dashboard.simulate.environments.root}?${q}`;
+}
+
 export default function EnvironmentWorkspace() {
   const navigate = useNavigate();
   const { envId } = useParams();
@@ -388,16 +406,19 @@ export default function EnvironmentWorkspace() {
   const [searchParams, setSearchParams] = useSearchParams();
   const changesReviewOpen = searchParams.has("reviewChanges");
   // Set by New build on a stopped build; offers to delete the environment it replaces.
-  const replacedId = searchParams.get("replaces");
-  const clearReplaced = () =>
-    setSearchParams(
-      (current) => {
-        const q = new URLSearchParams(current);
-        q.delete("replaces");
-        return q;
-      },
-      { replace: true },
-    );
+  const replacedId = searchParams.get(REPLACES_PARAM);
+  const clearReplaced = useCallback(
+    () =>
+      setSearchParams(
+        (current) => {
+          const q = new URLSearchParams(current);
+          q.delete(REPLACES_PARAM);
+          return q;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
   const runMutation = useMutation({
     meta: { errorHandled: true },
     mutationFn: async ({
@@ -1550,7 +1571,11 @@ export default function EnvironmentWorkspace() {
         minHeight: 0,
       }}
     >
-      <ReplacedEnvPrompt replacedId={replacedId} onDone={clearReplaced} />
+      <ReplacedEnvPrompt
+        replacedId={replacedId}
+        currentId={envId}
+        onDone={clearReplaced}
+      />
       <WorkspaceHeader
         env={displayEnv}
         envState={envState}
@@ -1656,11 +1681,10 @@ export default function EnvironmentWorkspace() {
           providerImport={
             backedDetail?.settings?.agent?.mode === "provider_import"
           }
-          newBuildHref={
-            backedDetail?.settings?.agent?.connector
-              ? `${paths.dashboard.simulate.environments.root}?build=${backedDetail.settings.agent.connector}&replaces=${envId}`
-              : null
-          }
+          newBuildHref={newBuildHrefFor(
+            backedDetail?.settings?.agent?.connector,
+            envId,
+          )}
         />
       )}
       {!designBuilds && designPanel}

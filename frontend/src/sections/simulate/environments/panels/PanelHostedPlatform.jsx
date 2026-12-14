@@ -155,6 +155,7 @@ const withoutSecrets = (form) =>
 
 export default function PanelHostedPlatform({
   platformByType,
+  initialAgentType = null,
   onBusyChange,
   draftKey,
 }) {
@@ -169,13 +170,18 @@ export default function PanelHostedPlatform({
       : initial;
     const saved = draftKey ? readBuildDraft(draftKey) : null;
     // A draft saved before the mode choice existed was Connect only.
-    return saved
+    const restored = saved
       ? {
           ...start,
           executionMode: PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
           ...withoutSecrets(saved),
         }
       : start;
+    // A New build link names the agent type it rebuilds, over any saved draft's.
+    const linked = platformByType?.[initialAgentType];
+    return linked
+      ? { ...restored, agentType: initialAgentType, platform: linked }
+      : restored;
   });
   useEffect(() => {
     if (draftKey) saveBuildDraft(draftKey, withoutSecrets(form));
@@ -998,6 +1004,7 @@ export default function PanelHostedPlatform({
 
 PanelHostedPlatform.propTypes = {
   platformByType: PropTypes.objectOf(PropTypes.string),
+  initialAgentType: PropTypes.string,
   onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,
 };

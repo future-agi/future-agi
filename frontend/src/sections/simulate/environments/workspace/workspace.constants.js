@@ -119,8 +119,7 @@ export const WORKSPACE_COPY = {
   needsChangesTooltip:
     "This design can't be approved as it is. Discard it and create the environment again.",
   parkedLabel: "Paused",
-  parkedTooltip:
-    "This review paused while waiting. Select Continue to resume.",
+  parkedTooltip: "This review paused while waiting. Select Continue to resume.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
@@ -1159,7 +1158,7 @@ export const HELD_END_COPY = {
 
 export const REPLACED_ENV_COPY = {
   title: "Delete the stopped environment?",
-  body: "This build replaces the one that stopped. Delete the stopped one so it doesn't stay in your list. This cannot be undone.",
+  body: "stopped, and this build replaces it. Deleting it removes it and everything derived from it (scenarios, personas, evals, and run history). This cannot be undone.",
   keep: "Keep it",
   confirm: "Delete",
 };
