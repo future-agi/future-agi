@@ -6,8 +6,14 @@ import RulesView from "./RulesView";
 vi.mock("../../hooks/useGatewayAdmin", () => ({
   useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
 }));
+const okOrgConfig = {
+  data: { guardrails: { enabled: false, checks: [] } },
+  isLoading: false,
+  isError: false,
+};
+const mockUseOrgConfig = vi.fn(() => okOrgConfig);
 vi.mock("../../providers/hooks/useOrgConfig", () => ({
-  useOrgConfig: () => ({ data: { guardrails: { enabled: false, checks: [] } }, isLoading: false }),
+  useOrgConfig: () => mockUseOrgConfig(),
 }));
 vi.mock("../../providers/hooks/useGatewayConfig", () => ({
   useGatewayConfig: () => ({
@@ -48,5 +54,31 @@ describe("RulesView operator guardrails", () => {
     expect(screen.getByText("pii-detection")).toBeInTheDocument();
     expect(screen.getByText("Operator-managed")).toBeInTheDocument();
     expect(screen.queryByText("No guardrails")).not.toBeInTheDocument();
+  });
+
+  it("keeps the same hooks when the org config moves between error and success", () => {
+    mockUseOrgConfig.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch: vi.fn(),
+    });
+    const { rerender } = render(<RulesView gatewayId="gw-1" />);
+    expect(screen.getByText("Guardrails could not be loaded")).toBeInTheDocument();
+
+    mockUseOrgConfig.mockReturnValue(okOrgConfig);
+    rerender(<RulesView gatewayId="gw-1" />);
+    expect(screen.queryByText("Guardrails could not be loaded")).not.toBeInTheDocument();
+    expect(screen.getByTestId("operator-guardrails-section")).toBeInTheDocument();
+
+    mockUseOrgConfig.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch: vi.fn(),
+    });
+    rerender(<RulesView gatewayId="gw-1" />);
+    expect(screen.getByText("Guardrails could not be loaded")).toBeInTheDocument();
+    mockUseOrgConfig.mockReturnValue(okOrgConfig);
   });
 });
