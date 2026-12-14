@@ -343,7 +343,7 @@ class LiteLLMModelManager:
                 and str(workspace.pk) == str(workspace_id)
                 and str(workspace.organization_id) == str(organization_id)
             )
-            if not workspace_in_org:
+            if workspace is not None and not workspace_in_org:
                 if not Workspace.no_workspace_objects.filter(
                     id=workspace_id, organization_id=organization_id
                 ).exists():
@@ -353,9 +353,7 @@ class LiteLLMModelManager:
                         workspace_id=str(workspace_id),
                         provider=provider,
                     )
-                    return None
-                if workspace is not None:
-                    return None
+                return None
             entry = (
                 ApiKey.objects.filter(
                     organization_id=organization_id,
@@ -370,6 +368,19 @@ class LiteLLMModelManager:
             )
             if entry is not None:
                 return entry
+            if (
+                not workspace_in_org
+                and not Workspace.no_workspace_objects.filter(
+                    id=workspace_id, organization_id=organization_id
+                ).exists()
+            ):
+                logger.warning(
+                    "provider_key_workspace_outside_organization",
+                    organization_id=str(organization_id),
+                    workspace_id=str(workspace_id),
+                    provider=provider,
+                )
+                return None
 
             # Only an active workspace of this organization inherits its key.
             fallback_keys = ApiKey.no_workspace_objects.filter(
