@@ -2324,6 +2324,11 @@ export const endpoints = {
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
+    // Public RFC 8414 metadata of the MCP client OAuth server; the Universal
+    // MCP dialog reads its authorize and token URLs for Omega CLI.
+    mcpOAuthServerMetadata: uncontractedApiPath(
+      "/agentcc/mcp-oauth/.well-known/openid-configuration",
+    ),
     mcpServedTools: (id) =>
       uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
     updateMcpServer: (id) =>

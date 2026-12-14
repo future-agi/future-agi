@@ -78,6 +78,13 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   }),
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
+  "/agentcc/mcp-oauth/.well-known/openid-configuration": Object.freeze({
+    group: "agentcc",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "RFC 8414 metadata of the AI Gateway MCP OAuth authorization server, a public discovery document outside the Management API (agentcc/urls_mcp_oauth.py; the /.well-known/oauth-authorization-server/* paths are routed by tfc/asgi.py to the platform MCP OAuth app instead).",
+    next: "Keep outside apiPath(): discovery documents are not part of the generated Management API contract; switch to apiPath() only if the backend adds it to swagger.json.",
+  }),
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/mcp/revisions/{id}/{action}/": GATEWAY_MCP,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,

@@ -12,6 +12,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 
@@ -61,10 +62,62 @@ export function buildMcpEndpointUrl(
   return `${clean}/mcp`;
 }
 
+// The gateway's OAuth 2.1 authorization server publishes its endpoints in
+// RFC 8414 metadata (agentcc/mcp_oauth/metadata.py). Only https/http URLs
+// are used, so nothing else is pasted into a shell command.
+const httpUrl = (value) => {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const url = new URL(value.trim());
+    return ["https:", "http:"].includes(url.protocol) &&
+      !/["'`$\\\s]/.test(value.trim())
+      ? value.trim()
+      : "";
+  } catch {
+    return "";
+  }
+};
+
+export function omegaOAuthEndpoints(oauth) {
+  const metadata = oauth?.metadata;
+  const authorize = httpUrl(metadata?.authorization_endpoint);
+  const token = httpUrl(metadata?.token_endpoint);
+  if (!authorize || !token) return null;
+  return {
+    authorize,
+    token,
+    registration: httpUrl(metadata?.registration_endpoint),
+  };
+}
+
+// A registered client ID (RFC 7591 random string, or a client ID metadata
+// document URL) is pasted into a quoted shell argument: refuse anything that
+// could leave the quotes or expand (no `!`: shell history expansion).
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9._~:/?#@&*+,;=%-]{1,512}$/;
+
+export function validOmegaClientId(value) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return CLIENT_ID_PATTERN.test(trimmed) ? trimmed : "";
+}
+
+export const OMEGA_OAUTH_METADATA_LOADING =
+  "# Loading this gateway's OAuth server metadata…";
+
+export const OMEGA_OAUTH_METADATA_NOTE =
+  "# Omega CLI OAuth needs this gateway's OAuth server metadata, which could not be loaded. Use the API Key / Scoped Token option, or ask your gateway administrator for the authorize URL, token URL and an OAuth client ID.";
+
+export function omegaOAuthClientIdNote(registrationEndpoint) {
+  const where = registrationEndpoint
+    ? `register a client with a loopback redirect URI at ${registrationEndpoint} (OAuth dynamic client registration) or ask your gateway administrator for one`
+    : "ask your gateway administrator for one";
+  return `# Omega CLI OAuth needs an OAuth client ID: ${where}, then enter it above to get the command.`;
+}
+
 export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
   authMode = "token",
+  oauth = null,
 }) {
   const isOAuth = authMode === "oauth";
   const serverName = "future-agi-mcp";
@@ -142,12 +195,30 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
   }
 
   if (clientId === "omega-cli") {
-    return isOAuth
-      ? `# Authenticate via browser OAuth & mount connected tools
-omega mcp add ${serverName} --url "${mcpUrl}"
+    if (isOAuth) {
+      // Omega CLI 1.0.1 only signs in to a server that was added with its
+      // OAuth endpoints and client; `omega mcp login` alone refuses with
+      // "server has no OAuth configuration".
+      const endpoints = omegaOAuthEndpoints(oauth);
+      const omegaClientId = validOmegaClientId(oauth?.clientId);
+      if (!endpoints) {
+        return oauth?.loading
+          ? OMEGA_OAUTH_METADATA_LOADING
+          : OMEGA_OAUTH_METADATA_NOTE;
+      }
+      if (!omegaClientId) {
+        return omegaOAuthClientIdNote(endpoints.registration);
+      }
+      return `# Sign in with the gateway's OAuth 2.1 server & mount connected tools
+omega mcp add ${serverName} --url "${mcpUrl}" \\
+  --oauth-authorize "${endpoints.authorize}" \\
+  --oauth-token "${endpoints.token}" \\
+  --oauth-client-id "${omegaClientId}" \\
+  --oauth-resource "${mcpUrl}"
 omega mcp login ${serverName}
-omega mcp test ${serverName}`
-      : `# Use a scoped gateway API key with Omega CLI
+omega mcp test ${serverName}`;
+    }
+    return `# Use a scoped gateway API key with Omega CLI
 export ${API_KEY_ENV}="sk-agentcc-..."
 omega mcp add ${serverName} --url "${mcpUrl}" --auth-token-env ${API_KEY_ENV}
 omega mcp test ${serverName}`;
@@ -200,6 +271,8 @@ export default function UniversalMcpModal({
   mcpConfigLoading = false,
   mcpConfigError = false,
   clientOAuthEnabled = false,
+  oauthMetadata = null,
+  oauthMetadataLoading = false,
   gatewayKeys = [],
   connectedApps = [],
   virtualServersEnabled = true,
@@ -212,6 +285,7 @@ export default function UniversalMcpModal({
   const [selectedKeyId, setSelectedKeyId] = useState("");
   const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
   const [copiedKey, setCopiedKey] = useState(null);
+  const [omegaClientId, setOmegaClientId] = useState("");
 
   const hasGatewayConfig = Boolean(mcpConfig && typeof mcpConfig === "object");
 
@@ -298,9 +372,27 @@ export default function UniversalMcpModal({
         clientId: clientTab,
         mcpUrl,
         authMode: effectiveAuthMode,
+        oauth: {
+          metadata: oauthMetadata,
+          clientId: omegaClientId,
+          loading: oauthMetadataLoading,
+        },
       }),
-    [clientTab, mcpUrl, effectiveAuthMode],
+    [
+      clientTab,
+      mcpUrl,
+      effectiveAuthMode,
+      oauthMetadata,
+      omegaClientId,
+      oauthMetadataLoading,
+    ],
   );
+  const showOmegaClientId =
+    clientTab === "omega-cli" &&
+    effectiveAuthMode === "oauth" &&
+    Boolean(omegaOAuthEndpoints({ metadata: oauthMetadata }));
+  const omegaClientIdInvalid =
+    omegaClientId.trim() !== "" && !validOmegaClientId(omegaClientId);
 
   const copyText = async (key, text) => {
     try {
@@ -848,6 +940,24 @@ export default function UniversalMcpModal({
             </Button>
           </Box>
 
+          {showOmegaClientId && (
+            <Box sx={{ px: 1.75, pt: 1.5 }}>
+              <TextField
+                size="small"
+                fullWidth
+                label="OAuth client ID"
+                value={omegaClientId}
+                onChange={(event) => setOmegaClientId(event.target.value)}
+                error={omegaClientIdInvalid}
+                helperText={
+                  omegaClientIdInvalid
+                    ? "Client IDs cannot contain spaces, quotes, $, ` or \\."
+                    : "The client ID registered with this gateway's OAuth server for Omega CLI."
+                }
+                inputProps={{ "data-testid": "universal-mcp-omega-client-id" }}
+              />
+            </Box>
+          )}
           <Box
             component="pre"
             data-testid="universal-mcp-snippet"
@@ -878,10 +988,20 @@ UniversalMcpModal.propTypes = {
   workspaceCount: PropTypes.number,
   personalTools: PropTypes.number,
   workspaceTools: PropTypes.number,
+  hasUnknownInventoryTools: PropTypes.bool,
+  mcpConfigLoading: PropTypes.bool,
+  mcpConfigError: PropTypes.bool,
   mcpConfig: PropTypes.shape({
     servers: PropTypes.object,
     virtual_servers: PropTypes.object,
   }),
+  clientOAuthEnabled: PropTypes.bool,
+  oauthMetadata: PropTypes.shape({
+    authorization_endpoint: PropTypes.string,
+    token_endpoint: PropTypes.string,
+    registration_endpoint: PropTypes.string,
+  }),
+  oauthMetadataLoading: PropTypes.bool,
   gatewayKeys: PropTypes.arrayOf(PropTypes.object),
   connectedApps: PropTypes.arrayOf(PropTypes.object),
   virtualServersEnabled: PropTypes.bool,

@@ -1,0 +1,32 @@
+{
+  "$comment": "Commands and flags accepted by `omega mcp` in Omega CLI v1.0.1, copied from packages/cli/src/mcp-command.ts. Update this file only from that source when the CLI version the console targets changes.",
+  "cli": "omega",
+  "version": "1.0.1",
+  "command": "mcp",
+  "subcommands": {
+    "list": [],
+    "add": [
+      "--url",
+      "--transport",
+      "--header",
+      "--auth-token-env",
+      "--env",
+      "--oauth-authorize",
+      "--oauth-token",
+      "--oauth-client-id",
+      "--oauth-scope",
+      "--oauth-redirect",
+      "--oauth-resource"
+    ],
+    "add-json": [],
+    "get": [],
+    "enable": [],
+    "disable": [],
+    "test": [],
+    "login": ["--scope", "--paste", "--json"],
+    "logout": [],
+    "remove": [],
+    "serve": []
+  },
+  "transportValues": ["http", "sse", "auto"]
+}
