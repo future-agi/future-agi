@@ -315,7 +315,7 @@ function Show-TelemetryNotice {
   }
   if ($script:TelemetryRenderState -eq 'off') {
     Ok "Telemetry: off in the current Compose configuration ($($offKeys -join ', ')). Containers that read it send nothing."
-    if (-not $NoTelemetry) {
+    if (-not $NoTelemetry -and $null -eq $env:FUTURE_AGI_TELEMETRY_DISABLED) {
       Say "  Off by default (nothing is sent). To opt in, set FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false in .env."
     }
   } else {

@@ -469,7 +469,7 @@ telemetry_notice() {
   fi
   if [[ "$TELEMETRY_RENDER_STATE" == off ]]; then
     ok "Telemetry: off in the current Compose configuration (${COMPOSE_STATE_OFF_KEYS// /, }). Containers that read it send nothing."
-    if (( NO_TELEMETRY == 0 )); then
+    if (( NO_TELEMETRY == 0 )) && [[ -z "${FUTURE_AGI_TELEMETRY_DISABLED+set}" ]]; then
       say "  Off by default (nothing is sent). To opt in, set FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false in .env."
     fi
   else

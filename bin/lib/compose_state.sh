@@ -494,7 +494,8 @@ _compose_role() { # SERVICE IMAGE BUILD KEYED
 # when any key is off (the app reads them as one switch), else unresolved
 # when a key is unreadable, it still lists env_file (Compose did not read
 # that file into its environment) or it is an unknown service built here,
-# else on: a sender with no key sends. Sets:
+# else off when it has no FUTURE_AGI_ANALYTICS (telemetry is opt-in), else
+# on. Sets:
 #   COMPOSE_STATE              on when a sender is on; else unknown when one
 #                              is unresolved or there is none; else off
 #   COMPOSE_STATE_ON           the services on
