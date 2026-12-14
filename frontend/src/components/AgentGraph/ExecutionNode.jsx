@@ -147,11 +147,9 @@ const ExecutionNode = ({ data }) => {
                 py: 0.15,
                 borderRadius: 0.5,
                 bgcolor: "error.main",
-                color: "#fff",
-                fontSize: 9,
-                fontWeight: 700,
-                letterSpacing: "0.04em",
-                lineHeight: 1.4,
+                color: "error.contrastText",
+                typography: "s3",
+                fontWeight: 600,
                 flexShrink: 0,
               }}
             >
