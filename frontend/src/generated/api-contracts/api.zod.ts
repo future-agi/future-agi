@@ -4304,15 +4304,26 @@ export const AgentccApiKeysCreateBody = zod.object({
 });
 
 /**
- * Bulk endpoint for gateway startup key sync.
-Returns all active keys with their hashes so the gateway can restore
-its in-memory KeyStore on restart.
+ * Bulk endpoint for gateway key sync.
+Returns the active keys with their hashes so the gateway can restore
+its in-memory KeyStore on restart and keep it in step after.
+
+Every response carries ``"versioned": true`` and each key its
+``sync_version`` (1 or more): the gateway loads a key row only when its
+version is at or above the one it has for the key, unless it has the key
+disabled at or above that version. A gateway reads a pull as versioned
+only when every page says so.
+
+With ``limit`` (and ``after_id`` after the first page) the keys come a
+page at a time in primary-key order, and ``next_after_id`` names the next
+page when more rows remain. With neither, every key comes in one response.
+A key over the per-key size limit is left out of both.
 
 A successful response carries ``complete: true`` when ``result`` is every
-key the control plane holds, so an empty list means it holds none. While a
-live key has no stored hash (the gateway cannot load it, so it is not in
-``result``) the marker is left out; an error response never carries it.
-The payload and completeness marker use the same primary-database rows.
+key the control plane holds in this slice, so an empty list means it holds
+none. While a live key has no stored hash (or is omitted for size) the
+marker is left out; an error response never carries it. The payload and
+completeness marker use the same primary-database rows.
 
 Authenticated by admin token (not user JWT).
  */
@@ -4343,8 +4354,19 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       providers: zod.array(zod.string().min(1)),
       metadata: zod.record(zod.string(), zod.string()),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
+      sync_version: zod
+        .number()
+        .min(1)
+        .describe(
+          "The key's version. It rises with every change to the key the gateway loads; the gateway loads this row only when it is at or above the version it has for the key, and not when it has the key disabled at or above it.",
+        ),
     }),
   ),
+  versioned: zod
+    .boolean()
+    .describe(
+      "Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it.",
+    ),
   complete: zod
     .boolean()
     .optional()

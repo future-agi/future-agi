@@ -13,8 +13,10 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.auth_bridge import (
     BULK_KEY_VALUE_FIELDS,
+    GATEWAY_KEY_MAX_BYTES,
     BulkKeyRow,
     _live_keys,
+    _rendered_size,
     gateway_key_payload,
 )
 from tfc.routers import force_primary
@@ -27,15 +29,26 @@ MAX_BULK_PAGE_SIZE = 5000
 
 class APIKeyBulkView(APIView):
     """
-    Bulk endpoint for gateway startup key sync.
-    Returns all active keys with their hashes so the gateway can restore
-    its in-memory KeyStore on restart.
+    Bulk endpoint for gateway key sync.
+    Returns the active keys with their hashes so the gateway can restore
+    its in-memory KeyStore on restart and keep it in step after.
+
+    Every response carries ``"versioned": true`` and each key its
+    ``sync_version`` (1 or more): the gateway loads a key row only when its
+    version is at or above the one it has for the key, unless it has the key
+    disabled at or above that version. A gateway reads a pull as versioned
+    only when every page says so.
+
+    With ``limit`` (and ``after_id`` after the first page) the keys come a
+    page at a time in primary-key order, and ``next_after_id`` names the next
+    page when more rows remain. With neither, every key comes in one response.
+    A key over the per-key size limit is left out of both.
 
     A successful response carries ``complete: true`` when ``result`` is every
-    key the control plane holds, so an empty list means it holds none. While a
-    live key has no stored hash (the gateway cannot load it, so it is not in
-    ``result``) the marker is left out; an error response never carries it.
-    The payload and completeness marker use the same primary-database rows.
+    key the control plane holds in this slice, so an empty list means it holds
+    none. While a live key has no stored hash (or is omitted for size) the
+    marker is left out; an error response never carries it. The payload and
+    completeness marker use the same primary-database rows.
 
     Authenticated by admin token (not user JWT).
     """
@@ -105,14 +118,28 @@ class APIKeyBulkView(APIView):
                     page_rows = list(values_qs)
                     has_more = False
 
-                result = [
-                    gateway_key_payload(BulkKeyRow(**row))
-                    for row in page_rows
-                    if row["key_hash"]
-                ]
-                complete = all(row["key_hash"] for row in page_rows)
+                result = []
+                for row in page_rows:
+                    if not row["key_hash"]:
+                        continue
+                    key_row = BulkKeyRow(**row)
+                    payload = gateway_key_payload(key_row)
+                    size = _rendered_size(payload)
+                    if size is None or size > GATEWAY_KEY_MAX_BYTES:
+                        logger.warning(
+                            "gateway_key_over_size_limit",
+                            gateway_key_id=row["gateway_key_id"],
+                            bytes=size,
+                            limit=GATEWAY_KEY_MAX_BYTES,
+                        )
+                        continue
+                    result.append(payload)
+                complete = all(row["key_hash"] for row in page_rows) and len(
+                    result
+                ) == len(page_rows)
 
             response = self._gm.success_response(result)
+            response.data["versioned"] = True
             if has_more:
                 response.data["next_after_id"] = str(page_rows[-1]["id"])
             # Set only once every loadable key in this slice is in result: a key

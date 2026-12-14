@@ -2550,11 +2550,18 @@ export interface APIKeyBulkItemApi {
   providers: string[];
   metadata: APIKeyBulkItemApiMetadata;
   expires_at: string | null;
+  /**
+   * The key's version. It rises with every change to the key the gateway loads; the gateway loads this row only when it is at or above the version it has for the key, and not when it has the key disabled at or above it.
+   * @minimum 1
+   */
+  sync_version: number;
 }
 
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** Always true: every key carries its sync_version. A sync pull is read as versioned only when every page carries it. */
+  versioned: boolean;
   /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
   complete?: boolean;
   /** Primary-key cursor for the next page when limit is provided and more live keys remain. */

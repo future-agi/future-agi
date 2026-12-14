@@ -444,7 +444,7 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     created.created_at = now
     created.updated_at = now
     mock_bridge.provision_key.return_value = (created, "pk-new-full")
-    mock_bridge.update_key.return_value = key
+    mock_bridge.update_key.return_value = (key, False)
     mock_bridge.revoke_key.return_value = (key, False)
     mock_bridge.sync_keys.return_value = 1
 

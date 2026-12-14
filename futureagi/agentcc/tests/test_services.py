@@ -14,6 +14,7 @@ import httpx
 import pytest
 import structlog
 from django.db import connection
+from django.db.models import F
 from django.utils import timezone
 from pydantic import ValidationError
 
@@ -332,6 +333,8 @@ class TestAuthBridge:
         assert api_key.organization_id == organization.id
         assert api_key.workspace_id is None
 
+    # Transactional: the gateway is told once the revoke commits.
+    @pytest.mark.django_db(transaction=True)
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_revoke_key(self, mock_get_client, organization, workspace):
         key = AgentccAPIKey.objects.create(
@@ -346,8 +349,15 @@ class TestAuthBridge:
         result, gateway_failed = auth_bridge.revoke_key(key)
         assert result.status == AgentccAPIKey.REVOKED
         assert gateway_failed is False
-        mock_client.revoke_key.assert_called_once_with("gw-to-revoke")
+        mock_client.revoke_key.assert_called_once_with(
+            "gw-to-revoke",
+            sync_version=2,
+            timeout=auth_bridge.GATEWAY_KEY_NOTICE_TIMEOUT,
+        )
+        stored = AgentccAPIKey.no_workspace_objects.get(pk=key.pk)
+        assert (stored.sync_version, stored.gateway_notified_version) == (2, 2)
 
+    @pytest.mark.django_db(transaction=True)
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_revoke_key_gateway_unreachable(
         self, mock_get_client, organization, workspace
@@ -366,6 +376,9 @@ class TestAuthBridge:
         result, gateway_failed = auth_bridge.revoke_key(key)
         assert result.status == AgentccAPIKey.REVOKED
         assert gateway_failed is True
+        # Left for the notice sweeper: not confirmed at the revoke's version.
+        stored = AgentccAPIKey.no_workspace_objects.get(pk=key.pk)
+        assert stored.sync_version > stored.gateway_notified_version
 
 
 class TestAuthBridgeKeyIdsAndSync:
@@ -413,8 +426,14 @@ class TestAuthBridgeKeyIdsAndSync:
             AgentccAPIKey.no_workspace_objects.filter(gateway_key_id="key_2").count()
             == 1
         )
-        # The key the gateway just minted is discarded, not left orphaned.
-        mock_client.revoke_key.assert_called_once_with("key_2")
+        # The key the gateway just minted is discarded, not left orphaned: it
+        # is disabled at the version after the create's.
+        mock_client.revoke_key.assert_called_once_with(
+            "key_2",
+            sync_version=auth_bridge.ORPHAN_KEY_SYNC_VERSION,
+            timeout=auth_bridge.GATEWAY_KEY_NOTICE_TIMEOUT,
+        )
+        assert auth_bridge.ORPHAN_KEY_SYNC_VERSION == 2
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_provision_key_completes_a_row_a_racing_sync_stored(
@@ -549,10 +568,10 @@ class TestAuthBridgeKeyIdsAndSync:
             auth_bridge.sync_keys(org=organization)
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_sync_revokes_on_the_gateway_what_django_revoked(
+    def test_sync_leaves_the_disable_of_what_django_revoked_to_the_sweeper(
         self, mock_get_client, organization, workspace
     ):
-        AgentccAPIKey.objects.create(
+        row = AgentccAPIKey.objects.create(
             gateway_key_id="key_missed_revoke",
             name="revoked-while-gateway-down",
             organization=organization,
@@ -561,6 +580,11 @@ class TestAuthBridgeKeyIdsAndSync:
             key_prefix="sk-agentcc-1...",
             status=AgentccAPIKey.REVOKED,
         )
+        # The gateway confirmed the row's version, yet reports the key active.
+        AgentccAPIKey.no_workspace_objects.filter(pk=row.pk).update(
+            gateway_notified_version=F("sync_version")
+        )
+        confirmed = AgentccAPIKey.no_workspace_objects.get(pk=row.pk).sync_version
         mock_client = MagicMock()
         mock_client.list_keys.return_value = {
             "data": [
@@ -576,8 +600,14 @@ class TestAuthBridgeKeyIdsAndSync:
 
         auth_bridge.sync_keys(org=organization)
 
-        mock_client.revoke_key.assert_called_once_with("key_missed_revoke")
+        # Sync sends nothing itself: the row is raised past the version the
+        # gateway confirmed, so the sweeper sends its disable above it.
+        mock_client.revoke_key.assert_not_called()
         mock_client.import_keys.assert_not_called()
+        stored = AgentccAPIKey.no_workspace_objects.get(pk=row.pk)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.sync_version == confirmed + 1
+        assert stored.gateway_notified_version == confirmed
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_leaves_a_row_alone_when_its_id_was_reissued(

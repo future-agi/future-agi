@@ -17,6 +17,11 @@ import (
 // httpClient is reused across calls to keep TCP connections alive.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
+// periodicOrgSyncTimeout bounds each periodic org sync. The key sync after it
+// sets its own time limits (see auth.SyncKeysFromControlPlane). A variable so
+// tests can shorten it.
+var periodicOrgSyncTimeout = 15 * time.Second
+
 // SpendSummary mirrors the Django spend-summary endpoint response.
 type SpendSummary struct {
 	Period      string                     `json:"period"`
@@ -123,21 +128,23 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 			slog.Info("periodic control plane sync stopped")
 			return
 		case <-ticker.C:
-			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			if err := SyncFromControlPlane(syncCtx, baseURL, adminToken, store); err != nil {
+			orgCtx, endOrgSync := context.WithTimeout(ctx, periodicOrgSyncTimeout)
+			if err := SyncFromControlPlane(orgCtx, baseURL, adminToken, store); err != nil {
 				orgs.failed(ctx, "periodic sync failed", err)
 			} else {
 				orgs.succeeded()
 				slog.Debug("periodic sync completed", "orgs", store.Count())
 			}
+			endOrgSync()
+			// The key sync times each page and the whole walk itself, so
+			// it does not share what the org sync left of its timeout.
 			if keyStore != nil {
-				if err := auth.SyncKeysFromControlPlane(syncCtx, baseURL, adminToken, keyStore); err != nil {
+				if err := auth.SyncKeysFromControlPlane(ctx, baseURL, adminToken, keyStore); err != nil {
 					keys.failed(ctx, "periodic key sync failed", err)
 				} else {
 					keys.succeeded()
 				}
 			}
-			cancel()
 		}
 	}
 }

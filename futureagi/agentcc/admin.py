@@ -27,7 +27,13 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "status", "key_prefix", "created_at")
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
-    readonly_fields = ("created_at", "updated_at")
+    # The database sets the versions (migration 0032).
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+        "sync_version",
+        "gateway_notified_version",
+    )
 
 
 @admin.register(AgentccRequestLog)
