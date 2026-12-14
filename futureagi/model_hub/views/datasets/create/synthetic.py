@@ -273,9 +273,17 @@ class CreateSyntheticDataset(APIView):
                             request_uuid=request_uuid,
                         )
 
-                    except Exception:
+                    except Exception as dispatch_err:
                         logger.exception(
                             f" ===== Error : {traceback.format_exc()} ===== "
+                        )
+                        from model_hub.tasks.develop_dataset import (
+                            mark_synthetic_dataset_failed,
+                        )
+
+                        mark_synthetic_dataset_failed(dataset.id, str(dispatch_err))
+                        return self._gm.internal_server_error_response(
+                            get_error_message("FAILED_TO_CREATE_SYNTHETIC_DATASET")
                         )
 
                     return self._gm.success_response(
