@@ -19,6 +19,12 @@ class AttemptRefused(Exception):
     """A pre-send check refused an outbound attempt; its text is the answer."""
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
@@ -471,6 +477,14 @@ class MCPConnectorProxy:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            from channels.db import database_sync_to_async
+
+            message = str(refused)
+            await database_sync_to_async(self._save_error)(
+                connector, message, loaded_target
+            )
+            return {"success": False, "error": message}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
@@ -503,6 +517,10 @@ class MCPConnectorProxy:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            message = str(refused)
+            self._save_error(connector, message, loaded_target)
+            return {"success": False, "error": message}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             message = outbound.failure_message(e)
@@ -665,6 +683,8 @@ class MCPConnectorProxy:
             return {"success": True, "status_code": 200}
         except ConnectorChanged:
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            return {"success": False, "error": str(refused)}
         except Exception as e:
             logger.info(
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
@@ -706,6 +726,7 @@ class MCPConnectorProxy:
                 )
             else:
                 logger.warning("mcp_connector_header_refused", connector=connector.name)
+                raise AttemptRefused(HEADER_RESAVE_REQUIRED)
         elif connector.auth_type == "bearer":
             headers["Authorization"] = (
                 f"Bearer {decrypt_token(connector.auth_header_value)}"

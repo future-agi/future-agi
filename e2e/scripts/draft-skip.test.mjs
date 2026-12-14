@@ -269,7 +269,12 @@ const WORKFLOWS = {
     concurrency: BY_REF,
     notice: true,
     gate: null,
-    heavy: ["standalone-install", "distributed-install", "upgrade"],
+    heavy: [
+      "standalone-install",
+      "distributed-install",
+      "upgrade",
+      "standalone-compose-default-smoke",
+    ],
     light: ["changes", "standalone-unit"],
     derived: {},
     elsewhere: {},

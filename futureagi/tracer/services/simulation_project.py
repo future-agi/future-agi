@@ -169,9 +169,48 @@ def simulation_scope_for_run(
     """
     if (test_execution_id is None) == (call_execution_id is None):
         return None
-    organization = getattr(request, "organization", None) or getattr(
+    organization = _run_organization(request)
+    execution = _readable_execution(
+        request, organization, test_execution_id, call_execution_id
+    )
+    if execution is None:
+        return None
+
+    agent = agent_of_run(execution)
+    if agent is None or agent.deleted or agent.organization_id != organization.id:
+        return None
+    return Project.with_simulation.filter(
+        simulation_agent_id=agent.pk,
+        deleted=False,
+        organization_id=organization.id,
+    ).first()
+
+
+def run_read_denied(request, test_execution_id=None, call_execution_id=None) -> bool:
+    """True when exactly one run id was given and the caller may not read that run.
+
+    A by-id read handed such a run must find nothing. It must not fall back to
+    the caller's own projects as if no run had been given: that scope can be
+    wider than the run's. A readable run whose agent has no hidden project is
+    not denied.
+    """
+    if (test_execution_id is None) == (call_execution_id is None):
+        return False
+    execution = _readable_execution(
+        request, _run_organization(request), test_execution_id, call_execution_id
+    )
+    return execution is None
+
+
+def _run_organization(request):
+    return getattr(request, "organization", None) or getattr(
         request.user, "organization", None
     )
+
+
+def _readable_execution(request, organization, test_execution_id, call_execution_id):
+    """The run's test execution when the caller may read it the way the run
+    pages read it, else None."""
     if organization is None:
         return None
 
@@ -209,17 +248,7 @@ def simulation_scope_for_run(
             .first()
         )
         execution = call.test_execution if call is not None else None
-    if execution is None:
-        return None
-
-    agent = agent_of_run(execution)
-    if agent is None or agent.deleted or agent.organization_id != organization.id:
-        return None
-    return Project.with_simulation.filter(
-        simulation_agent_id=agent.pk,
-        deleted=False,
-        organization_id=organization.id,
-    ).first()
+    return execution
 
 
 def run_scope_project_ids(project: Project, pinned_project_id=None) -> list[str]:

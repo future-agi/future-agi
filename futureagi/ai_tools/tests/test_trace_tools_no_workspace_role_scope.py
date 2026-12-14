@@ -19,6 +19,9 @@ from ai_tools.tests.fixtures import make_project, make_trace
 from ai_tools.tools.tracing._scope import project_scope_q
 from ai_tools.tools.tracing.explore_trace import ExploreTraceTool
 from ai_tools.tools.web import trace_explorer as explorer
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    evidence_execute_for,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import workspace_context
@@ -163,9 +166,11 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     cm = MagicMock()
     cm.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    # The explorer reads the recording evidence of every served trace; these
+    # traces hold no recording marks, so the evidence read finds no rows.
     monkeypatch.setattr(
-        "tracer.services.simulation_recordings.read_resource_marked_traces",
-        lambda *_args, **_kwargs: set(),
+        "tracer.services.simulation_recordings.evidence_execute",
+        evidence_execute_for({}),
     )
     return reader
 

@@ -32,11 +32,11 @@ from agentcc.contracts.gateway_admin import (
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
+from agentcc.guardrail_collision_merge import merge_colliding_entries
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
     colliding_check_names,
-    gateway_check_action,
 )
 from agentcc.guardrail_settings import (
     ambiguous_check_names,
@@ -417,82 +417,37 @@ def _refuse_colliding_checks(names, refuse):
             raise GuardrailCheckCollision(pairs)
 
 
-_ACTION_RANK = {"block": 2, "warn": 1, "log": 0}
+# Check collision merging delegates to agentcc.guardrail_collision_merge.
 
 
 def _collapse_colliding_checks(
     grouped, default_action, default_threshold, spellings=None
 ):
-    """One wire entry per check; a check named more than once becomes a single
-    entry copied from one of its entries (the strongest action, then the lowest
-    cutoff, then the last one), so a weaker spelling never runs and the rest
-    of the config is still served. Entries of one check can differ in ways one
-    entry cannot hold together (for example different entities), so the merged
-    entry is the best single stand-in, not a union."""
+    """One wire entry per check; a check named more than once is merged field
+    by field according to each field's stricter direction in the gateway. When
+    any field without a defined stricter value or any identity field differs,
+    the strongest-action entry's whole config is kept unchanged."""
     merged: dict[str, Any] = {}
     for name, entries in grouped.items():
         if len(entries) == 1:
             merged[name] = entries[0]
             continue
+        merged_entry, unmerged_fields = merge_colliding_entries(
+            name, entries, default_action, default_threshold
+        )
+        log_kwargs: dict[str, Any] = {
+            "check": name,
+            "spellings": sorted({str(s) for s in (spellings or {}).get(name, [])}),
+            "entries": len(entries),
+        }
+        if unmerged_fields:
+            log_kwargs["unmerged_fields"] = unmerged_fields
         logger.warning(
             "agentcc_org_guardrail_check_entries_merged",
-            check=name,
-            spellings=sorted({str(s) for s in (spellings or {}).get(name, [])}),
-            entries=len(entries),
+            **log_kwargs,
         )
-        merged[name] = _merge_colliding_entries(
-            entries, default_action, default_threshold
-        )
+        merged[name] = merged_entry
     return merged
-
-
-def _effective_threshold(entry, default_threshold):
-    """The cutoff the gateway receives for an entry; a missing or non-numeric
-    value counts as the default of the projection that built the entry."""
-    value = entry.get("confidence_threshold") if isinstance(entry, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default_threshold
-    if not math.isfinite(value):
-        return default_threshold
-    return float(value)
-
-
-def _merge_colliding_entries(entries, default_action, default_threshold):
-    """The one entry that stands for several entries of the same check.
-
-    The check is enabled when any entry is enabled. The entry it is copied
-    from is chosen among the enabled entries, or among all of them when none
-    is enabled: strongest action first (block over warn over log), then the
-    lowest effective confidence threshold (that cutoff fires on more content),
-    then the last one stored. It keeps that entry's own config and threshold,
-    so the check really runs; its enabled flag and action are then set to the
-    merged values.
-    """
-    views = [_collision_view(entry, default_action) for entry in entries]
-    live = [i for i, view in enumerate(views) if view["enabled"]]
-    pool = live or list(range(len(entries)))
-    top = max(_ACTION_RANK[views[i]["action"]] for i in pool)
-    candidates = [i for i in pool if _ACTION_RANK[views[i]["action"]] == top]
-    best = min(
-        candidates,
-        key=lambda i: (_effective_threshold(entries[i], default_threshold), -i),
-    )
-    source = entries[best]
-    merged = dict(source) if isinstance(source, dict) else {}
-    merged["enabled"] = bool(live)
-    merged["action"] = views[best]["action"]
-    return merged
-
-
-def _collision_view(entry, default_action):
-    """The enabled/action an entry contributes when it is merged with others."""
-    view = entry if isinstance(entry, dict) else {}
-    enabled = view.get("enabled", True)
-    action = view.get("action", default_action)
-    return {
-        "enabled": enabled if isinstance(enabled, bool) else True,
-        "action": gateway_check_action(action),
-    }
 
 
 def _transform_guardrails(
@@ -591,10 +546,12 @@ def _transform_guardrails(
                 inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
             _normalize_eval_ids(inner)
             mapped_groups.setdefault(registry_name, []).append(clean_cfg)
-        # A map entry saved with no action runs as log on the gateway, and one
-        # saved with no threshold is sent without one, which the gateway reads
-        # as 0.
-        mapped = _collapse_colliding_checks(mapped_groups, "log", 0.0, mapped_spellings)
+        # A map entry saved with no action runs as log on the gateway. A missing
+        # threshold is omitted on the wire (a static gateway rule keeps its own
+        # cutoff), so pass default_threshold=None to prefer an explicit cutoff.
+        mapped = _collapse_colliding_checks(
+            mapped_groups, "log", None, mapped_spellings
+        )
         if org_id:
             _inject_fi_credentials(mapped, org_id)
         return {**guardrails_data, "checks": mapped}
