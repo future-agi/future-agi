@@ -1,16 +1,25 @@
-import { Box, Chip, Avatar, Typography } from "@mui/material";
-import React, { useCallback, useMemo, useState } from "react";
+import { Box, Avatar, Typography } from "@mui/material";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
+import PageHeader from "src/components/page-header";
 import ApiKeyBar from "./ApiKeyBar";
-import { DataTable, DataTablePagination } from "src/components/data-table";
+// Direct paths: the data-table barrel also re-exports VoiceCallsGrid.
+import DataTable from "src/components/data-table/DataTable";
+import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import Image from "src/components/image";
-import CreateApiKey from "./CreateApiKey";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
+import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
 import stringAvatar from "src/utils/stringAvatar";
+import { ROW_HEIGHT } from "src/theme/sizes";
+
+// The create dialog (and its date picker) loads the first time it is opened,
+// so it is not part of the Keys page's first load.
+const CreateApiKey = lazyWithRetry(() => import("./CreateApiKey"));
 
 export default function DevKeysView() {
   const queryClient = useQueryClient();
@@ -20,6 +29,13 @@ export default function DevKeysView() {
   const [sorting, setSorting] = useState([{ id: "created_at", desc: true }]);
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
+  // Stays true after the first open so the dialog keeps its close transition.
+  const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+
+  const handleCreateClick = useCallback(() => {
+    setCreateApiKeyMounted(true);
+    setOpenCreateApiKey(true);
+  }, []);
 
   const sortBy = sorting[0]?.id || "created_at";
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
@@ -80,24 +96,11 @@ export default function DevKeysView() {
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: 13, minWidth: 0, flex: "0 1 auto" }}
+              sx={{ fontSize: 12, minWidth: 0, flex: "0 1 auto" }}
             >
               {getValue()}
             </Typography>
-            {!row.original.enabled && (
-              <Chip
-                label="Disabled"
-                sx={{
-                  ml: 1,
-                  flexShrink: 0,
-                  height: 22,
-                  fontSize: 11,
-                  borderRadius: "4px",
-                  color: "text.primary",
-                  bgcolor: "background.neutral",
-                }}
-              />
-            )}
+            <KeyStatusChip row={row.original} />
           </Box>
         ),
       },
@@ -115,7 +118,10 @@ export default function DevKeysView() {
         header: "Secret Key",
         meta: { flex: 1 },
         enableSorting: false,
-        cell: ({ getValue }) => <SecretKeyRenderer value={getValue()} />,
+        // The API Key cell already takes focus for the same tooltip.
+        cell: ({ getValue }) => (
+          <SecretKeyRenderer value={getValue()} focusable={false} />
+        ),
       },
       {
         id: "created_by",
@@ -133,11 +139,9 @@ export default function DevKeysView() {
                 sx={{
                   width: 24,
                   height: 24,
-                  color: "pink.500",
-                  bgcolor: "background.neutral",
                 }}
               />
-              <Typography variant="body2" noWrap sx={{ fontSize: 13 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
                 {val}
               </Typography>
             </Box>
@@ -155,11 +159,18 @@ export default function DevKeysView() {
           const date = new Date(val);
           if (isNaN(date.getTime())) return "";
           return (
-            <Typography variant="body2" noWrap sx={{ fontSize: 13 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
               {format(date, "MM-dd-yyyy")}
             </Typography>
           );
         },
+      },
+      {
+        id: "expires_at",
+        accessorKey: "expires_at",
+        header: "Expires",
+        meta: { flex: 1 },
+        cell: ({ row }) => <KeyExpiryStatus row={row.original} />,
       },
       {
         id: "actions",
@@ -188,26 +199,15 @@ export default function DevKeysView() {
         minHeight: 0,
       }}
     >
-      <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-        <Typography
-          color="text.primary"
-          typography="m2"
-          fontWeight="fontWeightSemiBold"
-        >
-          Keys
-        </Typography>
-        <Typography
-          typography="s1"
-          color="text.primary"
-          fontWeight="fontWeightRegular"
-        >
-          Your secret API keys are listed below. These keys are encrypted
-        </Typography>
-      </Box>
+      <PageHeader
+        title="Keys"
+        description="Create and manage API keys to send traces and call Future AGI from your code."
+        sx={{ mb: 0 }}
+      />
       <ApiKeyBar
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
-        handleCreateClick={() => setOpenCreateApiKey(true)}
+        handleCreateClick={handleCreateClick}
       />
       {hasData ? (
         <>
@@ -219,7 +219,7 @@ export default function DevKeysView() {
             sorting={sorting}
             onSortingChange={setSorting}
             getRowId={(row) => row.id}
-            rowHeight={40}
+            rowHeight={ROW_HEIGHT.default}
             emptyMessage="No keys found"
           />
           <DataTablePagination
@@ -269,11 +269,15 @@ export default function DevKeysView() {
           </Box>
         </Box>
       )}
-      <CreateApiKey
-        open={openCreateApiKey}
-        onClose={() => setOpenCreateApiKey(false)}
-        refreshGrid={() => handleRefresh()}
-      />
+      {createApiKeyMounted && (
+        <Suspense fallback={null}>
+          <CreateApiKey
+            open={openCreateApiKey}
+            onClose={() => setOpenCreateApiKey(false)}
+            refreshGrid={() => handleRefresh()}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 }

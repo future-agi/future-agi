@@ -6,6 +6,7 @@ import AlertingMonitoringSection from "./AlertingMonitoringSection";
 
 const mockUpdateMutate = vi.fn();
 let currentTab = "rules";
+let providerHealth = null;
 
 const config = {
   alerting: {
@@ -33,7 +34,7 @@ vi.mock("../context/useGatewayContext", () => ({
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useGatewayConfig: () => ({ data: config, isLoading: false }),
-  useProviderHealth: () => ({ data: null }),
+  useProviderHealth: () => ({ data: providerHealth }),
   useUpdateConfig: () => ({
     mutate: mockUpdateMutate,
     isPending: false,
@@ -49,6 +50,25 @@ vi.mock("../analytics/hooks/useAnalyticsOverview", () => ({
 describe("AlertingMonitoringSection", () => {
   beforeEach(() => {
     mockUpdateMutate.mockClear();
+    providerHealth = null;
+  });
+
+  it("names each provider on the live metrics tab", () => {
+    currentTab = "metrics";
+    // A save without a display name stores the ID as one.
+    providerHealth = {
+      providers: [
+        { name: "groq", display_name: "groq", healthy: true },
+        { name: "my-proxy", display_name: "Team proxy", healthy: false },
+        { name: "my-gateway", display_name: "", healthy: true },
+      ],
+    };
+    render(<AlertingMonitoringSection />);
+
+    expect(screen.getByText("Groq")).toBeInTheDocument();
+    expect(screen.getByText("Team proxy")).toBeInTheDocument();
+    expect(screen.getByText("my-gateway")).toBeInTheDocument();
+    expect(screen.queryByText("groq")).toBeNull();
   });
 
   it("deletes a rule by saving the list without it", async () => {

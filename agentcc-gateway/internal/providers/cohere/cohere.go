@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // Provider implements the Provider interface for the Cohere v2 Chat API.
@@ -86,6 +87,12 @@ func (p *Provider) releaseSemaphore() {
 
 // ChatCompletion sends a non-streaming request to Cohere.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	prepared, policyErr := prepareToolPolicy(req)
+	if policyErr != nil {
+		return nil, policyErr
+	}
+	req = prepared
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, models.ErrGatewayTimeout("cohere: concurrency limit reached")
 	}
@@ -110,16 +117,16 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: reading response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -142,6 +149,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+		prepared, policyErr := prepareToolPolicy(req)
+		if policyErr != nil {
+			errs <- policyErr
+			return
+		}
+		req = prepared
 
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- models.ErrGatewayTimeout("cohere: concurrency limit reached")
@@ -170,11 +183,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		resp, err := p.httpClient.Do(httpReq)
 		if err != nil {
-			if ctx.Err() != nil {
+			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("cohere: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -211,7 +224,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamData(data)
 			if err != nil {
 				slog.Warn("cohere: error parsing stream event",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
@@ -232,7 +245,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if err := scanner.Err(); err != nil {
 			if ctx.Err() == nil {
-				errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: stream read error: %v", err))
+				errs <- common.ReadError(err, 0, "cohere: stream read")
 			}
 		}
 	}()
@@ -245,6 +258,14 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error) {
 	return nil, nil
 }
+
+// EmbeddingModelName is the model CreateEmbedding sends upstream for model:
+// translateEmbeddingRequest drops everything up to the first "/".
+func (p *Provider) EmbeddingModelName(model string) string { return resolveModelName(model) }
+
+// EmbeddingPriceTableName qualifies the wire model for provenance, even when
+// the gateway registers this adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "cohere" }
 
 // CreateEmbedding sends an embedding request to Cohere.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
@@ -270,16 +291,16 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: embed request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: embed request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: reading embed response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading embed response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -317,16 +338,16 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: rerank request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: rerank request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: rerank request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: reading rerank response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading rerank response")
 	}
 
 	if resp.StatusCode != http.StatusOK {

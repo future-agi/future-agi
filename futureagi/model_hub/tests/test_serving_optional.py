@@ -185,11 +185,18 @@ class TestServingAvailable:
         assert requested[0] == "/health"
         assert ("/model/v1/models" in requested) is (routes.get("/health") is None)
 
-    def test_a_failed_client_call_marks_serving_unavailable(self, monkeypatch):
-        """Serving that disappears after a good probe is not retried by every
-        caller until the TTL runs out."""
+    def test_a_failed_client_call_marks_dead_serving_unavailable(self, monkeypatch):
+        """Serving that disappears after a good probe is probed once more when a
+        call fails, then not retried by every caller until the TTL runs out."""
         base = "http://serving-that-died:8080"
-        calls = _counting_probe(monkeypatch, True)
+        verdicts = iter([True, False])
+        calls: list[str] = []
+
+        def probe(base_url):
+            calls.append(base_url)
+            return next(verdicts)
+
+        monkeypatch.setattr(serving_client, "_probe", probe)
         client = ModelServingClient(base_url=base)
 
         with patch.object(
@@ -201,7 +208,7 @@ class TestServingAvailable:
                 client.embed_text("hello")
 
         assert serving_available(base) is False
-        assert calls == [base]
+        assert calls == [base, base]
 
     @pytest.mark.parametrize(
         "call",
@@ -665,3 +672,23 @@ class TestEmbeddingEvalCodeUsesTheConfiguredUrl:
 
         assert result["score"] == 1.0
         assert paths == ["/model/v1/embed"]
+
+
+@pytest.mark.parametrize("model", ["/srv/model", "../model", "a/b/c", "http://x/m"])
+def test_a_hub_provider_never_sends_a_path_or_url_as_its_model(model):
+    client = serving_client.ModelServingClient(base_url="http://serving.test")
+    with patch.object(client.session, "post") as post:
+        with pytest.raises(ValueError, match="Hugging Face model id"):
+            client.get_embeddings(["x"], "huggingface", model, {"api_key": "k"})
+    post.assert_not_called()
+
+
+def test_a_refused_model_reports_the_model_servers_reason():
+    client = serving_client.ModelServingClient(base_url="http://serving.test")
+    refused = Mock(status_code=422, reason="Unprocessable Entity")
+    refused.json.return_value = {
+        "detail": "Hub model size 3000000000 exceeds the 2147483648-byte limit"
+    }
+    with patch.object(client.session, "post", return_value=refused):
+        with pytest.raises(ValueError, match="exceeds the 2147483648-byte limit"):
+            client.get_embeddings(["x"], "huggingface", "owner/big", {})

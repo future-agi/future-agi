@@ -1,5 +1,8 @@
 import { useMemo } from "react";
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
+
+// The list's time range when the user has not picked one, in days.
+export const DEFAULT_TIME_RANGE = "7";
 
 /**
  * UI-only state for the Error Feed.
@@ -18,7 +21,7 @@ export const useErrorFeedStore = create((set, get) => ({
   selectedErrorType: "",
   selectedFixLayer: "",
   selectedSource: "",
-  timeRange: "7",
+  timeRange: DEFAULT_TIME_RANGE,
   sortBy: "lastSeen",
   sortDir: "desc",
   page: 0,
@@ -173,3 +176,17 @@ export const useErrorFeedApiParams = () => {
     pageSize,
   ]);
 };
+
+// Whether the user has narrowed the list, so an empty list means nothing
+// matches rather than no errors. Any time range but the default counts.
+export const selectHasAttributeFilters = (state) =>
+  Boolean(
+    state.searchQuery ||
+      state.selectedEnvironment ||
+      state.selectedStatus ||
+      state.selectedSeverity ||
+      state.selectedErrorType ||
+      state.selectedFixLayer ||
+      state.selectedSource ||
+      state.timeRange !== DEFAULT_TIME_RANGE,
+  );

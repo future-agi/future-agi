@@ -17,9 +17,10 @@ from accounts.serializers.contracts import (
     OrganizationUpdateRequestSerializer,
     OrganizationUpdateResponseSerializer,
 )
+from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import process_post_registration
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import default_organization_name
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
@@ -48,6 +49,10 @@ class OrganizationCreateAPIView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         # Only allow org-less users (membership is source of truth)
@@ -59,13 +64,7 @@ class OrganizationCreateAPIView(APIView):
 
         org_name = (request.validated_data.get("organization_name") or "").strip()
         if not org_name:
-            # Derive from email domain (same logic as first_signup in accounts/utils.py)
-            email_parts = user.email.split("@")
-            domain = email_parts[1] if len(email_parts) > 1 else ""
-            if domain in FREE_EMAIL_DOMAINS:
-                org_name = ""
-            else:
-                org_name = domain.split(".")[0]
+            org_name = default_organization_name(user.email)
 
         with transaction.atomic():
             # 1. Create Organization
@@ -114,19 +113,20 @@ class OrganizationCreateAPIView(APIView):
             )
 
             # 7. Set user config
-            if not user.config:
-                user.config = {}
-            user.config["currentWorkspaceId"] = str(workspace.id)
-            user.config["defaultWorkspaceId"] = str(workspace.id)
-            user.config["selected_organization_id"] = str(organization.id)
-            user.config["currentOrganizationId"] = str(organization.id)
-            user.save(update_fields=["config"])
+            user.update_config(
+                currentWorkspaceId=str(workspace.id),
+                defaultWorkspaceId=str(workspace.id),
+                selected_organization_id=str(organization.id),
+                currentOrganizationId=str(organization.id),
+            )
 
         # 8. Trigger post-registration onboarding.
         # Password is None since the user already has an account — the signup
         # email portion will be a no-op or gracefully skipped.
         try:
-            process_post_registration(str(user.id), None)
+            process_post_registration(
+                str(user.id), None, organization_id=str(organization.id)
+            )
         except Exception:
             logger.exception(
                 "Failed to trigger post-registration onboarding",
@@ -224,6 +224,10 @@ class CreateAdditionalOrganizationView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         org_name = (request.validated_data.get("name") or "").strip()

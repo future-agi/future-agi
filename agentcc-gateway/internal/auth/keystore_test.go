@@ -31,8 +31,8 @@ func TestNewKeyStore_LoadsFromConfig(t *testing.T) {
 	}
 
 	// Both keys should be retrievable by their assigned IDs.
-	a := ks.Get("key_1")
-	b := ks.Get("key_2")
+	a := ks.Get("cfg_1")
+	b := ks.Get("cfg_2")
 	if a == nil || b == nil {
 		t.Fatal("expected both keys to be retrievable by ID")
 	}
@@ -87,7 +87,7 @@ func TestAuthenticate_SetsLastUsedAt(t *testing.T) {
 	cfg := authCfg(config.AuthKeyConfig{Name: "test", Key: "my-secret", Owner: "alice"})
 	ks := NewKeyStore(cfg)
 
-	k := ks.Get("key_1")
+	k := ks.Get("cfg_1")
 	if k.GetLastUsedAt() != nil {
 		t.Fatal("expected LastUsedAt to be nil before authentication")
 	}
@@ -330,6 +330,88 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+func TestUpdateMetadataDoesNotRaceWithAuthenticatedReaders(t *testing.T) {
+	ks := NewKeyStore(authCfg())
+	key, raw := ks.Create("reader", "", nil, nil, map[string]string{"org_id": "first"})
+	var authenticated, readers sync.WaitGroup
+	published := make(chan struct{})
+	for range 4 {
+		authenticated.Add(1)
+		readers.Go(func() {
+			snapshot := ks.Authenticate(raw)
+			authenticated.Done()
+			<-published
+			if snapshot == nil || snapshot.Metadata["org_id"] != "first" {
+				t.Error("authenticated reader lost its original org")
+			}
+		})
+	}
+	authenticated.Wait()
+	for _, org := range []string{"second", "third"} {
+		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": org}); !ok {
+			t.Error("update failed")
+		}
+	}
+	close(published)
+	readers.Wait()
+	if t.Failed() {
+		return
+	}
+
+	// Exercise fresh lookups while publishing more snapshots. Each reader
+	// may see either complete version, but never an absent or partial value.
+	start := make(chan struct{})
+	for range 4 {
+		readers.Go(func() {
+			<-start
+			for range 64 {
+				snapshot := ks.Authenticate(raw)
+				if snapshot == nil || (snapshot.Metadata["org_id"] != "third" && snapshot.Metadata["org_id"] != "fourth") {
+					t.Error("reader did not see a published org")
+					return
+				}
+			}
+		})
+	}
+	close(start)
+	for range 64 {
+		if _, ok := ks.Update(key.ID, nil, nil, nil, nil, map[string]string{"org_id": "fourth"}); !ok {
+			t.Error("update failed")
+		}
+	}
+	readers.Wait()
+}
+
+func TestKeyStoreUpdateKeepsSnapshotAndBalance(t *testing.T) {
+	const raw = "fixture"
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Key: raw, KeyType: "managed", CreditBalance: 1,
+		Metadata: map[string]string{"org_id": "first"}}))
+	prior := ks.Authenticate(raw)
+	updated, ok := ks.Update(prior.ID, nil, nil, nil, nil, map[string]string{"org_id": "second"})
+	if !ok || ks.Get(prior.ID) != updated || ks.Authenticate(raw) != updated {
+		t.Fatal("both indexes must return the updated snapshot")
+	}
+	if prior.Metadata["org_id"] != "first" || updated.Metadata["org_id"] != "second" {
+		t.Error("old and new snapshots must retain their respective orgs")
+	}
+	prior.DeductMicros(1)
+	if updated.BalanceMicros() != 999999 {
+		t.Error("an in-flight deduction must reach the current balance")
+	}
+}
+
+func TestKeyStoreRevokeKeepsPriorSnapshot(t *testing.T) {
+	ks := NewKeyStore(authCfg())
+	prior, raw := ks.Create("reader", "", nil, nil, nil)
+	if !ks.Revoke(prior.ID) || ks.Authenticate(raw) != nil {
+		t.Fatal("revoked key should not authenticate")
+	}
+	current := ks.Lookup(raw)
+	if prior.Status != "active" || current == nil || current.Status != "revoked" || current != ks.Get(prior.ID) {
+		t.Error("revoke must publish a new status without changing the prior snapshot")
+	}
+}
+
 func TestUpdate_NotFound(t *testing.T) {
 	ks := NewKeyStore(authCfg())
 	name := "x"
@@ -417,7 +499,7 @@ func TestExpiresAt_FromConfig(t *testing.T) {
 	})
 	ks := NewKeyStore(cfg)
 
-	k := ks.Get("key_1")
+	k := ks.Get("cfg_1")
 	if k == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -627,9 +709,9 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 		"LoadFromHashes": (*KeyStore).LoadFromHashes,
 	} {
 		t.Run(name, func(t *testing.T) {
-			ks := NewKeyStore(cfg) // the config key is key_1
+			ks := NewKeyStore(cfg) // the config key is cfg_1
 			loaded := load(ks, []SyncedKey{
-				{ID: "key_1", Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
+				{ID: "cfg_1", Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
 				{ID: "key_9", Name: "fine", KeyHash: HashKey("sk-agentcc-fine")},
 				{ID: "key_9", Name: "dup-in-set", KeyHash: HashKey("sk-agentcc-dup")},
 			})
@@ -637,8 +719,8 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 			if loaded != 1 {
 				t.Errorf("loaded = %d, want 1", loaded)
 			}
-			if k := ks.Get("key_1"); k == nil || k.Name != "config-key" {
-				t.Errorf("key_1 = %+v, want the config key untouched", k)
+			if k := ks.Get("cfg_1"); k == nil || k.Name != "config-key" {
+				t.Errorf("cfg_1 = %+v, want the config key untouched", k)
 			}
 			if ks.Authenticate("sk-agentcc-clashing") != nil || ks.Authenticate("sk-agentcc-dup") != nil {
 				t.Error("a key with a clashing ID was loaded")
@@ -651,6 +733,109 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A complete, empty pull clears control-plane keys from both indexes,
+// including an entry present in only one of them, and leaves config.yaml keys
+// alone. The minted key here was added well before the pull started, past the
+// new-key grace, so nothing keeps it.
+func TestApplyCompleteEmptyPull_ClearsBothIndexesAndKeepsConfig(t *testing.T) {
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config-key"}))
+	clock := withFakeClock(ks, 5*time.Second)
+	ks.SyncFromHashes([]SyncedKey{{ID: "key_a", Name: "synced-a", KeyHash: HashKey("sk-agentcc-synced-a")}})
+	_, minted := ks.Create("minted", "", nil, nil, nil)
+	ks.mu.Lock()
+	ks.byID["key_id_only"] = &APIKey{keyUsage: &keyUsage{}, ID: "key_id_only", Status: "active", Source: "sync",
+		KeyHash: HashKey("sk-agentcc-id-only")}
+	ks.byHash[HashKey("sk-agentcc-hash-only")] = &APIKey{keyUsage: &keyUsage{}, ID: "key_hash_only", Status: "active",
+		Source: "sync", KeyHash: HashKey("sk-agentcc-hash-only")}
+	ks.mu.Unlock()
+	clock.advance(time.Minute)
+
+	removed, kept, ok := ks.ApplyCompleteEmptyPull(ks.BeginKeySyncPull())
+	if !ok {
+		t.Fatal("ApplyCompleteEmptyPull: the only pull was not applied")
+	}
+	if removed != 3 || kept != 0 {
+		t.Errorf("ApplyCompleteEmptyPull() removed %d, kept %d; want 3 (synced, minted, ID-only) and 0", removed, kept)
+	}
+
+	ks.mu.RLock()
+	for hash, key := range ks.byHash {
+		if key.Source == "sync" {
+			t.Errorf("hash index still holds synced key %s (%s)", key.ID, hash)
+		}
+	}
+	for id, key := range ks.byID {
+		if key.Source == "sync" {
+			t.Errorf("ID index still holds synced key %s", id)
+		}
+	}
+	ks.mu.RUnlock()
+
+	for _, raw := range []string{"sk-agentcc-synced-a", minted, "sk-agentcc-hash-only"} {
+		if ks.Authenticate(raw) != nil {
+			t.Error("a synced key still authenticates")
+		}
+	}
+	if k := ks.Authenticate("sk-agentcc-config-key"); k == nil || k.Source != "config" || ks.Get(k.ID) != k {
+		t.Fatalf("config key = %+v, want it untouched in both indexes", k)
+	}
+	if n := ks.Count(); n != 1 {
+		t.Errorf("Count() = %d, want only the config key", n)
+	}
+}
+
+// An empty set without the complete marker keeps synced keys while one of them
+// is not revoked. Revoked keys do not count: they cannot authenticate, so
+// clearing them cannot lock anyone out.
+func TestSyncFromHashes_EmptySetGuardIgnoresRevokedKeys(t *testing.T) {
+	cfg := authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config-key"})
+	seed := []SyncedKey{
+		{ID: "key_a", Name: "synced-a", KeyHash: HashKey("sk-agentcc-synced-a")},
+		{ID: "key_b", Name: "synced-b", KeyHash: HashKey("sk-agentcc-synced-b")},
+	}
+
+	t.Run("a key not revoked keeps the set", func(t *testing.T) {
+		ks := NewKeyStore(cfg)
+		ks.SyncFromHashes(seed)
+		ks.Revoke("key_b")
+
+		if loaded := ks.SyncFromHashes(nil); loaded != 0 {
+			t.Errorf("SyncFromHashes(nil) = %d, want 0", loaded)
+		}
+		if k := ks.Authenticate("sk-agentcc-synced-a"); k == nil || k.ID != "key_a" {
+			t.Errorf("key_a = %+v, want it kept", k)
+		}
+		if k := ks.Get("key_b"); k == nil || k.Status != "revoked" {
+			t.Errorf("key_b = %+v, want it kept as revoked", k)
+		}
+		if n := ks.Count(); n != 3 {
+			t.Errorf("Count() = %d, want 3", n)
+		}
+	})
+
+	t.Run("only revoked keys are cleared", func(t *testing.T) {
+		ks := NewKeyStore(cfg)
+		ks.SyncFromHashes(seed)
+		ks.Revoke("key_a")
+		ks.Revoke("key_b")
+
+		ks.SyncFromHashes(nil)
+
+		if ks.Get("key_a") != nil || ks.Get("key_b") != nil {
+			t.Error("revoked synced keys survived an empty set")
+		}
+		if ks.Lookup("sk-agentcc-synced-a") != nil || ks.Lookup("sk-agentcc-synced-b") != nil {
+			t.Error("revoked synced keys are still in the hash index")
+		}
+		if k := ks.Authenticate("sk-agentcc-config-key"); k == nil || k.Source != "config" || ks.Get(k.ID) != k {
+			t.Errorf("config key = %+v, want it untouched in both indexes", k)
+		}
+		if n := ks.Count(); n != 1 {
+			t.Errorf("Count() = %d, want only the config key", n)
+		}
+	})
 }
 
 // ========== Managed Keys & Credits Tests ==========
@@ -707,7 +892,7 @@ func TestAPIKey_BalanceUSD(t *testing.T) {
 		CreditBalance: 5.25,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -727,7 +912,7 @@ func TestAPIKey_DeductMicros(t *testing.T) {
 		CreditBalance: 10.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -752,7 +937,7 @@ func TestAPIKey_AddMicros(t *testing.T) {
 		CreditBalance: 2.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -777,7 +962,7 @@ func TestAPIKey_SetBalanceMicros(t *testing.T) {
 		CreditBalance: 10.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -805,7 +990,7 @@ func TestAPIKey_ConcurrentDeductions(t *testing.T) {
 		CreditBalance: 1.0, // 1_000_000 micros
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -840,7 +1025,7 @@ func TestKeyStore_AddCredits(t *testing.T) {
 		CreditBalance: 5.0,
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -864,7 +1049,7 @@ func TestKeyStore_AddCredits_ByokKey(t *testing.T) {
 		KeyType: "byok",
 	})
 	ks := NewKeyStore(cfg)
-	key := ks.Get("key_1")
+	key := ks.Get("cfg_1")
 	if key == nil {
 		t.Fatal("expected key to exist")
 	}
@@ -902,8 +1087,8 @@ func TestAPIKey_IsManaged(t *testing.T) {
 	)
 	ks := NewKeyStore(cfg)
 
-	managed := ks.Get("key_1")
-	byok := ks.Get("key_2")
+	managed := ks.Get("cfg_1")
+	byok := ks.Get("cfg_2")
 	if managed == nil || byok == nil {
 		t.Fatal("expected both keys to exist")
 	}
@@ -913,5 +1098,18 @@ func TestAPIKey_IsManaged(t *testing.T) {
 	}
 	if byok.IsManaged() {
 		t.Error("expected byok key to return false for IsManaged()")
+	}
+}
+
+func TestAPIKey_ZeroValueUsageReadsAsZero(t *testing.T) {
+	var k APIKey
+	if got := k.BalanceMicros(); got != 0 {
+		t.Errorf("BalanceMicros() = %d, want 0", got)
+	}
+	if got := k.BalanceUSD(); got != 0 {
+		t.Errorf("BalanceUSD() = %v, want 0", got)
+	}
+	if got := k.GetLastUsedAt(); got != nil {
+		t.Errorf("GetLastUsedAt() = %v, want nil", got)
 	}
 }

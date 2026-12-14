@@ -51,9 +51,8 @@ ALL_CATEGORIES = [
     "users",
     "usage",
     "docs",
-    # `agents` holds run_simulation, get_test_execution, list_test_executions and
-    # list_scenarios. Without it here the agent/simulation surface is read-only in
-    # auto mode — a simulation can be built but never executed.
+    # `agents` holds list_agents, get_agent and list_test_executions. Without it
+    # here auto mode cannot browse agents or find earlier runs.
     "agents",
 ]
 
@@ -80,8 +79,9 @@ MODES = {
     },
     "agents": {
         # `agents` as well as `simulation`: the catalog splits the surface across
-        # both groups, and run_simulation lives in `agents`. Listing only
-        # `simulation` left the dedicated agents mode unable to run a test.
+        # both groups, and list_agents, get_agent and list_test_executions live in
+        # `agents`. Listing only `simulation` left the dedicated agents mode unable
+        # to browse agents or find earlier runs.
         "categories": ["context", "simulation", "agents"],
         "description": "Agent testing",
     },

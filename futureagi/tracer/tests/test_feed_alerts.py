@@ -238,7 +238,14 @@ class TestAlertRuleService:
         monkeypatch.setattr(
             rules.CredentialManager, "decrypt", lambda value: {"bot_token": "xoxb-test"}
         )
-        rule = _rule(organization, workspace, user, slack_connection, observe_project)
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            name="Ops & <!channel>",
+        )
         with (
             patch(
                 "integrations.services.slack_service.SlackService.validate_channel",
@@ -257,7 +264,10 @@ class TestAlertRuleService:
             )
 
         assert result == {"sent": True, "slack_ts": "123.456"}
-        assert post.call_args.args[1] == "C0123456789"
+        assert post.call_args.args[1:] == (
+            "C0123456789",
+            "[Test] Error Feed alert: Ops &amp; &lt;!channel&gt;",
+        )
 
 
 def test_rule_serializer_keys_invalid_occurrence_threshold():
@@ -571,6 +581,50 @@ class TestAlertEventPipeline:
             rule=rule, cluster=issue
         )
         assert state.last_event_id == event.id
+
+    def test_occurrence_threshold_fires_once_when_the_count_falls_and_returns(
+        self, organization, workspace, user, observe_project, slack_connection, issue
+    ):
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.OCCURRENCES_CROSSED,
+            trigger_value=100,
+            cooldown_seconds=0,
+        )
+        snapshot = events.issue_snapshot(issue)
+
+        def crossing(key, before, after):
+            return ErrorFeedIssueEvent.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                project=observe_project,
+                cluster=issue,
+                event_kind="issue_changed",
+                source_key=key,
+                before={**snapshot, "occurrences": before},
+                after={**snapshot, "occurrences": after},
+            )
+
+        # 99 -> 100 fires. A re-eval retires a member (99) and assign brings it
+        # back (100): the same threshold must not fire again.
+        for key, before, after in (
+            ("up-1", 99, 100),
+            ("down", 100, 99),
+            ("up-2", 99, 100),
+        ):
+            events._queue_event(crossing(key, before, after))
+
+        assert (
+            ErrorFeedAlertDelivery.no_workspace_objects.filter(rule=rule).count() == 1
+        )
+        state = ErrorFeedAlertIssueState.no_workspace_objects.get(
+            rule=rule, cluster=issue
+        )
+        assert state.occurrences_high_water == 100
 
     def test_delivery_retries_transient_slack_failures_then_sends(
         self,

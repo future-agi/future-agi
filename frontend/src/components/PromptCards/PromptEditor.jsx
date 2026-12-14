@@ -5,7 +5,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import Quill from "quill";
+import Quill from "src/utils/quillHtmlExport";
 import "./PromptCardEditor.css";
 import PropTypes from "prop-types";
 import { Box, useTheme } from "@mui/material";
@@ -210,7 +210,8 @@ const PromptEditor = React.forwardRef(
         .join("")
         .replace(/\n+$/, "");
       if (currentText === newText) return;
-      quill.setContents(defaultValue, "api");
+      // Sync incoming prop silently so Quill does not echo a trailing newline back as an edit.
+      quill.setContents(defaultValue, "silent");
       defaultValueRef.current = defaultValue;
 
       // setContents drops all formatting, so re-apply variable coloring /

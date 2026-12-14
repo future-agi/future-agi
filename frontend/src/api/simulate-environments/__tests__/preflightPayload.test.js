@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { apiPath } from "src/api/contracts/api-surface";
+import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
 import {
   PREFLIGHT_CONNECTOR,
   PROVIDER_TO_CONNECTOR,
   environmentNameFor,
   draftToPreflightPayload,
+  isValidSubfolder,
 } from "../preflightPayload";
 
 const repoDraft = (over = {}) => ({
@@ -27,6 +30,7 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       RETELL_CHAT: "retell_chat",
       LIVEKIT: "livekit",
       PHONE: "phone",
+      CUA_ENDPOINT: "cua_endpoint",
     });
   });
 
@@ -100,6 +104,25 @@ describe("draftToPreflightPayload — repo", () => {
       repoDraft({ visibility: "public", installationId: "123" }),
     ).payload;
     expect("installation_id" in pub.source).toBe(false);
+  });
+
+  it("sends the agent folder as source.subfolder, trimmed of ./ and trailing slashes", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ subfolder: " ./agents/support/ " }));
+    expect(payload.source.subfolder).toBe("agents/support");
+    expect("subfolder" in draftToPreflightPayload(repoDraft({ subfolder: "  " })).payload.source).toBe(false);
+  });
+
+  it.each([
+    ["", true],
+    ["agents/support", true],
+    ["agents/support/", true],
+    ["/agents", false],
+    ["agents/../secrets", false],
+    ["agents/./support", false],
+    ["agents//support", false],
+    ["agents/sup port", false],
+  ])("accepts %j as an agent folder: %s", (value, valid) => {
+    expect(isValidSubfolder(value)).toBe(valid);
   });
 
   it("adds security only when egress yields at least one public domain", () => {
@@ -191,6 +214,38 @@ describe("draftToPreflightPayload — platform", () => {
     });
   });
 
+  it("maps livekit in phone mode to the number and prompt only, always inbound", () => {
+    const { payload } = draftToPreflightPayload(
+      platformDraft({
+        provider: "livekit",
+        agentId: undefined,
+        agentMode: "prompt",
+        prompt: " You handle returns. ",
+        callDirection: "outbound",
+        contact: {
+          mode: "phone",
+          inboundCalls: false,
+          agentSpeaksFirst: true,
+          countryCode: "+1",
+          number: "4155550100",
+        },
+      }),
+    );
+    expect(payload.agent).toStrictEqual({
+      connector: "livekit",
+      mode: "connect_only",
+      config: {
+        phone_number: "+14155550100",
+        target_system_prompt: "You handle returns.",
+        inbound: true,
+        target_speaks_first: true,
+      },
+      secret_refs: {},
+      call_direction: "inbound",
+    });
+    expect(payload.metadata.name).toBe("phone-agent");
+  });
+
   it("skips a livekit draft that has no system prompt", () => {
     const result = draftToPreflightPayload(
       platformDraft({ provider: "livekit", agentId: "returns-agent", prompt: "  " }),
@@ -264,21 +319,29 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it("Vapi in phone mode keeps the toggle's direction (only Others is locked)", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({
-        contact: {
-          mode: "phone",
-          countryCode: "+1",
-          number: "4155550100",
-          inboundCalls: false,
-          agentSpeaksFirst: false,
-        },
-        callDirection: "outbound",
-      }),
-    );
-    expect(payload.agent.config.inbound).toBe(false);
-    expect(payload.agent.call_direction).toBe("outbound");
+  describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
+
+    it.each([
+      ["call direction", { callDirection: "outbound", contact }],
+      ["contact setting", { contact: { ...contact, inboundCalls: false } }],
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
+
+    it("builds an inbound payload for a new phone draft", () => {
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
+      expect(payload.agent).toMatchObject({
+        connector: provider,
+        call_direction: "inbound",
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+      });
+    });
   });
 
   it("skips a provider outside the connector enum", () => {
@@ -303,7 +366,79 @@ describe("draftToPreflightPayload — platform", () => {
   });
 });
 
+describe("code build entry selection", () => {
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])("sends the picked entry of a $kind source as metadata.agent_entry", (source) => {
+    const result = draftToPreflightPayload({ ...source, entry: "agents/billing.py" });
+    expect(result.skipped).toBeUndefined();
+    expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+  });
+
+  it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
+    "leaves agent_entry out of a $kind source with no picked entry",
+    (source) => {
+      const result = draftToPreflightPayload({ ...source, entry: "" });
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata).not.toHaveProperty("agent_entry");
+    },
+  );
+
+  const twoFound = [
+    { name: "support", subfolder: "agents", entry: "agents/support.py" },
+    { name: "billing", subfolder: "agents", entry: "agents/billing.py" },
+  ];
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "sends the picked one of two found agents on a $kind source, not the first",
+    (source) => {
+      const [support, billing] = twoFound;
+      const result = draftToPreflightPayload({
+        ...source,
+        entry: billing.entry,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+      expect(result.payload.metadata.agent_entry).not.toBe(support.entry);
+    },
+  );
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "builds either of two found agents on a $kind source without refusing",
+    (source) => {
+      const sent = twoFound.map((agent) => {
+        const result = draftToPreflightPayload({
+          ...source,
+          entry: agent.entry,
+        });
+        expect(result.skipped).toBeUndefined();
+        return result.payload.metadata.agent_entry;
+      });
+
+      expect(sent).toEqual(["agents/support.py", "agents/billing.py"]);
+    },
+  );
+});
+
 describe("draftToPreflightPayload — upload", () => {
+  it("allows a whole-source upload without an entry selection", () => {
+    const { payload, skipped } = draftToPreflightPayload({
+      kind: "upload",
+      archive_artifact_id: "art_1",
+      entry: "",
+    });
+    expect(skipped).toBeUndefined();
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+  });
+
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",
@@ -391,5 +526,139 @@ describe("draftToPreflightPayload — parallelism ceiling", () => {
 
   it("omits runtime entirely for a single world", () => {
     expect(runtimeFor(1)).toBeUndefined();
+  });
+});
+
+describe("draftToPreflightPayload — observability choice", () => {
+  const uploadDraft = (over = {}) => ({
+    kind: "upload",
+    archive_artifact_id: "5b0c7a7e-2f7e-4c55-9a1f-1f3c2b8d9e10",
+    folderName: "agent",
+    files: [{ name: "agent.py" }],
+    ...over,
+  });
+  const platformDraft = (over = {}) => ({
+    kind: "platform",
+    provider: "vapi",
+    agentId: "asst_1",
+    ...over,
+  });
+
+  it("sends metadata.observability_enabled true for a repo draft that asked for it", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: true }));
+    expect(payload.metadata.observability_enabled).toBe(true);
+  });
+
+  it("sends metadata.observability_enabled true for an upload draft that asked for it", () => {
+    const { payload } = draftToPreflightPayload(uploadDraft({ observabilityEnabled: true }));
+    expect(payload.metadata.observability_enabled).toBe(true);
+  });
+
+  it("sends no key when the repo or upload draft did not ask, or left it unset", () => {
+    [repoDraft, uploadDraft].forEach((make) => {
+      [{ observabilityEnabled: false }, {}].forEach((over) => {
+        const { payload } = draftToPreflightPayload(make(over));
+        expect("observability_enabled" in payload.metadata).toBe(false);
+      });
+    });
+  });
+
+  it("sends no key for any value other than boolean true", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: "true" }));
+    expect("observability_enabled" in payload.metadata).toBe(false);
+  });
+
+  it("a platform draft with observabilityEnabled true sends no key", () => {
+    const { payload } = draftToPreflightPayload(platformDraft({ observabilityEnabled: true }));
+    expect("observability_enabled" in payload.metadata).toBe(false);
+  });
+
+  // The client checks every request body against the generated contract before
+  // sending it outside production; a body it refuses never leaves the browser.
+  describe.each([
+    ["create", "/simulate/api/harness-jobs/"],
+    ["preflight", "/simulate/api/harness-jobs/preflight/"],
+  ])("the %s request contract", (_name, template) => {
+    it.each([
+      ["a repo draft", repoDraft],
+      ["an upload draft", uploadDraft],
+    ])("accepts the body of %s that asked for observability", (_label, make) => {
+      const { payload } = draftToPreflightPayload(make({ observabilityEnabled: true }));
+      expect(payload.metadata).toHaveProperty("observability_enabled", true);
+
+      const result = validateContractedRequestConfig({
+        url: apiPath(template),
+        method: "post",
+        data: payload,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.endpoint).toBeDefined();
+      expect(result.error).toBeUndefined();
+      expect(result.ok).toBe(true);
+    });
+  });
+});
+
+describe("draftToPreflightPayload — cua_endpoint", () => {
+  it("maps remote CUA endpoint drafts for browser and desktop surfaces and enforces https", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "cua_endpoint",
+        endpoint: "http://agent.example.com/turn",
+        surface: "browser",
+      }),
+    ).toEqual({ skipped: "Remote CUA endpoint must use https://" });
+
+    const cuaSecretRef = {
+      manager: "platform-vault",
+      key: "harness-cua_endpoint_token-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    const browser = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      endpoint: "https://agent.customer.example.com/turn",
+      surface: "browser",
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    }).payload;
+    expect(browser.source).toEqual({
+      kind: "remote",
+      endpoint: "https://agent.customer.example.com/turn",
+    });
+    expect(browser.agent).toEqual({
+      connector: "cua_endpoint",
+      config: {},
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    });
+    expect(browser.metadata.surface_works_by).toBe("page");
+    expect(browser.metadata.desktop_environment).toBeUndefined();
+    expect(browser.metadata.name).toBe("agent.customer.example.com");
+
+    const desktop = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      displayName: "Ops Desktop Agent",
+      endpoint: "https://cua.partner-ai.io:8443/v1/turn",
+      surface: "desktop",
+    }).payload;
+    expect(desktop.metadata.name).toBe("Ops Desktop Agent");
+    expect(desktop.metadata.surface_works_by).toBe("screen");
+    expect(desktop.metadata.desktop_environment).toEqual({ width: 1280, height: 800 });
+
+    for (const template of [
+      "/simulate/api/harness-jobs/",
+      "/simulate/api/harness-jobs/preflight/",
+    ]) {
+      for (const candidate of [browser, desktop]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: candidate,
+        });
+        expect(result.skipped).toBeUndefined();
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    }
   });
 });

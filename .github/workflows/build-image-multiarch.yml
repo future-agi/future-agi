@@ -59,6 +59,9 @@ on:
       size-budget-percent: { required: false, type: number, default: 0 }   # max growth over :latest; 0 = off
       standalone-install-total: { required: false, type: boolean, default: false }   # futureagi/standalone only
       verify-command: { required: false, type: string, default: '' }   # sh script run inside each arch's image
+      # Default off: keep the release image scan in report mode until a later
+      # release, after the statement baseline is reviewed.
+      release-image-scan-enforce: { required: false, type: boolean, default: false }
       # GitHub environment of the build and publish jobs. release-images.yml
       # asks for its one review itself and passes production-auto.
       environment: { required: false, type: string, default: production }
@@ -66,6 +69,9 @@ on:
       # single components of a tag this way).
       enabled:     { required: false, type: boolean, default: true }
     outputs:
+      revision:
+        description: Source commit used by both architecture builds
+        value: ${{ jobs.prepare.outputs.revision }}
       digest:
         description: Digest of the published multi-arch manifest
         value: ${{ jobs.publish.outputs.digest }}
@@ -272,6 +278,70 @@ jobs:
           IMAGE: docker.io/${{ inputs.image }}@${{ steps.build.outputs.digest }}
           VERIFY_COMMAND: ${{ inputs.verify-command }}
         run: docker run --rm --entrypoint sh "$IMAGE" -ec "$VERIFY_COMMAND"
+      # Release image scan. Report mode (the default, every image today) never
+      # fails the leg: findings, a scan that cannot run and missing or
+      # unverifiable statements are warnings in the job summary. Enforce mode
+      # is turned on in a later release, after the statement baseline is
+      # reviewed, and fails closed.
+      - name: Check release statements pin
+        id: statement-pin
+        shell: bash
+        continue-on-error: ${{ !inputs.release-image-scan-enforce }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/image_scan.py ]; then
+            echo "pinned=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pinned=$(python3 scripts/image_scan.py pinned --lock deploy/release-statements.lock)
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Set up release statement tools
+        if: steps.statement-pin.outputs.pinned == 'true'
+        uses: ./.github/actions/setup-helm-tools
+        with:
+          cosign: "true"
+          oras: "true"
+        # In report mode the scanner records a tool-install failure as a warning
+        # and reports without statement suppression. Enforce mode fails closed.
+        # setup-helm-tools installs the linux/amd64 ORAS build; arm64 legs need
+        # their own before enforce mode is turned on.
+        continue-on-error: ${{ !inputs.release-image-scan-enforce }}
+      - name: Image scan (linux/${{ matrix.arch }})
+        shell: bash
+        continue-on-error: ${{ !inputs.release-image-scan-enforce }}
+        timeout-minutes: 30
+        env:
+          IMAGE: docker.io/${{ inputs.image }}@${{ steps.build.outputs.digest }}
+          IMAGE_NAME: ${{ inputs.image }}
+          LABEL: ${{ inputs.image }}${{ inputs.tag-suffix }} linux/${{ matrix.arch }}
+          MODE: ${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}
+          OUT: ${{ runner.temp }}/image-scan
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/image_scan.py ]; then
+            if [ "$MODE" = enforce ]; then
+              echo "::error::scripts/image_scan.py is not in this ref; enforce mode cannot scan"
+              exit 2
+            fi
+            echo "::notice::scripts/image_scan.py is not in this ref; image scan skipped"
+            exit 0
+          fi
+          if ! docker pull --quiet "$IMAGE" >/dev/null; then
+            echo "::warning::image pull failed; the scanner will try the registry directly"
+          fi
+          python3 scripts/image_scan.py check \
+            --ref "$IMAGE" --image "$IMAGE_NAME" --label "$LABEL" \
+            --mode "$MODE" --statements-lock deploy/release-statements.lock \
+            --out "$OUT"
+      - name: Upload image scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-scan-${{ inputs.cache-scope }}${{ inputs.tag-suffix }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image-scan/
+          if-no-files-found: warn
+          retention-days: 90
+        continue-on-error: true
       - name: Size budget (linux/${{ matrix.arch }})
         if: inputs.size-budget != 'off'
         shell: bash
@@ -359,6 +429,34 @@ jobs:
           for digest in *; do
             sources+=("${IMAGE}@sha256:${digest}")
           done
+          case "$VERSION" in
+            *-beta.*|*-rc.*)
+              # Recheck here, not only in prepare: an isolated publish rerun
+              # can reuse successful prerequisites after this tag was published.
+              # Buildx dry-run emits the exact candidate bytes plus one newline;
+              # remove only that added newline when hashing (not JSON whitespace).
+              candidate=$(docker buildx imagetools create --dry-run "${sources[@]}" |
+                python3 -c 'import hashlib, sys; raw = sys.stdin.buffer.read(); assert raw.endswith(b"\n"), "missing dry-run manifest"; print("sha256:" + hashlib.sha256(raw[:-1]).hexdigest())')
+              ref="${IMAGE}:${VERSION}${SUFFIX}"
+              if inspection=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1); then
+                existing=$(printf '%s' "$inspection" | jq -er '.digest')
+                [[ "$existing" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::Invalid digest for $ref; refusing to publish."; exit 1; }
+                if [ "$existing" != "$candidate" ]; then
+                  echo "::error::Immutable prerelease $ref already exists with digest $existing; candidate digest $candidate differs. Publish a new beta/rc version; never replace this tag."
+                  exit 1
+                fi
+                echo "$ref already has digest $candidate; no tag is rewritten."
+                exit 0
+              else
+                # Only an exact registry missing-tag result permits creation.
+                # Auth, rate limits, transport failures and unknown errors fail closed.
+                case "$inspection" in
+                  "ERROR: $ref: not found"|"$ref: not found") ;;
+                  *) echo "::error::Cannot establish that $ref is absent; refusing to publish."; exit 1 ;;
+                esac
+              fi
+              ;;
+          esac
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
       - name: Verify every architecture is present
         env:

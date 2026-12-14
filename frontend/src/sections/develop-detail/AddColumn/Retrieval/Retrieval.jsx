@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -182,7 +183,7 @@ export const RetrievalChild = ({
             mb: 2,
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit Retrieval" : "Retrieval"}
           </Typography>
           <IconButton
@@ -192,7 +193,7 @@ export const RetrievalChild = ({
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -287,8 +288,8 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
   });
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(openRetrieval)}
       onClose={onClose}
       variant="persistent"
@@ -297,8 +298,7 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -321,7 +321,7 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

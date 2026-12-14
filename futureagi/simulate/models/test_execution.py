@@ -26,6 +26,8 @@ class TestExecution(BaseModel):
     Model to store test execution results
     """
 
+    __test__ = False
+
     class ExecutionStatus(models.TextChoices):
         PENDING = "pending", "Pending"
         RUNNING = "running", "Running"
@@ -159,6 +161,9 @@ class TestExecution(BaseModel):
                 fields=["status", "picked_up_by_executor"], name="idx_status_executor"
             ),
             models.Index(fields=["run_test_id"], name="idx_testexecution_run_test_id"),
+            models.Index(
+                fields=["run_test", "-created_at"], name="idx_testexec_runtest_created"
+            ),
         ]
 
     def __str__(self):
@@ -194,6 +199,12 @@ class CallExecution(BaseModel):
         FAILED = "failed", "Failed"
         ANALYZING = "analyzing", "Analyzing"
         CANCELLED = "cancelled", "Cancelled"
+
+    class SurfaceMeasurementStatus(models.TextChoices):
+        MEASURED = "measured", "Measured"
+        BOT_CHALLENGE = "bot_challenge", "Bot challenge"
+        PROVIDER_ERROR = "provider_error", "Provider error"
+        AGENT_INDUCED_BLOCK = "agent_induced_block", "Agent-induced block"
 
     # Reuse agent type choices (voice/text) to avoid repeating the same values across models.
     SimulationCallType = AgentTypeChoices
@@ -240,6 +251,14 @@ class CallExecution(BaseModel):
         choices=CallStatus.choices,
         default=CallStatus.PENDING,
         help_text="Current status of the call",
+    )
+
+    surface_measurement_status = models.CharField(
+        max_length=32,
+        choices=SurfaceMeasurementStatus.choices,
+        null=True,
+        blank=True,
+        help_text="Live-web surface measurement status written at hosted artifact ingest.",
     )
 
     started_at = models.DateTimeField(
@@ -513,6 +532,11 @@ class CallExecution(BaseModel):
     RESET_FIELDS = [
         "monitor_call_data",
         "provider_call_data",
+        "error_message",
+        "logs_ingested_at",
+        "logs_summary",
+        "customer_logs_summary",
+        "customer_log_url",
         "service_provider_call_id",
         "customer_call_id",
         "status",
@@ -523,9 +547,13 @@ class CallExecution(BaseModel):
         "recording_url",
         "stereo_recording_url",
         "cost_cents",
+        "customer_cost_cents",
+        "customer_cost_breakdown",
+        "customer_latency_metrics",
         "stt_cost_cents",
         "llm_cost_cents",
         "tts_cost_cents",
+        "storage_cost_cents",
         "vapi_cost_cents",
         "call_summary",
         "ended_reason",
@@ -551,6 +579,7 @@ class CallExecution(BaseModel):
         "ai_interruption_rate",
         "avg_stop_time_after_interruption_ms",
         "conversation_metrics_data",
+        "surface_measurement_status",
     ]
 
     def reset_to_default(self, save: bool = True):
@@ -564,6 +593,11 @@ class CallExecution(BaseModel):
         self.monitor_call_data = None
         # Clear provider-neutral metadata and payloads so reruns re-fetch data
         self.provider_call_data = None
+        self.error_message = None
+        self.logs_ingested_at = None
+        self.logs_summary = None
+        self.customer_logs_summary = None
+        self.customer_log_url = None
         self.service_provider_call_id = None
         self.customer_call_id = None
         self.status = CallExecution.CallStatus.PENDING
@@ -574,6 +608,9 @@ class CallExecution(BaseModel):
         self.recording_url = None
         self.stereo_recording_url = None
         self.cost_cents = None
+        self.customer_cost_cents = None
+        self.customer_cost_breakdown = None
+        self.customer_latency_metrics = None
         self.stt_cost_cents = None
         self.llm_cost_cents = None
         self.tts_cost_cents = None
@@ -603,6 +640,7 @@ class CallExecution(BaseModel):
         self.ai_interruption_rate = None
         self.avg_stop_time_after_interruption_ms = None
         self.conversation_metrics_data = None
+        self.surface_measurement_status = None
 
         if not isinstance(self.call_metadata, dict):
             self.call_metadata = {}
@@ -656,6 +694,9 @@ class CallTranscript(BaseModel):
         SYSTEM = "system", "System"
         TOOL_CALLS = "tool_calls", "Tool Calls"
         TOOL_CALL_RESULT = "tool_call_result", "Tool Call Result"
+        ACTOR = "actor", "Actor"
+        # A scenario's own start message, when no person or actor sent it.
+        TASK = "task", "Task"
         UNKNOWN = "unknown", "Unknown"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -673,7 +714,6 @@ class CallTranscript(BaseModel):
         default=SpeakerRole.UNKNOWN,
         help_text="Role of the speaker (user or assistant)",
     )
-
     content = models.TextField(help_text="Transcript content")
 
     start_time_ms = models.BigIntegerField(
@@ -696,6 +736,23 @@ class CallTranscript(BaseModel):
 
     def __str__(self):
         return f"{self.speaker_role} - {self.content[:50]}..."
+
+
+class CallTranscriptActor(models.Model):
+    """Who spoke an actor's turn in a call transcript; a side table so the transcript table is unchanged."""
+
+    transcript = models.OneToOneField(
+        CallTranscript,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        db_constraint=False,
+        related_name="actor_turn",
+    )
+    speaker_name = models.CharField(max_length=255, blank=True, default="")
+    actor_id = models.CharField(max_length=255, null=True, blank=True)
+
+    class Meta:
+        db_table = "simulate_call_transcript_actor"
 
 
 class CallExecutionSnapshot(BaseModel):
@@ -738,6 +795,8 @@ class CallExecutionSnapshot(BaseModel):
 
     # Cost data
     cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_breakdown = models.JSONField(null=True, blank=True)
     stt_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     llm_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     tts_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))

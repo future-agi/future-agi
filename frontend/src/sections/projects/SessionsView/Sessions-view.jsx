@@ -1,3 +1,4 @@
+import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import {
@@ -32,6 +33,10 @@ import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
 import { getSelectionCountState } from "../LLMTracing/listTotalMetadata";
 import { singleProjectIdFromFilters } from "../LLMTracing/GraphSection/graphFilterUtils";
+import { toBackendFilters } from "../LLMTracing/common";
+import { askLink, insightsReportLink } from "../observeHandoff";
+import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
+import { viewSeed } from "../observeScope";
 
 // Lazy-load graph
 const PrimaryGraph = lazy(
@@ -43,15 +48,22 @@ const AddToQueueDialog = lazy(
 );
 
 const SESSION_BULK_ACTIONS = [
+  // First, and shown to every organization: an environment-only one builds
+  // its tests through its environments, not the legacy Replay.
   {
-    id: "replay",
+    id: EVIDENCE_ACTION_ID,
+    label: EVIDENCE_COPY.action,
+    icon: "solar:test-tube-linear",
+  },
+  {
+    id: REPLAY_ACTION_ID,
     label: "Replay Sessions",
-    icon: "mdi:play-outline",
+    icon: "solar:play-linear",
   },
   {
     id: "annotation-queue",
     label: "Add to annotation queue",
-    icon: "mdi:clipboard-list-outline",
+    icon: "solar:clipboard-list-linear",
   },
 ];
 
@@ -64,7 +76,16 @@ import {
   useSessionsGridStore,
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
-import { REPLAY_TYPES } from "./ReplaySessions/constants";
+import { REPLAY_ACTION_ID, REPLAY_TYPES } from "./ReplaySessions/constants";
+import { withoutReplayForRestrictedOrgs } from "./ReplaySessions/replayAccess";
+import ObserveHandoff from "src/sections/simulate/environments/evidence/ObserveHandoff";
+import {
+  EVIDENCE_ACTION_ID,
+  EVIDENCE_COPY,
+} from "src/sections/simulate/environments/evidence/evidence.constants";
+import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -83,6 +104,7 @@ import {
 } from "../dateRangeDefaults";
 import { useCursorAttributeInventory } from "../LLMTracing/useCursorAttributeInventory";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 
 const getLiveSessionGridApi = (gridRef) => {
@@ -90,43 +112,9 @@ const getLiveSessionGridApi = (gridRef) => {
   return isGridApiLive(api) ? api : null;
 };
 
-// ---------------------------------------------------------------------------
-// Base session filter fields (always available)
-// ---------------------------------------------------------------------------
-const BASE_SESSION_FILTER_FIELDS = [
-  { id: "session_id", name: "Session ID", category: "system", type: "string" },
-  {
-    id: "first_message",
-    name: "First Message",
-    category: "system",
-    type: "string",
-  },
-  {
-    id: "last_message",
-    name: "Last Message",
-    category: "system",
-    type: "string",
-  },
-  { id: "user_id", name: "User ID", category: "system", type: "string" },
-  { id: "duration", name: "Duration", category: "system", type: "number" },
-  { id: "total_cost", name: "Total Cost", category: "system", type: "number" },
-  {
-    id: "total_tokens",
-    name: "Total Tokens",
-    category: "system",
-    type: "number",
-  },
-  {
-    id: "total_traces_count",
-    name: "Total Traces",
-    category: "system",
-    type: "number",
-  },
-];
-
 // Build filter fields dynamically from session columns + base fields
 const buildSessionFilterFields = (sessionColumns) => {
-  const baseIds = new Set(BASE_SESSION_FILTER_FIELDS.map((f) => f.id));
+  const baseIds = new Set(SESSION_FILTER_FIELDS.map((f) => f.id));
   const extra = (sessionColumns || [])
     .filter((col) => !baseIds.has(col.id) && col.name)
     .map((col) => {
@@ -143,7 +131,7 @@ const buildSessionFilterFields = (sessionColumns) => {
         type: col.dataType === "number" ? "number" : "string",
       };
     });
-  return [...BASE_SESSION_FILTER_FIELDS, ...extra];
+  return [...SESSION_FILTER_FIELDS, ...extra];
 };
 
 // Default filter and date range
@@ -177,7 +165,7 @@ export const getDateLabel = (dateFilter) => {
   if (!dates || dates.length < 2)
     return `Past ${DEFAULT_OBSERVE_LIST_DATE_OPTION}`;
   const start = new Date(dates[0]);
-  const end = new Date(dates[1]);
+  const end = getDateRangeDisplayEnd(dates);
   if (isNaN(start.getTime()) || isNaN(end.getTime()))
     return `Past ${DEFAULT_OBSERVE_LIST_DATE_OPTION}`;
   return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
@@ -187,6 +175,15 @@ export const getDateLabel = (dateFilter) => {
 const noopExtraProperties = () => ({});
 
 const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
+  const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
+  const sessionBulkActions = useMemo(
+    () =>
+      withoutReplayForRestrictedOrgs(
+        SESSION_BULK_ACTIONS,
+        restrictSimulateToEnvironments,
+      ),
+    [restrictSimulateToEnvironments],
+  );
   const isUserMode = mode === "user";
   const { currentWorkspaceId } = useWorkspace();
   const { observeId: routeObserveId } = useParams();
@@ -259,8 +256,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const sessionFilterFields = useMemo(
     () =>
       projectFilterField
-        ? [...BASE_SESSION_FILTER_FIELDS, projectFilterField]
-        : BASE_SESSION_FILTER_FIELDS,
+        ? [...SESSION_FILTER_FIELDS, projectFilterField]
+        : SESSION_FILTER_FIELDS,
     [projectFilterField],
   );
   const filterChipLabelMap = useMemo(() => {
@@ -298,6 +295,27 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (!extraFilters.length) return base;
     return [...base, ...extraFilters];
   }, [userScopeFilter, validatedFilters, extraFilters]);
+
+  // --- Instant eval / Insights ---
+  // Both ask about exactly the sessions the grid shows (Session-grid sends
+  // toBackendFilters(finalFilters), date window included).
+  // Both open with the view's date preset and filters, editable there.
+  const sessionViewSeed = useMemo(
+    () =>
+      viewSeed({
+        unit: "sessions",
+        filters: toBackendFilters(finalFilters),
+        dateFilter,
+      }),
+    [finalFilters, dateFilter],
+  );
+  // Evaluate → Ask a question: the Ask page, about the sessions in view.
+  const openAsk = useCallback(() => {
+    navigate(askLink(observeId, sessionViewSeed));
+  }, [observeId, sessionViewSeed, navigate]);
+  const openInsights = useCallback(() => {
+    navigate(insightsReportLink(observeId, sessionViewSeed));
+  }, [observeId, sessionViewSeed, navigate]);
 
   // --- Column visibility ---
   const [updateObj, setUpdateObj] = useState(initialVisibility);
@@ -795,6 +813,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // clicked; reset on select-all clear, project change, or filter change.
   const [sessionFilterSelectionMode, setSessionFilterSelectionMode] =
     useState(false);
+  // The environment test's hand-off, anchored on the bulk action.
+  const [evidenceAnchor, setEvidenceAnchor] = useState(null);
+  const { canEdit: canAddScenarios } = useSimulationAccess();
+  // Any selection goes, select-all included: drafting runs 20 at a time.
+  const bulkActions = useMemo(() => {
+    let disabledReason = null;
+    if (!observeId) disabledReason = EVIDENCE_COPY.actionNoProject;
+    else if (!canAddScenarios) disabledReason = HANDOFF_COPY.viewer;
+    return sessionBulkActions.map((one) =>
+      one.id === EVIDENCE_ACTION_ID
+        ? { ...one, disabled: Boolean(disabledReason), disabledReason }
+        : one,
+    );
+  }, [sessionBulkActions, observeId, canAddScenarios]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -807,7 +839,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
   const handleBulkAction = useCallback(
     (action, event) => {
-      if (action === "replay") {
+      if (action === EVIDENCE_ACTION_ID) {
+        setEvidenceAnchor(event?.currentTarget || null);
+      } else if (action === REPLAY_ACTION_ID) {
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
@@ -1099,11 +1133,33 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           });
         }}
         onBulkAction={handleBulkAction}
-        bulkActions={SESSION_BULK_ACTIONS}
+        bulkActions={bulkActions}
         onAddEvals={handleAddEvals}
         onAddCustomColumn={() => setOpenCustomColumn(true)}
+        onInstantEval={observeId ? openAsk : undefined}
+        onInsights={observeId ? openInsights : undefined}
       />
 
+      {evidenceAnchor ? (
+        // Header select-all inverts toggledNodes into the rows left out, so
+        // it travels as the grid's filter, as the queue's filter mode does.
+        <ObserveHandoff
+          anchorEl={evidenceAnchor}
+          onClose={() => setEvidenceAnchor(null)}
+          projectId={observeId}
+          kind="session"
+          {...(selectAll || sessionFilterSelectionMode
+            ? {
+                selection: observeSelection(
+                  "session",
+                  observeId,
+                  toBackendFilters(finalFilters),
+                  (toggledNodes || []).filter(Boolean),
+                ),
+              }
+            : { ids: (toggledNodes || []).filter(Boolean) })}
+        />
+      ) : null}
       <Suspense fallback={null}>
         <AddToQueueDialog
           anchorEl={queueAnchorEl}

@@ -21,7 +21,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     ApiTextErrorResponseSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -29,7 +29,14 @@ logger = structlog.get_logger(__name__)
 
 
 def accessible_persona_queryset(request):
-    """Return personas visible from the active organization/workspace context."""
+    """Return personas visible from the active organization/workspace context.
+
+    A request with no workspace for a caller below organization Admin sees
+    none, as the viewset mixin answers.
+    """
+    if reads_no_workspace_rows(request):
+        return Persona.no_workspace_objects.none()
+
     user = request.user
     organization = getattr(request, "organization", None) or user.organization
 
@@ -367,6 +374,9 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         if workspace:
             queryset = queryset.filter(workspace=workspace)
+        elif reads_no_workspace_rows(request):
+            # Every workspace's personas only for an organization Admin or Owner.
+            queryset = queryset.none()
 
         serializer = PersonaListSerializer(queryset, many=True)
         return self._gm.success_response(serializer.data)
@@ -486,9 +496,9 @@ class PersonaDuplicateView(APIView):
     )
     def post(self, request, persona_id):
         """Duplicate a persona by ID"""
-        source_persona = accessible_persona_queryset(request).filter(
-            id=persona_id
-        ).first()
+        source_persona = (
+            accessible_persona_queryset(request).filter(id=persona_id).first()
+        )
         if not source_persona:
             return self._gm.bad_request("Persona not found")
 

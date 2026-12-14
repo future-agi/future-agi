@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
@@ -257,7 +258,7 @@ export const AddColumnApiCallChild = ({
             mb: 2,
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit API Call" : "Add API Call"}
           </Typography>
           <IconButton
@@ -267,7 +268,7 @@ export const AddColumnApiCallChild = ({
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -326,7 +327,7 @@ export const AddColumnApiCallChild = ({
           />
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={700} fontSize="12px">
+              <Typography fontWeight={600} fontSize="12px">
                 Params
               </Typography>
             </AccordionSummary>
@@ -341,7 +342,7 @@ export const AddColumnApiCallChild = ({
           </Accordion>
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={700} fontSize="12px">
+              <Typography fontWeight={600} fontSize="12px">
                 Headers
               </Typography>
             </AccordionSummary>
@@ -356,7 +357,7 @@ export const AddColumnApiCallChild = ({
           </Accordion>
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={700} fontSize="12px">
+              <Typography fontWeight={600} fontSize="12px">
                 Request Body
               </Typography>
             </AccordionSummary>
@@ -435,10 +436,9 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
       ? transformDynamicColumnConfig("api_call", columnConfig, allColumns)
       : initialData;
   }, [columnConfig, allColumns, initialData]);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openAddColumnApiCall}
       onClose={onClose}
       variant="persistent"
@@ -447,8 +447,7 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 1300,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -471,7 +470,7 @@ const AddColumnApiCall = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1,5 +1,5 @@
-from datetime import timedelta
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -156,13 +156,43 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
     assert "expired" in expired.data["detail"]
 
 
-@pytest.mark.django_db
-def test_dashboard_shared_link_resolves_dashboard_detail_payload(
-    api_client,
-    auth_client,
-    workspace,
-    user,
-):
+SHARED_DASHBOARD_KEYS = {"name", "description", "widget_count", "widgets"}
+SHARED_WIDGET_KEYS = {
+    "id",
+    "name",
+    "description",
+    "width",
+    "height",
+    "chart_config",
+    "query_config",
+}
+SHARED_METRIC_KEYS = {"display_name", "aggregation"}
+
+
+def _share_dashboard(client, dashboard, access_type="public", emails=None):
+    data = {
+        "resource_type": "dashboard",
+        "resource_id": str(dashboard.id),
+        "access_type": access_type,
+    }
+    if emails is not None:
+        data["emails"] = emails
+    return client.post("/tracer/shared-links/", data=data, format="json")
+
+
+def _assert_shared_dashboard_keys(data):
+    assert set(data) == SHARED_DASHBOARD_KEYS
+    for widget in data["widgets"]:
+        assert set(widget) == SHARED_WIDGET_KEYS
+        assert set(widget["chart_config"]) == {"chart_type"}
+        assert set(widget["query_config"]) == {"metrics", "time_range"}
+        assert set(widget["query_config"]["time_range"]) == {"preset"}
+        for metric in widget["query_config"]["metrics"]:
+            assert set(metric) == SHARED_METRIC_KEYS
+
+
+@pytest.fixture
+def rich_dashboard(workspace, user):
     dashboard = Dashboard.objects.create(
         workspace=workspace,
         name="Shared dashboard",
@@ -170,43 +200,307 @@ def test_dashboard_shared_link_resolves_dashboard_detail_payload(
         created_by=user,
         updated_by=user,
     )
-    widget = DashboardWidget.objects.create(
+    latency = DashboardWidget.objects.create(
         dashboard=dashboard,
         name="Latency widget",
+        description="p95 latency",
         position=0,
         width=6,
         height=4,
         query_config={
+            "workflow": "observe",
+            "project_ids": [str(uuid.uuid4())],
             "time_range": {"preset": "7D"},
-            "metrics": [{"name": "latency", "type": "system_metric"}],
+            "granularity": "day",
+            "metrics": [
+                {
+                    "id": "m0",
+                    "name": "latency",
+                    "display_name": "Latency",
+                    "type": "system_metric",
+                    "aggregation": "p95",
+                    "filters": [{"column_id": "user_id"}],
+                },
+                {
+                    "id": str(uuid.uuid4()),
+                    "name": "Reviewer verdict",
+                    "type": "annotation_metric",
+                    "label_id": str(uuid.uuid4()),
+                    "aggregation": "count",
+                },
+            ],
+            "filters": [{"column_id": "customer_email"}],
+            "breakdowns": [{"name": "customer.attr", "type": "custom_attribute"}],
         },
-        chart_config={"chart_type": "line"},
+        chart_config={"chart_type": "line", "visible_series": ["a"]},
         created_by=user,
     )
-
-    response = auth_client.post(
-        "/tracer/shared-links/",
-        data={
-            "resource_type": "dashboard",
-            "resource_id": str(dashboard.id),
-            "access_type": "public",
+    cost = DashboardWidget.objects.create(
+        dashboard=dashboard,
+        name="Cost widget",
+        position=1,
+        width=12,
+        height=3,
+        query_config={
+            "timeRange": {"preset": "30D"},
+            "metrics": [{"displayName": "Cost", "aggregation": "sum"}],
         },
-        format="json",
+        chart_config={"chart_type": "metric"},
+        created_by=user,
     )
-    assert response.status_code == status.HTTP_201_CREATED
-    link = response.json()["result"]
+    DashboardWidget.objects.create(
+        dashboard=dashboard,
+        name="Deleted widget",
+        position=2,
+        deleted=True,
+        created_by=user,
+    )
+    return dashboard, latency, cost
 
-    resolved = api_client.get(f"/tracer/shared/{link['token']}/")
+
+def _expected_rich_dashboard(latency, cost):
+    return {
+        "name": "Shared dashboard",
+        "description": "Dashboard resolved through a share token",
+        "widget_count": 2,
+        "widgets": [
+            {
+                "id": str(latency.id),
+                "name": "Latency widget",
+                "description": "p95 latency",
+                "width": 6,
+                "height": 4,
+                "chart_config": {"chart_type": "line"},
+                "query_config": {
+                    "metrics": [
+                        {"display_name": "Latency", "aggregation": "p95"},
+                        {"display_name": "Metric", "aggregation": "count"},
+                    ],
+                    "time_range": {"preset": "7D"},
+                },
+            },
+            {
+                "id": str(cost.id),
+                "name": "Cost widget",
+                "description": "",
+                "width": 12,
+                "height": 3,
+                "chart_config": {"chart_type": "metric"},
+                "query_config": {
+                    "metrics": [{"display_name": "Cost", "aggregation": "sum"}],
+                    "time_range": {"preset": "30D"},
+                },
+            },
+        ],
+    }
+
+
+@pytest.mark.django_db
+def test_public_dashboard_link_returns_only_the_fields_the_shared_page_renders(
+    api_client,
+    auth_client,
+    rich_dashboard,
+):
+    dashboard, latency, cost = rich_dashboard
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    token = response.json()["result"]["token"]
+
+    resolved = api_client.get(f"/tracer/shared/{token}/")
     assert resolved.status_code == status.HTTP_200_OK
     payload = resolved.json()
     assert payload["resource_type"] == "dashboard"
     assert payload["resource_id"] == str(dashboard.id)
-    assert payload["data"]["id"] == str(dashboard.id)
-    assert payload["data"]["name"] == dashboard.name
-    assert payload["data"]["description"] == dashboard.description
-    assert payload["data"]["widget_count"] == 1
-    assert payload["data"]["widgets"][0]["id"] == str(widget.id)
-    assert payload["data"]["widgets"][0]["chart_config"]["chart_type"] == "line"
+    _assert_shared_dashboard_keys(payload["data"])
+    assert payload["data"] == _expected_rich_dashboard(latency, cost)
+
+    # The in-app API keeps its full contract; only the share link is trimmed.
+    in_app = auth_client.get(f"/tracer/dashboard/{dashboard.id}/")
+    assert in_app.status_code == status.HTTP_200_OK
+    in_app_widget = in_app.json()["result"]["widgets"][0]
+    assert "project_ids" in in_app_widget["query_config"]
+
+
+@pytest.mark.django_db
+def test_restricted_dashboard_link_enforces_acl_and_returns_the_same_fields(
+    api_client,
+    auth_client,
+    organization,
+    rich_dashboard,
+):
+    dashboard, latency, cost = rich_dashboard
+    response = _share_dashboard(
+        auth_client,
+        dashboard,
+        access_type="restricted",
+        emails=["dashboard-viewer@example.com"],
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+    token = response.json()["result"]["token"]
+
+    anonymous = api_client.get(f"/tracer/shared/{token}/")
+    assert anonymous.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "data" not in anonymous.json()
+
+    outsider = User.objects.create_user(
+        email="dashboard-outsider@example.com",
+        password="testpassword123",
+        name="Not On The List",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=outsider)
+    forbidden = api_client.get(f"/tracer/shared/{token}/")
+    assert forbidden.status_code == status.HTTP_403_FORBIDDEN
+    assert "data" not in forbidden.json()
+
+    viewer = User.objects.create_user(
+        email="dashboard-viewer@example.com",
+        password="testpassword123",
+        name="On The List",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=viewer)
+    allowed = api_client.get(f"/tracer/shared/{token}/")
+    creator = auth_client.get(f"/tracer/shared/{token}/")
+
+    assert allowed.status_code == status.HTTP_200_OK
+    assert creator.status_code == status.HTTP_200_OK
+    for resolved in (allowed, creator):
+        data = resolved.json()["data"]
+        _assert_shared_dashboard_keys(data)
+        assert data == _expected_rich_dashboard(latency, cost)
+
+
+@pytest.mark.django_db
+def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
+    api_client,
+    auth_client,
+    workspace,
+    user,
+):
+    dashboard = Dashboard.objects.create(
+        workspace=workspace, name="Legacy dashboard", created_by=user
+    )
+    scalar_configs = DashboardWidget.objects.create(
+        dashboard=dashboard,
+        name="Scalar configs",
+        position=0,
+        query_config="not-an-object",
+        chart_config=["line"],
+    )
+    bad_values = DashboardWidget.objects.create(
+        dashboard=dashboard,
+        name="Bad values",
+        position=1,
+        query_config={
+            "time_range": {"preset": {"nested": "value"}},
+            "metrics": [
+                "latency",
+                None,
+                42,
+                ["nested"],
+                {"aggregation": "avg"},
+                {"display_name": {"nested": "value"}, "name": "tokens"},
+                {"name": "errors", "aggregation": "not_an_aggregation"},
+            ],
+        },
+        chart_config={"chart_type": "not_a_chart"},
+    )
+    not_a_list = DashboardWidget.objects.create(
+        dashboard=dashboard,
+        name="Metrics not a list",
+        position=2,
+        query_config={"metrics": {"name": "x"}, "time_range": "7D"},
+        chart_config={},
+    )
+
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
+
+    assert resolved.status_code == status.HTTP_200_OK
+    data = resolved.json()["data"]
+    _assert_shared_dashboard_keys(data)
+    assert data["widget_count"] == 3
+    empty_query = {"metrics": [], "time_range": {"preset": None}}
+    assert [
+        (w["id"], w["chart_config"], w["query_config"]) for w in data["widgets"]
+    ] == [
+        (str(scalar_configs.id), {"chart_type": None}, empty_query),
+        (
+            str(bad_values.id),
+            {"chart_type": None},
+            {
+                "metrics": [
+                    {"display_name": "Metric", "aggregation": "avg"},
+                    {"display_name": "tokens", "aggregation": None},
+                    {"display_name": "errors", "aggregation": None},
+                ],
+                "time_range": {"preset": None},
+            },
+        ),
+        (str(not_a_list.id), {"chart_type": None}, empty_query),
+    ]
+
+
+def _shared_metric(metric):
+    from tracer.views.shared_link import _serialize_shared_dashboard_metric
+
+    return _serialize_shared_dashboard_metric(metric)
+
+
+def test_shared_metric_system_metric_falls_back_to_its_name():
+    shared = _shared_metric(
+        {"type": "system_metric", "name": "latency", "aggregation": "avg"}
+    )
+    assert shared == {"display_name": "latency", "aggregation": "avg"}
+
+
+def test_shared_metric_eval_metric_keeps_its_display_name():
+    shared = _shared_metric(
+        {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "display_name": "Toxicity",
+            "aggregation": "avg",
+        }
+    )
+    assert shared["display_name"] == "Toxicity"
+
+
+@pytest.mark.parametrize("display_name", [None, "", "   "])
+def test_shared_metric_eval_metric_without_usable_name_is_labelled_metric(
+    display_name,
+):
+    metric = {"type": "eval_metric", "name": str(uuid.uuid4()), "aggregation": "avg"}
+    if display_name is not None:
+        metric["display_name"] = display_name
+    assert _shared_metric(metric) == {"display_name": "Metric", "aggregation": "avg"}
+
+
+def test_shared_metric_custom_column_with_uuid_name_is_labelled_metric():
+    shared = _shared_metric(
+        {"type": "custom_column", "name": str(uuid.uuid4()), "aggregation": "sum"}
+    )
+    assert shared == {"display_name": "Metric", "aggregation": "sum"}
+
+
+def test_shared_metric_non_system_name_is_never_used_as_the_label():
+    shared = _shared_metric({"type": "custom_column", "name": "revenue"})
+    assert shared["display_name"] == "Metric"
+
+
+@pytest.mark.parametrize("key", ["display_name", "displayName"])
+def test_shared_metric_uuid_shaped_display_name_is_labelled_metric(key):
+    shared = _shared_metric({"type": "eval_metric", key: str(uuid.uuid4())})
+    assert shared["display_name"] == "Metric"
+
+
+def test_shared_metric_system_metric_with_uuid_name_is_labelled_metric():
+    shared = _shared_metric({"type": "system_metric", "name": str(uuid.uuid4())})
+    assert shared["display_name"] == "Metric"
 
 
 @pytest.mark.django_db
@@ -974,3 +1268,674 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
     assert SharedLink.objects.filter(id=link["id"]).exists()
     recovered = api_client.get(f"/tracer/shared/{link['token']}/")
     assert recovered.status_code == status.HTTP_200_OK
+
+
+@pytest.fixture
+def error_feed_licensed():
+    from unittest.mock import patch
+
+    with patch("tfc.ee_gating.check_ee_feature", return_value=None) as gate:
+        yield gate
+
+
+@pytest.fixture
+def error_issue_project(db, organization, workspace):
+    return Project.objects.create(
+        name=f"Error Feed Share Project {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+def _make_error_issue(project, cluster_id="E-SHARE01", **extra):
+    from tracer.models.trace_error_analysis import (
+        ErrorClusterTraces,
+        TraceErrorGroup,
+    )
+
+    now = timezone.now()
+    group = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id=cluster_id,
+        target_type="error_feed",
+        source="eval",
+        error_type="Refund Policy Check",
+        issue_group="Refund Policy Check",
+        title="Agent promises refunds outside the policy window",
+        first_seen=now - timedelta(days=2),
+        last_seen=now,
+        total_events=2,
+        unique_traces=2,
+        **extra,
+    )
+    for _ in range(2):
+        ErrorClusterTraces.objects.create(cluster=group, trace_id=str(uuid.uuid4()))
+    return group
+
+
+@pytest.fixture
+def error_issue(error_issue_project):
+    return _make_error_issue(error_issue_project)
+
+
+def _share_error_issue(client, cluster_id, access_type="public", emails=None):
+    data = {
+        "resource_type": "error_feed_issue",
+        "resource_id": cluster_id,
+        "access_type": access_type,
+    }
+    if emails is not None:
+        data["emails"] = emails
+    return client.post("/tracer/shared-links/", data=data, format="json")
+
+
+@pytest.mark.django_db
+def test_error_issue_shared_link_resolves_issue_payload(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    response = _share_error_issue(auth_client, error_issue.cluster_id)
+    assert response.status_code == status.HTTP_201_CREATED, response.json()
+    link = response.json()["result"]
+    assert link["resource_type"] == "error_feed_issue"
+    assert link["resource_id"] == "E-SHARE01"
+
+    resolved = api_client.get(f"/tracer/shared/{link['token']}/")
+    assert resolved.status_code == status.HTTP_200_OK, resolved.json()
+    payload = resolved.json()
+    assert payload["resource_type"] == "error_feed_issue"
+    data = payload["data"]
+    assert data["issue"]["row"]["cluster_id"] == "E-SHARE01"
+    assert (
+        data["issue"]["row"]["error"]["name"]
+        == "Agent promises refunds outside the policy window"
+    )
+    for key in ("overview", "traces", "trends", "sidebar"):
+        assert key in data, key
+    assert data["traces"]["total"] == 2
+
+
+@pytest.mark.django_db
+def test_error_issue_shared_payload_keeps_assignees_and_linear(
+    api_client, auth_client, user, error_issue_project, error_feed_licensed
+):
+    _make_error_issue(
+        error_issue_project,
+        assignee=user,
+        external_issue_url="https://linear.app/acme/issue/TH-1",
+        external_issue_id="TH-1",
+    )
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+
+    row = api_client.get(f"/tracer/shared/{token}/").json()["data"]["issue"]["row"]
+    assert row["assignees"] == [user.email]
+    assert row["external_issue_url"] == "https://linear.app/acme/issue/TH-1"
+
+
+@pytest.mark.django_db
+def test_restricted_error_issue_link_enforces_acl(
+    api_client, auth_client, organization, error_issue, error_feed_licensed
+):
+    response = _share_error_issue(
+        auth_client,
+        error_issue.cluster_id,
+        access_type="restricted",
+        emails=["issue-viewer@example.com"],
+    )
+    token = response.json()["result"]["token"]
+
+    assert api_client.get(f"/tracer/shared/{token}/").status_code == 401
+
+    outsider = User.objects.create_user(
+        email="issue-outsider@example.com",
+        password="testpassword123",
+        name="Not On The List",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=outsider)
+    assert api_client.get(f"/tracer/shared/{token}/").status_code == 403
+
+    viewer = User.objects.create_user(
+        email="issue-viewer@example.com",
+        password="testpassword123",
+        name="On The List",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=viewer)
+    allowed = api_client.get(f"/tracer/shared/{token}/")
+    assert allowed.status_code == status.HTTP_200_OK
+    assert allowed.json()["data"]["issue"]["row"]["cluster_id"] == "E-SHARE01"
+
+
+@pytest.mark.django_db
+def test_error_issue_share_rejects_out_of_scope_cluster(
+    auth_client, user, organization, error_feed_licensed
+):
+    from accounts.models.organization import Organization
+
+    other_org = Organization.objects.create(name="Other Feed Org")
+    other_workspace = Workspace.no_workspace_objects.create(
+        name=f"Other Feed Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_default=True,
+        created_by=user,
+    )
+    other_project = Project.no_workspace_objects.create(
+        name="Other Feed Project",
+        organization=other_org,
+        workspace=other_workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    _make_error_issue(other_project, cluster_id="E-FOREIGN")
+
+    response = _share_error_issue(auth_client, "E-FOREIGN")
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    missing = _share_error_issue(auth_client, "E-NOPE")
+    assert missing.status_code == status.HTTP_404_NOT_FOUND
+    assert not SharedLink.no_workspace_objects.filter(
+        resource_type="error_feed_issue"
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_error_issue_link_follows_merge_redirect(
+    api_client, auth_client, error_issue_project, error_issue, error_feed_licensed
+):
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    survivor = _make_error_issue(error_issue_project, cluster_id="E-SHARE02")
+    error_issue.deleted = True
+    error_issue.redirect_to = survivor
+    error_issue.save(update_fields=["deleted", "redirect_to"])
+
+    resolved = api_client.get(f"/tracer/shared/{token}/")
+    assert resolved.status_code == status.HTTP_200_OK, resolved.json()
+    assert resolved.json()["data"]["issue"]["row"]["cluster_id"] == "E-SHARE02"
+
+
+@pytest.mark.django_db
+def test_error_issue_link_resolves_for_viewer_in_other_workspace(
+    auth_client, user, error_issue, error_feed_licensed
+):
+    from accounts.models.organization import Organization
+    from conftest import WorkspaceAwareAPIClient
+
+    token = _share_error_issue(
+        auth_client,
+        error_issue.cluster_id,
+        access_type="restricted",
+        emails=["feed-other-org@example.com"],
+    ).json()["result"]["token"]
+
+    other_org = Organization.objects.create(name="Feed Viewer Org")
+    viewer = User.objects.create_user(
+        email="feed-other-org@example.com",
+        password="testpassword123",
+        name="Other Org Viewer",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    viewer_workspace = Workspace.no_workspace_objects.create(
+        name=f"Feed Viewer Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=viewer,
+    )
+    viewer_client = WorkspaceAwareAPIClient()
+    viewer_client.force_authenticate(user=viewer)
+    viewer_client.set_workspace(viewer_workspace)
+    try:
+        resolved = viewer_client.get(f"/tracer/shared/{token}/")
+    finally:
+        viewer_client.stop_workspace_injection()
+
+    assert resolved.status_code == status.HTTP_200_OK, resolved.json()
+    assert resolved.json()["data"]["issue"]["row"]["cluster_id"] == "E-SHARE01"
+
+
+@pytest.mark.django_db
+def test_error_issue_link_404_when_sharer_unlicensed(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from tfc.ee_gating import FeatureUnavailable
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    error_feed_licensed.side_effect = FeatureUnavailable("error_feed")
+
+    resolved = api_client.get(f"/tracer/shared/{token}/")
+    assert resolved.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_error_issue_link_404_after_cluster_deleted(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    error_issue.deleted = True
+    error_issue.save(update_fields=["deleted"])
+
+    resolved = api_client.get(f"/tracer/shared/{token}/")
+    assert resolved.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_error_issue_link_still_resolves_when_a_tab_fails(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from unittest.mock import patch
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    with patch(
+        "tracer.utils.feed.get_overview_tab", side_effect=RuntimeError("ch down")
+    ):
+        resolved = api_client.get(f"/tracer/shared/{token}/")
+
+    assert resolved.status_code == status.HTTP_200_OK, resolved.json()
+    data = resolved.json()["data"]
+    assert data["issue"]["row"]["cluster_id"] == "E-SHARE01"
+    assert data["overview"] is None
+    assert data["traces"]["total"] == 2
+
+
+def _member_trace_id(group):
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    return str(
+        ErrorClusterTraces.objects.filter(cluster=group)
+        .order_by("created_at")
+        .first()
+        .trace_id
+    )
+
+
+@pytest.fixture
+def fake_trace_detail():
+    from unittest.mock import patch
+
+    def _detail(view, request, trace_id, analytics, *, project_id=None, **_):
+        return {"trace": {"id": str(trace_id), "project_id": project_id}}
+
+    with patch(
+        "tracer.services.clickhouse.v2.query_builders.trace_detail."
+        "retrieve_trace_detail_ch",
+        side_effect=_detail,
+    ) as fake:
+        yield fake
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_returns_trace_detail_for_member_trace(
+    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
+):
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    trace_id = _member_trace_id(error_issue)
+
+    response = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert result["trace"]["id"] == trace_id
+    assert result["trace"]["project_id"] == str(error_issue.project_id)
+    scoped_request = fake_trace_detail.call_args.args[1]
+    assert scoped_request.organization == error_issue.project.organization
+    assert fake_trace_detail.call_args.kwargs["cluster_id"] == "E-SHARE01"
+    assert fake_trace_detail.call_args.kwargs["restrict_to_cluster"] is True
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_filters_unrelated_issues_from_response(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from unittest.mock import patch
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    trace_id = _member_trace_id(error_issue)
+
+    def _detail_with_multiple_issues(
+        view, request, tid, analytics, *, project_id=None, **_
+    ):
+        return {
+            "trace": {"id": str(tid), "project_id": project_id},
+            "issues": [
+                {"cluster_id": "E-OTHER", "title": "Private issue"},
+                {"cluster_id": "E-SHARE01", "title": "Shared issue"},
+            ],
+            "active_cluster_id": "E-OTHER",
+        }
+
+    with patch(
+        "tracer.services.clickhouse.v2.query_builders.trace_detail."
+        "retrieve_trace_detail_ch",
+        side_effect=_detail_with_multiple_issues,
+    ):
+        response = api_client.get(
+            f"/tracer/shared/{token}/traces/{trace_id}/",
+            {"cluster_id": "E-OTHER"},
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert [item["cluster_id"] for item in result["issues"]] == ["E-SHARE01"]
+    assert result["active_cluster_id"] == "E-SHARE01"
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_404_for_trace_outside_cluster(
+    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
+):
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+
+    response = api_client.get(f"/tracer/shared/{token}/traces/{uuid.uuid4()}/")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    fake_trace_detail.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_enforces_restricted_acl(
+    api_client,
+    auth_client,
+    organization,
+    error_issue,
+    error_feed_licensed,
+    fake_trace_detail,
+):
+    token = _share_error_issue(
+        auth_client,
+        "E-SHARE01",
+        access_type="restricted",
+        emails=["trace-viewer@example.com"],
+    ).json()["result"]["token"]
+    url = f"/tracer/shared/{token}/traces/{_member_trace_id(error_issue)}/"
+
+    assert api_client.get(url).status_code == status.HTTP_401_UNAUTHORIZED
+    outsider = User.objects.create_user(
+        email="trace-outsider@example.com",
+        password="testpassword123",
+        name="Not On The List",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=outsider)
+    assert api_client.get(url).status_code == status.HTTP_403_FORBIDDEN
+    fake_trace_detail.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_404_on_trace_link_token(
+    api_client, auth_client, trace, observation_span, fake_trace_detail
+):
+    token = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "trace",
+            "resource_id": str(trace.id),
+            "access_type": "public",
+        },
+        format="json",
+    ).json()["result"]["token"]
+
+    response = api_client.get(f"/tracer/shared/{token}/traces/{trace.id}/")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    fake_trace_detail.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_410_after_revoke(
+    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
+):
+    link = _share_error_issue(auth_client, "E-SHARE01").json()["result"]
+    auth_client.delete(f"/tracer/shared-links/{link['id']}/")
+
+    response = api_client.get(
+        f"/tracer/shared/{link['token']}/traces/{_member_trace_id(error_issue)}/"
+    )
+
+    assert response.status_code == status.HTTP_410_GONE
+
+
+@pytest.mark.django_db
+def test_error_issue_shared_traces_match_the_issue_page_page_size(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from unittest.mock import patch
+
+    from tracer.utils import feed as feed_service
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    with patch(
+        "tracer.utils.feed.get_traces_tab", wraps=feed_service.get_traces_tab
+    ) as traces_tab:
+        api_client.get(f"/tracer/shared/{token}/")
+
+    assert traces_tab.call_args.kwargs["limit"] == 200
+
+
+@pytest.mark.django_db
+def test_shared_issue_sidebar_follows_the_picked_trace(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    from unittest.mock import patch
+
+    from tracer.utils import feed as feed_service
+
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+    trace_id = _member_trace_id(error_issue)
+    with patch(
+        "tracer.utils.feed.get_sidebar", wraps=feed_service.get_sidebar
+    ) as sidebar:
+        response = api_client.get(
+            f"/tracer/shared/{token}/sidebar/", {"trace_id": trace_id}
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert "timeline" in response.json()["result"]
+    assert sidebar.call_args.kwargs["trace_id"] == trace_id
+    assert sidebar.call_args.args[0] == "E-SHARE01"
+
+
+@pytest.mark.django_db
+def test_shared_issue_sidebar_404_for_trace_outside_cluster(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+
+    response = api_client.get(
+        f"/tracer/shared/{token}/sidebar/", {"trace_id": str(uuid.uuid4())}
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_shared_issue_sidebar_enforces_restricted_acl(
+    api_client, auth_client, error_issue, error_feed_licensed
+):
+    token = _share_error_issue(
+        auth_client,
+        "E-SHARE01",
+        access_type="restricted",
+        emails=["sidebar-viewer@example.com"],
+    ).json()["result"]["token"]
+
+    response = api_client.get(
+        f"/tracer/shared/{token}/sidebar/",
+        {"trace_id": _member_trace_id(error_issue)},
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_serves_the_issues_working_trace(
+    api_client, auth_client, error_issue_project, error_feed_licensed, fake_trace_detail
+):
+    working = str(uuid.uuid4())
+    _make_error_issue(error_issue_project, success_trace_id=working)
+    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
+
+    response = api_client.get(f"/tracer/shared/{token}/traces/{working}/")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert response.json()["result"]["trace"]["id"] == working
+    other = api_client.get(f"/tracer/shared/{token}/traces/{uuid.uuid4()}/")
+    assert other.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_shared_issue_trace_reads_the_real_trace_for_signed_out_and_other_org_viewers(
+    api_client, auth_client, project, trace, observation_span, error_feed_licensed
+):
+    from accounts.models.organization import Organization
+    from conftest import WorkspaceAwareAPIClient
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    group = _make_error_issue(project, cluster_id="E-REALTRACE")
+    ErrorClusterTraces.objects.create(cluster=group, trace_id=str(trace.id))
+    token = _share_error_issue(auth_client, "E-REALTRACE").json()["result"]["token"]
+    url = f"/tracer/shared/{token}/traces/{trace.id}/"
+
+    signed_out = api_client.get(url)
+    assert signed_out.status_code == status.HTTP_200_OK, signed_out.json()
+    result = signed_out.json()["result"]
+    assert result["trace"]["id"] == str(trace.id)
+    span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
+    assert span_ids == [observation_span.id]
+
+    other_org = Organization.objects.create(name="Shared Trace Viewer Org")
+    viewer = User.objects.create_user(
+        email="shared-trace-viewer@example.com",
+        password="testpassword123",
+        name="Other Org Viewer",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    viewer_workspace = Workspace.no_workspace_objects.create(
+        name=f"Shared Trace Viewer Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=viewer,
+    )
+    viewer_client = WorkspaceAwareAPIClient()
+    viewer_client.force_authenticate(user=viewer)
+    viewer_client.set_workspace(viewer_workspace)
+    try:
+        other = viewer_client.get(url)
+    finally:
+        viewer_client.stop_workspace_injection()
+    assert other.status_code == status.HTTP_200_OK, other.json()
+    assert other.json()["result"]["trace"]["id"] == str(trace.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "change", ["as_shared", "link_without_workspace", "sharer_left_org"]
+)
+def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
+    api_client,
+    auth_client,
+    user,
+    organization,
+    workspace,
+    project,
+    trace,
+    observation_span,
+    error_feed_licensed,
+    change,
+):
+    """The shared trace comes from the issue's project, searched among the
+    projects the issue page resolves for the link. A newer copy of the same
+    trace id in another project of the link is not served, whatever the
+    link's workspace or its sharer's current membership."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    group = _make_error_issue(project, cluster_id="E-LINKSCOPE")
+    ErrorClusterTraces.objects.create(cluster=group, trace_id=str(trace.id))
+    replay = Project.objects.create(
+        name=f"Replay Project {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    replay_span = _seed_collector_span(replay, str(trace.id))
+    token = _share_error_issue(auth_client, "E-LINKSCOPE").json()["result"]["token"]
+    if change == "link_without_workspace":
+        SharedLink.no_workspace_objects.filter(token=token).update(workspace=None)
+    elif change == "sharer_left_org":
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+    issue = api_client.get(f"/tracer/shared/{token}/")
+    assert issue.status_code == status.HTTP_200_OK, issue.json()
+    response = api_client.get(f"/tracer/shared/{token}/traces/{trace.id}/")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert result["trace"]["id"] == str(trace.id)
+    span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
+    assert span_ids == [observation_span.id]
+    assert replay_span not in span_ids
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "acl_email,viewer_email,expected_status",
+    [
+        ("Viewer@Example.COM", "viewer@example.com", status.HTTP_200_OK),
+        ("viewer@example.com", "VIEWER@EXAMPLE.COM", status.HTTP_200_OK),
+        ("kelvin@example.com", "\u212aelvin@example.com", status.HTTP_403_FORBIDDEN),
+        ("admin@example.com", "adm\u0130n@example.com", status.HTTP_403_FORBIDDEN),
+        # U+0131 (dotless i) and U+017F (long s) fold onto ASCII under
+        # Postgres UPPER(), so these two catch an email__iexact regression.
+        ("admin@example.com", "adm\u0131n@example.com", status.HTTP_403_FORBIDDEN),
+        ("sam@example.com", "\u017fam@example.com", status.HTTP_403_FORBIDDEN),
+    ],
+)
+def test_restricted_shared_link_uses_ascii_only_case_folding(
+    api_client,
+    auth_client,
+    organization,
+    workspace,
+    user,
+    acl_email,
+    viewer_email,
+    expected_status,
+):
+    dashboard = Dashboard.objects.create(
+        workspace=workspace,
+        name="ASCII case fold test dashboard",
+        created_by=user,
+        updated_by=user,
+    )
+    create_resp = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "dashboard",
+            "resource_id": str(dashboard.id),
+            "access_type": "restricted",
+            "emails": [acl_email],
+        },
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["result"]["token"]
+
+    viewer = User.objects.create_user(
+        email=viewer_email,
+        password="testpassword123",
+        name="Shared Link Case Test Viewer",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    api_client.force_authenticate(user=viewer)
+    resp = api_client.get(f"/tracer/shared/{token}/")
+    assert resp.status_code == expected_status
