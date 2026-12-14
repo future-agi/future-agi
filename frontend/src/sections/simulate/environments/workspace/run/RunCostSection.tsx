@@ -16,10 +16,10 @@ import {
 } from "./runCostValidation";
 
 const STOP_AT_TOOLTIP =
-  "Credits used at list rates (simulation + platform evaluations, before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
+  "Credits used at standard rates (simulation + platform evaluations, before included plan allowances). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
 
 const OPTION_A_LIMIT_NOTE =
-  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at list rates.";
+  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at standard rates.";
 
 export interface RunCostSectionProps {
   cost: HarnessRunCostEstimateApi | null | undefined;

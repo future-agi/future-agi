@@ -131,8 +131,8 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at list rates. Leave empty for
-              no workspace limit.
+              The most one simulation run can use at standard rates. Leave empty
+              for no workspace limit.
             </Typography>
           </Box>
 
