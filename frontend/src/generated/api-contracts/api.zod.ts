@@ -25009,7 +25009,16 @@ export const ModelHubEvalTemplatesDetailListResponse = zod.object({
     output_type: zod.string().min(1),
     pass_threshold: zod.number(),
     choice_scores: zod.object({}).passthrough().optional(),
-    choices: zod.object({}).passthrough().optional(),
+    choices: zod
+      .union([
+        zod.union([
+          zod.array(zod.unknown()),
+          zod.record(zod.string(), zod.unknown()),
+        ]),
+        zod.null(),
+      ])
+      .optional()
+      .describe("Template choices as a list, an object, or null."),
     multi_choice: zod.boolean(),
     code: zod.string().optional(),
     code_language: zod.string().optional(),
