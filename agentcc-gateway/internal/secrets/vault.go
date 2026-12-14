@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // VaultConfig configures the HashiCorp Vault backend.
@@ -76,7 +74,7 @@ func (v *VaultBackend) Resolve(uri string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("vault: HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
+		return "", fmt.Errorf("vault: HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var vaultResp struct {
@@ -123,7 +121,7 @@ func vaultAppRoleLogin(address, roleID, secretID string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(b)))
+		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(b))
 	}
 
 	var loginResp struct {

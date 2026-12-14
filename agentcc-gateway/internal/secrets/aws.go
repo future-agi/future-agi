@@ -11,8 +11,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // AWSConfig configures the AWS Secrets Manager backend.
@@ -95,7 +93,7 @@ func (a *AWSBackend) Resolve(uri string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("aws: HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
+		return "", fmt.Errorf("aws: HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var result struct {

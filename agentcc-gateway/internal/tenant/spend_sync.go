@@ -12,7 +12,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/budget"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // httpClient is reused across calls to keep TCP connections alive.
@@ -69,7 +68,7 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
+		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, body)
 	}
 
 	var envelope struct {

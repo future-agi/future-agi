@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // syncHTTPClient is a shared, reusable HTTP client for control plane sync.
@@ -44,7 +42,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
+		return fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, endpoint, body)
 	}
 
 	// Django response format:
