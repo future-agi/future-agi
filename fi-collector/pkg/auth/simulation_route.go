@@ -23,6 +23,9 @@ const (
 	// keyTypeRLTrainer is an RL trainer's key: it calls only the RL front door
 	// and never sends traces.
 	keyTypeRLTrainer = "rl_trainer"
+	// keyTypeSystem is the organization's system key: it acts for the whole
+	// organization, so its workspace is a default, not a limit.
+	keyTypeSystem = "system"
 
 	// resourceMarkKey is written on every routed resource so that downstream
 	// conversion treats the spans as simulated; its value is resourceMarkValue.

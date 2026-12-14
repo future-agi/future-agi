@@ -152,7 +152,7 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
 CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
-REWARD_VERSION = "futureagi.reward.v1"
+REWARD_VERSION = "futureagi.reward.v2"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
@@ -2787,17 +2787,40 @@ def relay(
 def relay_buffered(
     session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
 ):
-    """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
-    string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=False, query=query)
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        raise _too_large()
-    return (
-        upstream.status_code,
-        upstream.content,
-        upstream.headers.get("Content-Type", "application/json"),
+    """A call whose answer names the session: read into memory up to the size limit, so the
+    caller can answer with the trainer's session id instead of the sandbox's. ``query`` is an
+    already-vetted query string (a test evaluation asks for its tools in one format)."""
+    # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
+    # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    upstream, prefix, prefix_eof = _send_upstream(
+        session, method, path, body, stream=True, query=query
     )
+    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
+    # 64 KiB chunk over it), so an oversized answer is never held whole.
+    try:
+        try:
+            declared = int(upstream.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        parts: list[bytes] = [prefix] if prefix else []
+        total = len(prefix)
+        if total > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        if not prefix_eof:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise _too_large()
+                parts.append(chunk)
+        return (
+            upstream.status_code,
+            b"".join(parts),
+            upstream.headers.get("Content-Type", "application/json"),
+        )
+    finally:
+        upstream.close()
 
 
 # --- the episode's record ----------------------------------------------------------------

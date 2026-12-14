@@ -77,6 +77,10 @@ PROPERTY_CATALOG_METRIC_SOURCES = (
     "all",
 )
 DASHBOARD_GRANULARITIES = ("minute", "hour", "day", "week", "month")
+DASHBOARD_QUERY_MODES = ("time_series", "distribution")
+DISTRIBUTION_CHART_NEEDS_QUERY = (
+    "chart_type distribution needs a query_config with query_mode distribution."
+)
 DASHBOARD_CHART_TYPES = (
     "line",
     "stacked_line",
@@ -87,6 +91,7 @@ DASHBOARD_CHART_TYPES = (
     "pie",
     "table",
     "metric",
+    "distribution",
 )
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
@@ -432,7 +437,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, or metric."
+                    "table, metric, or distribution (a score histogram for a "
+                    "query_config with query_mode distribution)."
                 ),
             },
         }
@@ -470,6 +476,32 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 f"chart_type must be one of: {', '.join(DASHBOARD_CHART_TYPES)}"
             )
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A distribution chart draws the histogram a distribution query
+        # returns; with any other query the card would draw a line of
+        # averages. A partial update is checked against the stored side.
+        if "chart_config" not in attrs and "query_config" not in attrs:
+            return attrs
+        instance = self.instance
+        chart_config = attrs.get(
+            "chart_config", getattr(instance, "chart_config", None)
+        )
+        query_config = attrs.get(
+            "query_config", getattr(instance, "query_config", None)
+        )
+        chart_type = (
+            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        )
+        query_mode = (
+            query_config.get("query_mode") if isinstance(query_config, dict) else None
+        )
+        if chart_type == "distribution" and query_mode != "distribution":
+            raise serializers.ValidationError(
+                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
+            )
+        return attrs
 
 
 class DashboardSerializer(serializers.ModelSerializer):
@@ -559,6 +591,15 @@ class DashboardQuerySerializer(StrictInputSerializer):
     granularity = serializers.ChoiceField(
         choices=DASHBOARD_GRANULARITIES, required=False, default="day"
     )
+    # No default: an omitted mode keeps existing widgets' cache identity.
+    query_mode = serializers.ChoiceField(
+        choices=DASHBOARD_QUERY_MODES,
+        required=False,
+        help_text=(
+            "time_series when omitted. distribution returns ten score buckets for "
+            "one numeric trace eval plus unscored_count, from the same filters."
+        ),
+    )
     metrics = DashboardMetricSerializer(many=True)
     filters = skill_filter_list_field(required=False, default=list)
     breakdowns = DashboardBreakdownSerializer(many=True, required=False, default=list)
@@ -626,6 +667,24 @@ class DashboardQuerySerializer(StrictInputSerializer):
             self, "legacy_annotation_compatibility", False
         ):
             raise serializers.ValidationError({"breakdowns": annotation_error})
+        if attrs.get("query_mode") == "distribution":
+            only = metrics[0] if len(metrics) == 1 else {}
+            output_type = (only.get("output_type") or "SCORE").upper()
+            if (
+                only.get("type") != "eval_metric"
+                or only.get("source", "traces") not in ("traces", "both", "all")
+                or output_type not in ("SCORE", "NUMERIC")
+                or only.get("aggregation") != "count"
+                or attrs.get("breakdowns")
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "query_mode": (
+                            "distribution needs exactly one numeric trace eval "
+                            "metric with count aggregation and no breakdowns."
+                        )
+                    }
+                )
         dataset_metrics = [
             metric for metric in metrics if metric.get("source") == "datasets"
         ]
@@ -772,7 +831,10 @@ class DashboardRefreshQuerySerializer(StrictInputSerializer):
 
 
 class DashboardQuerySeriesPointSerializer(serializers.Serializer):
-    timestamp = serializers.CharField()
+    # Distribution points carry bucket bounds instead of a timestamp.
+    timestamp = serializers.CharField(required=False)
+    bucket_start = serializers.FloatField(required=False)
+    bucket_end = serializers.FloatField(required=False)
     value = serializers.FloatField(allow_null=True)
     # Derived-metric points only: the persisted 95% interval of the run's window
     # value. Null bounds mean no interval exists; ci_reason says why.
@@ -800,6 +862,8 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     # cache; every response this build formats carries both.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    # Distribution only: rows from the same filters that carry no numeric score.
+    unscored_count = serializers.IntegerField(min_value=0, required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(
