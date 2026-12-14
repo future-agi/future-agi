@@ -40,6 +40,7 @@ from accounts.services.workspace_membership import (
 from accounts.utils import (
     generate_password,
     lock_account_and_membership,
+    lock_accounts_in_order,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -1150,25 +1151,80 @@ class WorkspaceMembershipView(APIView):
             return self._gm.not_found("User not found in workspace")
 
         with transaction.atomic():
-            # The member's account row, then the membership rows, in the order
-            # the other member-changing paths take them. Everything below is
-            # read after these locks, so a removal of the same member running
-            # alongside is seen before anything is decided.
+            # Lock actor and target account rows in pk order, then org
+            # memberships, then workspace memberships, and re-read actor
+            # authority and target state under those locks so a concurrent
+            # demotion or removal is seen before anything is decided.
+            active_by_id = lock_accounts_in_order(user, target_user)
+            if not active_by_id.get(user.pk):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
+            list(
+                OrganizationMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    organization=organization,
+                    user_id__in=[user.pk, target_user.pk],
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
             lock_account_and_membership(organization, target_user)
-            # The member's row here and every active Workspace Admin row of
-            # this workspace, in one statement in id order, so two removals of
-            # different admins wait on each other and the second counts what
-            # the first left, and neither holds a row the other needs first.
+            # The actor's row, the member's row here, and every active
+            # Workspace Admin row of this workspace, in one statement in id
+            # order, so two removals of different admins wait on each other
+            # and the second counts what the first left, and neither holds a
+            # row the other needs first.
             list(
                 WorkspaceMembership.no_workspace_objects.select_for_update()
                 .filter(
-                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
+                    Q(user_id__in=[user.pk, member_id])
+                    | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
                     workspace=workspace,
                     is_active=True,
                 )
                 .order_by("pk")
                 .values_list("pk", flat=True)
             )
+
+            # Re-evaluate actor authority under the locks above.
+            actor_org_membership = OrganizationMembership._base_manager.filter(
+                user_id=user.pk,
+                organization=organization,
+                is_active=True,
+                deleted=False,
+            ).first()
+            has_org_permission = (
+                actor_org_membership is not None
+                and actor_org_membership.level_or_legacy >= Level.ADMIN
+            ) or (
+                actor_org_membership is None
+                and user.organization_id == organization.id
+                and user.organization_role
+                in [OrganizationRoles.OWNER, OrganizationRoles.ADMIN]
+            )
+            has_workspace_permission = False
+            if not has_org_permission:
+                if (
+                    actor_org_membership is None
+                    and user.organization_id != organization.id
+                ):
+                    return self._gm.forbidden_response(
+                        get_error_message("UNAUTHORIZED_ACCESS")
+                    )
+                actor_ws_membership = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace, user=user, is_active=True
+                ).first()
+                has_workspace_permission = (
+                    actor_ws_membership is not None
+                    and actor_ws_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                )
+            if not (has_org_permission or has_workspace_permission):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+
             try:
                 membership = WorkspaceMembership.no_workspace_objects.get(
                     workspace=workspace, user_id=member_id, is_active=True

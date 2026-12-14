@@ -842,10 +842,17 @@ export interface MemberRemoveApi {
   user_id: string;
 }
 
+export interface OrgSharedGatewayKeySummaryApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface MemberUserMutationResultApi {
   /** @minLength 1 */
   message: string;
   user_id: string;
+  org_shared_gateway_keys?: OrgSharedGatewayKeySummaryApi[];
 }
 
 export interface MemberUserMutationResponseApi {

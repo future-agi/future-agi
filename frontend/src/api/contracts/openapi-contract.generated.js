@@ -154950,6 +154950,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        org_shared_gateway_keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgSharedGatewayKeySummary",
+          },
+        },
       },
     },
     MergeDatasetResult: {
@@ -189292,6 +189298,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Invite link",
           description:
             "Accept-invite link for a pending invite. Present on OSS deployments only, where SMTP may not be configured; omitted on Cloud/EE and on active-member rows.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    OrgSharedGatewayKeySummary: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
           type: "string",
           minLength: 1,
         },

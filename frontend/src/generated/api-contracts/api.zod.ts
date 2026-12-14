@@ -959,6 +959,14 @@ export const AccountsOrganizationMembersReactivateCreateResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.string().uuid(),
+    org_shared_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -976,6 +984,14 @@ export const AccountsOrganizationMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.string().uuid(),
+    org_shared_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -2117,6 +2133,14 @@ export const AccountsWorkspaceMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.string().uuid(),
+    org_shared_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 

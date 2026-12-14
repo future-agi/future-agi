@@ -119855,6 +119855,25 @@
                 }
             }
         },
+        "OrgSharedGatewayKeySummary": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "MemberUserMutationResult": {
             "required": [
                 "message",
@@ -119871,6 +119890,12 @@
                     "title": "User id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "org_shared_gateway_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgSharedGatewayKeySummary"
+                    }
                 }
             }
         },

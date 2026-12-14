@@ -61,6 +61,7 @@ from accounts.utils import (
     existing_member_access_will_change,
     generate_password,
     lock_account_and_membership,
+    lock_accounts_in_order,
     removed_membership_refusal,
     resolve_org,
     send_invite_email,
@@ -1461,7 +1462,7 @@ class MemberRemoveAPIView(APIView):
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
             return self._remove_from_managed_workspaces(
-                gm, organization, user_id, managed_ws_ids
+                gm, organization, request.user, user_id
             )
 
         with transaction.atomic():
@@ -1553,16 +1554,31 @@ class MemberRemoveAPIView(APIView):
             },
         )
 
+        # List active org-shared gateway keys created by the removed member
+        # (names and ids only, never key values) so an Admin can rotate them.
+        from agentcc.models.api_key import AgentccAPIKey
+
+        created_gateway_keys = [
+            {"id": str(key_id), "name": key_name}
+            for key_id, key_name in AgentccAPIKey._base_manager.filter(
+                organization=organization,
+                user_id=user_id,
+                status=AgentccAPIKey.ACTIVE,
+                deleted=False,
+            )
+            .order_by("created_at", "id")
+            .values_list("id", "name")
+        ]
+
         return gm.success_response(
             {
                 "message": "Member removed from organization.",
                 "user_id": str(user_id),
+                "org_shared_gateway_keys": created_gateway_keys,
             }
         )
 
-    def _remove_from_managed_workspaces(
-        self, gm, organization, user_id, managed_ws_ids
-    ):
+    def _remove_from_managed_workspaces(self, gm, organization, actor, user_id):
         """Removal by an actor below org Admin, who administers only some
         workspaces. Only the target's memberships in those workspaces are
         turned off, and never one held at Workspace Admin. The org membership
@@ -1574,14 +1590,49 @@ class MemberRemoveAPIView(APIView):
             return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
         with transaction.atomic():
-            # The account row, then the membership rows, in the order every
-            # member-changing path takes them, and the org membership is read
-            # under that lock, so an org Admin's removal running alongside is
-            # seen.
+            # Lock both accounts in pk order, then both org memberships in pk
+            # order, before deciding on either the actor's authority or the
+            # target's state so a concurrent demotion or removal is seen.
+            active_by_id = lock_accounts_in_order(actor, target_user)
+            if not active_by_id.get(actor.pk):
+                return gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+
+            list(
+                OrganizationMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    organization=organization, user_id__in=[actor.pk, target_user.pk]
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
             target_membership = lock_account_and_membership(organization, target_user)
             if target_membership is None:
                 return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
             if not target_membership.is_active:
+                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+
+            if not OrganizationMembership._base_manager.filter(
+                user_id=actor.pk,
+                organization=organization,
+                is_active=True,
+                deleted=False,
+            ).exists():
+                return gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+
+            # Lock the actor's and target's workspace memberships in this org
+            # in pk order, then re-read the actor's managed workspaces under lock.
+            list(
+                WorkspaceMembership._base_manager.select_for_update(of=("self",))
+                .filter(
+                    user_id__in=[actor.pk, user_id],
+                    workspace__organization=organization,
+                    deleted=False,
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            managed_ws_ids = _revocable_workspace_ids(organization, actor)
+            if managed_ws_ids is None:
                 return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
 
             active_rows = list(
@@ -2091,42 +2142,100 @@ class WorkspaceMemberRemoveAPIView(APIView):
         if str(request.user.id) == str(user_id):
             return gm.bad_request(get_error_message("CANNOT_REMOVE_SELF_FROM_WS"))
 
-        # Cannot remove Org Admin+ (they auto-access all workspaces)
-        target_org_membership = OrganizationMembership.objects.filter(
-            user_id=user_id, organization=organization
-        ).first()
-        if (
-            target_org_membership
-            and target_org_membership.level_or_legacy >= Level.ADMIN
-        ):
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS"))
-
-        try:
-            ws_membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=user_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        target_user = User.objects.filter(id=user_id).first()
+        if target_user is None:
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
-        # Below org Admin, another Workspace Admin of this workspace stays.
-        if (
-            org_level < Level.ADMIN
-            and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-        ):
-            return gm.forbidden_response(get_error_message("WS_ROLE_MODIFY_FORBIDDEN"))
+        with transaction.atomic():
+            # Lock actor and target accounts in pk order, then org memberships,
+            # then workspace memberships, and re-read actor authority and
+            # target state under those locks.
+            active_by_id = lock_accounts_in_order(request.user, target_user)
+            if not active_by_id.get(request.user.pk):
+                return gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # Block removal if this is the user's last workspace in the org.
-        # Every org member must have at least one workspace.
-        # Use no_workspace_objects to count across ALL workspaces (not just current).
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=user_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+            list(
+                OrganizationMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    organization=organization,
+                    user_id__in=[request.user.pk, target_user.pk],
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            target_org_membership = lock_account_and_membership(
+                organization, target_user
+            )
 
-        ws_membership.delete()
+            actor_org_membership = OrganizationMembership._base_manager.filter(
+                user_id=request.user.pk,
+                organization=organization,
+                is_active=True,
+                deleted=False,
+            ).first()
+            if actor_org_membership is None:
+                return gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(
+                    user_id__in=[request.user.pk, user_id],
+                    workspace__organization=organization,
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+
+            org_level = actor_org_membership.level_or_legacy
+            if org_level < Level.ADMIN:
+                actor_ws_row = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    user_id=request.user.pk,
+                    is_active=True,
+                ).first()
+                actor_ws_level = (
+                    actor_ws_row.level_or_legacy if actor_ws_row is not None else None
+                )
+                if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+
+            # Cannot remove Org Admin+ (they auto-access all workspaces)
+            if (
+                target_org_membership
+                and target_org_membership.level_or_legacy >= Level.ADMIN
+            ):
+                return gm.bad_request(
+                    get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+                )
+
+            try:
+                ws_membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=user_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
+
+            # Below org Admin, another Workspace Admin of this workspace stays.
+            if (
+                org_level < Level.ADMIN
+                and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+            ):
+                return gm.forbidden_response(
+                    get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+                )
+
+            # Block removal if this is the user's last workspace in the org.
+            # Every org member must have at least one workspace.
+            # Use no_workspace_objects to count across ALL workspaces (not just current).
+            active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                user_id=user_id,
+                workspace__organization=organization,
+                is_active=True,
+            ).count()
+            if active_ws_count <= 1:
+                return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+
+            ws_membership.delete()
 
         log_audit(
             organization=organization,
