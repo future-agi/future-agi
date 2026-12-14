@@ -63,6 +63,19 @@ describe("McpAnalyticsDashboard URL persistence and Call Log handoff", () => {
     const recentLink = screen.getByTestId("mcp-analytics-recent-view-call-9");
     expect(recentLink.getAttribute("href")).toContain("range=30d");
     expect(recentLink.getAttribute("href")).toContain("scope=personal");
+
+    const headerLink = screen.getByTestId("mcp-analytics-open-call-log-btn");
+    expect(headerLink.getAttribute("href")).toContain("range=30d");
+    expect(headerLink.getAttribute("href")).toContain("scope=personal");
+  });
+
+  it("hands range and scope to onViewCallLogs from the header Open Call Log button", () => {
+    const onViewCallLogs = vi.fn();
+    render(<McpAnalyticsDashboard gatewayId="gw-1" onViewCallLogs={onViewCallLogs} />);
+    screen.getByTestId("mcp-analytics-open-call-log-btn").click();
+    expect(onViewCallLogs).toHaveBeenCalledWith(
+      expect.objectContaining({ range: "30d", scope: "personal" }),
+    );
   });
 
   it("builds Call Log hrefs with range and scope and supports 30d + scope in toolCalls helpers", () => {

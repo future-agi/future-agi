@@ -389,6 +389,8 @@ ActorAttributionTable.propTypes = {
   rows: PropTypes.arrayOf(PropTypes.object).isRequired,
   kind: PropTypes.oneOf(["user", "api_key"]).isRequired,
   connectorId: PropTypes.string,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
@@ -688,11 +690,19 @@ export default function McpAnalyticsDashboard({
             size="small"
             variant="outlined"
             component={RouterLink}
-            href={buildMcpCallLogsHref({ connectorId: connectorId || undefined })}
+            href={buildMcpCallLogsHref({
+              connectorId: connectorId || undefined,
+              range,
+              scope,
+            })}
             onClick={(event) => {
               if (onViewCallLogs) {
                 event.preventDefault();
-                onViewCallLogs({ connectorId: connectorId || undefined });
+                onViewCallLogs({
+                  connectorId: connectorId || undefined,
+                  range,
+                  scope,
+                });
               }
             }}
             endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}

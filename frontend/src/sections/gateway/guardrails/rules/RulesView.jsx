@@ -210,6 +210,17 @@ export default function RulesView({ gatewayId }) {
   const active = rows.filter((row) => row.enabled && !row.needsSetup).length;
   const readsAnswer = rows.some((row) => row.stage === "response");
 
+  const operatorGuardrails = useMemo(() => {
+    const fromPipeline = gatewayConfig.data?.guardrail_pipeline?.operator_checks;
+    const fromGateway = gatewayConfig.data?.gateway?.operator_guardrails;
+    const list = Array.isArray(fromPipeline)
+      ? fromPipeline
+      : Array.isArray(fromGateway)
+        ? fromGateway
+        : [];
+    return list.filter((c) => c && c.enabled !== false);
+  }, [gatewayConfig.data]);
+
   if (orgConfig.isError) {
     return (
       <GatewayEmptyState
@@ -249,17 +260,6 @@ export default function RulesView({ gatewayId }) {
   };
 
   const save = (form, intent) => saveTarget(open, form, intent);
-
-  const operatorGuardrails = useMemo(() => {
-    const fromPipeline = gatewayConfig.data?.guardrail_pipeline?.operator_checks;
-    const fromGateway = gatewayConfig.data?.gateway?.operator_guardrails;
-    const list = Array.isArray(fromPipeline)
-      ? fromPipeline
-      : Array.isArray(fromGateway)
-        ? fromGateway
-        : [];
-    return list.filter((c) => c && c.enabled !== false);
-  }, [gatewayConfig.data]);
 
   const isEmpty =
     !orgConfig.isLoading &&
