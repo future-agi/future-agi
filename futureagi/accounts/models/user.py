@@ -1,3 +1,4 @@
+import copy
 import datetime
 import uuid
 from functools import partial
@@ -148,8 +149,48 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return self.email
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if "config" in field_names:
+            instance._loaded_config = copy.deepcopy(instance.config)
+        return instance
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if fields is None or "config" in fields:
+            self._loaded_config = copy.deepcopy(self.config)
+
     @pg_response_save
     def save(self, *args, **kwargs):
+        force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
+        update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        deferred = self.get_deferred_fields()
+        # Whole-row saves on an existing account must not overwrite concurrent
+        # User.config updates (for example from manage.py changepassword) when
+        # the caller has not modified config on this instance.
+        if (
+            update_fields is None
+            and not self._state.adding
+            and not force_insert
+            and (
+                "config" in deferred
+                or (
+                    hasattr(self, "_loaded_config")
+                    and self.config == self._loaded_config
+                )
+            )
+        ):
+            update_fields = frozenset(
+                f.name
+                for f in self._meta.concrete_fields
+                if not f.primary_key and f.name != "config" and f.name not in deferred
+            )
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
+
         if self.is_active:
             # Stamp the first activation, and forget who turned the account off
             # once it is active again. A partial save does this only when it
@@ -160,9 +201,6 @@ class User(AbstractBaseUser, PermissionsMixin):
             if self.deactivation_source is not None:
                 changes["deactivation_source"] = None
             if changes:
-                update_fields = kwargs.get(
-                    "update_fields", args[3] if len(args) > 3 else None
-                )
                 if update_fields is None:
                     for name, value in changes.items():
                         setattr(self, name, value)
@@ -178,7 +216,12 @@ class User(AbstractBaseUser, PermissionsMixin):
                         kwargs["update_fields"] = update_fields
                     else:
                         args = (*args[:3], update_fields, *args[4:])
-        return super().save(*args, **kwargs)
+        result = super().save(*args, **kwargs)
+        if "config" not in self.get_deferred_fields() and (
+            update_fields is None or "config" in update_fields
+        ):
+            self._loaded_config = copy.deepcopy(self.config)
+        return result
 
     @property
     def ever_activated(self):
@@ -323,6 +366,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         )
         type(self).objects.filter(pk=self.pk).update(config=merged)
         self.config = {**(self.config or {}), **changes}
+        self._loaded_config = copy.deepcopy(self.config)
 
     # --- Multi-org helpers ---
 
