@@ -951,10 +951,36 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+def _validate_queue_source_lookup_id(source_type, source_id):
+    """Validate source_id format before ORM lookup (UUID except observation_span)."""
+    text = str(source_id).strip() if source_id is not None else ""
+    if not text:
+        raise serializers.ValidationError({"source_id": "source_id is required."})
+    if source_type == "observation_span":
+        if len(text) > 255:
+            raise serializers.ValidationError(
+                {"source_id": "source_id must be at most 255 characters."}
+            )
+        return text
+    try:
+        uuid.UUID(text)
+    except (ValueError, AttributeError, TypeError):
+        raise serializers.ValidationError(
+            {"source_id": "source_id must be a valid UUID."}
+        ) from None
+    return text
+
+
 class QueueSourceLookupSerializer(StrictInputSerializer):
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     source_id = serializers.CharField(allow_blank=False)
     span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        attrs["source_id"] = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        return attrs
 
 
 class QueueSourceListQueryParamField(serializers.CharField):
@@ -1015,8 +1041,12 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "source_type and source_id (or sources) are required."
             )
+        normalized_source_id = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        attrs["source_id"] = normalized_source_id
         attrs["sources"] = [
-            {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
+            {"source_type": attrs["source_type"], "source_id": normalized_source_id}
         ]
         return attrs
 

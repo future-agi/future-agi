@@ -3038,10 +3038,29 @@ def prepare_user_eval_config(
     if template_type == EvalTemplateType.FUTUREAGI.value:
         config["eval_type_id"] = "DeterministicEvaluator"
         if bypass:
+            futureagi_model = processed_data.get("model")
+            futureagi_supported = {
+                ModelChoices.TURING_LARGE.value,
+                ModelChoices.TURING_SMALL.value,
+                ModelChoices.TURING_FLASH.value,
+                ModelChoices.PROTECT.value,
+                ModelChoices.PROTECT_FLASH.value,
+            }
+            if isinstance(futureagi_model, str) and futureagi_model.strip():
+                from evaluations.decision_models import is_decision_model
+
+                if futureagi_model not in futureagi_supported and not is_decision_model(
+                    futureagi_model
+                ):
+                    from agentic_eval.core_evals.run_prompt.litellm_models import (
+                        UnavailableModelError,
+                    )
+
+                    raise UnavailableModelError(futureagi_model)
             config["choices"] = processed_data["choices"]
             config["rule_prompt"] = processed_data["criteria"]
             config["multi_choice"] = processed_data.get("multi_choice")
-            config["model_type"] = processed_data.get("model")
+            config["model_type"] = futureagi_model
 
     elif template_type == EvalTemplateType.LLM.value:
         config["eval_type_id"] = "CustomPromptEvaluator"
@@ -3057,8 +3076,14 @@ def prepare_user_eval_config(
                 "A judge model is required for LLM evaluations. Select a model."
             )
         config["model"] = model
-        model_manager = LiteLLMModelManager(model, exclude_providers="custom")
-        config["provider"] = model_manager.get_provider(model)
+        org_id = organization.id if organization is not None else None
+        ws_id = workspace.id if workspace is not None else None
+        model_manager = LiteLLMModelManager(
+            model, organization_id=org_id, exclude_providers="custom"
+        )
+        config["provider"] = model_manager.get_provider(
+            model, organization_id=org_id, workspace_id=ws_id
+        )
 
     elif template_type == EvalTemplateType.FUNCTION.value:
         template = None

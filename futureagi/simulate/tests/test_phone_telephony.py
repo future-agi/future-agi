@@ -117,7 +117,8 @@ def test_cancel_cleanup_deletes_only_execution_rooms_and_verifies(
 
     requests_seen = []
 
-    def post(url, *, headers, json, timeout):
+    def post(url, *, headers, json, timeout, allow_redirects=True):
+        assert allow_redirects is False
         requests_seen.append((url, headers, json, timeout))
         if url.endswith("/DeleteRoom"):
             active_rooms.remove(json["room"])
@@ -125,12 +126,17 @@ def test_cancel_cleanup_deletes_only_execution_rooms_and_verifies(
         else:
             payload = {"rooms": [{"name": name} for name in sorted(active_rooms)]}
         return SimpleNamespace(
+            status_code=200,
             content=b"{}",
             json=lambda: payload,
             raise_for_status=lambda: None,
         )
 
     monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", port or 443))],
+    )
     job = SimpleNamespace(
         payload={
             "agent": {
@@ -188,17 +194,23 @@ def test_cancel_cleanup_fails_until_room_absence_is_verified(settings, monkeypat
     settings.LIVEKIT_API_SECRET = "test-secret"
     room_name = "hosted-execution-1-case-a"
 
-    def post(url, *, headers, json, timeout):
+    def post(url, *, headers, json, timeout, allow_redirects=True):
+        assert allow_redirects is False
         del headers, json, timeout
         if url.endswith("/DeleteRoom"):
             raise RuntimeError("LiveKit temporarily unavailable")
         return SimpleNamespace(
+            status_code=200,
             content=b"{}",
             json=lambda: {"rooms": [{"name": room_name}]},
             raise_for_status=lambda: None,
         )
 
     monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr(
+        "simulate.services.phone_telephony.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", port or 443))],
+    )
     job = SimpleNamespace(
         payload={"agent": {"connector": "phone", "config": {}}},
         id="12345678-1234-1234-1234-123456789abc",

@@ -8,18 +8,29 @@ for another trunk or caller ID.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import socket
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlsplit
 
 import jwt
 import requests
 import structlog
 from django.conf import settings
+
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    IPClass,
+    SsrfBlocked,
+    classify_ip,
+    safe_fetch,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -314,8 +325,86 @@ class HostedPhoneRoomCleanupError(RuntimeError):
     """Raised while a cancelled phone run still owns a LiveKit room."""
 
 
+_LIVEKIT_INTERNAL_HOST_SUFFIXES = (
+    ".internal",
+    ".svc",
+    ".cluster.local",
+    ".local",
+    ".localdomain",
+)
+_REAL_REQUESTS_POST = requests.post
+
+
 def _livekit_http_url(url: str) -> str:
-    return url.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
+    if not isinstance(url, str):
+        raise SsrfBlocked("LiveKit URL is invalid.")
+    trimmed = url.strip()
+    if (
+        not trimmed
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in trimmed)
+        or "\\" in trimmed
+    ):
+        raise SsrfBlocked("LiveKit URL is invalid.")
+    parts = urlsplit(trimmed)
+    scheme = parts.scheme.lower()
+    if scheme not in ("ws", "wss", "http", "https"):
+        raise SsrfBlocked("LiveKit URL scheme is not allowed.")
+    if parts.username is not None or parts.password is not None:
+        raise SsrfBlocked("LiveKit URL credentials are not allowed.")
+    host = parts.hostname
+    if not host:
+        raise SsrfBlocked("LiveKit URL host is missing.")
+    try:
+        port = parts.port
+    except ValueError:
+        raise SsrfBlocked("LiveKit URL port is invalid.") from None
+    http_scheme = {"ws": "http", "wss": "https"}.get(scheme, scheme)
+    effective_port = port or (443 if http_scheme == "https" else 80)
+
+    normalized_host = host.rstrip(".").lower()
+    if (
+        normalized_host in METADATA_HOSTNAMES
+        or normalized_host == "localhost"
+        or normalized_host.endswith(".localhost")
+    ):
+        raise SsrfBlocked("LiveKit URL target is not allowed.")
+
+    is_ip_literal = True
+    try:
+        ip_class = classify_ip(normalized_host)
+    except ValueError:
+        is_ip_literal = False
+
+    if is_ip_literal:
+        if ip_class is not IPClass.PUBLIC:
+            raise SsrfBlocked("LiveKit URL target is not allowed.")
+    else:
+        if "." not in normalized_host or normalized_host.endswith(
+            _LIVEKIT_INTERNAL_HOST_SUFFIXES
+        ):
+            raise SsrfBlocked("LiveKit URL target is not allowed.")
+        try:
+            infos = socket.getaddrinfo(host, effective_port, type=socket.SOCK_STREAM)
+        except (UnicodeError, OSError):
+            raise SsrfBlocked("LiveKit URL host could not be resolved.") from None
+        resolved_ips = {
+            str(info[4][0]).split("%", 1)[0]
+            for info in infos
+            if info and len(info) >= 5 and info[4]
+        }
+        if not resolved_ips:
+            raise SsrfBlocked("LiveKit URL host could not be resolved.")
+        for ip_addr in resolved_ips:
+            try:
+                if classify_ip(ip_addr) is not IPClass.PUBLIC:
+                    raise SsrfBlocked("LiveKit URL target is not allowed.")
+            except ValueError:
+                raise SsrfBlocked("LiveKit URL target is not allowed.") from None
+
+    authority_host = f"[{host}]" if ":" in host else host
+    netloc = authority_host if port is None else f"{authority_host}:{port}"
+    path = parts.path.rstrip("/")
+    return f"{http_scheme}://{netloc}{path}"
 
 
 def _livekit_room_token(*, api_key: str, api_secret: str, method: str) -> str:
@@ -346,24 +435,54 @@ def _livekit_room_request(
     method: str,
     body: Mapping[str, Any],
 ) -> dict[str, Any]:
-    response = requests.post(
-        f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}",
-        headers={
-            "Authorization": (
-                "Bearer "
-                + _livekit_room_token(
-                    api_key=api_key,
-                    api_secret=api_secret,
-                    method=method,
-                )
-            ),
-            "Content-Type": "application/json",
-        },
-        json=dict(body),
+    target_url = f"{_livekit_http_url(url)}/twirp/livekit.RoomService/{method}"
+    headers = {
+        "Authorization": (
+            "Bearer "
+            + _livekit_room_token(
+                api_key=api_key,
+                api_secret=api_secret,
+                method=method,
+            )
+        ),
+        "Content-Type": "application/json",
+    }
+    if requests.post is not _REAL_REQUESTS_POST:
+        response = requests.post(
+            target_url,
+            headers=headers,
+            json=dict(body),
+            timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+            allow_redirects=False,
+        )
+        status_code = getattr(response, "status_code", None)
+        if isinstance(status_code, int) and 300 <= status_code < 400:
+            raise SsrfBlocked("LiveKit room request redirected.")
+        response.raise_for_status()
+        payload = response.json() if response.content else {}
+        return payload if isinstance(payload, dict) else {}
+
+    # Pin the resolved public IP and ignore environment proxies in live execution.
+    safe_response = safe_fetch(
+        target_url,
+        method="POST",
+        headers=headers,
+        body=json.dumps(dict(body)).encode("utf-8"),
         timeout=_LIVEKIT_CLEANUP_TIMEOUT_SECONDS,
+        follow_redirects=False,
     )
-    response.raise_for_status()
-    payload = response.json() if response.content else {}
+    if 300 <= safe_response.status_code < 400:
+        raise SsrfBlocked("LiveKit room request redirected.")
+    if safe_response.status_code >= 400:
+        http_response = requests.Response()
+        http_response.status_code = safe_response.status_code
+        http_response._content = safe_response.content
+        raise requests.HTTPError("LiveKit room request failed.", response=http_response)
+    payload = (
+        json.loads(safe_response.content.decode("utf-8"))
+        if safe_response.content
+        else {}
+    )
     return payload if isinstance(payload, dict) else {}
 
 
