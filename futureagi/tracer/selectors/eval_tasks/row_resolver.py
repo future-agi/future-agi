@@ -15,13 +15,17 @@ the row limit. The entry FKs are batch-resolved by the materializer later.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from math import ceil
 from typing import TYPE_CHECKING, Any
+
+import structlog
 
 from tfc.routers import primary_required
 from tracer.models.eval_task import RowType, RunType
@@ -36,6 +40,8 @@ from tracer.utils.filter_operators import split_comma_joined_uuid_members
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
+
+logger = structlog.get_logger(__name__)
 
 # row_type → (UI list builder query type, identity column the builder emits).
 _BUILDER_BY_ROW_TYPE = {
@@ -835,6 +841,18 @@ def _filter_classifier_read_settings(builder: Any) -> dict[str, Any]:
 
 _SESSION_USER_PRESENCE_OPS = frozenset({"is_null", "is_not_null"})
 _SESSION_USER_LOOKUP_TIMEOUT_MS = 30_000
+_CLICKHOUSE_CLIENT_LOGGER = "tracer.services.clickhouse.client"
+# Set while a session task's user labels are looked up.
+_session_user_lookup: ContextVar[bool] = ContextVar(
+    "session_user_lookup", default=False
+)
+
+
+def _without_user_lookup_failures(record: logging.LogRecord) -> bool:
+    # The ClickHouse client logs a failed read with the server's error text,
+    # and that text can quote the labels bound into the lookup. Its other
+    # records name only the statement's placeholders.
+    return record.levelno < logging.ERROR or not _session_user_lookup.get()
 
 
 def _session_user_labels(ui_filters: list[dict[str, Any]]) -> tuple[str, ...]:
@@ -879,10 +897,11 @@ def _read_session_user_ids(
     """Every label's user ids in this project, from one read.
 
     Labels are external user identifiers, so the read runs with the driver's
-    statement logging and the query span suppressed, and a failure keeps only
-    its error class. A timeout or brief ClickHouse outage is retried later, as
-    one in discovery is; any other failure is raised. Either way the cursor
-    never moves past sessions the filter could not be checked against.
+    statement logging, the client's failure record and the query span
+    suppressed, and a failure keeps only its error class. A timeout or brief
+    ClickHouse outage is retried later, as one in discovery is; any other
+    failure is raised. Either way the cursor never moves past sessions the
+    filter could not be checked against.
     """
 
     from tracer.services.clickhouse.client import _quiet_retained_driver
@@ -890,6 +909,12 @@ def _read_session_user_ids(
     found: dict[str, list[str]] = {label: [] for label in labels}
     if not labels:
         return found
+    # Filter at the emitter: ancestor logger filters don't see propagated
+    # records. Adding the same filter again is a no-op.
+    logging.getLogger(_CLICKHOUSE_CLIENT_LOGGER).addFilter(
+        _without_user_lookup_failures
+    )
+    lookup = _session_user_lookup.set(True)
     try:
         with _quiet_retained_driver():
             result = analytics.execute_ch_query(
@@ -903,6 +928,13 @@ def _read_session_user_ids(
                 server_execution_cap_ms=cap_ms,
             )
     except Exception as exc:  # noqa: BLE001 - every failure is re-raised as one of two errors that carry no query text
+        # Stands in for the client's failure record: class, code and count only.
+        logger.warning(
+            "eval_task_session_user_lookup_failed",
+            error_type=type(exc).__name__,
+            error_code=getattr(exc, "code", None),
+            label_count=len(labels),
+        )
         if (
             not isinstance(exc, TimeoutError)
             and not is_read_budget_error(exc)
@@ -910,6 +942,8 @@ def _read_session_user_ids(
         ):
             raise RuntimeError(f"User lookup failed: {type(exc).__name__}") from None
         raise EvalTaskReadBudgetExceeded(_SAFE_READ_BUDGET_MESSAGE) from None
+    finally:
+        _session_user_lookup.reset(lookup)
     for row in result.data or []:
         ids = found.get(str(row.get("user_id")))
         if ids is not None and row.get("end_user_id"):

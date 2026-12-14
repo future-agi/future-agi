@@ -151,7 +151,14 @@ class TestTwoTierGating:
 
     @pytest.mark.parametrize(
         "feature",
-        ["turing_models", "falcon_ai", "protect", "instant_eval", "insights"],
+        [
+            "turing_models",
+            "falcon_ai",
+            "protect",
+            "instant_eval",
+            "insights",
+            "topics",
+        ],
     )
     def test_locked_features_deny_on_oss(self, feature):
         _configure_oss()
@@ -162,7 +169,9 @@ class TestTwoTierGating:
         from tfc.capabilities.registry import OSS_LOCKED_FEATURES, PAID_FEATURES
 
         # Jev is Community (open off-cloud); Instant eval and Insights are
-        # Enterprise-only like the error feed.
+        # Enterprise-only like the error feed. Topics is entitled as part of
+        # Insights, so it is Enterprise-only too: unlocked, it would run free
+        # off-cloud while the Insights grant that opens it stays locked.
         assert OSS_LOCKED_FEATURES == frozenset(
             {
                 "falcon_ai",
@@ -171,6 +180,7 @@ class TestTwoTierGating:
                 "error_feed",
                 "instant_eval",
                 "insights",
+                "topics",
             }
         )
         assert OSS_LOCKED_FEATURES <= PAID_FEATURES

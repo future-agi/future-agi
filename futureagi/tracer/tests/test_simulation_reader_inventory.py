@@ -2940,8 +2940,52 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.topics.change_dimensions": {
+        "deployment_query": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            why=(
+                "deployment evidence from the spans of one project. The Topics "
+                "views take it from scoped_project (project_queryset_for_request) "
+                "and the Topics workflows from Project.no_workspace_objects, "
+                "managers that leave simulation projects out; a saved change "
+                "explanation reads for the project of its WhyExplanation row, "
+                "which only the create view makes, from that same queryset"
+            ),
+            row="tracer.WhyExplanation",
+        ),
+    },
+    "tracer.services.topics.scope": {
+        "_ORG_VALUES_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "System field values of the All projects filter panel, read for "
+                "the Observe projects TopicsOrgFilterFieldsView takes from "
+                "scoped_projects (project_queryset_for_request, which uses "
+                "Project.no_workspace_objects)"
+            ),
+        ),
+    },
+    "tracer.services.topics.session_source": {
+        "_canonical_roots": filed(
+            PROJECT_SET,
+            why=(
+                "date-only session pages of one project for the Topics setup "
+                "preview, first sort and sweep. Each workflow activity resolves "
+                "the project through Project.no_workspace_objects and reads "
+                "nothing for one it does not return; the sweep's TopicConfig "
+                "rows only say which projects to resolve"
+            ),
+        ),
+    },
+    "tracer.services.topics.unit_data": {
+        "_eval_rows": _EVAL_ROWS_OF_A_CONFIG,
+    },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
+    },
+    "tracer.services.why.deployment_sample": {
+        "_eval_query": _EVAL_ROWS_OF_A_CONFIG,
     },
     "tracer.sql_workbench.catalog": {
         "sources": filed(
@@ -3904,6 +3948,13 @@ CREATORS = {
         "a seeding command; the names come from VAPI_PROJECT_NAMES, a literal list "
         "of '[Seed] ' names",
     ),
+    "tracer/management/commands/seed_insights_demo.py:ensure_project": (
+        OPERATOR_TOOLING,
+        "a seeding command; the names come from PROJECTS, a literal list "
+        "('support-agent', 'coding-agent', 'voice-concierge'). voice-concierge's "
+        "source='simulator' marks a voice project, not a hidden one: "
+        "simulation_agent stays unset",
+    ),
     "tracer/services/simulation_investigation.py:_project_for_execution": (
         NON_RESERVED_PREFIX,
         "the name starts with 'Simulation Debug ' and is followed by an execution id",
@@ -4288,6 +4339,24 @@ ROW_TYPES = {
     "tracer.SQLExecution.project": USER_MADE,
     "tracer.SavedSQLQuery.project": USER_MADE,
     "tracer.SavedView.project": USER_MADE,
+    # Topics settings are made only by the enable and settings views, which take
+    # the project from project_queryset_for_request; edits only by the edit,
+    # review and track views, from that same queryset. The seed command writes
+    # Topics rows for its own demo projects, which are not hidden.
+    "tracer.TopicConfig.project": USER_MADE,
+    "tracer.TopicEdit.project": USER_MADE,
+    # Written by the Topics workflows, whose activities resolve the project
+    # through Project.no_workspace_objects and write nothing for one it does not
+    # return; the views that also make topics and taxonomy versions take the
+    # project from project_queryset_for_request.
+    "tracer.Topic.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicAssignment.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicCentroid.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicMapLayout.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicMapPoint.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicReviewItem.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicSessionFact.project": JOB_THROUGH_MANAGERS,
+    "tracer.TopicTaxonomyVersion.project": JOB_THROUGH_MANAGERS,
     "tracer.Trace.project": TRACE_STORE_ROW,
     "tracer.TraceErrorAnalysis.project": JOB_THROUGH_MANAGERS,
     "tracer.TraceErrorAnalysisTask.project": JOB_THROUGH_MANAGERS,
@@ -4354,6 +4423,9 @@ def _soft_project_columns(apps):
 EXPLICIT_PROJECT_COLUMNS = {
     "tracer.MetricErasureRequest.project": "hidden nullable cleanup navigation FK",
     "tracer.MetricErasureRequest.project_key": "durable cleanup project UUID",
+    # related_name='+', so the reverse scan misses it. Written by Topics billing
+    # for the project a Topics workflow resolved through the managers.
+    "tracer.TopicCreditEntry.project": "hidden FK of a Topics credit entry",
 }
 
 

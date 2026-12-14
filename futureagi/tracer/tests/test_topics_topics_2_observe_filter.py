@@ -1,6 +1,6 @@
 """The topic filter behind the Sessions and Trace lists (CONTRACT §2.2.11):
 the parameter, the id-list filter and its cap, the list's window, the meta
-the page shows, and the decorator's gates (switch, tenancy)."""
+the page shows, and the list filter's gates (switch, tenancy)."""
 
 from __future__ import annotations
 
@@ -231,23 +231,27 @@ def test_a_merged_topic_filters_to_its_target_and_a_subtopic_names_its_parent(
     assert meta["topic_filter"]["name"] == "Refunds › Card"
 
 
-# ─── The decorator ───────────────────────────────────────────────────────────
+# ─── In a list action ────────────────────────────────────────────────────────
 class _View:
+    """Calls the filter as the list actions do: first in the body, then the
+    meta onto the response."""
+
     def __init__(self):
         self.seen = None
 
-    @observe_filter.topic_filtered(
-        project_from=lambda request, data: data.get("project_id")
-    )
     def list(self, request, *args, **kwargs):
+        meta = observe_filter.apply_topic_filter(
+            request, observe_filter.project_of_query
+        )
         self.seen = {
             "filters": list(request.validated_query_data.get("filters") or []),
             "data": dict(request.validated_query_data),
             "kwargs": kwargs,
         }
-        return Response(
+        response = Response(
             {"status": True, "result": {"metadata": {"total_rows": 0}, "table": []}}
         )
+        return observe_filter.attach_topic_meta(response, meta)
 
 
 def _request(data, query=None):
@@ -259,7 +263,7 @@ def _request(data, query=None):
 
 
 @pytest.mark.django_db
-def test_the_decorator_appends_the_filter_and_the_meta(observe_project, monkeypatch):
+def test_the_list_filter_appends_the_entry_and_the_meta(observe_project, monkeypatch):
     refunds = _topics.topic(observe_project, "Refunds")
     _sorted_into(observe_project, refunds, 1)
     monkeypatch.setattr(
@@ -284,7 +288,7 @@ def test_the_decorator_appends_the_filter_and_the_meta(observe_project, monkeypa
 
 
 @pytest.mark.django_db
-def test_the_decorator_reads_the_url_when_the_serializer_has_no_field(
+def test_the_list_filter_reads_the_url_when_the_serializer_has_no_field(
     observe_project, monkeypatch
 ):
     refunds = _topics.topic(observe_project, "Refunds")

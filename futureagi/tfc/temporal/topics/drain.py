@@ -35,7 +35,6 @@ logger = structlog.get_logger(__name__)
 
 QUEUE = "tasks_s"
 SWEEP_ID = "topics-sweep"
-DRAIN_WORKFLOW = "TopicDrainWorkflow"
 BATCH = 50
 PROJECT_PAGE = 100
 LIVE_STATES = ("live", "backfilling")
@@ -345,7 +344,7 @@ class TopicSweepWorkflow:
             project_id = project["project_id"]
             try:
                 await workflow.start_child_workflow(
-                    DRAIN_WORKFLOW,
+                    TopicDrainWorkflow.run,
                     {
                         "project_id": project_id,
                         "organization_id": project.get("organization_id"),

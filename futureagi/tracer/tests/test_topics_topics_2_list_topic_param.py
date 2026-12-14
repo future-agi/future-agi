@@ -2,15 +2,18 @@
 
 The list query serializers reject unknown fields (a read POST always does),
 so each list takes ``topic`` through a subclass with that one field more;
-every other unknown field is still refused. The list action is wrapped by
-``observe_filter.topic_filtered``, which turns the topic into the id-list
-filter and puts ``metadata.topic_filter`` in the response."""
+every other unknown field is still refused. The list action's own body calls
+``observe_filter.apply_topic_filter``, which turns the topic into the id-list
+filter, and ``observe_filter.attach_topic_meta``, which puts
+``metadata.topic_filter`` in the response. ``@action`` stays directly on the
+handler, as the list deadline wrappers expect."""
 
 from __future__ import annotations
 
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
+from inspect import unwrap
 from types import SimpleNamespace
 from unittest import mock
 
@@ -27,7 +30,7 @@ from tracer.serializers.topics_assignments import (
 )
 from tracer.serializers.trace import TraceObserveListQuerySerializer
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
-from tracer.services.topics import store
+from tracer.services.topics import observe_filter, store
 from tracer.tests import _topics
 
 TOPIC = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
@@ -85,20 +88,16 @@ def test_the_base_serializers_refuse_a_topic(base, extra):
 
 
 # ─── The list actions are wired ──────────────────────────────────────────────
-def _chain(function):
-    seen = []
-    while function is not None and function not in seen:
-        seen.append(function)
-        function = getattr(function, "__wrapped__", None)
-    return seen
-
-
 def _wired(view_method, serializer):
     schema = getattr(view_method, "_swagger_auto_schema", {})
     assert schema["get"]["query_serializer"] is serializer
     assert schema["post"]["request_body"] is serializer
-    files = [fn.__code__.co_filename for fn in _chain(view_method)]
-    assert any(name.endswith("observe_filter.py") for name in files), files
+    # The deadline wrapper's one-hop ``__wrapped__`` is the action's handler.
+    handler = unwrap(view_method)
+    assert handler is view_method.__wrapped__
+    for name in ("apply_topic_filter", "attach_topic_meta"):
+        assert name in handler.__code__.co_names, name
+        assert handler.__globals__[name] is getattr(observe_filter, name)
 
 
 def test_the_three_lists_use_the_topic_serializers_and_filter():

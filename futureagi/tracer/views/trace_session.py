@@ -180,7 +180,11 @@ from tracer.services.simulation_recordings import (
     spans_may_link_a_call,
     strict_mode_payload,
 )
-from tracer.services.topics.observe_filter import topic_filtered
+from tracer.services.topics.observe_filter import (
+    apply_topic_filter,
+    attach_topic_meta,
+    project_of_query,
+)
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
     BOUNDED_SESSION_EXPORT_PAGE_SIZE,
@@ -2125,7 +2129,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         },
     )
     @action(detail=False, methods=["get", "post"], pagination_class=None)
-    @topic_filtered(project_from=lambda request, data: data.get("project_id"))
     def list_sessions(self, request, *args, **kwargs):
         """
         List traces filtered by project ID and project version ID with optimized queries.
@@ -2139,6 +2142,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 # KeyError; real HTTP calls always receive the outer wrapper's
                 # earlier deadline and PostgreSQL execute wrapper.
                 read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
+            topic_meta = apply_topic_filter(request, project_of_query)
             validated_data = dict(request.validated_query_data)
             if kwargs.get("bounded_export"):
                 validated_data.update(
@@ -2203,7 +2207,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             else:
                 project = _project_queryset_for_request(request).get(id=project_id)
                 if project.source == ProjectSourceChoices.SIMULATOR.value:
-                    return self._empty_session_list_response(project, export=export)
+                    return attach_topic_meta(
+                        self._empty_session_list_response(project, export=export),
+                        topic_meta,
+                    )
                 org_project_ids = None
 
             # The physical ClickHouse timestamp is non-null. A valid datetime
@@ -2214,7 +2221,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 filters,
                 strict=True,
             ).empty:
-                return self._empty_session_list_response(project, export=export)
+                return attach_topic_meta(
+                    self._empty_session_list_response(project, export=export),
+                    topic_meta,
+                )
 
             # Sessions are direct-write CH25 telemetry. Bind the endpoint and
             # its bookmark-remap read to the matching service explicitly; the
@@ -2239,7 +2249,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 deadline=read_deadline,
             )
             try:
-                return self._list_sessions_clickhouse(
+                session_page = self._list_sessions_clickhouse(
                     request,
                     project_id,
                     project,
@@ -2250,6 +2260,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     read_deadline=read_deadline,
                     export=export,
                 )
+                return attach_topic_meta(session_page, topic_meta)
             except UnsupportedFilterShapeError:
                 raise
             except Exception as e:

@@ -215,7 +215,12 @@ from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_ONLY,
     resolve_simulation_filter,
 )
-from tracer.services.topics.observe_filter import project_of_version, topic_filtered
+from tracer.services.topics.observe_filter import (
+    apply_topic_filter,
+    attach_topic_meta,
+    project_of_query,
+    project_of_version,
+)
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
@@ -3099,12 +3104,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         },
     )
     @action(detail=False, methods=["get", "post"])
-    @topic_filtered(project_from=project_of_version)
     def list_traces(self, request, *args, **kwargs):
         """
         List traces filtered by project ID and project version ID with optimized queries.
         """
         try:
+            topic_meta = apply_topic_filter(request, project_of_version)
             query_params = request.validated_query_data
             project_version_id = str(query_params["project_version_id"])
             # Tenant gate via PG (org/workspace-scoped ProjectVersion).
@@ -3126,13 +3131,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # the matching V2 service explicitly: routing configuration must
             # never send authoritative telemetry reads to the legacy cluster.
             analytics = V2AnalyticsQueryService()
-            return self._list_traces_clickhouse(
+            trace_page = self._list_traces_clickhouse(
                 request,
                 project_version_id,
                 analytics,
                 query_params,
                 read_deadline=kwargs.get("read_deadline"),
             )
+            return attach_topic_meta(trace_page, topic_meta)
 
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Trace filter configuration is invalid")
@@ -4085,12 +4091,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         },
     )
     @action(detail=False, methods=["get", "post"], pagination_class=None)
-    @topic_filtered(project_from=lambda request, data: data.get("project_id"))
     def list_traces_of_session(self, request, *args, **kwargs):
         """
         List traces filtered by project ID with optimized queries.
         """
         try:
+            topic_meta = apply_topic_filter(request, project_of_query)
             export = kwargs.get("export", False) if kwargs else False
             # CH-only path doesn't honor export=True (no unbounded-walk
             # surface in TraceListQueryBuilder yet). Fail loud rather
@@ -4159,7 +4165,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # is unsupported post-migration — feature parity tracked as a
             # follow-up if needed.)
             analytics = V2AnalyticsQueryService()
-            return self._list_traces_of_session_clickhouse(
+            trace_page = self._list_traces_of_session_clickhouse(
                 request,
                 project_id,
                 validated_data,
@@ -4169,6 +4175,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 read_deadline=kwargs.get("read_deadline"),
                 bounded_export=bool(kwargs.get("bounded_export")),
             )
+            return attach_topic_meta(trace_page, topic_meta)
 
         except ListCursorError as exc:
             return self._gm.custom_error_response(

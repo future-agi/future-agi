@@ -2,10 +2,13 @@
 
 A list request may carry ``topic=<lens>:<topic_uuid>``. The topic does not
 travel inside ``filters``: the list views validate filter columns strictly.
-``topic_filtered`` reads it after validation and turns it into the id-list
-filter the lists already accept (``session_id`` or ``trace_id`` ``in`` the
-newest MAX_IDS units of the topic in the list's window), then adds
-``metadata.topic_filter`` to the response so the page can say what it shows.
+The list action calls ``apply_topic_filter`` first in its body, after
+validation; it turns the topic into the id-list filter the lists already
+accept (``session_id`` or ``trace_id`` ``in`` the newest MAX_IDS units of the
+topic in the list's window). The action passes its 200 response through
+``attach_topic_meta``, which adds ``metadata.topic_filter`` so the page can
+say what it shows. These are calls, not a decorator: the list deadline
+wrappers expect ``@action`` to sit directly on the handler.
 
 An unknown topic, a topic of another project, or Topics off for the caller
 leaves the list as it is, with no ``topic_filter`` in the response.
@@ -15,7 +18,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from functools import wraps
 from typing import TYPE_CHECKING
 
 import structlog
@@ -232,6 +234,11 @@ def project_of_version(request, data) -> str | None:
     return str(row) if row else None
 
 
+def project_of_query(request, data) -> str | None:
+    """The list query's own ``project_id`` (the session and observe lists)."""
+    return (data or {}).get("project_id")
+
+
 def _topic_of(request, data) -> str | None:
     """The request's topic parameter: taken out of the validated query (so
     the list never sees it), else read from the URL."""
@@ -275,25 +282,13 @@ def _apply(request, project_from) -> dict:
     return meta
 
 
-def topic_filtered(project_from):
-    """Decorates a DRF list action (innermost, under ``@action``): reads the
-    ``topic`` parameter, narrows the validated filters to the topic's units
-    and adds ``metadata.topic_filter`` to the response. Without a topic it
-    calls the action untouched."""
-
-    def decorator(handler):
-        @wraps(handler)
-        def wrapped(view, request, *args, **kwargs):
-            try:
-                meta = _apply(request, project_from)
-            except Exception:  # noqa: BLE001 - a topic never breaks the list
-                logger.exception("topics_list_filter_failed")
-                meta = {}
-            response = handler(view, request, *args, **kwargs)
-            if meta:
-                attach_topic_meta(response, meta)
-            return response
-
-        return wrapped
-
-    return decorator
+def apply_topic_filter(request, project_from) -> dict:
+    """Reads the ``topic`` parameter and narrows the validated list query to
+    the topic's units; returns the meta for ``attach_topic_meta`` ({} for
+    none). Without a topic the query is left untouched. A failure leaves the
+    filters as they are: a topic never breaks the list."""
+    try:
+        return _apply(request, project_from)
+    except Exception:  # noqa: BLE001 - a topic never breaks the list
+        logger.exception("topics_list_filter_failed")
+        return {}
