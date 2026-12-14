@@ -17,6 +17,7 @@
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:ds": "eslint --no-eslintrc --rulesdir scripts/eslint-rules -c .eslintrc.ds.cjs \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:ds:changed": "node scripts/lint-ds-changed.mjs",
+    "lint:ds:baseline": "node scripts/check-ds-baseline.mjs",
     "ds:optouts": "node scripts/ds-optouts.mjs",
     "tokens:build": "python3 -I design-system/tools/build_tokens.py",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\"",
