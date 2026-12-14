@@ -4419,7 +4419,10 @@ class GetColumnDetailView(APIView):
 
                 if experiment.column is not None:
                     total_columns.append(experiment.column.id)
-                    if experiment.column.source == SourceChoices.RUN_PROMPT.value:
+                    if (
+                        experiment.column.source == SourceChoices.RUN_PROMPT.value
+                        and experiment.column.source_id
+                    ):
                         run_prompt = RunPrompter.objects.filter(
                             id=experiment.column.source_id,
                             dataset=experiment.dataset,
@@ -4458,13 +4461,10 @@ class GetColumnDetailView(APIView):
                                     )
 
                             # Add unique column IDs to total_columns
-                            total_columns.extend(
-                                [
-                                    uuid.UUID(col_id)
-                                    for col_id in message_column_ids
-                                    if col_id
-                                ]
-                            )
+                            for col_id in message_column_ids:
+                                parsed = _uuid_or_none(col_id)
+                                if parsed is not None:
+                                    total_columns.append(parsed)
 
                 columns_in_datasets = list(
                     Column.objects.filter(
