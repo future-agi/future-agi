@@ -1647,10 +1647,18 @@ def test_cursor_null_continuous_proof_cannot_be_sliced(
 
 
 @pytest.mark.unit
-def test_irreducibly_dense_candidate_window_remains_deterministic_rejection(
+def test_dense_window_workflow_budget_exhaustion_remains_transient(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def overflow(*_args, **_kwargs):
+    calls = 0
+
+    def overflow(*_args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if kwargs.get("workflow_budget") is not None:
+            raise continuous_candidates.ContinuousCandidateReadError(
+                "workflow exhausted"
+            )
         raise continuous_candidates.ContinuousCandidateOverflow("too dense")
 
     monkeypatch.setattr(
@@ -1660,14 +1668,16 @@ def test_irreducibly_dense_candidate_window_remains_deterministic_rejection(
     )
 
     with pytest.raises(
-        row_resolver.EvalTaskSelectionRejected,
-        match="too large for safe row selection",
-    ):
+        row_resolver.EvalTaskReadBudgetExceeded,
+        match="exceeded its read budget",
+    ) as captured:
         row_resolver._resolve_continuous_rows(
             _continuous_trace_task_for_filter(_attribute_filter()),
             ceiling=datetime(2026, 8, 8, 12, 0, tzinfo=UTC),
             sampling_rate=100.0,
         )
+    assert type(captured.value) is row_resolver.EvalTaskReadBudgetExceeded
+    assert calls == 2
 
 
 @pytest.mark.unit
@@ -1704,7 +1714,7 @@ def test_adaptive_overflow_probe_pressure_remains_transient(
 
 
 @pytest.mark.unit
-def test_continuous_classifier_query_cap_fails_before_first_read(
+def test_continuous_classifier_query_cap_escalates_to_workflow_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ids = tuple(f"trace-{index:05d}" for index in range(10_000))
@@ -1727,11 +1737,26 @@ def test_continuous_classifier_query_cap_fails_before_first_read(
         def recommended_filter_classify_read_settings():
             return None
 
+        @staticmethod
+        def build_filter_match_query(batch, *, candidate_full_state):
+            assert candidate_full_state is True
+            return "classifier", {"candidate_ids": batch}
+
     class Analytics:
         def execute_ch_query(self, query, params, *, timeout_ms, settings):
             nonlocal calls
             calls += 1
-            raise AssertionError("preflight must reject before the first query")
+            assert timeout_ms == 3_000
+            assert settings["max_result_rows"] == 5
+            return _FakeQueryResult(
+                [
+                    {
+                        "trace_id": trace_id,
+                        "filter_witness_0": ("child-" + trace_id, datetime(2026, 8, 8)),
+                    }
+                    for trace_id in params["candidate_ids"]
+                ]
+            )
 
     monkeypatch.setattr(
         continuous_candidates,
@@ -1747,21 +1772,18 @@ def test_continuous_classifier_query_cap_fails_before_first_read(
         lambda _query_type: Builder,
     )
 
-    with pytest.raises(
-        row_resolver.EvalTaskSelectionRejected,
-        match="exceeded its read budget",
-    ):
-        row_resolver._resolve_continuous_rows(
-            _continuous_trace_task_for_filter(_attribute_filter()),
-            ceiling=datetime(2026, 8, 8, 12, 0, tzinfo=UTC),
-            sampling_rate=100.0,
-        )
-
-    assert calls == 0
+    result = row_resolver._resolve_continuous_rows(
+        _continuous_trace_task_for_filter(_attribute_filter()),
+        ceiling=datetime(2026, 8, 8, 12, 0, tzinfo=UTC),
+        sampling_rate=100.0,
+    )
+    assert result.matched_ids == ids
+    assert len(result.trace_filter_witnesses) == len(ids)
+    assert calls == 2_000
 
 
 @pytest.mark.unit
-def test_continuous_candidate_query_cap_is_deterministic_rejection(
+def test_continuous_candidate_query_cap_uses_workflow_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     budget = continuous_candidates._ReadBudget(
@@ -1769,7 +1791,13 @@ def test_continuous_candidate_query_cap_is_deterministic_rejection(
         attempts=continuous_candidates._MAX_QUERY_ATTEMPTS,
     )
 
-    def discover(*_args, **_kwargs):
+    calls = 0
+
+    def discover(*_args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if kwargs.get("workflow_budget") is not None:
+            return continuous_candidates.ContinuousCandidates((), ())
         # Exercise the same cap classification through the public resolver.
         budget.timeout_ms()
 
@@ -1779,15 +1807,13 @@ def test_continuous_candidate_query_cap_is_deterministic_rejection(
         discover,
     )
 
-    with pytest.raises(
-        row_resolver.EvalTaskSelectionRejected,
-        match="exceeded its read budget",
-    ):
-        row_resolver._resolve_continuous_rows(
-            _continuous_trace_task_for_filter(_attribute_filter()),
-            ceiling=datetime(2026, 8, 8, 12, 0, tzinfo=UTC),
-            sampling_rate=100.0,
-        )
+    result = row_resolver._resolve_continuous_rows(
+        _continuous_trace_task_for_filter(_attribute_filter()),
+        ceiling=datetime(2026, 8, 8, 12, 0, tzinfo=UTC),
+        sampling_rate=100.0,
+    )
+    assert result.matched_ids == ()
+    assert calls == 2
 
 
 @pytest.mark.unit
@@ -1972,9 +1998,79 @@ def test_continuous_missing_later_filter_witness_fails_closed(
 
 
 @pytest.mark.unit
-def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> None:
-    """Unrelated volume is exhausted, not capped ahead of the target page."""
+@pytest.mark.parametrize(
+    ("row_type", "query_type", "expects_ids"),
+    [
+        (RowType.TRACES, "TRACE_LIST", True),
+        (RowType.SPANS, "SPAN_LIST", True),
+        (RowType.VOICE_CALLS, "VOICE_CALL_LIST", False),
+    ],
+)
+def test_sample_query_selects_by_project_eval_configs(
+    monkeypatch, row_type, query_type, expects_ids
+) -> None:
+    """A resolved-source sample read hands the id builder the project's eval
+    config set, resolved once, so trace ids come from those configs."""
 
+    from tracer.services.clickhouse.query_builders.session_list import (
+        ResolvedSpanSource,
+    )
+
+    config = str(uuid.uuid4())
+    lookups: list[str] = []
+
+    def fake_config_ids(project_id, *, include_retired=False):
+        lookups.append(project_id)
+        return (config,)
+
+    monkeypatch.setattr(row_resolver, "project_eval_config_ids", fake_config_ids)
+    seen: dict[str, object] = {}
+
+    class Builder:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def build_id_query(self, **kwargs):
+            seen["id_kwargs"] = kwargs
+            return "SELECT id FROM sampling_source", {}
+
+    def fake_get_v2_class(requested):
+        assert requested == query_type
+        return Builder
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.dispatch.get_v2_class", fake_get_v2_class
+    )
+    project_id = str(uuid.uuid4())
+
+    row_resolver._build_sample_query(
+        project_id=project_id,
+        row_type=row_type,
+        salt="salt",
+        sampling_rate=100.0,
+        filters={"filters": [_has_eval_filter(True)]},
+        limit=None,
+        resolved_source=ResolvedSpanSource.SAMPLING,
+    )
+
+    id_kwargs = seen["id_kwargs"]
+    if expects_ids:
+        assert id_kwargs["project_eval_config_ids"] == (config,)
+        assert lookups == [project_id]
+    else:
+        assert "project_eval_config_ids" not in id_kwargs
+        assert lookups == []
+
+
+@pytest.mark.unit
+def test_eval_trigger_pages_owned_configs_before_span_expansion(
+    monkeypatch, settings
+) -> None:
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    config = str(uuid.uuid4())
+    monkeypatch.setattr(
+        row_resolver, "project_eval_config_ids", lambda _, *, include_retired: (config,)
+    )
     relation_calls = 0
     observed_sql: list[str] = []
     target_session = str(uuid.uuid4())
@@ -1985,6 +2081,8 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
             observed_sql.append(query)
             assert timeout_ms > 0
             if "FROM tracer_eval_logger_v2" in query:
+                assert "custom_eval_config_id IN %(relation_config_ids)s" in query
+                assert params["relation_config_ids"] == (config,)
                 relation_calls += 1
                 if relation_calls == 1:
                     return _FakeQueryResult(
@@ -2030,14 +2128,12 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
     budget = continuous_candidates._ReadBudget(
         continuous_candidates.time.monotonic() + 5
     )
-    affected = continuous_candidates._read_relation_refs_paged(
+    floor = datetime(2026, 7, 30, tzinfo=UTC)
+    affected = continuous_candidates._read_changed_eval_refs(
         Analytics(),
         project_id=str(uuid.uuid4()),
-        table="tracer_eval_logger_v2",
-        arrival_column="_version",
-        arrival_predicate="_version >= 1 AND _version < 999",
-        bounds={},
-        project_predicate="",
+        floor=floor,
+        ceiling=floor + timedelta(minutes=5),
         budget=budget,
     )
 
@@ -2052,8 +2148,13 @@ def test_eval_trigger_pages_unrelated_tenants_without_global_future_sets() -> No
 @pytest.mark.unit
 @pytest.mark.parametrize("configured_table", ["legacy", "unset"])
 def test_changed_eval_refs_follow_authoritative_legacy_table(
-    settings, configured_table
+    monkeypatch, settings, configured_table
 ) -> None:
+    monkeypatch.setattr(
+        row_resolver,
+        "project_eval_config_ids",
+        lambda _, *, include_retired: (str(uuid.uuid4()),),
+    )
     if configured_table == "legacy":
         settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
     else:
@@ -2089,10 +2190,12 @@ def test_changed_eval_refs_follow_authoritative_legacy_table(
     assert "skipped_reason" not in query
     assert "config_hash" not in query
     assert "attempts" not in query
-    assert "_peerdb_synced_at >= %(arrival_floor)s" in query
-    assert "_peerdb_synced_at < %(arrival_ceiling)s" in query
-    assert observed["params"]["arrival_floor"] == floor
-    assert observed["params"]["arrival_ceiling"] == ceiling
+    arrival = "toUnixTimestamp64Micro(_peerdb_synced_at)"
+    assert f"{arrival} >= %(arrival_floor_us)s" in query
+    assert f"{arrival} < %(arrival_ceiling_us)s" in query
+    # Integer epoch microseconds: a bound datetime would lose its fraction.
+    assert observed["params"]["arrival_floor_us"] == int(floor.timestamp() * 1e6)
+    assert observed["params"]["arrival_ceiling_us"] == int(ceiling.timestamp() * 1e6)
 
 
 @pytest.mark.unit

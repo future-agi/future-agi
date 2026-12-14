@@ -6,7 +6,7 @@ shape and stamping the config hash. Idempotent via the PR 3b unique indexes.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -24,6 +24,7 @@ from tracer.models.trace_session import TraceSession
 from tracer.selectors.eval_tasks.row_resolver import (
     EvalTaskSelectionRejected,
     TraceFilterWitness,
+    resolve_desired_rows,
 )
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.entries import (
@@ -230,27 +231,54 @@ class TestMaterializeTracesAndSessions:
             span_attributes={"final_status": "Rejected"},
             start_time=started_at + timedelta(seconds=1),
         )
-        _seed_past([root, child])
-        task = _task(project, row_type=RowType.TRACES, evals=[custom_eval_config])
-        witness = TraceFilterWitness(
-            trace_id=str(trace.id),
-            filter_ordinal=0,
-            column_id="final_status",
-            col_type="SPAN_ATTRIBUTE",
-            project_id=str(project.id),
-            span_id=str(child.id),
-            start_time=child.start_time,
+        empty_child = ObservationSpan.objects.create(
+            id=f"empty-{uuid.uuid4().hex[:8]}",
+            project=project,
+            trace=trace,
+            name="empty",
+            observation_type="tool",
+            parent_span_id=root.id,
+            span_attributes={"start_time": ""},
+            start_time=started_at,
         )
-
+        _seed_past([root, child, empty_child])
+        task = _task(project, row_type=RowType.TRACES, evals=[custom_eval_config])
+        task.spans_limit = 10
+        task.filters = {
+            "date_range": [
+                (started_at - timedelta(seconds=1)).isoformat(),
+                (started_at + timedelta(seconds=2)).isoformat(),
+            ],
+            "filters": [
+                {
+                    "column_id": key,
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": value,
+                    },
+                }
+                for key, value in [("start_time", ""), ("final_status", "Rejected")]
+            ],
+        }
+        task.save(update_fields=["spans_limit", "filters"])
+        resolved = resolve_desired_rows(task)
         materialize_pending(
             task,
-            [str(trace.id)],
-            trace_filter_witnesses=[witness],
+            resolved.matched_ids,
+            trace_filter_witnesses=resolved.trace_filter_witnesses,
         )
         entry = _live(task).get()
-        stored = entry.output_metadata["_task_selection"]["filter_witnesses"][0]
-        assert stored["span_id"] == child.id
-        assert stored["start_time"] == child.start_time.isoformat()
+        stored = entry.output_metadata["_task_selection"]["filter_witnesses"]
+        assert [(w["column_id"], w["span_id"]) for w in stored] == [
+            ("start_time", empty_child.id),
+            ("final_status", child.id),
+        ]
+        stamp = datetime.fromisoformat(stored[1]["start_time"])
+        assert (
+            stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+        ) == child.start_time
 
         entry.status = EvalEntryStatus.RUNNING
         entry.save(update_fields=["status"])
@@ -258,10 +286,7 @@ class TestMaterializeTracesAndSessions:
             persist_eval_result({"output_metadata": {"engine": "ok"}})
         entry.refresh_from_db()
         assert entry.output_metadata["engine"] == "ok"
-        assert (
-            entry.output_metadata["_task_selection"]["filter_witnesses"][0]["span_id"]
-            == child.id
-        )
+        assert entry.output_metadata["_task_selection"]["filter_witnesses"] == stored
 
     def test_idempotent_reconcile_backfills_witness_on_existing_pending_entry(
         self, project, custom_eval_config

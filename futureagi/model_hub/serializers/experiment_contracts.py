@@ -12,6 +12,32 @@ class ExperimentStringResultResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class ExperimentRunStartResultSerializer(serializers.Serializer):
+    experiment_id = serializers.UUIDField()
+    run_id = serializers.CharField()
+    status = serializers.CharField()
+    message = serializers.CharField()
+
+
+class ExperimentRunStartResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentRunStartResultSerializer()
+
+
+class ExperimentRerunStartResultSerializer(serializers.Serializer):
+    experiment_id = serializers.UUIDField(required=False, allow_null=True)
+    run_id = serializers.CharField(required=False, allow_null=True)
+    experiment_ids = serializers.ListField(child=serializers.UUIDField())
+    run_ids = serializers.ListField(child=serializers.CharField())
+    status = serializers.CharField()
+    message = serializers.CharField()
+
+
+class ExperimentRerunStartResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentRerunStartResultSerializer()
+
+
 class ExperimentLegacyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentsTableSerializer()
@@ -71,17 +97,13 @@ class ExperimentRowCellMetadataSerializer(serializers.Serializer):
     token_count = serializers.IntegerField(required=False, allow_null=True)
     cost = serializers.JSONField(required=False, allow_null=True)
     cell_metadata = ExperimentRowCellInnerMetadataSerializer(required=False)
-    reason = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    reason = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
 class ExperimentRowCellSerializer(serializers.Serializer):
     cell_value = serializers.JSONField(required=False, allow_null=True)
     cell_diff_value = serializers.JSONField(required=False, allow_null=True)
-    status = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    status = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     metadata = ExperimentRowCellMetadataSerializer(required=False)
     value_infos = serializers.JSONField(required=False, allow_null=True)
 

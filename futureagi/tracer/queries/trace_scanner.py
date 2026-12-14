@@ -41,7 +41,7 @@ def get_scan_config(project_id: str) -> ScanConfig | None:
         project_id=project_id,
         defaults={"sampling_rate": 0, "enabled": True},
     )
-    if not config.enabled:
+    if not config.enabled or config.scan_version != "v7.2":
         return None
     return ScanConfig(
         sampling_rate=config.sampling_rate,
@@ -168,6 +168,7 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
     # populated before linking — order across parents/children doesn't
     # change the resulting tree).
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.simulation_visibility import is_marked_span_attributes
 
     if not trace_ids:
         return []
@@ -177,6 +178,7 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
             [str(t) for t in trace_ids],
             project_id=str(project_id),
             include_heavy=False,
+            include_simulation_mark=True,
         )
 
     # Group CH spans by trace_id while preserving CH's start_time order.
@@ -191,6 +193,17 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
     for trace_id in trace_ids:
         ch_spans = by_trace.get(str(trace_id))
         if not ch_spans:
+            continue
+
+        # Defense in depth: never feed marked simulated traces into Error Feed
+        # scanner passes even if a trace_id was enqueued directly.
+        if any(
+            is_marked_span_attributes(
+                getattr(span, "attrs_string", None),
+                _parse_resource_attrs(getattr(span, "resource_attrs", None)),
+            )
+            for span in ch_spans
+        ):
             continue
 
         # Build flat map
@@ -211,6 +224,18 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
         traces.append(TraceData(trace_id=str(trace_id), spans=root_spans))
 
     return traces
+
+
+def _parse_resource_attrs(raw: object) -> dict | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except (ValueError, TypeError):
+            return None
+    return None
 
 
 def _ch_span_to_span(span) -> SpanData:

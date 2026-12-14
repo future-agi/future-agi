@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
-import useImagineStore from "./useImagineStore";
+import useImagineStore, { analysisKey } from "./useImagineStore";
 
 const DEFAULT_ROW_HEIGHT = 260;
 
@@ -15,38 +15,53 @@ const DEFAULT_ROW_HEIGHT = 260;
  *
  * Widgets with `dataBinding` are resolved against the current traceData,
  * making saved views dynamic across traces.
+ *
+ * `savedViewId` is this canvas's own saved view (null when not saved yet):
+ * analysis runs and is cached under it, never under another drawer's view.
  */
 export default function WidgetCanvas({
   widgets,
   traceData,
   emptyState,
-  chatRef,
   traceId,
+  projectId,
+  savedViewId,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
   const getAnalysisCache = useMemo(
     () =>
-      traceId
+      traceId && savedViewId
         ? (widgetId) =>
-            analysisCache[`${traceId}::${widgetId}`]?.content || null
+            analysisCache[analysisKey(savedViewId, traceId, widgetId)]
+              ?.content || null
         : null,
-    [traceId, analysisCache],
+    [savedViewId, traceId, analysisCache],
+  );
+
+  // What a view that is not saved yet is showing, to match Falcon's summaries.
+  const draftSource = useMemo(
+    () => (savedViewId ? null : { traceId, projectId }),
+    [savedViewId, traceId, projectId],
   );
 
   // Resolve data bindings — converts dataBinding → config using live trace data
   const resolvedWidgets = useMemo(
-    () => resolveBindings(widgets, traceData, getAnalysisCache),
-    [widgets, traceData, getAnalysisCache],
+    () => resolveBindings(widgets, traceData, getAnalysisCache, draftSource),
+    [widgets, traceData, getAnalysisCache, draftSource],
   );
 
-  // Watch for Falcon WS updates and cache analysis results
-  useDynamicAnalysis(resolvedWidgets, traceData, chatRef, traceId);
+  // Run and poll analysis for this canvas's saved view
+  useDynamicAnalysis(resolvedWidgets, traceData, {
+    traceId,
+    projectId,
+    savedViewId,
+  });
 
-  // Handler for "Run Analysis" / "Rerun" button on dynamic widgets
+  // Handler for the "Rerun" button on dynamic widgets
   const handleRunAnalysis = useCallback(
-    (widget) => runAnalysis(widget, traceId),
-    [traceId],
+    (widget) => runAnalysis(widget, { traceId, projectId, savedViewId }),
+    [traceId, projectId, savedViewId],
   );
 
   if (!resolvedWidgets?.length) {
@@ -65,11 +80,11 @@ export default function WidgetCanvas({
           }}
         >
           <Iconify
-            icon="mdi:creation-outline"
+            icon="solar:stars-minimalistic-linear"
             width={48}
             sx={{ opacity: 0.3 }}
           />
-          <Typography fontSize={14} fontWeight={500} color="text.secondary">
+          <Typography fontSize={12} fontWeight={500} color="text.secondary">
             Describe what you want to visualize
           </Typography>
           <Typography
@@ -78,7 +93,7 @@ export default function WidgetCanvas({
             textAlign="center"
             maxWidth={320}
           >
-            Falcon will analyze your trace data and build interactive
+            AI will analyze your trace data and build interactive
             visualizations
           </Typography>
         </Box>
@@ -116,16 +131,16 @@ export default function WidgetCanvas({
               minHeight: 0,
               display: "flex",
               flexDirection: "column",
-              transition: "box-shadow 150ms",
+              transition: "border-color 150ms",
               "&:hover": {
-                boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
+                borderColor: "border.hover",
               },
             }}
           >
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={handleRunAnalysis}
+              onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
             />
           </Box>
         );
@@ -143,6 +158,7 @@ WidgetCanvas.propTypes = {
   ),
   traceData: PropTypes.object,
   emptyState: PropTypes.node,
-  chatRef: PropTypes.object,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
+  savedViewId: PropTypes.string,
 };

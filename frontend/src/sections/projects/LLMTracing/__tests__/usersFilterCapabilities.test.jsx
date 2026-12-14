@@ -4,7 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import axios from "src/utils/axios";
-import { buildTraceFilterProperties } from "../TraceFilterPanel";
+import {
+  buildTraceFilterProperties,
+  filterValueTransportSource,
+} from "../TraceFilterPanel";
 import PrimaryGraph from "../GraphSection/PrimaryGraph";
 
 // Synthetic definitions/responses only. The real picker and wire-contract
@@ -193,15 +196,16 @@ describe.each(["catalog", "legacy"])("Users graph %s metrics", (path) => {
       );
 
       fireEvent.click(await screen.findByRole("button", { name: "Latency" }));
-      // Catalog arrival resolves the default metric and issues its own graph
-      // read. Wait for that render before clicking (not a detached loading DOM).
+      // The users catalog has no latency entry. Its arrival only lists the
+      // options: the default metric stays and no graph read is issued.
       await waitFor(() => {
         expect(client.isFetching()).toBe(0);
-        expect(
-          screen.getByTestId("graph-metric-picker-trigger"),
-        ).toHaveTextContent("Active Users");
         expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
       });
+      expect(
+        screen.getByTestId("graph-metric-picker-trigger"),
+      ).toHaveTextContent("Latency");
+      expect(axios.post).toHaveBeenCalledTimes(1);
       fireEvent.click(screen.getByRole("button", { name: label }));
       await waitFor(() => {
         expect(axios.post.mock.calls.at(-1)?.[1].req_data_config).toEqual({
@@ -244,4 +248,42 @@ describe.each(["catalog", "legacy"])("Users graph %s metrics", (path) => {
       client.clear();
     },
   );
+
+  it("aligns filter value transport source with the property catalog namespace", () => {
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:traces:model",
+      ),
+    ).toBe("traces");
+    expect(
+      filterValueTransportSource(
+        "users",
+        "system_metric",
+        "system_attribute:traces:model",
+      ),
+    ).toBe("traces");
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:sessions:cost",
+      ),
+    ).toBe("sessions");
+    expect(
+      filterValueTransportSource(
+        "sessions",
+        "system_metric",
+        "system_attribute:users:user_id_type",
+      ),
+    ).toBe("sessions");
+    expect(
+      filterValueTransportSource(
+        "users",
+        "custom_attribute",
+        "custom_attribute:env",
+      ),
+    ).toBe("traces");
+  });
 });

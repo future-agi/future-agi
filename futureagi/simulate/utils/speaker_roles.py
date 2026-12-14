@@ -9,9 +9,12 @@ Provider raw shape:
   LiveKit  | both      | tested agent    | simulator
   Bland    | outbound  | tested agent    | simulator
   Retell   | outbound  | tested agent    | simulator
+  Twilio   | both      | tested agent    | simulator
 
 Direction is tested-agent-perspective: inbound = tested agent receives, outbound
 = tested agent dials out. LiveKit rows are pre-normalised at the agent worker.
+Twilio rows come from calls that already happened and arrive in the same
+convention.
 """
 
 from __future__ import annotations
@@ -103,6 +106,18 @@ class SpeakerRoleResolver:
         "customer": "simulator",
     }
 
+    # Twilio results come from calls that already happened and arrive in the
+    # same shape as LiveKit's. Its own maps, so a Twilio payload change is edited
+    # here directly, not through a shared alias.
+    _TWILIO_INBOUND: dict[str, str] = {
+        "bot": "tested_agent",
+        "assistant": "tested_agent",
+        "agent": "tested_agent",
+        "user": "simulator",
+        "customer": "simulator",
+    }
+    _TWILIO_OUTBOUND: dict[str, str] = _TWILIO_INBOUND
+
     @staticmethod
     def detect_provider(
         provider_call_data: dict[str, Any] | None,
@@ -123,6 +138,12 @@ class SpeakerRoleResolver:
             return ProviderChoices.BLAND
         if provider_call_data.get(ProviderChoices.RETELL.value):
             return ProviderChoices.RETELL
+        if provider_call_data.get(ProviderChoices.TWILIO.value):
+            return ProviderChoices.TWILIO
+        # Ingest files a Twilio result under "twilio" even when its bucket is
+        # empty; that is still a Twilio call, not an unknown provider.
+        if ProviderChoices.TWILIO.value in provider_call_data:
+            return ProviderChoices.TWILIO
         logger.error(
             "speaker_role_resolver_unknown_provider",
             provider_call_data_keys=list(provider_call_data.keys()),
@@ -169,6 +190,8 @@ class SpeakerRoleResolver:
             return cls._BLAND_OUTBOUND if is_outbound else cls._BLAND_INBOUND
         if provider == ProviderChoices.RETELL:
             return cls._RETELL_OUTBOUND if is_outbound else cls._RETELL_INBOUND
+        if provider == ProviderChoices.TWILIO:
+            return cls._TWILIO_OUTBOUND if is_outbound else cls._TWILIO_INBOUND
         logger.error(
             "speaker_role_resolver_unsupported_provider",
             provider=str(provider),
@@ -197,6 +220,46 @@ class SpeakerRoleResolver:
     ) -> bool:
         role_map = cls._get_map(provider=provider, is_outbound=is_outbound)
         return role_map.get((role or "").lower()) == "simulator"
+
+    # Where our own recorder's stereo file is noted in call_metadata:
+    # (bucket, artifact kind, key holding its URL).
+    _OWN_STEREO_ARTIFACTS: tuple[tuple[str, str, str], ...] = (
+        ("hosted_harness_artifacts", "recording_stereo", "url"),
+        ("alk_recording_artifacts", "stereo", "recording_url"),
+    )
+
+    @classmethod
+    def stereo_channel_roles(
+        cls,
+        stereo_url: str,
+        call_metadata: dict[str, Any],
+        *,
+        provider: ProviderChoices,
+        is_outbound: bool,
+    ) -> dict[str, str]:
+        """Display role on each channel of the stereo recording at ``stereo_url``.
+
+        "customer" is the simulator and "assistant" the tested agent.
+        """
+        # Our recorder always writes simulator left, tested agent right. The URL
+        # must match: a rerun can leave an old artifact note beside a new
+        # provider recording.
+        own_recording = any(
+            cls._noted_url(call_metadata.get(bucket), kind, url_key) == stereo_url
+            for bucket, kind, url_key in cls._OWN_STEREO_ARTIFACTS
+        )
+        # A provider recording carries the provider's own "assistant" on the
+        # right, which is the simulator when the provider account is ours.
+        if not own_recording and cls.is_simulator(
+            "assistant", provider=provider, is_outbound=is_outbound
+        ):
+            return {"left": "assistant", "right": "customer"}
+        return {"left": "customer", "right": "assistant"}
+
+    @staticmethod
+    def _noted_url(artifacts: Any, kind: str, url_key: str) -> Any:
+        artifact = artifacts.get(kind) if isinstance(artifacts, dict) else None
+        return artifact.get(url_key) if isinstance(artifact, dict) else None
 
     @classmethod
     def align_transcript_rows(
