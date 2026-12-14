@@ -168,9 +168,13 @@ func refusedFallbackError(rc *models.RequestContext) error {
 // the logical name and the name to be sent), the key does not grant is skipped.
 // Skipping a candidate is not a refusal of the job: when no granted candidate
 // serves it, the primary's own error is returned, so a transient primary
-// failure stays retryable. Only a primary the key does not grant is refused,
-// and that arrives here already as a dispatch rejection; a key that is gone,
-// changed or inactive by the time a candidate is checked refuses the job too.
+// failure stays retryable. The job is refused, not retried, when the key no
+// longer grants the primary: a primary refused at dispatch arrives here
+// already as a dispatch rejection, and the requested model's grant and access
+// group are checked again here before any candidate is walked (and with each
+// candidate), so a key that has lost them ends the run as not authorized. A
+// key that is gone, changed or inactive by the time a candidate is checked
+// refuses the job too.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
@@ -178,12 +182,19 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
+	chain := h.modelFallbackChain(rc)
+	if len(chain) == 0 {
+		return firstErr
+	}
+	if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+		return refusal
+	}
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
-	for _, model := range h.modelFallbackChain(rc) {
+	for _, model := range chain {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
 			continue
 		}
@@ -202,7 +213,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			// is put on the request or sent; an ungranted one is skipped and the
 			// next provider or model tried. A key that is gone, changed or
 			// inactive ends the run with nothing sent.
-			refusal, stop := scheduledCandidateRefusal(ctx, model, resolvedModel, id, h.scheduledGroupsFor(model))
+			refusal, stop := h.scheduledCandidateRefusal(ctx, rc, model, resolvedModel, id)
 			if stop {
 				return refusal // as a dispatch rejection of the primary is returned above
 			}
