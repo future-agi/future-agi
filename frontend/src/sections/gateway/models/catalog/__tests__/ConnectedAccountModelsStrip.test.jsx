@@ -127,7 +127,7 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
 
     await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
     const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
-    expect(message).toContain("No connected accounts to refresh");
+    expect(message).toBe("No connected OAuth subscriptions to sync models from");
     expect(opts.variant).toBe("info");
   });
 });

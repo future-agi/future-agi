@@ -1,9 +1,18 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render as rtlRender, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import axios from "src/utils/axios";
 import ConnectedAccountsPage from "../ConnectedAccountsPage";
+
+// The panel's Refresh Models control is a react-query mutation.
+const render = (ui) =>
+  rtlRender(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      {ui}
+    </QueryClientProvider>,
+  );
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {

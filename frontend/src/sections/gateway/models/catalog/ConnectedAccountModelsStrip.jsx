@@ -13,6 +13,7 @@ import {
   useAccountPoolModels,
   useRefreshPoolModels,
 } from "../../providers/hooks/useAccountPools";
+import { refreshModelsToast } from "../../providers/refreshModelsToast";
 
 export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels();
@@ -34,54 +35,16 @@ export default function ConnectedAccountModelsStrip() {
         setLastSyncedAt(res.last_refreshed_at);
       }
       const liveSynced = res?.live_synced ?? 0;
-      const liveFailed = res?.live_failed ?? 0;
-      const staticCount = res?.static_fallback_count ?? 0;
-      const skippedCount = res?.skipped_count ?? 0;
-      const liveModelCount =
-        typeof res?.live_model_count === "number" ? res.live_model_count : 0;
       if (liveSynced > 0) {
-        setSyncedCount(liveModelCount);
+        setSyncedCount(
+          typeof res?.live_model_count === "number" ? res.live_model_count : 0,
+        );
       }
-      const activeProvCount =
-        typeof res?.connected_provider_count === "number"
-          ? res.connected_provider_count
-          : connectedProviderCount;
-      const providersText =
-        activeProvCount > 0
-          ? ` across ${activeProvCount} ${activeProvCount === 1 ? "provider" : "providers"}`
-          : "";
-      const firstErr = res?.errors?.[0]?.error;
-
-      if (liveSynced > 0 && liveFailed > 0) {
-        enqueueSnackbar(
-          `Refreshed ${liveModelCount} live ${liveModelCount === 1 ? "model" : "models"}${providersText} (${liveFailed} account sync failed${firstErr ? `: ${firstErr}` : ""})`,
-          { variant: "warning" },
-        );
-      } else if (liveSynced > 0) {
-        enqueueSnackbar(
-          `Model list refreshed (${liveModelCount} live ${liveModelCount === 1 ? "model" : "models"}${providersText})`,
-          { variant: "success" },
-        );
-      } else if (liveFailed > 0) {
-        enqueueSnackbar(
-          `Model sync failed for ${liveFailed} ${liveFailed === 1 ? "account" : "accounts"}${firstErr ? `: ${firstErr}` : ""}`,
-          { variant: "error" },
-        );
-      } else if (staticCount > 0) {
-        enqueueSnackbar(
-          `Using default list, not synced (${staticCount} ${staticCount === 1 ? "model" : "models"}${providersText})`,
-          { variant: "info" },
-        );
-      } else if (skippedCount > 0 || activeProvCount > 0 || pooledModels.length > 0) {
-        enqueueSnackbar(
-          "Nothing refreshed: you can refresh only accounts you manage",
-          { variant: "info" },
-        );
-      } else {
-        enqueueSnackbar("No connected accounts to refresh. Connect an account first.", {
-          variant: "info",
-        });
-      }
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: connectedProviderCount,
+        hasVisibleAccounts: pooledModels.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
     } catch (err) {
       enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
         variant: "error",

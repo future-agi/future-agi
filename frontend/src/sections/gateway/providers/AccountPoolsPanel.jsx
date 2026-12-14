@@ -6,7 +6,14 @@ import {
   TableContainer, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import useAccountPools from "./hooks/useAccountPools";
+import { enqueueSnackbar } from "notistack";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import useAccountPools, {
+  extractPoolError,
+  useRefreshPoolModels,
+} from "./hooks/useAccountPools";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 
 const OAUTH_PROVIDERS = [
@@ -54,6 +61,32 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
     saveOAuthClient, refreshOAuth, removeAccount,
   } = useAccountPools();
   const { policy, setCodexSharing } = useAccountPoolPolicy();
+  const refreshModels = useRefreshPoolModels();
+  const { user } = useSafeAuthContext();
+  const { canEdit: isAdmin } = useGatewayAdmin();
+  // Only users who can manage at least one account get the control; the gateway
+  // refreshes only accounts the caller may mutate (CanMutate) and says so.
+  const canRefreshModels = accounts.some((acc) =>
+    canManagePoolAccount(acc, { userId: user?.id, isAdmin }),
+  );
+
+  const handleRefreshModels = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      const providers = new Set(
+        accounts.map((acc) => acc?.provider).filter(Boolean),
+      );
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: providers.size,
+        hasVisibleAccounts: accounts.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
   const [showConnect, setShowConnect] = useState(false);
   const [provider, setProvider] = useState("openai-codex");
   const [label, setLabel] = useState("");
@@ -157,9 +190,21 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
             Connect provider subscriptions via OAuth (including OpenAI Codex OAuth). Configure raw API keys under Gateway Providers.
           </Typography>
         </Box>
-        <Button variant="contained" onClick={() => setShowConnect((v) => !v)}>
-          {showConnect ? "Close" : "Connect OAuth Account"}
-        </Button>
+        <Stack direction="row" spacing={1}>
+          {canRefreshModels && (
+            <Button
+              variant="outlined"
+              onClick={handleRefreshModels}
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
+          )}
+          <Button variant="contained" onClick={() => setShowConnect((v) => !v)}>
+            {showConnect ? "Close" : "Connect OAuth Account"}
+          </Button>
+        </Stack>
       </Stack>
 
       <FormControlLabel
