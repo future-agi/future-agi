@@ -420,6 +420,53 @@ class TestReviewApi:
         assert again.status_code == 409
         assert again.json()["error"] == "design_review_closed"
 
+    @pytest.mark.parametrize(
+        ("configured", "error"),
+        [
+            ("", "public_base_url_missing"),
+            ("http://platform.example", "public_base_url_invalid"),
+            ("https:///callback", "public_base_url_invalid"),
+        ],
+    )
+    def test_approving_is_refused_without_an_https_public_url(
+        self, client, workspace, waiting, stored_contracts, settings, configured, error
+    ):
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+
+        with patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start:
+            response = _approve(client, workspace, waiting)
+
+        assert response.status_code == 500
+        assert response.json()["error"] == error
+        start.assert_not_called()
+        waiting.refresh_from_db()
+        assert waiting.state == HostedHarnessJob.State.RECEIVED
+        assert stored_review(waiting)["status"] == AWAITING_APPROVAL
+
+    def test_approving_calls_back_on_the_configured_url_not_the_request_host(
+        self, client, workspace, waiting, stored_contracts, settings
+    ):
+        settings.ALLOWED_HOSTS = ["testserver", "other.example"]
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example/"
+        revision = _get(client, workspace, URL.format(waiting.id)).json()["revision"]
+
+        with patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start:
+            response = client.post(
+                URL.format(waiting.id) + "approve/",
+                {"revision": revision},
+                format="json",
+                HTTP_HOST="other.example",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert response.status_code == 200, response.content
+        start.assert_called_once()
+        assert start.call_args.args[1] == "https://platform.example"
+
     def test_approving_with_edits_stores_the_edited_design(
         self, client, workspace, waiting, stored_contracts
     ):
@@ -564,6 +611,7 @@ def test_a_build_from_an_agent_waits_for_approval(
     settings.HARNESS_VERSIONING_ENABLED = False
     runtime = SimpleNamespace(
         agent_version_id=None,
+        agent_definition_id=None,
         source_kind="github",
         credential_names=[],
         credential_fingerprints={},
@@ -645,6 +693,7 @@ def test_a_build_with_chosen_sources_reads_its_agent_and_its_sources_at_once(
     settings.HARNESS_VERSIONING_ENABLED = False
     runtime = SimpleNamespace(
         agent_version_id=None,
+        agent_definition_id=None,
         source_kind="github",
         credential_names=[],
         credential_fingerprints={},
@@ -735,3 +784,284 @@ def test_approve_checks_the_authoring_allowance(
     start.assert_not_called()
     waiting.refresh_from_db()
     assert waiting.state == HostedHarnessJob.State.RECEIVED
+
+
+def test_build_proposal_detects_untestable_rules_for_unsupported_tools():
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "tools": [
+            *copy.deepcopy(CONTRACT["tools"]),
+            {"name": "charge_stripe", "args": ["amount"]},
+        ],
+        "dependencies": [
+            {
+                "name": "stripe",
+                "engine": "https",
+                "reached": {"url": "https://api.stripe.com"},
+                "used_by": ["charge_stripe"],
+            }
+        ],
+        "hard_constraints": [
+            "Run check_otp before any refund",
+            "Always call charge_stripe with idempotency key",
+        ],
+    }
+    with patch(
+        "simulate.services.harness_versioning.versions.actors_enabled",
+        return_value=True,
+    ):
+        proposal = build_proposal(contract, 4)
+
+    untestable = proposal["untestable_rules"]
+    by_id = {one["id"]: one for one in untestable}
+    assert "rule-1" not in by_id
+    assert by_id["rule-2"]["reason"] == "References unsupported tool charge_stripe"
+
+
+@pytest.mark.django_db
+def test_design_review_surfaces_untestable_rules_when_tool_removed_or_stage_output_present(
+    client, waiting, workspace
+):
+    response = _post(
+        client,
+        workspace,
+        URL.format(waiting.id) + "edits/",
+        {"op": "remove", "kind": "tool", "id": "check_otp"},
+    )
+    assert response.status_code == 200
+    untestable = response.json()["untestable_rules"]
+    assert any(
+        one["id"] == "rule-1" and one["reason"] == "References removed tool check_otp"
+        for one in untestable
+    )
+
+    waiting.refresh_from_db()
+    waiting.stage_outputs = [
+        {
+            "kind": "world",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "id": "rule-2",
+                        "text": "Refunds over 25 need a manager",
+                        "reason": "No manager actor in test world",
+                    }
+                ]
+            },
+        }
+    ]
+    waiting.save(update_fields=["stage_outputs"])
+
+    doc = _get(client, workspace, URL.format(waiting.id)).json()
+    by_id = {one["id"]: one for one in doc["untestable_rules"]}
+    assert by_id["rule-1"]["reason"] == "References removed tool check_otp"
+    assert by_id["rule-2"]["reason"] == "No manager actor in test world"
+
+
+@pytest.mark.django_db
+def test_contract_section_uses_heuristic_pre_build_and_runtime_only_post_build(waiting):
+    from simulate.services.harness_environment import _contract_untestable_rules
+
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "dependencies": [
+            {
+                "name": "twilio",
+                "engine": "https",
+                "reached": {"url": "https://api.twilio.com"},
+                "used_by": ["check_otp"],
+            }
+        ],
+    }
+
+    # Pre-build (no environment stage output): heuristic detects unsupported tool.
+    waiting.stage_outputs = []
+    assert _contract_untestable_rules(waiting, contract) == [
+        {
+            "id": "rule-1",
+            "text": "Run check_otp before any refund",
+            "reason": "References unsupported tool check_otp",
+        }
+    ]
+
+    # Post-build (environment stage output exists): uses ALK's runtime list only,
+    # so rule-1 covered by ALK's build is NOT re-flagged by the heuristic.
+    waiting.stage_outputs = [
+        {
+            "kind": "environment",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "text": "Refunds over 25 need a manager",
+                        "reason": "Channel cannot simulate manager approval",
+                    }
+                ]
+            },
+        }
+    ]
+    assert _contract_untestable_rules(waiting, contract) == [
+        {
+            "id": "rule-2",
+            "text": "Refunds over 25 need a manager",
+            "reason": "Channel cannot simulate manager approval",
+        }
+    ]
+
+    # Post-build with empty ALK untestable_rules: returns [] rather than heuristic hits.
+    waiting.stage_outputs = [{"kind": "environment", "data": {"untestable_rules": []}}]
+    assert _contract_untestable_rules(waiting, contract) == []
+
+
+def test_extract_runtime_untestable_rules_handles_missing_stage_outputs():
+    from simulate.services.harness_design_review import extract_runtime_untestable_rules
+
+    assert extract_runtime_untestable_rules(SimpleNamespace()) == []
+
+
+def test_normalize_untestable_rule_honors_rule_id():
+    from simulate.services.harness_design_contract import normalize_untestable_rule
+
+    entry = normalize_untestable_rule(
+        {"rule_id": "rule-1", "reason": "No channel support"},
+        {"rule-1": {"id": "rule-1", "text": "Greet the caller."}},
+        {},
+    )
+    assert entry == {
+        "id": "rule-1",
+        "text": "Greet the caller.",
+        "reason": "No channel support",
+    }
+
+
+def test_merge_untestable_rules_preserves_explicit_reason_and_drops_stale_tool_reason():
+    from simulate.services.harness_design_review import _merge_untestable_rules
+
+    proposal = {
+        "rules": [
+            {"id": "rule-1", "text": "Call charge_stripe and escalate to human"},
+        ],
+        "tools": [{"id": "charge_stripe", "name": "charge_stripe", "removed": False}],
+        "tables": [],
+        "unsupported": [{"tool": "charge_stripe", "reaches": ["stripe"]}],
+        "untestable_rules": [
+            {
+                "id": "rule-1",
+                "text": "Call charge_stripe and escalate to human",
+                "reason": (
+                    "References unsupported tool charge_stripe; "
+                    "Requires live human agent handoff"
+                ),
+            }
+        ],
+    }
+
+    # Rewording the rule to remove the tool mention drops the stale tool reason
+    # while keeping the explicit reason.
+    reworded_view = _effective(
+        proposal,
+        [
+            {
+                "op": "edit",
+                "kind": "rule",
+                "id": "rule-1",
+                "text": "Never share passwords",
+            }
+        ],
+    )
+    merged_reworded = _merge_untestable_rules(reworded_view, [])
+    assert merged_reworded == [
+        {
+            "id": "rule-1",
+            "text": "Never share passwords",
+            "reason": "Requires live human agent handoff",
+            "removed": False,
+        }
+    ]
+
+    # Removing the unsupported tool replaces "unsupported" with "removed"
+    # without duplicating the old "unsupported" reason.
+    removed_tool_view = _effective(
+        proposal,
+        [{"op": "remove", "kind": "tool", "id": "charge_stripe"}],
+    )
+    merged_removed = _merge_untestable_rules(removed_tool_view, [])
+    assert merged_removed == [
+        {
+            "id": "rule-1",
+            "text": "Call charge_stripe and escalate to human",
+            "reason": "Requires live human agent handoff; References removed tool charge_stripe",
+            "removed": False,
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_alk_hash_rule_id_maps_to_platform_rule_id_without_duplication(waiting):
+    from simulate.services.harness_design_review import (
+        _merge_untestable_rules,
+        extract_runtime_untestable_rules,
+    )
+    from simulate.services.harness_environment import _contract_untestable_rules
+
+    rule_text = "Run check_otp before any refund"
+    waiting.stage_outputs = [
+        {
+            "kind": "environment",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "rule_id": "rule-0123456789ab",
+                        "rule": rule_text,
+                        "reason": "No OTP channel in test world",
+                    }
+                ]
+            },
+        }
+    ]
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "dependencies": [
+            {
+                "name": "twilio",
+                "engine": "https",
+                "reached": {"url": "https://api.twilio.com"},
+                "used_by": ["check_otp"],
+            }
+        ],
+    }
+
+    # Contract section: post-build with environment stage output uses ALK's
+    # runtime entry only (resolving hash id to rule-1) without merging heuristics.
+    contract_entries = _contract_untestable_rules(waiting, contract)
+    assert contract_entries == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "No OTP channel in test world",
+        }
+    ]
+
+    # Design review: runtime extraction + merge must also resolve to rule-1 once.
+    view = {
+        "rules": [{"id": "rule-1", "text": rule_text, "removed": False}],
+        "tools": [{"id": "check_otp", "name": "check_otp", "removed": False}],
+        "tables": [],
+        "unsupported": [{"tool": "check_otp", "reaches": ["twilio"]}],
+        "untestable_rules": [],
+    }
+    runtime = extract_runtime_untestable_rules(waiting, view["rules"])
+    assert runtime == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "No OTP channel in test world",
+        }
+    ]
+    assert _merge_untestable_rules(view, runtime) == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "References unsupported tool check_otp; No OTP channel in test world",
+            "removed": False,
+        }
+    ]

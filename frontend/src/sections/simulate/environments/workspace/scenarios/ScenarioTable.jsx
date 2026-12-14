@@ -35,17 +35,16 @@ import {
 import {
   ROW_HEIGHTS,
   SCENARIOS_COPY,
+  evidenceOriginHref,
   isArchived,
   isUnsavedAddition,
   rowSourceLabel,
   unsavedCheckboxProps,
 } from "./scenarios.constants";
-import {
-  FIXED_WIDTHS,
-  useScenarioColumnWidths,
-} from "./scenarioColumnWidths";
+import { FIXED_WIDTHS, useScenarioColumnWidths } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
@@ -134,6 +133,8 @@ export default function ScenarioTable({
   editLocked = locked,
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
+  envId,
+  worldSurface = null,
   batch = null,
   total,
   isValidating,
@@ -456,7 +457,8 @@ export default function ScenarioTable({
                   const briefText = row.situation || row.task || "";
                   const passesWhenText = row.outcome || row.expected || "";
                   const namedSuites = row.namedSuites || [];
-                  const hasTags = Array.isArray(row.tags) && row.tags.length > 0;
+                  const hasTags =
+                    Array.isArray(row.tags) && row.tags.length > 0;
 
                   return (
                     <TableRow
@@ -542,7 +544,17 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <Stack direction="row" alignItems="center" spacing={0.75}>
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          flexWrap="wrap"
+                          columnGap={0.75}
+                          rowGap={0.25}
+                          sx={{
+                            minWidth: 0,
+                            "& > :first-of-type": { maxWidth: "100%" },
+                          }}
+                        >
                           <TruncTooltip title={row.name || row.title}>
                             <Typography
                               noWrap
@@ -555,7 +567,11 @@ export default function ScenarioTable({
                               {row.name || row.title}
                             </Typography>
                           </TruncTooltip>
-                          <SourceChip label={rowSourceLabel(row, batch)} />
+                          <SourceChip
+                            label={rowSourceLabel(row, batch)}
+                            evidence={Boolean(row?.evidenceOrigin)}
+                            href={evidenceOriginHref(row?.evidenceOrigin, envId)}
+                          />
                           <UnsavedMark row={row} />
                           <LifecycleMark
                             lifecycle={row.lifecycle}
@@ -593,6 +609,13 @@ export default function ScenarioTable({
                               {callActorLine}
                             </Typography>
                           </TruncTooltip>
+                        )}
+                        {(row.surfaceTask || worldSurface) && (
+                          <SurfaceTaskChips
+                            surfaceTask={row.surfaceTask}
+                            worldSurface={worldSurface}
+                            compact
+                          />
                         )}
                       </TableCell>
 
@@ -804,6 +827,7 @@ ScenarioTable.propTypes = {
   lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   batch: BATCH_SHAPE,
   total: PropTypes.number,
   onToggleMustPass: PropTypes.func,

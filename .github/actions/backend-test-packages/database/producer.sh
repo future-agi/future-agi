@@ -14,10 +14,16 @@ else
 fi
 # The control: this checkout migrated from zero, with the overlay on internal
 # runs. Observation only: report which backend files it touches
-# (.ci/migrate_inputs.py); that never fails the migrate or changes the key.
-CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \
-  CI_MIGRATE_INPUTS="$RUNNER_TEMP/migrate-inputs" PYTHONPATH=.ci \
-  uv run pytest -p migrate_inputs .ci/migrated_db.py --create-db -q
+# (.ci/migrate_inputs.py) when RECORD_INPUTS is enabled; that never fails the
+# migrate or changes the key.
+if [[ ${RECORD_INPUTS:-true} == true ]]; then
+  CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \
+    CI_MIGRATE_INPUTS="$RUNNER_TEMP/migrate-inputs" PYTHONPATH=.ci \
+    uv run pytest -p migrate_inputs .ci/migrated_db.py --create-db -q
+else
+  CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \
+    uv run pytest .ci/migrated_db.py --create-db -q
+fi
 # pg_dump does not print every restored definition as it printed the migrated
 # one (CHECK ... = ANY (ARRAY[...]) comes back with each element cast), and a
 # second round trip changes nothing. So compare dumps of restored databases:
@@ -40,10 +46,19 @@ if [[ $FOUND == true ]]; then
   # This run's shards may have restored this dump. It must still equal what
   # this checkout migrates, or the run fails: a wrong key is red, never green.
   replay "$stage/dump.sql.gz"
+  # A dump the plan migrated forward from an ancestor's: a difference means
+  # the forward migrate is wrong for this change, so name the way back.
+  # The run fails with the check's own status either way.
+  differs() {
+    if [[ ${FORWARD:-false} == true ]]; then
+      echo "::error title=Database dump::dump-fallback: the forward-migrated dump differs from a fresh migrate. Re-run all jobs: a second attempt migrates from zero. A queue entry starts a first attempt each time: set the repository variable BACKEND_DB_FORWARD=off until this is fixed."
+    fi
+    exit "$1"
+  }
   # The digest is exact only under the same runtime: it holds pg_dump's
   # version lines. Shards restore only under the saved recipe.
-  if [[ $SAVED == "$RECIPE" ]]; then cmp "$stage/preseed" "$fresh/replayed"; fi
-  "${tool[@]}" compare "$fresh/replayed.sql.gz" "$fresh/control.sql.gz"
+  if [[ $SAVED == "$RECIPE" ]]; then cmp "$stage/preseed" "$fresh/replayed" || differs "$?"; fi
+  "${tool[@]}" compare "$fresh/replayed.sql.gz" "$fresh/control.sql.gz" || differs "$?"
   if [[ $SAVED == "$RECIPE" || $PRODUCE != true ]]; then exit 0; fi
   # Same migrate inputs, new runtime (for example a rebuilt test-db image):
   # save a dump for this recipe instead of carrying the old one forward.

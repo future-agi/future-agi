@@ -269,6 +269,29 @@ func TestGateWrongColumnTypeClosed(t *testing.T) {
 	}
 }
 
+type probeResponseError struct{ error }
+
+func (probeResponseError) ClickHouseStatus() (int, int) { return 503, 159 }
+
+func TestGateProbeDiagnostics(t *testing.T) {
+	const canary = "test-metadata-response-text"
+	for _, state := range []string{"unknown", "open"} {
+		t.Run(state, func(t *testing.T) {
+			f := newGateFixture(t, true)
+			if state == "open" {
+				f.check(t)
+			}
+			f.prober.set(func(p *fakeProber) { p.err = probeResponseError{errors.New(canary)} })
+			f.check(t)
+			logs := f.logs.String()
+			if strings.Contains(logs, canary) || !strings.Contains(logs, `"reason":"probe_failed"`) ||
+				!strings.Contains(logs, `"status":503`) || !strings.Contains(logs, `"code":159`) {
+				t.Fatal("expected numeric probe diagnostics without response text")
+			}
+		})
+	}
+}
+
 func TestGateProbeErrorKeepsLastThenCloses(t *testing.T) {
 	f := newGateFixture(t, true)
 	// Failing before any success: stays unknown (closed).

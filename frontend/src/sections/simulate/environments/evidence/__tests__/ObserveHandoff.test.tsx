@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { projectDetailQueryKey } from "src/api/project/project-detail";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { PROJECT, renderWithQuery, serve } from "./evidenceTestKit";
 
@@ -98,6 +100,8 @@ describe("ObserveHandoff", () => {
     );
     expect(get).toHaveBeenCalledWith(LIST, {
       params: { project_id: PROJECT, limit: 50 },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
     expect(screen.queryByRole("menu")).toBeNull();
   });
@@ -142,6 +146,45 @@ describe("ObserveHandoff", () => {
         selection,
       },
     });
+  });
+
+  it("shows agent name, version ref@sha, and cross-agent note when linked environments span multiple agents", async () => {
+    handOff([
+      {
+        id: "env-a",
+        name: "Refunds",
+        agent: { id: "agent-a", name: "Support agent" },
+        agent_version: {
+          id: "ver-1",
+          version_number: 4,
+          ref: "main",
+          commit_sha: "abc1234deadbeef",
+        },
+      } as never,
+      {
+        id: "env-b",
+        name: "Billing",
+        agent: { id: "agent-b", name: "Billing agent" },
+        agent_version: {
+          id: "ver-2",
+          version_number: 2,
+          ref: "release/v2",
+          commit_sha: "9876543210",
+        },
+      } as never,
+    ]);
+
+    expect(
+      await screen.findByTestId("observe-handoff-multi-agent"),
+    ).toHaveTextContent(
+      "Linked to multiple agents — check which agent you pick.",
+    );
+    expect(
+      screen.getByText("Tests Support agent · v4 · main @ abc1234"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Tests Billing agent · v2 · release/v2 @ 9876543"),
+    ).toBeInTheDocument();
   });
 
   it("links the project to an agent in a modal when none is linked, then goes to its environment", async () => {
@@ -252,5 +295,104 @@ describe("ObserveHandoff", () => {
     fireEvent.click(screen.getByText("Close", { selector: "button" }));
     expect(onClose).toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("explains that a linked agent has no Ready environment yet and offers Build environment", async () => {
+    serve(axios, {
+      [`GET ${LIST}`]: { results: [] },
+    });
+    const onClose = vi.fn();
+    const { client } = renderWithQuery(
+      <ObserveHandoff
+        anchorEl={document.body}
+        projectId={PROJECT}
+        kind="trace"
+        ids={["t1", "t2"]}
+        onClose={onClose}
+      />,
+    );
+    client.setQueryData(projectDetailQueryKey(PROJECT), {
+      data: {
+        result: {
+          id: PROJECT,
+          linked_agent: { id: "agent-a", name: "Support agent" },
+        },
+      },
+    });
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Support agent is linked to this project, but it doesn't have a Ready environment yet.",
+    );
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Choose an agent")).toBeNull();
+
+    const buildButton = screen.getByRole("button", {
+      name: "Build environment",
+    });
+    expect(buildButton).toBeEnabled();
+    fireEvent.click(buildButton);
+
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments?build=agent:agent-a",
+    );
+  });
+
+  it("offers to open a failed linked environment or build a new one instead of asking to link", async () => {
+    handOff(
+      [
+        { id: "env-failed", name: "Broken Refunds", status: "failed" } as {
+          id: string;
+          name: string;
+        },
+      ],
+      {
+        kind: "trace",
+        linkedAgent: { id: "agent-a", name: "Support agent" },
+      },
+    );
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Support agent is linked to this project, but Broken Refunds stopped before finishing.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Open Broken Refunds" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments/env-failed");
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("fetches project detail on a cold cache when 0 Ready environments exist so linked agents are recognized", async () => {
+    serve(axios, {
+      [`GET ${LIST}`]: { results: [] },
+      [`GET /tracer/project/${PROJECT}/`]: {
+        status: true,
+        result: {
+          id: PROJECT,
+          linked_agent: { id: "agent-cold", name: "Cold-cache agent" },
+        },
+      },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(
+      <ObserveHandoff
+        anchorEl={document.body}
+        projectId={PROJECT}
+        kind="trace"
+        ids={["t1"]}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Cold-cache agent is linked to this project, but it doesn't have a Ready environment yet.",
+    );
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
   });
 });

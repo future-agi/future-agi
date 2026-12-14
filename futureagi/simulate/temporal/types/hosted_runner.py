@@ -78,3 +78,4 @@ class RunHostedJobOutput:
 class FinalizeRunnerInput:
     test_execution_id: str
     job_phase: str
+    status_reason: str | None = None

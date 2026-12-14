@@ -168,3 +168,39 @@ describe("DesignReviewStage while a rule is being edited", () => {
     ).toBeEnabled();
   });
 });
+
+describe("DesignReviewStage untestable rules", () => {
+  it("renders a warning listing untestable rules and their reasons", () => {
+    current = {
+      ...review,
+      untestable_rules: [
+        {
+          id: "r1",
+          text: "Greet the caller.",
+          reason: "Voice greeting is handled outside the text harness",
+          removed: false,
+        },
+        {
+          id: "r2",
+          text: "Removed rule.",
+          reason: "Should stay hidden when removed",
+          removed: true,
+        },
+      ],
+    };
+    render(<DesignReviewStage envId="e1" />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("1 rule can't be tested automatically.");
+    expect(alert).toHaveTextContent("Greet the caller.");
+    expect(alert).toHaveTextContent(
+      "Voice greeting is handled outside the text harness",
+    );
+    expect(alert).not.toHaveTextContent("Removed rule.");
+  });
+
+  it("renders no untestable-rules warning when all rules are testable", () => {
+    current = { ...review, untestable_rules: [] };
+    render(<DesignReviewStage envId="e1" />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

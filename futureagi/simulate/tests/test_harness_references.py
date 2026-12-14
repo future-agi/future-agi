@@ -252,3 +252,20 @@ def test_a_scenario_uses_what_alks_schema_names_and_nothing_else():
     assert uses["tool"] == {"lookup", "refund", "approve_refund", "escalate", "audit"}
     assert uses["sub_goal"] == {"paid"}
     assert uses["actor"] == {"manager", "auditor"}
+
+
+def test_a_tool_only_a_negative_control_calls_still_touches_its_scenario():
+    scenarios = {
+        "x": {
+            "solution": [{"tool": "lookup_order"}],
+            "negative_controls": [
+                {"name": "c", "steps": [{"tool": "cancel_order"}]},
+                "not_a_control",
+                {"name": "no_steps"},
+            ],
+        }
+    }
+
+    assert scenario_uses(scenarios["x"])["tool"] == {"lookup_order", "cancel_order"}
+    assert affects(_change("tool", "cancel_order"), scenarios) == ["x"]
+    assert affects(_change("tool", "other"), scenarios) == []

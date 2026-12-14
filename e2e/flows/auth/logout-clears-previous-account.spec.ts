@@ -126,9 +126,9 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
   const signIn = async (who: Identity) => {
     await expect(page.getByLabel(/email/i)).toBeVisible({ timeout: UI_READY });
     await page.getByLabel(/email/i).fill(who.actor.email);
-    await page.getByLabel(/password/i).fill(who.actor.password);
+    await page.getByLabel('Password', { exact: true }).fill(who.actor.password);
     const token = apiResponse(TOKEN, 'POST');
-    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Log in', exact: true }).click();
     expect((await token).status()).toBe(200);
     // Organization setup is complete, so sign-in lands inside the dashboard.
     await expect(page).toHaveURL(/\/dashboard\//, { timeout: UI_READY });

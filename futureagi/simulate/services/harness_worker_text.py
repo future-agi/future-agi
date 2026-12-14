@@ -33,6 +33,11 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_") or "worker"
 
 
+def loose_key(name: str) -> str:
+    """A name as its letters and digits only, the way a name is graded, so 'BillingAgent' is 'Billing Agent'."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def span_kind(span: Mapping[str, Any]) -> str:
     return str(span.get("observation_type") or "").strip().lower()
 

@@ -1,3 +1,5 @@
+from typing import Any
+
 from rest_framework import serializers
 
 from agent_playground.models.choices import (
@@ -442,6 +444,11 @@ class NodeWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
+        return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
         return value
 
     def validate(self, attrs):

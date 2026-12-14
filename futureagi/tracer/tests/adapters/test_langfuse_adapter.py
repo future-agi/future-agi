@@ -5,6 +5,7 @@ import json
 import pytest
 
 from tracer.utils.adapters.langfuse import LangfuseAdapter
+from tracer.utils.otel import NumberFieldError
 
 
 @pytest.fixture
@@ -332,3 +333,90 @@ class TestLangfuseUsageVariants:
 
     def test_source_name(self, adapter):
         assert adapter.source_name == "langfuse"
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_nonfinite_token_count_drops_only_that_field(self, adapter, bad):
+        attrs = {
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.model.name": "gpt-4o",
+            "langfuse.observation.usage_details": {
+                "input_tokens": bad,
+                "output_tokens": 9,
+                "total_tokens": bad,
+            },
+        }
+        result = adapter.normalize(attrs)
+        assert "llm.token_count.prompt" not in result
+        assert result["llm.token_count.completion"] == 9
+        assert "llm.token_count.total" not in result
+
+    def test_nonfinite_token_count_in_json_string_drops_only_that_field(self, adapter):
+        attrs = {
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.model.name": "gpt-4o",
+            "langfuse.observation.usage_details": (
+                '{"input_tokens": 1e400, "output_tokens": 9}'
+            ),
+        }
+        result = adapter.normalize(attrs)
+        assert "llm.token_count.prompt" not in result
+        assert result["llm.token_count.completion"] == 9
+        assert "llm.token_count.total" not in result
+
+    def test_non_numeric_usage_raises_without_quoting_value(self, adapter):
+        secret = "raw-langfuse-usage-secret"
+        with pytest.raises(NumberFieldError) as raised:
+            adapter.normalize(
+                {
+                    "langfuse.observation.type": "generation",
+                    "langfuse.observation.model.name": "gpt-4o",
+                    "langfuse.observation.usage_details": json.dumps(
+                        {"input_tokens": secret}
+                    ),
+                }
+            )
+        assert str(raised.value) == "prompt_tokens must be a number"
+        assert raised.value.__cause__ is None
+        assert secret not in str(raised.value)
+
+    def test_nonfinite_primary_usage_alias_falls_back_to_valid_alias(self, adapter):
+        attrs = {
+            "langfuse.observation.type": "generation",
+            "langfuse.observation.model.name": "gpt-4o",
+            "langfuse.observation.usage_details": {
+                "input_tokens": float("nan"),
+                "input": 12,
+                "output_tokens": float("inf"),
+                "output": 5,
+                "total_tokens": float("-inf"),
+                "total": 17,
+            },
+        }
+        result = adapter.normalize(attrs)
+        assert result["llm.token_count.prompt"] == 12
+        assert result["llm.token_count.completion"] == 5
+        assert result["llm.token_count.total"] == 17
+
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+    def test_nonfinite_text_io_stays_text(self, adapter, text):
+        attrs = {
+            "langfuse.observation.type": "span",
+            "langfuse.observation.input": text,
+            "langfuse.observation.output": text,
+        }
+        result = adapter.normalize(attrs)
+        assert isinstance(result["input.value"], str)
+        assert result["input.value"] == text
+        assert isinstance(result["output.value"], str)
+        assert result["output.value"] == text
+
+    def test_detect_and_normalize_ignore_non_string_keys(self, adapter):
+        assert adapter.detect({float("nan"): "bad"}) is False
+        attrs = {
+            float("nan"): "bad",
+            "langfuse.observation.type": "span",
+            "langfuse.observation.metadata.ok": "yes",
+        }
+        assert adapter.detect(attrs) is True
+        result = adapter.normalize(attrs)
+        assert result["metadata"] == {"ok": "yes"}

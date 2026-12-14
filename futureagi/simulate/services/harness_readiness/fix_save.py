@@ -242,7 +242,7 @@ def _validate(run: ReadinessFixRun) -> bool:
         return _end(run, "draft_stale")
     if drafts.chat_busy(head):
         return _wait(run, "chat_working")
-    if _person_turned(run):
+    if _person_turned(run, head):
         # Autosave saves the whole draft: the person's edits are theirs to save.
         return _end(run, "draft_changed")
     reviewed = review.draft_review(head)
@@ -268,9 +268,10 @@ def _validate(run: ReadinessFixRun) -> bool:
     )
 
 
-def _person_turned(run: ReadinessFixRun) -> bool:
-    """A turn of the person's own ran in the chat during the run: not a fix command,
-    nor an answer to its question sent before the command settled."""
+def _person_turned(run: ReadinessFixRun, head: HostedHarnessJob) -> bool:
+    """A turn of the person's own ran during the run in a chat that publishes into the
+    drafts, the environment's or one of its runs': not a fix command, nor an answer to
+    its question sent before the command settled."""
     ours: set[str] = set()
     for cmd in run.commands:
         if cmd.get("message_id"):
@@ -283,7 +284,7 @@ def _person_turned(run: ReadinessFixRun) -> bool:
         )
     return (
         Message.no_workspace_objects.filter(
-            conversation__job_id=run.job_id,
+            conversation__in=drafts._conversations(head),
             role=Message.Role.USER,
             created_at__gt=run.created_at,
             state__in=(Message.State.DELIVERED, Message.State.COMPLETED),
@@ -360,6 +361,9 @@ def _validating(run: ReadinessFixRun) -> bool:
             return _end(run, "validation_unavailable")
         case "superseded":
             return _validate_again(run)
+        case "outdated":
+            # The drafts or the review moved since Validate: Save would refuse them.
+            return _take_user_save(run) or _end(run, "draft_changed")
         case "ready":
             return _promote(run)
     return False

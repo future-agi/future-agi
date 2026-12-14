@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildStartTime,
+  designBuildStep,
+  designStartTime,
   keptLine,
   landedOf,
   phaseRows,
@@ -44,6 +46,21 @@ describe("stepOfStage", () => {
 });
 
 describe("stoppedStep", () => {
+  it("shows the field-specific reason when reading the job failed", () => {
+    const failure = {
+      code: "reading_job_invalid",
+      stage: "understanding_agent",
+      person_message:
+        "Check the LiveKit agent name and prompt (agent: value_error).",
+    };
+    const status = { stage: "failed", failure };
+    // With an approved design the stop lands on the environment step, where
+    // only the field-specific branch shows the person message.
+    expect(
+      stopSentence(status, stoppedStep(status, { designApproved: true })),
+    ).toBe(failure.person_message);
+  });
+
   it("names the stage a failure records", () => {
     const step = stoppedStep({
       stage: "failed",
@@ -73,6 +90,19 @@ describe("buildStartTime", () => {
         { events, approvedAt },
       ),
     ).toBe(attempt);
+  });
+
+  it("times a later attempt from its own start, and not while it queues", () => {
+    const retry = { attempt: 2, attempt_started_at: attempt };
+    expect(
+      buildStartTime(
+        { ...retry, stage: "generating_environment" },
+        { events, approvedAt },
+      ),
+    ).toBe(attempt);
+    expect(
+      buildStartTime({ ...retry, stage: "queued" }, { events, approvedAt }),
+    ).toBeNull();
   });
 
   it("ignores the attempt while queued, when it can still be the last one", () => {
@@ -158,6 +188,77 @@ describe("phaseRows", () => {
   });
 });
 
+describe("a design build", () => {
+  const built = (...tools) => ({
+    events: tools.map((tool) => ({ kind: "tool_result", payload: { tool } })),
+  });
+
+  it("steps through the design as its tools succeed", () => {
+    expect(
+      [
+        built(),
+        built("mcp__world__create_schema"),
+        built("create_schema", "save_world"),
+        built("save_world", "check_design"),
+        built("save_world", "check_design", "finish_design"),
+      ].map((conversation) => designBuildStep(conversation).label),
+    ).toEqual([
+      "Preparing your design",
+      "Building the world, tools and rules",
+      "Writing and proving scenarios",
+      "Sealing your environment",
+      "Sealing your environment",
+    ]);
+  });
+
+  it("counts a copy's first world edit as the approval, and a later step as the earlier ones", () => {
+    expect(designBuildStep(built("change_tool")).no).toBe(2);
+    expect(designBuildStep(built("check_design")).no).toBe(4);
+  });
+
+  it("starts a continued design past its approval, and past the world once it works on scenarios", () => {
+    expect(designBuildStep({ events: [] }, { resumed: true }).no).toBe(2);
+    const failedCheck = {
+      kind: "tool_result",
+      payload: { tool: "check_design", is_error: true },
+    };
+    expect(designBuildStep({ events: [failedCheck] }).no).toBe(3);
+  });
+
+  it("starts its clock when the first build tool succeeds, not when the chat opened", () => {
+    const events = [
+      {
+        kind: "tool_result",
+        payload: { tool: "read_source" },
+        emitted_at: "t1",
+      },
+      {
+        kind: "tool_result",
+        payload: { tool: "create_schema" },
+        emitted_at: "t2",
+      },
+    ];
+    expect(designStartTime({ events })).toBe("t2");
+    expect(designStartTime({ events: events.slice(0, 1) })).toBeNull();
+  });
+
+  it("shows its own phases, with no agent to read or release checks to run", () => {
+    const step = designBuildStep(built("save_world"));
+    expect(
+      phaseRows(step).map((row) => [row.label, row.range, row.state]),
+    ).toEqual([
+      ["Writing the world", "Steps 1–2", "done"],
+      ["Writing and checking scenarios", "Step 3", "now"],
+      ["Sealing your environment", "Step 4", "next"],
+    ]);
+    expect(
+      Object.keys(
+        tabWaits(step, { landed: { contract: true, versions: false } }),
+      ),
+    ).toEqual(["actors", "scenarios", "evals", "versions"]);
+  });
+});
+
 describe("the stopped build's words", () => {
   it("names the tool that failed certification", () => {
     const status = {
@@ -171,6 +272,37 @@ describe("the stopped build's words", () => {
     expect(stopSentence(status, stoppedStep(status))).toBe(
       "estimate_eta didn't answer truthfully, so the world wasn't finished.",
     );
+  });
+
+  it("says why the agent couldn't be read", () => {
+    const failed = (failure) => ({
+      stage: "failed",
+      failure: { stage: "understanding_agent", ...failure },
+    });
+    const told = failed({
+      person_message: "Vapi refused this API key; check the key and try again",
+      message: "provider_key_rejected",
+    });
+    expect(stopCase(told, stoppedStep(told))).toBe("agent");
+    expect(stopSentence(told, stoppedStep(told))).toBe(
+      "Vapi refused this API key; check the key and try again",
+    );
+    const raw = failed({ message: "Retell has no agent with this ID" });
+    expect(stopSentence(raw, stoppedStep(raw))).toBe(
+      "Retell has no agent with this ID",
+    );
+    const bare = failed({});
+    expect(stopSentence(bare, stoppedStep(bare))).toBe(
+      "Couldn't read the agent.",
+    );
+  });
+
+  it("still blames us for an infrastructure stop while reading the agent", () => {
+    const status = {
+      stage: "failed",
+      failure: { stage: "understanding_agent", domain: "infrastructure" },
+    };
+    expect(stopCase(status, stoppedStep(status))).toBe("ours");
   });
 
   it("tells an unreachable agent from another release-check stop", () => {

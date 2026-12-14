@@ -18,6 +18,7 @@ import ScenarioBatchContainer from "./ScenarioBatchContainer";
 import { useScenarioColumnWidths } from "./scenarioColumnWidths";
 import {
   SCENARIO_BATCH_SOURCE,
+  UNBATCHED_GROUP_ID,
   groupScenariosByBatch,
 } from "./scenarioBatchUtils";
 import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
@@ -81,6 +82,7 @@ export default function PagedScenarioViews({
   onPageChange,
   query,
   filters,
+  suiteHasBatches = false,
   groupBy,
   showInspector,
   locked,
@@ -112,7 +114,42 @@ export default function PagedScenarioViews({
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
   const isEmpty = shownGroups.length === 0;
-  const hasPerScenarioBatches = rows.some((row) => Boolean(row.batch));
+  const [latchedBatchScope, setLatchedBatchScope] = useState(null);
+  const batchScopeKey = `${env?.id ?? ""}:${batch?.version?.id ?? ""}`;
+  const pageHasBatches = rows.some((row) => Boolean(row.batch));
+  useEffect(() => {
+    if (pageHasBatches && latchedBatchScope !== batchScopeKey) {
+      setLatchedBatchScope(batchScopeKey);
+    }
+  }, [pageHasBatches, latchedBatchScope, batchScopeKey]);
+  const envHasLatchedBatches = latchedBatchScope === batchScopeKey;
+  const hasImportedProvenance = rows.some(
+    (row) =>
+      !row.batch &&
+      (Boolean(row.provenanceSource) ||
+        (Array.isArray(row.keywords) &&
+          row.keywords.some(
+            (keyword) =>
+              typeof keyword === "string" && keyword.startsWith("from:"),
+          ))),
+  );
+  const hasActiveFilters = Boolean(
+    query?.trim() ||
+      (filters &&
+        Object.values(filters).some((value) =>
+          Array.isArray(value)
+            ? value.some(
+                (item) => item !== undefined && item !== null && item !== "",
+              )
+            : value !== undefined && value !== null && value !== "",
+        )),
+  );
+  const hasPerScenarioBatches =
+    pageHasBatches ||
+    (hasActiveFilters && envHasLatchedBatches) ||
+    Boolean(suiteHasBatches) ||
+    groupBy === "batch" ||
+    hasImportedProvenance;
   const batchedGroups = hasPerScenarioBatches
     ? groupScenariosByBatch(
         shownGroups.flatMap((section) => section.rows || []),
@@ -255,7 +292,8 @@ export default function PagedScenarioViews({
               const showLatest =
                 (isServerBatchGrouped || pageCount === 1) &&
                 page === 0 &&
-                index === 0;
+                index === 0 &&
+                batchGroup.batch.id !== UNBATCHED_GROUP_ID;
               const yieldSummary = hasFullBatchSlice
                 ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
                 : null;
@@ -325,42 +363,43 @@ export default function PagedScenarioViews({
                 />
               </Box>
               <ScenarioBatchContainer
-              batch={versionLevelBatch}
-              scenarioCount={total}
-              latest={Boolean(batch?.latest)}
-              yieldSummary={
-                pageCount === 1
-                  ? buildYieldSummary(rows, onFilterNotProved)
-                  : null
-              }
-            >
-              <ScenarioTable
-                rows={rows}
-                groups={shownGroups}
-                onEdit={onEdit}
-                onRemove={onRemove}
-                onOpen={onOpen}
-                onHideGroup={onHideGroup}
-                onToggleMustPass={onToggleMustPass}
-                onValidateRow={onValidateRow}
-                onArchiveRow={onArchiveRow}
-                mustPassDisabled={mustPassDisabled}
-                selection={selection}
-                pageIds={pageIds}
-                onTogglePage={onTogglePage}
-                locked={locked}
-                editLocked={editLocked}
-                lockTooltip={lockTooltip}
-                rowHeight={rowHeight}
-                envId={env?.id}
-                batch={batch}
-                hideBatchRow
-                showHeader={false}
-                stickyTop={TABLE_HEADER_HEIGHT.default}
-                columnWidths={columnWidths}
-                total={total}
-                isValidating={isValidating}
-              />
+                batch={versionLevelBatch}
+                scenarioCount={total}
+                latest={Boolean(batch?.latest)}
+                yieldSummary={
+                  pageCount === 1
+                    ? buildYieldSummary(rows, onFilterNotProved)
+                    : null
+                }
+              >
+                <ScenarioTable
+                  rows={rows}
+                  groups={shownGroups}
+                  onEdit={onEdit}
+                  onRemove={onRemove}
+                  onOpen={onOpen}
+                  onHideGroup={onHideGroup}
+                  onToggleMustPass={onToggleMustPass}
+                  onValidateRow={onValidateRow}
+                  onArchiveRow={onArchiveRow}
+                  mustPassDisabled={mustPassDisabled}
+                  selection={selection}
+                  pageIds={pageIds}
+                  onTogglePage={onTogglePage}
+                  locked={locked}
+                  editLocked={editLocked}
+                  lockTooltip={lockTooltip}
+                  rowHeight={rowHeight}
+                  envId={env?.id}
+                  worldSurface={env?.worldSurface || null}
+                  batch={batch}
+                  hideBatchRow
+                  showHeader={false}
+                  stickyTop={TABLE_HEADER_HEIGHT.default}
+                  columnWidths={columnWidths}
+                  total={total}
+                  isValidating={isValidating}
+                />
               </ScenarioBatchContainer>
             </Stack>
           ) : (
@@ -383,6 +422,7 @@ export default function PagedScenarioViews({
               lockTooltip={lockTooltip}
               rowHeight={rowHeight}
               envId={env?.id}
+              worldSurface={env?.worldSurface || null}
               batch={batch}
               total={total}
               isValidating={isValidating}
@@ -546,6 +586,7 @@ PagedScenarioViews.propTypes = {
   onPageChange: PropTypes.func.isRequired,
   query: PropTypes.string,
   filters: PropTypes.object,
+  suiteHasBatches: PropTypes.bool,
   groupBy: PropTypes.string,
   showInspector: PropTypes.bool,
   locked: PropTypes.bool,
@@ -584,12 +625,22 @@ function FilterReadout({ shown, total, hiddenCount = 0, onShowAll, onClear }) {
         {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
       </Typography>
       {hiddenCount > 0 && (
-        <Button size="small" variant="outlined" color="inherit" onClick={onShowAll}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onShowAll}
+        >
           {SCENARIOS_COPY.showAll}
         </Button>
       )}
       {onClear && (
-        <Button size="small" variant="outlined" color="inherit" onClick={onClear}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onClear}
+        >
           {SCENARIOS_COPY.clearLabel}
         </Button>
       )}
