@@ -860,7 +860,21 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx96m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null"]
+      # One Metadata (v4) request/response on the INTERNAL listener, sent from
+      # bash without starting a JVM. The broker only answers once it processes
+      # requests, and the reply must echo the correlation id (0x2a) and list at
+      # least one live broker. A kafka-topics.sh probe costs about 3 CPU-seconds
+      # per run inside this container's CPU limit and timed out on a ready
+      # broker below about 0.22 CPU.
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          reply=$$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092 &&
+            printf "\000\000\000\021\000\003\000\004\000\000\000\052\000\002hc\000\000\000\000\000" >&3 &&
+            head -c 16 <&3' | od -An -tx1 | tr -d ' \n')
+          [ "$${#reply}" -eq 32 ] && [ "$${reply:8:8}" = 0000002a ] && [ "$${reply:24:8}" != 00000000 ]
       interval: 5s
       timeout: 15s
       retries: 30
