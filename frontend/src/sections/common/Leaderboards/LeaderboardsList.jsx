@@ -532,7 +532,9 @@ function GroupByMenu({ options, value, onChange }) {
         aria-haspopup="menu"
         aria-expanded={Boolean(anchor)}
         onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:layers-minimalistic-linear" width={16} />}
+        startIcon={
+          <Iconify icon="solar:layers-minimalistic-linear" width={16} />
+        }
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
         {isGrouped ? `Group: ${current?.label ?? value}` : "Group"}
@@ -622,7 +624,6 @@ const LIST_SUBTITLE =
 const statusOf = (error) =>
   error?.response?.status ?? error?.statusCode ?? error?.status ?? null;
 const RETRY_COPY = "Try again in a moment.";
-
 
 export default function LeaderboardsList() {
   const { data, isLoading, isError, error, refetch } = useLeaderboardsList();

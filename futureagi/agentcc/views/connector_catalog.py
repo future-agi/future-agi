@@ -46,14 +46,23 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int, bool] | None = None
+_CACHED_KEY: tuple[str, int, int, bool | None] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
 
 
-def _rest_runtime_configured() -> bool:
-    return bool((os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL") or "").strip())
+def _rest_runtime_configured() -> bool | None:
+    """Return True when this process knows the REST connectors runtime is wired.
+
+    ``AGENTCC_CONNECTORS_RUNTIME_URL`` is read by the Go connectors service;
+    deployments need not pass it to the backend. An unset value therefore
+    means "unknown", not "absent", and the catalog fails open (``None``) so
+    REST-only apps stay connectable instead of being held as coming soon.
+    """
+    if (os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL") or "").strip():
+        return True
+    return None
 
 
 def _bundle_path() -> Path:

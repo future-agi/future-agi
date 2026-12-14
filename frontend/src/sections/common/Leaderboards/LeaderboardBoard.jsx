@@ -64,7 +64,6 @@ import {
 
 const BOARD_LINK_LABEL = "Copy link";
 
-
 // Multiline outlined action button for long unavailable-dataset labels on narrow screens.
 const WrappingActionButton = styled(Button)({
   maxWidth: "100%",

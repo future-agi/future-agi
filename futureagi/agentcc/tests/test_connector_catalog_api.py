@@ -10,6 +10,10 @@ import pytest
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from agentcc.services.connector_catalog_filter import (
+    REST_RUNTIME_NOT_CONFIGURED_REASON,
+    filter_app_providers,
+)
 from agentcc.views.connector_catalog import (
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
@@ -208,7 +212,10 @@ def test_ome1791_rest_connectors_report_runtime_reason_and_unlock_with_env(
     monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
     org = SimpleNamespace(id="org-runtime")
 
-    # 1. With AGENTCC_CONNECTORS_RUNTIME_URL unset: held with rest_runtime_not_configured.
+    # 1. With AGENTCC_CONNECTORS_RUNTIME_URL unset in the backend process, the
+    # backend cannot tell whether the connectors runtime is wired (the variable
+    # belongs to the Go connectors service), so the catalog fails open: REST
+    # apps stay connectable and are never held as rest_runtime_not_configured.
     monkeypatch.delenv("AGENTCC_CONNECTORS_RUNTIME_URL", raising=False)
     with patch(
         "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
@@ -219,19 +226,17 @@ def test_ome1791_rest_connectors_report_runtime_reason_and_unlock_with_env(
         )
         assert detail_resp.status_code == 200
         res = detail_resp.data["result"]
-        assert res["status"] == "coming_soon"
-        assert res["unavailable_reason"] == "rest_runtime_not_configured"
+        assert res.get("status") != "coming_soon"
+        assert res.get("unavailable_reason") is None
+        assert res["default_provider"] == "futureagi-rest"
         assert res.get("local_only") is not True
 
         list_resp = ConnectorCatalogListView.as_view()(
             _make_request(f"/agentcc/connectors/catalog/?q={app_id}", org=org)
         )
         assert list_resp.status_code == 200
-        assert list_resp.data["results"][0]["status"] == "coming_soon"
-        assert (
-            list_resp.data["results"][0]["unavailable_reason"]
-            == "rest_runtime_not_configured"
-        )
+        assert list_resp.data["results"][0].get("status") != "coming_soon"
+        assert list_resp.data["results"][0].get("unavailable_reason") is None
 
         # Truly local/stdio app carries local_only=True and transport="stdio".
         local_resp = ConnectorCatalogAppView.as_view()(
@@ -260,3 +265,31 @@ def test_ome1791_rest_connectors_report_runtime_reason_and_unlock_with_env(
         assert unlocked["default_provider"] == "futureagi-rest"
         parts = unlocked["providers"][0]["auth"]["credentialParts"]
         assert any(part.get("label") == tenant_label for part in parts)
+
+
+@pytest.mark.unit
+def test_ome1791_rest_app_held_only_when_runtime_known_absent():
+    """The hold fires only on an explicit False; unknown (None) fails open."""
+    app = {
+        "id": "okta",
+        "name": "Okta",
+        "providers": [
+            {
+                "id": "futureagi-rest",
+                "kind": "rest",
+                "auth": {"kind": "api_key"},
+                "transport": {
+                    "kind": "http",
+                    "url": "https://{connectorsHost}/okta/mcp",
+                },
+            }
+        ],
+    }
+    held = filter_app_providers(app, rest_runtime_configured=False)
+    assert held["status"] == "coming_soon"
+    assert held["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+
+    for state in (None, True):
+        open_ = filter_app_providers(app, rest_runtime_configured=state)
+        assert open_.get("unavailable_reason") is None
+        assert open_["default_provider"] == "futureagi-rest"
