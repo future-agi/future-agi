@@ -12,6 +12,11 @@ from django.test import TestCase
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Dataset
+from model_hub.tasks.develop_dataset import (
+    SYNTHETIC_GENERIC_FAILURE_MESSAGE,
+    SYNTHETIC_USAGE_LIMIT_MESSAGE,
+    SyntheticDataUsageLimitExceeded,
+)
 
 
 @pytest.mark.django_db
@@ -59,7 +64,10 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
 
         # Assert – model updates.
         assert mock_dataset.status == StatusType.FAILED.value  # noqa: PT017
-        assert mock_dataset.failure_reason == str(side_effect)  # noqa: PT017
+        # Raw exception text is never shown to users; only a fixed message.
+        assert (  # noqa: PT017
+            mock_dataset.failure_reason == SYNTHETIC_GENERIC_FAILURE_MESSAGE
+        )
         mock_dataset.save.assert_called()
         # Organization lookup failed before task_manager was initialised, so
         # clear_task_data was never called — the except block guards against
@@ -68,19 +76,20 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
 
     @patch("model_hub.tasks.develop_dataset.Dataset.objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
-    def test_exception_handler_truncates_long_reason(
+    def test_exception_handler_hides_internal_error_details(
         self, mock_task_manager_cls, mock_dataset_objects
     ):
-        """failure_reason is capped at 10000 chars to stay within TextField
-        limits and avoid bloating the DB row."""
+        """Internal details in exception text (hosts, SQL, keys) must not
+        reach failure_reason, which the dataset-detail API returns."""
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
 
         mock_dataset = MagicMock(spec=Dataset)
         mock_dataset_objects.get.return_value = mock_dataset
         mock_task_manager_cls.return_value = MagicMock()
 
-        long_message = "x" * 15000
-        side_effect = RuntimeError(long_message)
+        side_effect = RuntimeError(
+            "connection to db-internal.svc:5432 failed; api_key=sk-secret"
+        )
 
         with patch(
             "model_hub.tasks.develop_dataset.Organization.objects.get",
@@ -94,8 +103,43 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
                     creating_synthetic_dataset=True,
                 )
 
-        assert len(mock_dataset.failure_reason) == 10000  # noqa: PT017
-        assert mock_dataset.failure_reason == long_message[:10000]  # noqa: PT017
+        assert (  # noqa: PT017
+            mock_dataset.failure_reason == SYNTHETIC_GENERIC_FAILURE_MESSAGE
+        )
+        assert "sk-secret" not in mock_dataset.failure_reason  # noqa: PT017
+        assert "db-internal" not in mock_dataset.failure_reason  # noqa: PT017
+
+    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
+    def test_exception_handler_maps_usage_limit_to_fixed_message(
+        self, mock_task_manager_cls, mock_dataset_objects
+    ):
+        """A usage-limit refusal is user-actionable, so it gets its own
+        fixed message, and still propagates as a ValueError."""
+        from model_hub.tasks.develop_dataset import create_synthetic_dataset
+
+        mock_dataset = MagicMock(spec=Dataset)
+        mock_dataset_objects.get.return_value = mock_dataset
+        mock_task_manager_cls.return_value = MagicMock()
+
+        side_effect = SyntheticDataUsageLimitExceeded("plan quota 0/100 left")
+
+        with patch(
+            "model_hub.tasks.develop_dataset.Organization.objects.get",
+            side_effect=side_effect,
+        ):
+            with pytest.raises(ValueError):
+                create_synthetic_dataset(
+                    validated_data={},
+                    dataset_id=self.dataset_id,
+                    organization_id="org-1",
+                    creating_synthetic_dataset=True,
+                )
+
+        assert mock_dataset.status == StatusType.FAILED.value  # noqa: PT017
+        assert (  # noqa: PT017
+            mock_dataset.failure_reason == SYNTHETIC_USAGE_LIMIT_MESSAGE
+        )
 
     @patch("model_hub.tasks.develop_dataset.Dataset.objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")

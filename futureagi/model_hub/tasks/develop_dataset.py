@@ -344,6 +344,30 @@ def generate_new_columns(
             cell.save()
 
 
+class SyntheticDataUsageLimitExceeded(ValueError):
+    """The organization has no synthetic-data usage left."""
+
+
+SYNTHETIC_USAGE_LIMIT_MESSAGE = (
+    "Usage limit reached for synthetic data generation. "
+    "Upgrade your plan or try again later."
+)
+SYNTHETIC_GENERIC_FAILURE_MESSAGE = (
+    "Synthetic data generation failed. Please try again or contact support."
+)
+
+
+def synthetic_failure_reason(error):
+    """Fixed, user-facing text for a failed synthetic dataset run.
+
+    Raw exception text can carry provider, agent or database internals, so
+    only known user-actionable failures get a specific message.
+    """
+    if isinstance(error, SyntheticDataUsageLimitExceeded):
+        return SYNTHETIC_USAGE_LIMIT_MESSAGE
+    return SYNTHETIC_GENERIC_FAILURE_MESSAGE
+
+
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
@@ -376,7 +400,9 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise ValueError(_usage_check.reason or "Usage limit exceeded")
+                raise SyntheticDataUsageLimitExceeded(
+                    _usage_check.reason or "Usage limit exceeded"
+                )
 
         agent = SyntheticDataAgent(dataset_id=dataset_id, request_uuid=request_uuid)
 
@@ -577,7 +603,7 @@ def create_synthetic_dataset(
         try:
             dataset = Dataset.objects.get(id=dataset_id)
             dataset.status = StatusType.FAILED.value
-            dataset.failure_reason = str(e)[:10000]
+            dataset.failure_reason = synthetic_failure_reason(e)
             dataset.save()
         except Exception as inner_e:
             logger.error(f"Error updating dataset status: {str(inner_e)}")
