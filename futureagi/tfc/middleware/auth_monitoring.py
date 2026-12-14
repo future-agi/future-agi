@@ -23,11 +23,12 @@ class AuthMonitoringMiddleware:
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
-            logger.warning(
+            message = (
                 f"Auth failure: {redact_request_path(request)} - "
                 f"User: {getattr(request.user, 'username', 'anonymous')} - "
                 f"IP: {self.get_client_ip(request)}"
             )
+            logger.warning(message)
 
         return response
 

@@ -15,6 +15,7 @@ name an account or a resource, not a credential.
 
 import logging
 import re
+from typing import Any
 
 TOKEN_PLACEHOLDER = "[token]"
 
@@ -44,7 +45,7 @@ def redact_token_path(text: str) -> str:
     return _TOKEN_PATH.sub(r"\g<1>" + TOKEN_PLACEHOLDER, text)
 
 
-def redact_request_path(request: object) -> str:
+def redact_request_path(request: Any) -> str:
     """Return the request path with update detail IDs and capability tokens redacted."""
     from tfc.telemetry.middleware import recorded_path
 
