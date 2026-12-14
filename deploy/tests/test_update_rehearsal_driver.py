@@ -172,6 +172,59 @@ class RehearsalDriverTests(unittest.TestCase):
                 driver.seed_reference_table(dict(entry,**{key:value}),100000)
         driver.seed_call_snapshot_reference.assert_called_once_with(100000)
 
+    def test_call_execution_dispatches_to_the_call_snapshot_family(self):
+        # The family writes one CallExecution per requested snapshot, so it
+        # also brings simulate_call_execution to the registered scale.
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.seed_call_snapshot_reference=mock.Mock()
+        driver.app_python=mock.Mock()
+        registry=rehearsal.load_high_volume_registry()
+        entry=next(r for r in registry if r['database']=='postgres' and r.get('table')=='simulate_call_execution')
+        self.assertEqual((entry['app_label'],entry['model']),('simulate','CallExecution'))
+        driver.seed_reference_table(entry,100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+        replicated=next(r for r in registry if r['database']=='clickhouse' and r.get('table')=='simulate_call_execution')
+        for bad in (replicated,dict(entry,database='clickhouse'),dict(entry,table='simulate_call_transcript'),
+                    dict(entry,model='CallTranscript')):
+            with self.subTest(entry=bad),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
+                driver.seed_reference_table(bad,100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+        driver.app_python.assert_not_called()
+
+    def test_selected_simulation_tables_keep_their_seed_time_row_counts(self):
+        # seed_reference_tables measures each table right after its own seed,
+        # and the qualifier requires the same row counts before backup. The
+        # call snapshot family also writes test executions and calls, so it
+        # must finish before either of those tables is measured.
+        registry=rehearsal.load_high_volume_registry()
+        names=('simulate_test_execution','simulate_call_execution','simulate_call_execution_snapshot')
+        selected=tuple(r for r in registry if r['database']=='postgres' and r['table'] in names)
+        self.assertEqual([r['table'] for r in selected],list(names))
+        counts=dict.fromkeys(names,0)
+        done=set()
+        def family(rows):
+            if 'family' not in done:
+                done.add('family')
+                counts['simulate_test_execution']+=(rows+99)//100
+                counts['simulate_call_execution']+=rows
+                counts['simulate_call_execution_snapshot']+=rows
+        def executions(rows):
+            if 'executions' not in done:
+                done.add('executions')
+                counts['simulate_test_execution']+=rows
+        def measure(entry):
+            return dict(engine='postgres',table='public.'+entry['table'],rows=counts[entry['table']],bytes=1)
+        for scope in (selected,selected[:2],selected[1:],selected[::2]):
+            with self.subTest(tables=[r['table'] for r in scope]):
+                driver=object.__new__(shipping.ShippingRehearsal)
+                driver.seed_call_snapshot_reference=family
+                driver.seed_test_execution_reference=executions
+                driver.reference_registry=scope
+                counts.update(dict.fromkeys(names,0))
+                done.clear()
+                seeded=rehearsal.seed_reference_tables(scope,driver.seed_reference_table,measure)
+                self.assertEqual(seeded,[measure(r) for r in scope])
+
     def test_test_execution_dispatches_at_registered_scale(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.seed_test_execution_reference=mock.Mock()
@@ -199,6 +252,19 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_reference_table(entry,100000)
         self.assertEqual(order.mock_calls,[mock.call.call_snapshot(100000),mock.call.test_execution(100000)])
 
+    def test_test_execution_waits_for_selected_call_execution_family(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        order=mock.Mock()
+        driver.seed_test_execution_reference=order.test_execution
+        driver.seed_call_snapshot_reference=order.call_snapshot
+        registry=rehearsal.load_high_volume_registry()
+        entry=next(r for r in registry if r['database']=='postgres' and r.get('table')=='simulate_test_execution')
+        call=next(r for r in registry if r['database']=='postgres' and r.get('table')=='simulate_call_execution')
+        self.assertLess(registry.index(entry),registry.index(call))
+        driver.reference_registry=(entry,call)
+        driver.seed_reference_table(entry,100000)
+        self.assertEqual(order.mock_calls,[mock.call.call_snapshot(100000),mock.call.test_execution(100000)])
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
@@ -206,10 +272,11 @@ class RehearsalDriverTests(unittest.TestCase):
         reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
                   | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
                   | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
-                  | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution')})
+                  | {('simulate','CallExecution'),('simulate','CallExecutionSnapshot'),('simulate','TestExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
                      or (r.get('app_label'),r.get('model')) not in reviewed]
-        self.assertIn('CallExecution',{r.get('model') for r in unavailable})
+        self.assertIn('CallTranscript',{r.get('model') for r in unavailable})
+        self.assertIn('simulate_call_execution',{r['table'] for r in unavailable if r['database']=='clickhouse'})
         for entry in unavailable:
             with self.subTest(table=entry['table']),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(entry,100000)
