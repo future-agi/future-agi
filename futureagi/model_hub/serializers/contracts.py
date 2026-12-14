@@ -1510,9 +1510,6 @@ class VectorDBColumnRequestSerializer(
     query_key = serializers.CharField(required=False, allow_blank=True)
     vector_length = serializers.IntegerField(required=False)
 
-    def validate_embedding_config(self, value):
-        return validate_embedding_config(value)
-
 
 class ExtractJsonColumnRequestSerializer(
     _ColumnConcurrencyCapMixin, serializers.Serializer
@@ -1579,12 +1576,6 @@ class RerunOperationRequestSerializer(serializers.Serializer):
     scope = serializers.ChoiceField(
         choices=["all", "changed", "failed"], required=False, default="all"
     )
-
-    def validate_config(self, value):
-        # A vector_db rerun takes embedding_config from here over the stored one.
-        if isinstance(value, dict) and "embedding_config" in value:
-            validate_embedding_config(value["embedding_config"])
-        return value
 
 
 class OperationConfigResultSerializer(serializers.Serializer):

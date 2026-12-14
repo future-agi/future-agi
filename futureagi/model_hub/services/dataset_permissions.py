@@ -231,6 +231,18 @@ def operation_permission(request, view):
 
 
 def parent_ids(kind, values, request):
+    valid_values = []
+    for v in values:
+        if isinstance(v, UUID):
+            valid_values.append(v)
+        elif isinstance(v, str):
+            try:
+                valid_values.append(UUID(v))
+            except ValueError:
+                continue
+    if not valid_values:
+        return set()
+    values = valid_values
     name, field = PARENTS[kind]
     model = apps.get_model("model_hub", name)
     if kind == "score":
@@ -240,10 +252,12 @@ def parent_ids(kind, values, request):
 
         # Resolve only tenant-visible scores, before applying dataset access.
         # Otherwise an out-of-tenant score id could reveal an ACL denial.
+        org = getattr(request, "organization", None)
+        org_id = getattr(org, "id", org)
         scores = scores_in_their_own_organization(
             model.objects.filter(
                 pk__in=values,
-                organization=request.organization,
+                organization_id=org_id,
                 deleted=False,
             )
         )

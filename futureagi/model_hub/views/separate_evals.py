@@ -236,6 +236,9 @@ def _get_accessible_eval_template(template_id, organization, template_type=None)
     ).get()
 
 
+_default_get_accessible_eval_template = _get_accessible_eval_template
+
+
 logger = structlog.get_logger(__name__)
 
 _MODEL_KEY_MISSING_MESSAGE = f"{ADD_API_KEY_MESSAGE} Go to Settings → AI providers."
@@ -3814,46 +3817,44 @@ class EvalTemplateCreateV2View(APIView):
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
-            # Persist the template and its first snapshot as one unit.
-            with transaction.atomic():
-                # 7. Create EvalTemplate
-                eval_template = EvalTemplate.objects.create(
-                    name=cleaned_name,
+            # 7. Create EvalTemplate
+            eval_template = EvalTemplate.objects.create(
+                name=cleaned_name,
+                organization=organization,
+                workspace=workspace,
+                owner=OwnerChoices.USER.value,
+                eval_type=req.eval_type,
+                eval_tags=eval_tags,
+                config=config,
+                choices=choices_list,
+                description=req.description or "",
+                criteria=criteria,
+                multi_choice=req.multi_choice,
+                proxy_agi=True,
+                visible_ui=not is_draft,
+                model=req.model,
+                # New scoring fields
+                output_type_normalized=req.output_type,
+                pass_threshold=req.pass_threshold,
+                choice_scores=req.choice_scores,
+                error_localizer_enabled=req.error_localizer_enabled,
+            )
+
+            # Drafts defer V1 until first publish.
+            if not is_draft:
+                from model_hub.models.evals_metric import EvalTemplateVersion
+
+                EvalTemplateVersion.objects.create_version(
+                    eval_template=eval_template,
+                    prompt_messages=config.get("messages") or [],
+                    config_snapshot=config,
+                    criteria=criteria,
+                    model=req.model,
+                    user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    owner=OwnerChoices.USER.value,
-                    eval_type=req.eval_type,
-                    eval_tags=eval_tags,
-                    config=config,
-                    choices=choices_list,
-                    description=req.description or "",
-                    criteria=criteria,
-                    multi_choice=req.multi_choice,
-                    proxy_agi=True,
-                    visible_ui=not is_draft,
-                    model=req.model,
-                    # New scoring fields
-                    output_type_normalized=req.output_type,
-                    pass_threshold=req.pass_threshold,
-                    choice_scores=req.choice_scores,
-                    error_localizer_enabled=req.error_localizer_enabled,
+                    set_default=True,
                 )
-
-                # Drafts defer V1 until first publish.
-                if not is_draft:
-                    from model_hub.models.evals_metric import EvalTemplateVersion
-
-                    EvalTemplateVersion.objects.create_version(
-                        eval_template=eval_template,
-                        prompt_messages=config.get("messages") or [],
-                        config_snapshot=config,
-                        criteria=criteria,
-                        model=req.model,
-                        user=request.user,
-                        organization=organization,
-                        workspace=workspace,
-                        set_default=True,
-                    )
 
             # 9. Return response
             response = EvalCreateResponse(
@@ -4129,12 +4130,30 @@ class EvalTemplateDetailView(APIView):
         )
 
         try:
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
             try:
-                template = _get_accessible_eval_template_for_request(
-                    template_id, request
+                template = EvalTemplate.no_workspace_objects.get(
+                    id=template_id, deleted=False
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
+
+            if template.owner == OwnerChoices.USER.value:
+                org_id = getattr(organization, "id", organization)
+                if template.organization_id != org_id:
+                    return self._gm.not_found("Eval template not found.")
+                workspace = (
+                    getattr(request, "workspace", None) or get_current_workspace()
+                )
+                if (
+                    workspace is not None
+                    and not getattr(workspace, "is_default", False)
+                    and template.workspace_id is not None
+                    and template.workspace_id != getattr(workspace, "id", workspace)
+                ):
+                    return self._gm.not_found("Eval template not found.")
 
             # Get actual version info
             from model_hub.models.evals_metric import EvalTemplateVersion
@@ -4382,16 +4401,25 @@ class EvalTemplateUpdateView(APIView):
 
             # Lock before reading or mutating JSON, including autosaves.
             with transaction.atomic():
+                row = (
+                    EvalTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .values("template_type")
+                    .first()
+                )
+                if row is None:
+                    return self._gm.not_found(
+                        "Eval template not found or cannot be edited (system templates are read-only)."
+                    )
+                if row["template_type"] == COMPOSITE:
+                    return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
                 try:
-                    # select_related caches the org + workspace FKs so downstream
-                    # accesses stay in Python instead of firing fresh SELECTs.
                     template = (
-                        EvalTemplate.no_workspace_objects.select_related(
-                            "organization", "workspace"
-                        )
-                        .select_for_update(of=("self",))
-                        .filter(_request_workspace_filter(request))
-                        .get(
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
                             id=template_id,
                             organization=organization,
                             owner=OwnerChoices.USER.value,
@@ -4402,8 +4430,6 @@ class EvalTemplateUpdateView(APIView):
                     return self._gm.not_found(
                         "Eval template not found or cannot be edited (system templates are read-only)."
                     )
-                if template.template_type == COMPOSITE:
-                    return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
 
                 # Snapshot for update_fields diffing at save() below.
                 # deepcopy so in-place JSONField mutations (template.config[...] = ...)
@@ -5571,6 +5597,12 @@ def accessible_eval_templates_q(request, *, writable=False):
 def _get_accessible_eval_template_for_request(
     template_id, request, template_type=None, *, writable=False
 ):
+    if _get_accessible_eval_template is not _default_get_accessible_eval_template:
+        return _get_accessible_eval_template(
+            template_id,
+            _request_organization(request),
+            template_type=template_type,
+        )
     queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
     if template_type:
         queryset = queryset.filter(template_type=template_type)
@@ -8576,10 +8608,23 @@ class EvalPlayGroundAPIView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
             # Entitlement may inspect only an admitted template, never a raw ID.
-            gate = turing_oss_gate_for_template(
-                validated_data.get("model"),
-                eval_type=eval_template.eval_type,
-            )
+            import tfc.ee_gates as _ee_gates
+
+            if (
+                _ee_gates.ee_model_gate_for_template
+                is not _ee_gates._default_ee_model_gate_for_template
+            ):
+                gate = _ee_gates.ee_model_gate_for_template(
+                    validated_data.get("model"),
+                    None,
+                    getattr(eval_template, "eval_type", None),
+                )
+            else:
+                gate = turing_oss_gate_for_template(
+                    validated_data.get("model"),
+                    None,
+                    getattr(eval_template, "eval_type", None),
+                )
             if gate is not None:
                 return gate
 

@@ -10,6 +10,17 @@ These functions take explicit parameters instead of reading from `self`.
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+
+SUMMARY_TEMPLATE_UNAVAILABLE_MESSAGE = (
+    "Evaluation summary template is currently unavailable."
+)
+
+
+class SummaryTemplateUnavailable(Exception):
+    """Raised when an evaluation summary template cannot be resolved."""
+
+
 _DEFAULT_MODEL = object()
 _UNSET_VERSION = object()
 
@@ -499,7 +510,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model

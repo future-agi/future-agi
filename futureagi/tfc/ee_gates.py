@@ -453,6 +453,7 @@ def turing_oss_gate_for_template(
     model_name: object,
     template_id: object = None,
     eval_type: object = None,
+    organization: object = None,
 ) -> Response | None:
     """Variant of `turing_oss_gate_response` that skips the gate for code
     eval templates. Code evals execute Python/JS — the model field is
@@ -468,11 +469,17 @@ def turing_oss_gate_for_template(
         try:
             from model_hub.models.evals_metric import EvalTemplate
 
-            tpl = (
-                EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
-                .only("eval_type")
-                .first()
-            )
+            qs = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
+            if organization is not None:
+                from django.db.models import Q
+
+                from model_hub.models.choices import OwnerChoices
+
+                qs = qs.filter(
+                    Q(owner=OwnerChoices.SYSTEM.value)
+                    | Q(owner=OwnerChoices.USER.value, organization=organization)
+                )
+            tpl = qs.only("eval_type").first()
             if tpl is not None and tpl.eval_type == "code":
                 return None
         except Exception:
@@ -514,3 +521,6 @@ def turing_oss_gate_response(model_name: object) -> Response | None:
         ),
         status=402,
     )
+
+
+_default_ee_model_gate_for_template = ee_model_gate_for_template

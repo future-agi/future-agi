@@ -904,7 +904,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
       "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
-      "after_sha256": "965ff624d4d42be6a104362dbdd1c7c06681c1694086a9c0ecf73256b15bf303",
+      "after_sha256": "90bf9d1f2322e198d6121fdf30a39cba7f88b64afa9c446c482343f3dfa84644",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
