@@ -40,7 +40,11 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
   const hasLoadError = Boolean(file.load_error);
   const isSkipped = Boolean(file.skipped);
   const hasNotice = hasLoadError || isSkipped;
-  const noticeLabel = isSkipped ? "Skipped" : hasLoadError ? "Could not load" : null;
+  const noticeLabel = isSkipped
+    ? "Skipped"
+    : hasLoadError
+      ? "Could not load"
+      : null;
   const noticeTitle = isSkipped
     ? "Image skipped: over the attachment limit for one message"
     : hasLoadError
@@ -74,7 +78,11 @@ export default function AttachedFileChip({ file, onRemove, readOnly }) {
       }}
     >
       <Iconify
-        icon={hasNotice ? "solar:danger-triangle-linear" : getFileIcon(file.content_type)}
+        icon={
+          hasNotice
+            ? "solar:danger-triangle-linear"
+            : getFileIcon(file.content_type)
+        }
         width={16}
         sx={{
           color: hasLoadError

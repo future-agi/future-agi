@@ -743,6 +743,66 @@ def test_repeated_attachment_ids_are_loaded_once():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_unreadable_image_flag_is_sent_to_the_client_in_the_same_turn(
+    user, workspace, monkeypatch
+):
+    image = _image_upload(user, workspace)
+    _use_storage(monkeypatch, _FakeStorage(error=MinioException("synthetic")))
+    _block_browser_fetch(monkeypatch)
+    consumer = _consumer(user, user.organization, workspace)
+    consumer.send_json = AsyncMock()
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._owns_conversation = AsyncMock(return_value=True)
+    # No saved message, so no agent run starts after the notice frame.
+    consumer._save_user_message = AsyncMock(return_value=None)
+    conversation_id = str(uuid.uuid4())
+
+    async_to_sync(consumer._handle_chat)(
+        {
+            "conversation_id": conversation_id,
+            "message": "what is in this screenshot?",
+            "file_ids": [str(image.id)],
+        }
+    )
+
+    consumer.send_json.assert_any_await(
+        {
+            "type": "file_notices",
+            "data": {
+                "conversation_id": conversation_id,
+                "files": {str(image.id): {"load_error": True}},
+            },
+        }
+    )
+    notice = next(
+        call.args[0]
+        for call in consumer.send_json.await_args_list
+        if call.args[0]["type"] == "file_notices"
+    )
+    # A message_id would make the client rename the streaming reply.
+    assert "message_id" not in notice["data"]
+    saved_files = consumer._save_user_message.await_args.args[2]
+    assert saved_files[0]["load_error"] is True
+
+
+def test_no_notice_frame_when_every_attachment_loads():
+    consumer = _frame_consumer()
+
+    asyncio.run(
+        consumer._handle_chat(
+            {
+                "conversation_id": str(uuid.uuid4()),
+                "message": "hello",
+                "file_ids": [str(uuid.uuid4())],
+            }
+        )
+    )
+
+    sent_types = [call.args[0]["type"] for call in consumer.send_json.await_args_list]
+    assert "file_notices" not in sent_types
+
+
+@pytest.mark.django_db(transaction=True)
 def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkeypatch):
     from accounts.models.organization import Organization
     from accounts.models.workspace import Workspace

@@ -535,6 +535,19 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             files_metadata = await self._get_files_metadata(file_ids)
             if file_notices:
                 files_metadata = self._apply_file_notices(files_metadata, file_notices)
+                # The chip on screen is the browser's own copy of the
+                # attachment, so send the flags now; otherwise "Could not
+                # load" / "Skipped" only shows after a reload. No message_id:
+                # the client would take it for the reply's id.
+                await self.send_json(
+                    {
+                        "type": "file_notices",
+                        "data": {
+                            "conversation_id": conversation_id,
+                            "files": file_notices,
+                        },
+                    }
+                )
 
         # Fetch URLs from message
         url_context = ""

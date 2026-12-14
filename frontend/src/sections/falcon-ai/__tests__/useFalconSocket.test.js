@@ -252,3 +252,90 @@ describe("useFalconSocket error routing", () => {
     expect(state.messages[0].error).toBe("Agent error occurred");
   });
 });
+
+describe("useFalconSocket attachment notices", () => {
+  let useFalconStore;
+  let useFalconSocket;
+
+  const olderUser = {
+    id: "user-1",
+    role: "user",
+    content: "earlier",
+    files: [{ id: "img-old", name: "old.png" }],
+  };
+  const newestUser = {
+    id: "user-2",
+    role: "user",
+    content: "what is in these?",
+    files: [
+      { id: "img-a", name: "a.png" },
+      { id: "img-b", name: "b.png" },
+      { id: "img-c", name: "c.png" },
+    ],
+  };
+  const placeholder = { id: "assistant-2", role: "assistant", content: "" };
+
+  beforeEach(async () => {
+    lastWsInstance = null;
+    const storeMod = await import("../store/useFalconStore");
+    useFalconStore = storeMod.default;
+    useFalconStore.getState().resetAll();
+
+    const socketMod = await import("../hooks/useFalconSocket");
+    useFalconSocket = socketMod.useFalconSocket;
+
+    useFalconStore.setState({
+      currentConversationId: "current",
+      messages: [olderUser, newestUser, placeholder],
+      isStreaming: true,
+      streamingMessageId: "assistant-2",
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const sendNotices = (conversationId, files) =>
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "file_notices",
+        data: { conversation_id: conversationId, files },
+      }),
+    });
+
+  it("flags the files of the message just sent in the same turn", () => {
+    renderHook(() => useFalconSocket());
+
+    sendNotices("current", {
+      "img-a": { load_error: true },
+      "img-c": { skipped: true },
+    });
+
+    const state = useFalconStore.getState();
+    const sent = state.messages.find((m) => m.id === "user-2");
+    expect(sent.files).toEqual([
+      { id: "img-a", name: "a.png", load_error: true },
+      { id: "img-b", name: "b.png" },
+      { id: "img-c", name: "c.png", skipped: true },
+    ]);
+    // Other messages and the streaming reply are left as they were.
+    expect(state.messages.find((m) => m.id === "user-1").files).toEqual(
+      olderUser.files,
+    );
+    expect(state.messages.find((m) => m.id === "assistant-2")).toBeDefined();
+    expect(state.streamingMessageId).toBe("assistant-2");
+    expect(state.isStreaming).toBe(true);
+  });
+
+  it("ignores notices for another conversation", () => {
+    renderHook(() => useFalconSocket());
+
+    sendNotices("other", { "img-a": { load_error: true } });
+
+    const sent = useFalconStore
+      .getState()
+      .messages.find((m) => m.id === "user-2");
+    expect(sent.files).toEqual(newestUser.files);
+  });
+});

@@ -23,7 +23,9 @@ describe("AttachedFileChip attachment notices", () => {
   });
 
   it("renders a visible notice when load_error is set", () => {
-    render(<AttachedFileChip file={{ ...baseFile, load_error: true }} readOnly />);
+    render(
+      <AttachedFileChip file={{ ...baseFile, load_error: true }} readOnly />,
+    );
 
     expect(screen.getByText("screenshot.png")).toBeInTheDocument();
     expect(screen.getByText("Could not load")).toBeInTheDocument();
@@ -44,7 +46,12 @@ describe("AttachedFileChip attachment notices", () => {
           content: "Check these",
           created_at: "2026-12-13T12:00:00Z",
           files: [
-            { ...baseFile, id: "file-err", name: "broken.png", load_error: true },
+            {
+              ...baseFile,
+              id: "file-err",
+              name: "broken.png",
+              load_error: true,
+            },
             { ...baseFile, id: "file-skip", name: "extra.png", skipped: true },
           ],
         }}
