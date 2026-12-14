@@ -1177,7 +1177,8 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
 		}
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		existing, exists := ks.byHash[sk.KeyHash]
+		if exists && existing.Source == "config" {
 			continue
 		}
 		id := sk.ID
@@ -1186,6 +1187,11 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		}
 		if idTaken(ks.byID, id, sk) {
 			continue
+		}
+		if exists && existing.Source == "sync" && existing.ID != id {
+			if byIDKey, ok := ks.byID[existing.ID]; ok && byIDKey == existing {
+				delete(ks.byID, existing.ID)
+			}
 		}
 		key := syncedKeyToAPIKey(sk, id)
 		ks.byHash[sk.KeyHash] = key
@@ -1302,7 +1308,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 			continue
 		}
 		// Standalone config keys retain their operator-owned precedence.
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		existing, exists := ks.byHash[sk.KeyHash]
+		if exists && existing.Source == "config" {
 			continue
 		}
 
