@@ -3,7 +3,7 @@ import React, { useCallback, useRef, useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { AgentGraph } from "src/components/AgentGraph";
 import ErrorState from "src/components/error-state";
-import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
+import { isSelectableExecutionNode } from "src/components/AgentGraph/nodeUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
 import { latestStepId } from "../../hooks/useResolvedExecution";
 import { useWorkflowRunStoreShallow } from "../../store";
@@ -91,7 +91,7 @@ export default function RunAgentPanel({
   };
 
   const handleGraphNodeClick = useCallback((_event, node) => {
-    if (node.id === START_ID || node.id === END_ID) return;
+    if (!isSelectableExecutionNode(node)) return;
     setSelectedNodeId(node.id);
   }, []);
 
