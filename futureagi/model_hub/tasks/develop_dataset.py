@@ -376,30 +376,6 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     return str(kb.pk)
 
 
-class SyntheticDataUsageLimitExceeded(ValueError):
-    """The organization has no synthetic-data usage left."""
-
-
-SYNTHETIC_USAGE_LIMIT_MESSAGE = (
-    "Usage limit reached for synthetic data generation. "
-    "Upgrade your plan or try again later."
-)
-SYNTHETIC_GENERIC_FAILURE_MESSAGE = (
-    "Synthetic data generation failed. Please try again or contact support."
-)
-
-
-def synthetic_failure_reason(error):
-    """Fixed, user-facing text for a failed synthetic dataset run.
-
-    Raw exception text can carry provider, agent or database internals, so
-    only known user-actionable failures get a specific message.
-    """
-    if isinstance(error, SyntheticDataUsageLimitExceeded):
-        return SYNTHETIC_USAGE_LIMIT_MESSAGE
-    return SYNTHETIC_GENERIC_FAILURE_MESSAGE
-
-
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
@@ -408,7 +384,6 @@ def create_synthetic_dataset(
     creating_synthetic_dataset,
     request_uuid=None,
 ):
-    task_manager = None
     try:
         organization = Organization.objects.get(id=organization_id)
         # Check the knowledge base before any task state, agent or retrieval.
@@ -437,16 +412,11 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise SyntheticDataUsageLimitExceeded(
-                    _usage_check.reason or "Usage limit exceeded"
-                )
+                raise ValueError(_usage_check.reason or "Usage limit exceeded")
 
         agent = SyntheticDataAgent(dataset_id=dataset_id, request_uuid=request_uuid)
 
         dataset = Dataset.objects.get(id=dataset_id)
-        dataset.status = StatusType.RUNNING.value
-        dataset.failure_reason = None
-        dataset.save()
         payload = {
             "requirements": {
                 "Dataset Name": validated_data["dataset"]["name"],
@@ -576,7 +546,6 @@ def create_synthetic_dataset(
         )
         dataset.dataset_config.pop("synthetic_generation_error", None)
         dataset.dataset_config.update({"eval_recommendations": recommend_evals})
-        dataset.status = StatusType.COMPLETED.value
         dataset.save()
 
         if creating_synthetic_dataset:
@@ -650,24 +619,6 @@ def create_synthetic_dataset(
 
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
-        try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset.status = StatusType.FAILED.value
-            dataset.failure_reason = synthetic_failure_reason(e)
-            dataset.save()
-        except Exception:
-            # Best effort: the original error is re-raised below.
-            logger.exception(
-                "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
-            )
-        try:
-            if task_manager is not None:
-                task_manager.clear_task_data(str(dataset_id))
-        except Exception:
-            # Best effort: stale progress data only delays a retry's progress view.
-            logger.exception(
-                "synthetic_dataset_task_data_clear_failed", dataset_id=str(dataset_id)
-            )
         mark_synthetic_dataset_failed(dataset_id, str(e))
         raise e
 
