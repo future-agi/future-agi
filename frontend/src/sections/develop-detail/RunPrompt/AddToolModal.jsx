@@ -1,13 +1,13 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
@@ -185,7 +185,7 @@ AddToolChild.propTypes = {
 
 const AddToolModal = (props) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={props.open}
       onClose={props.onClose}
       maxWidth={false}
@@ -193,7 +193,7 @@ const AddToolModal = (props) => {
       fullWidth
     >
       <AddToolChild {...props} />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

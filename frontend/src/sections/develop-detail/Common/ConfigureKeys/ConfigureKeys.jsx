@@ -1,6 +1,5 @@
 import {
   Box,
-  Dialog,
   IconButton,
   InputAdornment,
   LinearProgress,
@@ -17,7 +16,7 @@ import {
   useDeleteApiKey,
   DELETE_MODAL_TYPE,
 } from "src/hooks/use-delete-api-key";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import SvgColor from "../../../../components/svg-color/svg-color";
 
@@ -47,7 +46,7 @@ const ConfigureKeys = ({ open, onClose }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={closeModal}
         maxWidth={false}
@@ -158,7 +157,7 @@ const ConfigureKeys = ({ open, onClose }) => {
             </Box>
           </ShowComponent>
         </Box>
-      </Dialog>
+      </ClosableDialog>
       <ConfirmDialog
         content="Are you sure you want to delete this API key?"
         action={

@@ -2,13 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React from "react";
@@ -104,7 +104,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
   const currentDataset = data?.find((d) => d.datasetId === dataset)?.name;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -140,7 +140,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
           onClose={onClose}
         />
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

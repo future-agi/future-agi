@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -9,6 +8,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
@@ -251,7 +251,7 @@ CreateEditLabelChild.propTypes = {
 const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -289,7 +289,7 @@ const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
         onSuccess={onSuccess}
         editData={editData}
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

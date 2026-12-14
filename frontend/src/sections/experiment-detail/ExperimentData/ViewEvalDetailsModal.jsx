@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -11,6 +10,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import Iconify from "src/components/iconify";
@@ -46,7 +46,7 @@ export default function ViewDetailsModal({
   );
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       TransitionProps={{
@@ -296,7 +296,7 @@ export default function ViewDetailsModal({
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

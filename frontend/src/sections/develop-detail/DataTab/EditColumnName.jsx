@@ -3,13 +3,13 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
@@ -115,7 +115,7 @@ const EditColumnName = ({ onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(editColumnName)}
       onClose={onCloseCallback}
       maxWidth={false}
@@ -175,7 +175,7 @@ const EditColumnName = ({ onSuccess }) => {
           </LoadingButton>
         </DialogActions>
       </form>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -1,19 +1,19 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
-  Dialog,
   DialogActions,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
 
 const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -110,7 +110,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

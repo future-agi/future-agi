@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Box,
-  Dialog,
   DialogTitle,
   DialogActions,
   Typography,
@@ -9,6 +8,7 @@ import {
   Button,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import LoadingButton from "@mui/lab/LoadingButton";
 import Iconify from "src/components/iconify";
 import HelperText from "../../Common/HelperText";
@@ -36,7 +36,7 @@ const DeleteMediaDialog = ({
   const confirmationMessage = `Are you sure you want to delete ${fileName}?`;
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -98,7 +98,7 @@ const DeleteMediaDialog = ({
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -2,12 +2,12 @@ import React from "react";
 import PropTypes from "prop-types";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { styled } from "@mui/system";
 
@@ -19,7 +19,7 @@ const StyledIconButton = styled(IconButton)({
 
 const AddToDataset = ({ title, content, actionButton, open, onClose }) => {
   return (
-    <Dialog open={open} onClose={onClose} fullWidth>
+    <ClosableDialog open={open} onClose={onClose} fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <StyledIconButton onClick={onClose}>
         <Iconify icon="solar:close-linear" />
@@ -31,7 +31,7 @@ const AddToDataset = ({ title, content, actionButton, open, onClose }) => {
           {actionButton}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

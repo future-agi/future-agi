@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../../components/show";
@@ -105,7 +105,7 @@ export default function ReplaceMediaDialog({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       sx={{}}
@@ -324,7 +324,7 @@ export default function ReplaceMediaDialog({
           Upload
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

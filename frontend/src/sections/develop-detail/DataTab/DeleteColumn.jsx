@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogActions,
   Button,
@@ -9,6 +8,7 @@ import {
   IconButton,
   Box,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -55,7 +55,7 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(deleteColumn)}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -99,7 +99,7 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           Delete
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

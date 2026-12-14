@@ -10,7 +10,6 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -20,7 +19,7 @@ import {
 import Iconify from "src/components/iconify";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import {
   useDevelopFilterStoreShallow,
@@ -151,7 +150,7 @@ const EditColumnType = () => {
   return (
     <>
       {!isAlert && (
-        <Dialog
+        <ClosableDialog
           open={Boolean(editColumnType)}
           onClose={onCloseCallback}
           maxWidth={false}
@@ -240,7 +239,7 @@ const EditColumnType = () => {
               )}
             </DialogActions>
           </form>
-        </Dialog>
+        </ClosableDialog>
       )}
       {isAlert && (
         <ConfirmDialog

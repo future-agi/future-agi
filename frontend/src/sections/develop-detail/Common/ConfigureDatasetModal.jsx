@@ -1,7 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -9,6 +8,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
@@ -63,7 +63,7 @@ const ConfigureDatasetModal = ({
   };
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={onClose}
         PaperProps={{
@@ -189,7 +189,7 @@ const ConfigureDatasetModal = ({
             <Typography variant="s2">Update</Typography>
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <DeleteDataset
         open={openDelete}
         onClose={() => setOpenDelete(false)}

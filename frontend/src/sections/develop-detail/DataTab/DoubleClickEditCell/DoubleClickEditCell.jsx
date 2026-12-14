@@ -1,11 +1,11 @@
 import React, { useMemo } from "react";
 import {
   Box,
-  Dialog,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import EditImageZoom from "./EditImageZoom";
 import EditImages from "./EditImages";
@@ -102,7 +102,7 @@ const DoubleClickEditCell = ({ dataset }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open && dataType !== "persona"}
         onClose={onClose}
         maxWidth={false}
@@ -141,7 +141,7 @@ const DoubleClickEditCell = ({ dataset }) => {
             onCellValueChanged={onCellValueChanged}
           />
         ) : null}
-      </Dialog>
+      </ClosableDialog>
       <EditPersona
         editPersona={formattedValue}
         open={open && dataType === "persona"}

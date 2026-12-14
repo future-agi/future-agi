@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -10,6 +9,7 @@ import {
   IconButton,
   Box,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import EvalColumnChip from "../../Evaluation/EvalColumnChip";
 
@@ -20,7 +20,7 @@ const ConfirmRunEvaluations = ({
   selectedUserEvalList,
 }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -71,7 +71,7 @@ const ConfirmRunEvaluations = ({
           Run Evaluations
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

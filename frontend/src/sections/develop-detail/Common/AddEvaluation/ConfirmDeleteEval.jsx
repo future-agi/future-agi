@@ -2,12 +2,12 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
@@ -21,7 +21,7 @@ const DeleteEvalConfirm = ({
   hideDeleteColumn = false,
 }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       fullWidth
       onClose={onClose}
@@ -86,7 +86,7 @@ const DeleteEvalConfirm = ({
           </LoadingButton>
         )}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

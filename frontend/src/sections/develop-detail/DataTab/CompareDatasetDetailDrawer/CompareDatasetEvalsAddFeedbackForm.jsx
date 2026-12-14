@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -15,6 +14,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
@@ -572,7 +572,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
 
   const dialogTitle = `Feedback for ${evalDetail?.eval_name ?? ""}`;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => {
         if (isSubmitting || submittingFields) return;
@@ -758,7 +758,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

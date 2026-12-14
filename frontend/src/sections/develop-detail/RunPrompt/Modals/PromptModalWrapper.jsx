@@ -1,7 +1,6 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
   IconButton,
@@ -9,6 +8,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
@@ -36,7 +36,7 @@ export default function PromptModalWrapper({
 }) {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       disableEscapeKeyDown={isLoading}
       onClose={() => {
@@ -142,7 +142,7 @@ export default function PromptModalWrapper({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
