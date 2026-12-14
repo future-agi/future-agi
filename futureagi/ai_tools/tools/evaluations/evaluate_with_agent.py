@@ -346,6 +346,8 @@ class EvaluateWithAgentTool(BaseTool):
                 organization_id=str(context.organization_id),
                 eval_template_id=params.eval_template_id,
                 kb_id=params.kb_id,
+                user=context.user,
+                workspace=context.workspace,
             )
 
             # Build a lightweight input summary for the Scout pre-pass
