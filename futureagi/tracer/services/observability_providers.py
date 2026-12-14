@@ -303,6 +303,58 @@ def _retell_ineligible(version):
     )
 
 
+def _api_key_matches_provider(agent: Any, provider: ObservabilityProvider) -> bool:
+    """Whether ``agent`` and its active binding/credentials belong to ``provider``."""
+    from simulate.models import AgentVersion
+    from simulate.services.voice_binding import MARKER, STORAGE, logical
+
+    raw_expected: object = getattr(provider, "provider", None)
+    if not isinstance(raw_expected, str):
+        return True
+    expected = logical(raw_expected)
+    if not expected:
+        return False
+    raw_agent_provider: object = getattr(agent, "provider", None)
+    if not isinstance(agent, AgentDefinition):
+        if isinstance(raw_agent_provider, str):
+            return logical(raw_agent_provider) == expected
+        return True
+    if logical(raw_agent_provider) != expected:
+        return False
+    if agent._state.adding:
+        return True
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent.pk)
+    version = (
+        versions.filter(status="active").order_by("-version_number").first()
+        or versions.order_by("-version_number").first()
+    )
+    if version is not None:
+        snapshot: object = version.configuration_snapshot
+        if isinstance(snapshot, dict):
+            snap_provider = logical(snapshot.get("provider"))
+            if snap_provider and snap_provider != expected:
+                return False
+            binding: object = snapshot.get(MARKER)
+            if isinstance(binding, dict):
+                bound_provider = logical(binding.get("provider"))
+                if bound_provider and bound_provider != expected:
+                    return False
+    row_filter = Q(agent_definition_id=agent.pk)
+    if version is not None:
+        row_filter |= Q(agent_version_id=version.pk)
+    expected_storage = STORAGE.get(expected)
+    rows = ProviderCredentials._base_manager.filter(row_filter, deleted=False)
+    for row in rows:
+        if not (row.api_key or row.api_secret):
+            continue
+        if (
+            row.provider_type in {"retell", "livekit"}
+            and row.provider_type != expected_storage
+        ):
+            return False
+    return True
+
+
 class ObservabilityService:
     """
     A global service class to fetch data from different observability providers.
@@ -1243,7 +1295,7 @@ class ObservabilityService:
         agent, provider: ObservabilityProvider, provider_name: str
     ) -> str | None:
         """
-        Validates that the agent and API key exist.
+        Validates that the agent and API key exist and match the provider.
 
         Args:
             agent: The agent definition object
@@ -1251,12 +1303,24 @@ class ObservabilityService:
             provider_name: Human-readable provider name for error messages
 
         Returns:
-            The API key if valid, None if missing (logs a warning)
+            The API key if valid, None if missing or mismatched (logs a warning)
         """
-        api_key = getattr(agent, "api_key", None) if agent else None
-        if not api_key:
+        if not agent or getattr(agent, "deleted", False) is True:
             logger.warning(
                 "missing_api_key_for_provider",
+                provider_name=provider_name,
+            )
+            return None
+        api_key: object = getattr(agent, "api_key", None)
+        if not isinstance(api_key, str) or not api_key.strip():
+            logger.warning(
+                "missing_api_key_for_provider",
+                provider_name=provider_name,
+            )
+            return None
+        if not _api_key_matches_provider(agent, provider):
+            logger.warning(
+                "provider_mismatch_for_api_key",
                 provider_name=provider_name,
             )
             return None

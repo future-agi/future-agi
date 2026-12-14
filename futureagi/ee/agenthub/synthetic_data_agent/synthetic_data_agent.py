@@ -26,6 +26,7 @@ from ee.agenthub.synthetic_data_agent.prompts import (
     GENERATION_PROMPT,
     INS_PROMPT,
     PREPARE_PAYLOAD_PROMPT,
+    PROMPT_VARIABLE_GENERATION_PROMPT,
     COLUMN_GENERATION_PROMPT,
     BATCH_PROMPT,
     DATA_QUALITY_VALIDATION_PROMPT,
@@ -53,6 +54,8 @@ import copy
 
 # Constants
 MAX_CONCURRENT_LLM_CALLS = 100
+_PROMPT_VARIABLE_CHUNK_SIZE = 10
+_PROMPT_VARIABLE_FALLBACK = "Could not generate this datapoint"
 
 
 class AbortFlow(Exception):
@@ -104,18 +107,17 @@ class SyntheticDataAgent:
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
     ):
-        embedding_manager = EmbeddingManager()
-
-        self.embedding_model = embedding_manager.get_syn_embedding()
+        self._embedding_model: Any = None
         logger.info(
             f"Initializing SyntheticDataAgent with model: {model_name}, temperature: {temperature}, max_tokens: {max_tokens}, provider: {provider}"
         )
-        self.llm = LLM(
-            model_name=model_name,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            provider=provider,
-        )
+        self._llm_config: dict[str, Any] = {
+            "model_name": model_name,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "provider": provider,
+        }
+        self._llm: LLM | None = None
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()
         )
@@ -125,14 +127,35 @@ class SyntheticDataAgent:
         self.simulation_mode = simulation_mode
         self.max_workers = max_workers
 
-        # Import task manager for cancellation checks
-        try:
-            self.task_manager: Optional[SyntheticTaskManager] = SyntheticTaskManager()
-        except ImportError:
-            self.task_manager = None
-            logger.warning(
-                "SyntheticTaskManager not available - cancellation checks disabled"
-            )
+        # Only initialize task manager when tracking a dataset generation job
+        self.task_manager: SyntheticTaskManager | None = None
+        if dataset_id and request_uuid:
+            try:
+                self.task_manager = SyntheticTaskManager()
+            except ImportError:
+                logger.warning(
+                    "SyntheticTaskManager not available - cancellation checks disabled"
+                )
+
+    @property
+    def embedding_model(self) -> Any:
+        if self._embedding_model is None:
+            self._embedding_model = EmbeddingManager().get_syn_embedding()
+        return self._embedding_model
+
+    @embedding_model.setter
+    def embedding_model(self, value: Any) -> None:
+        self._embedding_model = value
+
+    @property
+    def llm(self) -> LLM:
+        if self._llm is None:
+            self._llm = LLM(**self._llm_config)
+        return self._llm
+
+    @llm.setter
+    def llm(self, value: LLM) -> None:
+        self._llm = value
 
     def update_current_creation(self, percentage):
         """
@@ -477,16 +500,8 @@ class SyntheticDataAgent:
                 "generation_type" in payload and payload["generation_type"] == "prompt"
             )
             if prompt_type:
-                _cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
-                self.llm = LLM(
-                    model_name=_cfg.model_name,
-                    temperature=_cfg.temperature,
-                    max_tokens=_cfg.max_tokens,
-                    provider=_cfg.provider,
-                )
-                payload, space_map = await self.prepare_payload_async(payload)
-                payload["generation_type"] = "prompt"
-            elif (
+                return await self._generate_prompt_variables_async(payload)
+            if (
                 "generation_type" in payload
                 and payload["generation_type"] == "simulation"
             ) or branch_metadatas:
@@ -532,8 +547,7 @@ class SyntheticDataAgent:
                 rows = [{"id": row_id, "cells": []} for row_id in row_ids]
 
             # Generate data for each plan
-            # Prompt type generates ≤10 rows — skip diversity retries
-            max_retries = 1 if prompt_type else 3
+            max_retries = 3
             retry_count = 0
             plans_to_discard = [
                 "dummy"
@@ -759,10 +773,7 @@ class SyntheticDataAgent:
                 #         )
 
                 # Evaluate diversity and update plans_to_discard
-                if prompt_type:
-                    # Skip diversity evaluation for prompt type (≤10 rows)
-                    plans_to_discard = []
-                elif not simulation_flag:
+                if not simulation_flag:
                     logger.info("Starting diversity evaluation...")
                     plans_to_discard = (
                         self.diversity_evaluation(all_generated_data)
@@ -1012,16 +1023,209 @@ class SyntheticDataAgent:
 
             # if dataset_id:
             #     self._update_rows_in_dataset(dataset_id, rows, headers, base_url)
-            if "generation_type" in payload and payload["generation_type"] == "prompt":
-                valid_mappings = {
-                    col: space_map[col] for col in final_df.columns if col in space_map
-                }
-                final_df.rename(columns=valid_mappings, inplace=True)
             logger.info(f"Successfully generated final DataFrame: {final_df}")
             return final_df
         except AbortFlow as e:
             print("abroted")
             logger.exception(f"Aborted flow: {str(e)}")
+
+    async def _generate_prompt_variables_async(
+        self, payload: dict[str, Any]
+    ) -> pd.DataFrame:
+        """Generate prompt variable rows directly in one fast LLM round-trip."""
+        raw_variables = payload.get("variable_names") or []
+        variable_names = list(dict.fromkeys(str(var) for var in raw_variables))
+        raw_batch = payload.get("batch_size")
+        batch_size = int(raw_batch) if raw_batch is not None else 1
+        if not variable_names or batch_size <= 0:
+            return pd.DataFrame(columns=variable_names)
+
+        prompt_name = str(payload.get("prompt_name") or "")
+        prompt_instructions = (
+            str(payload.get("prompt_instructions") or "").strip() or "(none provided)"
+        )
+
+        if self._llm is None:
+            cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
+            self._llm = LLM(
+                model_name=cfg.model_name,
+                temperature=cfg.temperature if batch_size == 1 else 0.5,
+                max_tokens=cfg.max_tokens,
+                provider=cfg.provider,
+            )
+
+        chunk_sizes: list[int] = []
+        remaining = batch_size
+        while remaining > 0:
+            size = min(remaining, _PROMPT_VARIABLE_CHUNK_SIZE)
+            chunk_sizes.append(size)
+            remaining -= size
+
+        rows: list[dict[str, Any]]
+        if len(chunk_sizes) == 1:
+            rows = await self._generate_prompt_variable_chunk_async(
+                prompt_name,
+                prompt_instructions,
+                variable_names,
+                chunk_sizes[0],
+            )
+        else:
+            wrapped_chunk = wrap_for_async(self._generate_prompt_variable_chunk_async)
+            chunk_coros = [
+                wrapped_chunk(
+                    prompt_name,
+                    prompt_instructions,
+                    variable_names,
+                    chunk_size,
+                )
+                for chunk_size in chunk_sizes
+            ]
+            chunk_results = await asyncio.gather(*chunk_coros)
+            rows = [row for chunk in chunk_results for row in chunk]
+
+        if len(rows) < batch_size:
+            shortage = batch_size - len(rows)
+            logger.warning(
+                "Prompt variable generation returned fewer rows than requested",
+                generated=len(rows),
+                requested=batch_size,
+            )
+            rows.extend(
+                dict.fromkeys(variable_names, _PROMPT_VARIABLE_FALLBACK)
+                for _ in range(shortage)
+            )
+        elif len(rows) > batch_size:
+            rows = rows[:batch_size]
+
+        return pd.DataFrame(rows, columns=variable_names)
+
+    async def _generate_prompt_variable_chunk_async(
+        self,
+        prompt_name: str,
+        prompt_instructions: str,
+        variable_names: list[str],
+        chunk_size: int,
+    ) -> list[dict[str, Any]]:
+        prompt_text = PROMPT_VARIABLE_GENERATION_PROMPT.format(
+            batch_size=chunk_size,
+            prompt_name=prompt_name,
+            prompt_instructions=prompt_instructions,
+            variable_names=json.dumps(variable_names, ensure_ascii=False),
+        )
+        for attempt in range(2):
+            if not await self.should_continue_async():
+                raise AbortFlow("Stopped because check failed")
+            raw_response = await self.llm._get_completion_content_async(
+                messages=[{"role": "user", "content": prompt_text}],
+                response_format={"type": "json_object"},
+                disable_thinking=True,
+            )
+            rows = self._parse_prompt_variable_rows(raw_response, variable_names)
+            if rows:
+                return rows[:chunk_size]
+            logger.warning(
+                "Prompt variable response yielded no usable rows; retrying once",
+                attempt=attempt + 1,
+                chunk_size=chunk_size,
+            )
+        return []
+
+    @staticmethod
+    def _extract_rows_from_dict(
+        mapping: dict[str, Any], variable_names: list[str]
+    ) -> list[dict[str, Any]]:
+        digit_items = [
+            value
+            for key, value in mapping.items()
+            if str(key).isdigit() and isinstance(value, dict)
+        ]
+        if digit_items:
+            return digit_items
+        var_lookup = {var.lower() for var in variable_names} | {
+            re.sub(r"\s+", "_", var).lower() for var in variable_names
+        }
+        matched_keys = [key for key in mapping if str(key).lower() in var_lookup]
+        if matched_keys and all(isinstance(mapping[key], list) for key in matched_keys):
+            row_count = max(len(mapping[key]) for key in matched_keys)
+            return [
+                {
+                    key: mapping[key][idx] if idx < len(mapping[key]) else None
+                    for key in matched_keys
+                }
+                for idx in range(row_count)
+            ]
+        if matched_keys:
+            return [mapping]
+        return []
+
+    @staticmethod
+    def _parse_prompt_variable_rows(
+        raw_response: Any, variable_names: list[str]
+    ) -> list[dict[str, Any]]:
+        parsed: Any = raw_response
+        if isinstance(raw_response, str):
+            cleaned = raw_response.strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                cleaned = re.sub(r"\s*```$", "", cleaned)
+            if not cleaned:
+                return []
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError:
+                try:
+                    parsed = json_repair.loads(cleaned)
+                except (ValueError, TypeError, IndexError, RecursionError):
+                    return []
+
+        raw_rows: list[dict[str, Any]] = []
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("rows"), list):
+                raw_rows = [item for item in parsed["rows"] if isinstance(item, dict)]
+            elif isinstance(parsed.get("data"), list):
+                raw_rows = [item for item in parsed["data"] if isinstance(item, dict)]
+            elif isinstance(parsed.get("variables"), dict):
+                raw_rows = SyntheticDataAgent._extract_rows_from_dict(
+                    parsed["variables"], variable_names
+                )
+            else:
+                raw_rows = SyntheticDataAgent._extract_rows_from_dict(
+                    parsed, variable_names
+                )
+        elif isinstance(parsed, list):
+            raw_rows = [item for item in parsed if isinstance(item, dict)]
+
+        if not raw_rows:
+            return []
+
+        normalized_lookup = [
+            (var, re.sub(r"\s+", "_", var), var.lower()) for var in variable_names
+        ]
+        normalized_rows: list[dict[str, Any]] = []
+        for item in raw_rows:
+            lower_map = {str(k).lower(): v for k, v in item.items()}
+            row: dict[str, Any] = {}
+            has_any_value = False
+            for var, underscored, lowered in normalized_lookup:
+                if var in item:
+                    value = item[var]
+                elif underscored in item:
+                    value = item[underscored]
+                elif lowered in lower_map:
+                    value = lower_map[lowered]
+                elif underscored.lower() in lower_map:
+                    value = lower_map[underscored.lower()]
+                else:
+                    value = None
+
+                if value is None or (isinstance(value, str) and value.strip() == ""):
+                    row[var] = _PROMPT_VARIABLE_FALLBACK
+                else:
+                    row[var] = value
+                    has_any_value = True
+            if has_any_value:
+                normalized_rows.append(row)
+        return normalized_rows
 
     def _generate_plans(self, payload, num_plans) -> Any:
         plans: Dict[Any, Any] = {}
