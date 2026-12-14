@@ -47,6 +47,7 @@ import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // ── Detail page skeleton ─────────────────────────────────────────────────────
 function DetailSkeleton() {
@@ -166,6 +167,7 @@ export default function ErrorFeedDetailView() {
   // On the public /shared/<token> page the issue arrives with the share and
   // the page is read-only: no fetches, no triage, no analysis runs.
   const shared = useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
   const { id: routeId } = useParams();
   const id = shared ? shared.issue?.row?.cluster_id : routeId;
   const navigate = useNavigate();
@@ -359,6 +361,7 @@ export default function ErrorFeedDetailView() {
         setActiveTab("analyze");
       } else if (
         e.key === "e" &&
+        canTriage &&
         currentError?.cluster_id &&
         !updateIssue.isPending
       ) {
@@ -386,6 +389,7 @@ export default function ErrorFeedDetailView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     shared,
+    canTriage,
     nextIssueId,
     prevIssueId,
     navigate,
@@ -846,89 +850,107 @@ export default function ErrorFeedDetailView() {
                       }}
                     />
                   </Menu>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    disabled={updateIssue.isPending}
-                    startIcon={
-                      <Iconify
-                        icon={
-                          currentError.status === "resolved"
-                            ? "solar:refresh-linear"
-                            : "solar:check-circle-linear"
-                        }
-                        width={14}
-                      />
-                    }
-                    onClick={() =>
-                      updateIssue.mutate({
-                        clusterId: currentError.cluster_id,
-                        status:
-                          currentError.status === "resolved"
-                            ? "for_review"
-                            : "resolved",
-                      })
-                    }
-                  >
-                    {currentError.status === "resolved" ? "Reopen" : "Resolve"}
-                  </Button>
-                  <Tooltip title="More actions" arrow>
-                    <IconButton
-                      size="small"
-                      aria-label="More actions"
-                      aria-haspopup="menu"
-                      onClick={(e) => setMoreAnchor(e.currentTarget)}
-                      sx={{ color: "text.secondary" }}
-                    >
-                      <Iconify icon="solar:menu-dots-bold" width={18} />
-                    </IconButton>
-                  </Tooltip>
-                  <Menu
-                    anchorEl={moreAnchor}
-                    open={Boolean(moreAnchor)}
-                    onClose={() => setMoreAnchor(null)}
-                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                    transformOrigin={{ vertical: "top", horizontal: "right" }}
-                    slotProps={{ paper: { sx: { minWidth: 220, mt: 0.5 } } }}
-                  >
-                    <MenuSectionLabel disabled>Status</MenuSectionLabel>
-                    {[
-                      [
-                        "acknowledged",
-                        "Acknowledge",
-                        "solar:check-circle-linear",
-                      ],
-                      [
-                        "for_review",
-                        "Move to review",
-                        "solar:eye-closed-linear",
-                      ],
-                      ["escalating", "Mark escalating", "solar:graph-up-linear"],
-                    ].map(([status, label, icon]) => (
-                      <ActionItem
-                        key={status}
-                        icon={icon}
-                        label={label}
+                  {canTriage && (
+                    <>
+                      <Button
+                        size="small"
+                        variant="contained"
                         disabled={updateIssue.isPending}
-                        onClick={() => {
-                          setMoreAnchor(null);
+                        startIcon={
+                          <Iconify
+                            icon={
+                              currentError.status === "resolved"
+                                ? "solar:refresh-linear"
+                                : "solar:check-circle-linear"
+                            }
+                            width={14}
+                          />
+                        }
+                        onClick={() =>
                           updateIssue.mutate({
                             clusterId: currentError.cluster_id,
-                            status,
-                          });
+                            status:
+                              currentError.status === "resolved"
+                                ? "for_review"
+                                : "resolved",
+                          })
+                        }
+                      >
+                        {currentError.status === "resolved"
+                          ? "Reopen"
+                          : "Resolve"}
+                      </Button>
+                      <Tooltip title="More actions" arrow>
+                        <IconButton
+                          size="small"
+                          aria-label="More actions"
+                          aria-haspopup="menu"
+                          onClick={(e) => setMoreAnchor(e.currentTarget)}
+                          sx={{ color: "text.secondary" }}
+                        >
+                          <Iconify icon="solar:menu-dots-bold" width={18} />
+                        </IconButton>
+                      </Tooltip>
+                      <Menu
+                        anchorEl={moreAnchor}
+                        open={Boolean(moreAnchor)}
+                        onClose={() => setMoreAnchor(null)}
+                        anchorOrigin={{
+                          vertical: "bottom",
+                          horizontal: "right",
                         }}
-                      />
-                    ))}
-                    <MenuSectionLabel disabled>Linear</MenuSectionLabel>
-                    <ActionItem
-                      icon="solar:add-square-linear"
-                      label="Create Linear issue"
-                      onClick={() => {
-                        setMoreAnchor(null);
-                        setLinearPickerOpen(true);
-                      }}
-                    />
-                  </Menu>
+                        transformOrigin={{
+                          vertical: "top",
+                          horizontal: "right",
+                        }}
+                        slotProps={{
+                          paper: { sx: { minWidth: 220, mt: 0.5 } },
+                        }}
+                      >
+                        <MenuSectionLabel disabled>Status</MenuSectionLabel>
+                        {[
+                          [
+                            "acknowledged",
+                            "Acknowledge",
+                            "solar:check-circle-linear",
+                          ],
+                          [
+                            "for_review",
+                            "Move to review",
+                            "solar:eye-closed-linear",
+                          ],
+                          [
+                            "escalating",
+                            "Mark escalating",
+                            "solar:graph-up-linear",
+                          ],
+                        ].map(([status, label, icon]) => (
+                          <ActionItem
+                            key={status}
+                            icon={icon}
+                            label={label}
+                            disabled={updateIssue.isPending}
+                            onClick={() => {
+                              setMoreAnchor(null);
+                              updateIssue.mutate({
+                                clusterId: currentError.cluster_id,
+                                status,
+                              });
+                            }}
+                          />
+                        ))}
+                        <MenuSectionLabel disabled>Linear</MenuSectionLabel>
+                        <ActionItem
+                          icon="solar:add-square-linear"
+                          label="Create Linear issue"
+                          onClick={() => {
+                            setMoreAnchor(null);
+                            setLinearPickerOpen(true);
+                          }}
+                        />
+                      </Menu>
+                    </>
+                  )}
                 </>
               )}
               {!shared && currentError.status !== "reopened" && (
@@ -1065,38 +1087,40 @@ export default function ErrorFeedDetailView() {
                 ["J / ]", "Next issue"],
                 ["K / [", "Previous issue"],
                 ["1 – 4", "Switch tabs"],
-                ["E", "Resolve / reopen"],
+                canTriage && ["E", "Resolve / reopen"],
                 ["Esc", "Back to Error Feed"],
                 ["?", "Toggle this help"],
-              ].map(([keyLabel, desc]) => (
-                <Stack
-                  key={keyLabel}
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  gap={1}
-                >
-                  <Typography typography="s3" color="text.secondary">
-                    {desc}
-                  </Typography>
-                  <Box
-                    component="kbd"
-                    sx={{
-                      px: 0.75,
-                      py: 0.15,
-                      borderRadius: "4px",
-                      bgcolor: "background.neutral",
-                      border: "1px solid",
-                      borderColor: "divider",
-                      fontSize: "11px",
-                      fontFamily: "monospace",
-                      color: "text.primary",
-                    }}
+              ]
+                .filter(Boolean)
+                .map(([keyLabel, desc]) => (
+                  <Stack
+                    key={keyLabel}
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    gap={1}
                   >
-                    {keyLabel}
-                  </Box>
-                </Stack>
-              ))}
+                    <Typography typography="s3" color="text.secondary">
+                      {desc}
+                    </Typography>
+                    <Box
+                      component="kbd"
+                      sx={{
+                        px: 0.75,
+                        py: 0.15,
+                        borderRadius: "4px",
+                        bgcolor: "background.neutral",
+                        border: "1px solid",
+                        borderColor: "divider",
+                        fontSize: "11px",
+                        fontFamily: "monospace",
+                        color: "text.primary",
+                      }}
+                    >
+                      {keyLabel}
+                    </Box>
+                  </Stack>
+                ))}
             </Stack>
           </Popover>
           <LinearTeamPicker
