@@ -828,7 +828,8 @@ def decide(explanation_id: str) -> None:
     explanation = _begin(explanation_id, EXPLAIN)
     result = explanation.result
     _, _, bucket = _window(explanation)
-    points = (result.get("series") or {}).get("points") or []
+    kept = result.get("series") or {}
+    points = kept.get("points") or []
     metric = explanation.request.get("metric") or {}
     is_eval = metric.get("type") == series.EVAL_METRIC
     scoped = (
@@ -846,6 +847,9 @@ def decide(explanation_id: str) -> None:
         eval_config_id=str(metric["id"]) if is_eval else "",
         # A scoped question reads no same-days comparison.
         compared=not scoped,
+        # The groups' levels read in the series' unit ("56%"), as the page
+        # writes them.
+        unit=str(kept.get("unit") or ""),
     )
     compare = explanation.request.get("compare")
     if compare:

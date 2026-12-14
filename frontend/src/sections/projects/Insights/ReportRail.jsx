@@ -77,8 +77,8 @@ const lensLabel = (key) => {
 
 // The run's own legend entries: every named category largest first, then
 // what no category took as one trailing Other. Ranked from the run itself,
-// since the bar folds categories past its colour slots into Other; each
-// swatch keeps the colour its category has in the bar.
+// since the bar folds its smaller categories into "N more"; each swatch
+// keeps the colour its category has in the bar, grey when the bar folds it.
 function hubLegendEntries(items, segments, otherColor) {
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
   const shareOf = (count) => (total ? count / total : 0);
@@ -339,9 +339,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
   const [renaming, setRenaming] = useState(false);
   const run = config.latest_run;
   const active = isRunActive(run?.status);
+  // In the hub the bar names the run's largest categories and folds the rest
+  // into "N more", so Other is only what matched no category.
   const segments = useMemo(
-    () => railSegments(config, { mode, max: LEGEND_ITEMS }),
-    [config, mode],
+    () => railSegments(config, { mode, max: LEGEND_ITEMS, foldBySize: inHub }),
+    [config, mode, inHub],
   );
 
   const when = run

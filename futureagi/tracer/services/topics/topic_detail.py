@@ -12,6 +12,14 @@ one that fails, empties only its own section, so the page still opens.
 Delta semantics (E10 ``metrics[]``): a ``pct`` metric's delta is the change
 in fraction points (0.61 against 0.92 is -0.31); a count, usd, ms or score
 metric's delta is the relative change (value / previous - 1).
+
+Beside the contract's keys the page carries ``compare`` (the window its
+changes are measured against, named as the Topics list names it),
+``goal`` and ``measure_average`` (the goal the change cards suggest for a
+rate, none on the falls-short lens whose cards count, and the measure over
+every unit in scope), ``outcome_labels`` (the outcome buckets in the
+project's words) and ``series_days`` (the series always spans the 14 days
+to the window's end, whatever the window).
 """
 
 from __future__ import annotations
@@ -46,6 +54,10 @@ ALERT_TYPES = ("topic_measure", "topic_volume", "topic_new")
 STORIES = ("silent", "concentrated", "falls_short", "default")
 
 SERIES_DAYS = 14
+COMPARE_DAYS = {"prev7": 7, "prev30": 30}
+# With no compare, the goal reads the period before as the change cards do:
+# the 7 days before a window of up to 8 days, else the 30 days before.
+GOAL_WEEK_DAYS = 8
 # A rate moves when it changes by 3 points and the change is significant;
 # money and time move at 8% on 30 or more units in both windows (topic.js
 # 1033-1038). On a falls-short topic, a 15% volume move takes a tone.
@@ -420,7 +432,7 @@ def significant(unit: str, value, previous, n1: int, n0: int) -> bool:
 
 # ─── The compare window ──────────────────────────────────────────────────────
 def _local_compare(window, compare: str) -> dict:
-    days = {"prev7": 7, "prev30": 30}.get(compare)
+    days = COMPARE_DAYS.get(compare)
     if days is None:
         return {"mode": "none", "label": "", "start": None, "end": None, "marker": None}
     shift = timedelta(days=days)
@@ -449,13 +461,27 @@ def compare_window(project, window, compare: str) -> dict:
     return _local_compare(window, compare or "none")
 
 
+def goal_compare(window) -> str:
+    """The compare the goal reads with no compare picked, as the change cards
+    pick it: ``prev7`` for a window of a week or so, else ``prev30``."""
+    days = (window[1] - window[0]).total_seconds() / 86400
+    return "prev7" if days <= GOAL_WEEK_DAYS else "prev30"
+
+
 def read_window(window, cw: dict):
     """The span the filters are resolved over: the window, its compare
-    window and the 14 days the series draws."""
+    window and the 14 days the series draws. With no compare it reaches
+    back over the period the goal reads instead (``goal_compare``): as long
+    as the window, and at least 7 or 30 days back, so filters narrow the
+    goal's before as they narrow the change cards'."""
     start, end = window
     earliest = min(start, end - timedelta(days=SERIES_DAYS))
-    if cw and cw.get("mode") != "none" and isinstance(cw.get("start"), datetime):
-        earliest = min(earliest, cw["start"])
+    if cw and cw.get("mode") != "none":
+        if isinstance(cw.get("start"), datetime):
+            earliest = min(earliest, cw["start"])
+    else:
+        shift = timedelta(days=COMPARE_DAYS[goal_compare(window)])
+        earliest = min(earliest, start - max(shift, end - start))
     return earliest, end
 
 
@@ -740,11 +766,16 @@ def _envelope(ctx, topic_row: dict) -> dict:
         "lens": lens_of(ctx.config, ctx.lens),
         "unit": ctx.unit,
         "unit_label": ctx.unit_label,
+        "outcome_labels": _safe("outcome_labels", None, _outcome_labels, ctx),
         "source": "live",
+        "compare": _safe("compare", None, _compare_of, ctx),
         "metrics": [],
         "series": [],
+        "series_days": SERIES_DAYS,
         "markers": [],
         "alert": None,
+        "goal": None,
+        "measure_average": None,
         "subtopics": [],
         "cross_lens": [],
         "signals": {},
@@ -1002,6 +1033,86 @@ def _alert(ctx):
         "measure": filters.get("measure"),
         "kind": filters.get("kind"),
     }
+
+
+# ─── The compare window, the goal and the project's words ────────────────────
+def _compare_of(ctx) -> dict:
+    """``{mode, label, start, end, marker}``: the window the page's changes
+    are measured against, named as the Topics list names it ("Previous 7
+    days", "Same day last week" on a one-day window)."""
+    cw = ctx.cw
+    marker = cw.get("marker")
+    return {
+        "mode": str(cw.get("mode") or "none"),
+        "label": str(cw.get("label") or ""),
+        "start": _iso(cw.get("start")),
+        "end": _iso(cw.get("end")),
+        "marker": (
+            {
+                "id": str(marker.get("id")),
+                "name": str(marker.get("name") or ""),
+                "at": _iso(marker.get("at")),
+            }
+            if isinstance(marker, dict)
+            else None
+        ),
+    }
+
+
+def _goal_previous(ctx):
+    """The measure in the window before, as the change cards read it: the
+    compare window's, or with no compare the period before (the 7 days
+    before a window of a week or so, else the 30 days before). The view
+    resolves the filters over that period too (``read_window``)."""
+    if ctx.compare != "none":
+        return ctx.measure_prev
+    cw = compare_window(ctx.project, ctx.window, goal_compare(ctx.window))
+    start, end = _as_dt(cw.get("start")), _as_dt(cw.get("end"))
+    if start is None or end is None or start >= end:
+        return None
+    facts = ctx._facts((start, end), ctx._assignments((start, end)))
+    return measure_value(ctx.measure_id, facts) if facts.exists() else None
+
+
+def _goal(ctx) -> dict:
+    """``{"goal", "measure_average"}`` for this window and these filters.
+
+    The average is the selected measure over every unit in scope (the
+    project, narrowed as the page is). The goal is the one the change cards
+    suggest for a rate (``changes.rate_goal``): back to the level before a
+    drop of 5 points or more, else up to that average, else 5 points better
+    than now. No goal for any other measure, on the falls-short lens (its
+    cards set their goal on the units a day, ``changes.count_goal``, not on
+    the measure), or without the changes module.
+    """
+    out: dict[str, Any] = {"goal": None, "measure_average": None}
+    if not ctx.n_now:
+        return out
+    average = measure_value(ctx.measure_id, ctx.scope_now)
+    out["measure_average"] = _r4(average)
+    changes = _optional("changes")
+    if changes is None or ctx.measure["unit"] != "pct" or ctx.lens == SHORT:
+        return out
+    out["goal"] = _r4(
+        changes.rate_goal(
+            ctx.measure_now,
+            _goal_previous(ctx),
+            average,
+            bool(ctx.measure["higher_is_better"]),
+        )
+    )
+    return out
+
+
+def _outcome_labels(ctx) -> dict | None:
+    """The outcome buckets in the project's words (Completed, Returned and
+    Failed on runs; Transferred on calls), as the Topics list names them.
+    None without the measures module: the page keeps its own words."""
+    measures = _optional("measures")
+    if measures is None:
+        return None
+    words: dict = dict(measures.outcome_words(ctx.project, ctx.unit))
+    return words
 
 
 # ─── Sub-topics and the other lens ───────────────────────────────────────────
@@ -1647,7 +1758,10 @@ def detail(
     row["silent_failure"] = _safe(
         "silent_failure", False, _silent_failure, ctx, signals
     )
+    goal = _safe("goal", {}, _goal, ctx)
     result.update(
+        goal=goal.get("goal"),
+        measure_average=goal.get("measure_average"),
         metrics=_safe("metrics", [], _metrics, ctx, row),
         series=_safe("series", [], _series, ctx),
         markers=_safe("markers", [], _markers, ctx),

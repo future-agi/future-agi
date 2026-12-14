@@ -9,7 +9,13 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import {
+  MemoryRouter,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
@@ -132,6 +138,13 @@ const configOf = (patch = {}) => ({
   ...patch,
 });
 
+// Where the page sent the person: any address but the page's own.
+function Landed() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="landed">{`${pathname}${search}`}</output>;
+}
+const landed = async () => (await screen.findByTestId("landed")).textContent;
+
 const setup = ({ entry = "/", config, liveCohorts } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
@@ -154,6 +167,7 @@ const setup = ({ entry = "/", config, liveCohorts } = {}) => {
                   />
                 }
               />
+              <Route path="*" element={<Landed />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -291,13 +305,78 @@ describe("Worth your attention", () => {
   it("offers to explain the lead's change when it shows one", async () => {
     setup();
     await lead("Refunds dropped");
+    // No explanation is saved for this window: the card starts one.
+    expect(
+      within(attention()).getByRole("button", { name: "Explain this change" }),
+    ).toBeVisible();
+    expect(
+      within(attention()).queryByRole("button", { name: /^Why it/ }),
+    ).toBeNull();
+  });
+
+  it("names the drop when an explanation is saved for this window", async () => {
+    const explained = {
+      ...DROP,
+      why: { explanation_id: "e1", clickable: true },
+    };
+    serve({ changes: () => ok({ hero_id: "c1", cards: [explained] }) });
+    setup();
+    await lead("Refunds dropped");
     expect(
       within(attention()).getByRole("button", { name: "Why it dropped" }),
     ).toBeVisible();
   });
 
+  it("opens a rise's saved explanation, named as the topic page names it", async () => {
+    const rose = {
+      ...REFUNDS,
+      measure: { value: 0.92, previous: 0.61, delta: 0.31, significant: true },
+      why: { explanation_id: "e1", clickable: true },
+    };
+    serve({
+      overview: () => ok(overviewOf([rose])),
+      changes: () => ok({ hero_id: null, cards: [] }),
+    });
+    setup();
+    await lead(/^Refunds/);
+    fireEvent.click(
+      within(attention()).getByRole("button", { name: "Why it rose" }),
+    );
+    expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
+  });
+
+  it("starts an explanation under any filter, even one the server's note leaves out", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    const explained = {
+      ...DROP,
+      why: { explanation_id: "e1", clickable: true },
+    };
+    // The overview carries no filters_note, as for a filter on dates only.
+    serve({ changes: () => ok({ hero_id: "c1", cards: [explained] }) });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    await lead("Refunds dropped");
+    expect(
+      within(attention()).queryByRole("button", { name: /^Why it/ }),
+    ).toBeNull();
+    fireEvent.click(
+      within(attention()).getByRole("button", { name: "Explain this change" }),
+    );
+    const sent = new URL(await landed(), "http://localhost");
+    expect(sent.pathname).toBe("/dashboard/insights/one/topics/want/refunds");
+    expect(sent.searchParams.get("action")).toBe("why");
+  });
+
   // The lead card's explain button, whatever its wording ("Why it dropped",
-  // "Explain change").
+  // "Explain this change").
   const explain = { name: /^(Why it|Explain)/ };
   const noExplanation = () => {
     const card = attention();
@@ -439,5 +518,107 @@ describe("the status line", () => {
     expect(status()).toHaveAccessibleDescription(
       /0 of 184,230 sessions in Past 7D match the filters/,
     );
+  });
+});
+
+describe("the toolbar and the Explore strip", () => {
+  it("names the window the server compared with", async () => {
+    const compared = {
+      ...overviewOf(),
+      compare: { mode: "prev7", label: "Same day last week" },
+    };
+    serve({ overview: () => ok(compared) });
+    setup({ entry: "/?days=1" });
+    await table();
+    expect(
+      screen.getByRole("button", { name: "Compare: Same day last week" }),
+    ).toBeVisible();
+  });
+
+  it("colours What moved by the measure's direction", async () => {
+    setup();
+    await table();
+    const moved = screen.getByTitle("Change in the selected measure");
+    expect(moved.querySelector("rect[data-tone]")).toHaveAttribute(
+      "data-tone",
+      "worse",
+    );
+  });
+
+  it("keeps the strip under the map, with Map marked, and a way back", async () => {
+    serve({
+      map: () =>
+        ok({
+          meta: {
+            state: "no_layout",
+            reason: "no_vectors",
+            layout_queued: false,
+          },
+          points: [],
+          clusters: [],
+        }),
+    });
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByText(
+        "No embeddings for these sessions, so the map can't be drawn.",
+        undefined,
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Explore" })).toBeVisible();
+    const mapTile = () =>
+      screen.getByTitle("Explore conversation similarities");
+    expect(mapTile()).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Back to topics" }));
+    await table();
+    expect(mapTile()).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("a scope with no sessions", () => {
+  const idle = { ...REFUNDS, sessions: 0 };
+
+  it("says so rather than list every topic at 0", async () => {
+    serve({ overview: () => ok(overviewOf([idle])) });
+    setup();
+    expect(
+      await screen.findByText("No sessions in this period", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+  });
+
+  it("says no sessions match the filters, with a way to clear them", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    serve({
+      overview: () => ok(overviewOf([idle], { matched_sessions: 0 })),
+    });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    expect(
+      await screen.findByText("No sessions match these filters", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });
 });

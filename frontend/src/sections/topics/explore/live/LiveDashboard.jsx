@@ -56,6 +56,7 @@ import {
   rankedHighlights,
   strongChange,
   liveCsv,
+  opensSavedWhy,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
@@ -623,6 +624,16 @@ function ReadyDashboard({
   const leadMoved =
     Boolean(lead) && strongChange(lead.measure, source?.measure?.unit);
   const reading = measures.find((m) => m.id === measure) ?? source?.measure;
+  // The Compare choice names the window the server compared with ("Same day
+  // last week" on a 24-hour period), not only the kind of compare.
+  const comparedWith = compare.id !== "none" ? source?.compare?.label : null;
+  const baselines = BASELINES.map((b) =>
+    b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
+  );
+  // Topics in scope, none with a session: the page says so rather than
+  // list every topic at 0.
+  const noSessions = topics.length > 0 && !topics.some((t) => t.sessions > 0);
+  const counted = unitWords(config);
   const change = (updates) =>
     setParams((before) => {
       const next = new URLSearchParams(before);
@@ -641,8 +652,11 @@ function ReadyDashboard({
   };
   const topicPath = (topic) =>
     liveTopicPath({ ...scope, basic, cohort }, topic);
+  // Any filter on, dates included, starts a new explanation instead of
+  // opening the saved one; the lead card names its button by the same rule.
+  const narrowed = filters.length > 0;
   const open = (topic, action, example) => {
-    if (action === "why" && topic.why?.explanation_id && !filters.length) {
+    if (action === "why" && opensSavedWhy(topic, narrowed)) {
       navigate(
         paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
       );
@@ -684,23 +698,42 @@ function ReadyDashboard({
   // split it cannot draw), a failed refresh says so with a retry.
   const reread = () => overview.refetch();
   const stale = overview.isError && source && <StaleNote onRetry={reread} />;
+  // The other views, under the topics and under the map (marked there).
+  const explore = (
+    <Stack gap={1.5} ref={section} tabIndex={-1} sx={{ outline: 0 }}>
+      <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
+        Explore
+      </Typography>
+      <LiveTiles
+        options={options}
+        topics={shown}
+        onView={chooseView}
+        measure={model.measure}
+        selected={view}
+      />
+    </Stack>
+  );
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
   else if (filtering) body = loading;
   else if (map)
     body = (
-      <Suspense fallback={loading}>
-        <LiveMap
-          scope={scope}
-          basic={basic}
-          days={periods.id}
-          query={query}
-          onOpen={(t) => open(t)}
-          onReview={() => setReview(true)}
-          onExample={(t, id) => open(t, null, id)}
-        />
-      </Suspense>
+      <>
+        <Suspense fallback={loading}>
+          <LiveMap
+            scope={scope}
+            basic={basic}
+            days={periods.id}
+            query={query}
+            onOpen={(t) => open(t)}
+            onReview={() => setReview(true)}
+            onExample={(t, id) => open(t, null, id)}
+            onBack={() => chooseView("bars")}
+          />
+        </Suspense>
+        {explore}
+      </>
     );
   else if (diagnostic)
     body = (
@@ -741,15 +774,21 @@ function ReadyDashboard({
         </Alert>
       </>
     );
-  else if (!shown.length)
+  else if (noSessions || !shown.length)
     body = (
       <>
         {stale}
         <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
           <Typography variant="m3">
-            {query ? "No matching topics" : "No topics in this period"}
+            {noSessions
+              ? filters.length
+                ? `No ${counted.many} match these filters`
+                : `No ${counted.many} in this period`
+              : query
+                ? "No matching topics"
+                : "No topics in this period"}
           </Typography>
-          {query ? (
+          {query && !noSessions ? (
             <Button onClick={() => setQuery("")}>Clear search</Button>
           ) : (
             rows.length > 0 && (
@@ -775,6 +814,7 @@ function ReadyDashboard({
               onWhy={whyOn && leadMoved ? handoffs.explain : undefined}
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               onMore={jump}
+              filtered={narrowed}
             />
           ))}
         {breakdown?.note && (
@@ -797,14 +837,7 @@ function ReadyDashboard({
           onOpen={(t) => open(t)}
           handoffs={handoffs}
         />
-        {view === "bars" && (
-          <Stack gap={1.5} ref={section} tabIndex={-1} sx={{ outline: 0 }}>
-            <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
-              Explore
-            </Typography>
-            <LiveTiles options={options} topics={shown} onView={chooseView} />
-          </Stack>
-        )}
+        {view === "bars" && explore}
       </>
     );
   const exportable =
@@ -875,7 +908,7 @@ function ReadyDashboard({
             (view === "bars" || view === "table" || view === "moved") && (
               <Choice
                 label="Compare"
-                options={BASELINES}
+                options={baselines}
                 value={compare.id}
                 onSelect={(id) => change({ compare: id })}
               />

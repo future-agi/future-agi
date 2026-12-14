@@ -248,8 +248,7 @@ def shape_silent(
             "row_lens": used,
             "requested_lens": rl,
             "signals": [
-                {"id": s, "label": labels[s], "default": s == chosen}
-                for s in SIGNALS
+                {"id": s, "label": labels[s], "default": s == chosen} for s in SIGNALS
             ],
             "silent_count": silent_count,
             "others_label": (

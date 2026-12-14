@@ -148,12 +148,13 @@ describe("rail card and report colours", () => {
       opened(tied),
       ids,
     );
-    // Every topic the report gives a hue is on the card in that hue...
+    // The report gives all seven a hue of their own, the two the card folds
+    // into Other included...
     const hued = ids.filter((id) =>
       CATEGORY_PALETTE.light.includes(report[id]),
     );
-    expect(hued).toHaveLength(4);
-    hued.forEach((id) => expect(rail[id]).toBe(report[id]));
+    expect(hued).toEqual(ids);
+    expect(new Set(hued.map((id) => report[id])).size).toBe(ids.length);
     // ...and every topic the card names has the report's colour.
     expect(Object.keys(rail)).toHaveLength(CARD_ENTRIES - 1);
     Object.entries(rail).forEach(([id, colour]) =>

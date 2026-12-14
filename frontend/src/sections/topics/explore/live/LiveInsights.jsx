@@ -124,6 +124,15 @@ const trackCell = {
   gridColumn: { xs: "1 / -1", md: "auto" },
   minWidth: 0,
 };
+// A labelled break between rows: "Top 3 · …", "Other topics".
+const rowDivider = {
+  borderTop: "1px dashed",
+  borderColor: "text.disabled",
+  py: 0.5,
+  textAlign: "center",
+  typography: "s2",
+  color: "text.secondary",
+};
 
 function Swatch({ color, variant = "box" }) {
   const shape = {
@@ -1058,6 +1067,11 @@ function FixFirstView({ data, items, limit, open }) {
   const peak = Math.max(1, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
   const shown = ranked.slice(0, limit);
+  // The server words both notes; an answer without them gets the same facts.
+  const names = notRanked.map((topic) => topic.name).join(", ");
+  const notRankedNote =
+    extra.not_ranked_note ||
+    (names ? `Not ranked: ${names} (handoff expected)` : null);
   return (
     <>
       <Legend
@@ -1083,7 +1097,7 @@ function FixFirstView({ data, items, limit, open }) {
         columns={FIX_COLUMNS}
         labels={[
           "",
-          "Lost",
+          { text: "Lost", tip: extra.lost_note },
           {
             text: "Cumulative",
             align: "right",
@@ -1144,27 +1158,28 @@ function FixFirstView({ data, items, limit, open }) {
             </Box>
           </ButtonBase>
           {i === 2 && shown.length > 3 && (
-            <Box
-              sx={{
-                borderTop: "1px dashed",
-                borderColor: "text.disabled",
-                py: 0.5,
-                textAlign: "center",
-                typography: "s2",
-                color: "text.secondary",
-              }}
-            >
+            <Box sx={rowDivider}>
               Top 3 · {formatPercent(extra.top3_share)} of everything lost
             </Box>
           )}
         </React.Fragment>
       ))}
+      {extra.lost_note && shown.length > 0 && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          display="block"
+          sx={{ mt: 1 }}
+        >
+          {extra.lost_note}
+        </Typography>
+      )}
       {extra.hidden_lost > 0 && (
         <Typography variant="s1" color="text.secondary" display="block">
           {`The total also counts ${formatCount(extra.hidden_lost)} lost in hidden topics.`}
         </Typography>
       )}
-      {notRanked.length > 0 && (
+      {notRankedNote && (
         <Tooltip
           title="Handing these to a person is expected, so they are not counted as lost."
           arrow
@@ -1176,7 +1191,7 @@ function FixFirstView({ data, items, limit, open }) {
             display="block"
             sx={{ mt: 1 }}
           >
-            {`Not ranked: ${notRanked.map((topic) => topic.name).join(", ")} (handoff expected)`}
+            {notRankedNote}
           </Typography>
         </Tooltip>
       )}
@@ -1360,6 +1375,12 @@ function SilentView({ data, items, limit, open, signals }) {
   );
   const at = (value, room) =>
     `${(room * (Number.isFinite(value) ? value : 0)) / peak}%`;
+  const shown = items.slice(0, limit);
+  // The quiet topics lead; the rest go under the server's own heading.
+  const divideAt =
+    extra.others_label && shown.length > extra.silent_count
+      ? extra.silent_count - 1
+      : -1;
   return (
     <>
       <Legend
@@ -1376,85 +1397,87 @@ function SilentView({ data, items, limit, open, signals }) {
         columns={SILENT_COLUMNS}
         labels={["", { text: "Errors", align: "right" }, signal, ""]}
       />
-      {items.slice(0, limit).map((item) => {
+      {shown.map((item, i) => {
         const chip = item.expected
           ? "expected_handoff"
           : item.silent
             ? "no_errors"
             : null;
         return (
-          <ButtonBase
-            key={item.topic_id}
-            onClick={() => open(item)}
-            aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
-            sx={rowStyle(SILENT_COLUMNS)}
-          >
-            <NameCell name={item.name} chips={chip ? [chip] : []} />
-            <Box
-              sx={{
-                ...trackCell,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                gap: 0.75,
-              }}
+          <React.Fragment key={item.topic_id}>
+            <ButtonBase
+              onClick={() => open(item)}
+              aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
+              sx={rowStyle(SILENT_COLUMNS)}
             >
+              <NameCell name={item.name} chips={chip ? [chip] : []} />
               <Box
-                component="span"
-                sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                sx={{
+                  ...trackCell,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  gap: 0.75,
+                }}
               >
-                {formatPercent(item.error_rate)}
+                <Box
+                  component="span"
+                  sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                >
+                  {formatPercent(item.error_rate)}
+                </Box>
+                <Box
+                  sx={{
+                    flexShrink: 0,
+                    height: 10,
+                    width: at(item.error_rate, 80),
+                    borderRadius: "2px",
+                    bgcolor: "border.strong",
+                  }}
+                />
               </Box>
               <Box
                 sx={{
-                  flexShrink: 0,
-                  height: 10,
-                  width: at(item.error_rate, 80),
-                  borderRadius: "2px",
-                  bgcolor: "border.strong",
+                  ...trackCell,
+                  gridRow: { xs: 3, md: "auto" },
+                  position: "relative",
+                  height: 18,
+                  display: "flex",
+                  alignItems: "center",
+                  borderLeft: "1px solid",
+                  borderColor: "divider",
                 }}
-              />
-            </Box>
-            <Box
-              sx={{
-                ...trackCell,
-                gridRow: { xs: 3, md: "auto" },
-                position: "relative",
-                height: 18,
-                display: "flex",
-                alignItems: "center",
-                borderLeft: "1px solid",
-                borderColor: "divider",
-              }}
-            >
-              <Box
-                sx={{
-                  height: 10,
-                  width: at(item.signal_rate, 90),
-                  borderRadius: "0 2px 2px 0",
-                  bgcolor: item.expected
-                    ? "text.disabled"
-                    : "status.info.solid",
-                }}
-              />
-              {Number.isFinite(average) && (
+              >
                 <Box
-                  aria-hidden="true"
                   sx={{
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    left: at(average, 90),
-                    borderLeft: "1px dashed",
-                    borderColor: "text.secondary",
+                    height: 10,
+                    width: at(item.signal_rate, 90),
+                    borderRadius: "0 2px 2px 0",
+                    bgcolor: item.expected
+                      ? "text.disabled"
+                      : "status.info.solid",
                   }}
                 />
-              )}
-            </Box>
-            <Box sx={{ textAlign: "right", fontWeight: 600 }}>
-              {formatPercent(item.signal_rate)}
-            </Box>
-          </ButtonBase>
+                {Number.isFinite(average) && (
+                  <Box
+                    aria-hidden="true"
+                    sx={{
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: at(average, 90),
+                      borderLeft: "1px dashed",
+                      borderColor: "text.secondary",
+                    }}
+                  />
+                )}
+              </Box>
+              <Box sx={{ textAlign: "right", fontWeight: 600 }}>
+                {formatPercent(item.signal_rate)}
+              </Box>
+            </ButtonBase>
+            {i === divideAt && <Box sx={rowDivider}>{extra.others_label}</Box>}
+          </React.Fragment>
         );
       })}
     </>

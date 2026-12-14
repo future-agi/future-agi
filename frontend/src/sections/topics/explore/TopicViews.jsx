@@ -39,6 +39,15 @@ const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 const TONE_FILL = { better: "success", worse: "danger" };
 // A group no better or worse than All, in its cell and in the key alike.
 const sameFill = (theme) => theme.palette.divider;
+// The table's outcome columns, named in the project's words when the
+// server sends them ("Completed", "Returned", "Failed" on runs).
+const OUTCOME_COLUMNS = [
+  ["resolved", "Resolved"],
+  ["escalated", "Escalated"],
+  ["unresolved", "Unresolved"],
+];
+const outcomeColumns = (words) =>
+  OUTCOME_COLUMNS.map(([key, word]) => words?.[key] || word);
 
 /**
  * A topic's cells: one a day, or one per split group. `compared` (a live
@@ -280,8 +289,8 @@ function TopicGrid({
                     "Share",
                     ...(model.basic
                       ? ["Users"]
-                      : ["Resolved", "Escalated", "Unresolved"]),
-                    "Cost / session",
+                      : outcomeColumns(model.outcome_labels)),
+                    `Cost / ${model.unit_label?.one || "session"}`,
                   ].map((label) => (
                     <Box key={label} sx={right}>
                       {label}
@@ -453,6 +462,7 @@ function TopicGrid({
                               onOpen={onOpen}
                               soft={live}
                               muted={live && !worsened(topic.measure, measure)}
+                              labels={model.outcome_labels}
                             />
                           )}
                         </Box>
@@ -610,6 +620,7 @@ export function Results({ lens, ...props }) {
                 topics={topics}
                 soft={model.source === "live"}
                 live={model.source === "live"}
+                labels={model.outcome_labels}
               />
             )}
           </Box>

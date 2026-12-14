@@ -16,6 +16,7 @@ import {
   SYSTEM_MEASURES,
   actionWorse,
   canMarkExpected,
+  causeRows,
   changeIsWorse,
   changeDayWindows,
   chipName,
@@ -47,11 +48,13 @@ import {
   snapshotNotes,
   stripSources,
   templateIdOf,
+  topicMeasureName,
   waterfallModel,
 } from "../whyApi";
 import { forkChartModel, tooltipWhen } from "../ForkChart";
 import {
   ALL_STATES_SOURCES,
+  ALSO_MOVED,
   MODEL_EVENT,
   PROMPT_EVENT,
   PROMPT_WATERFALL,
@@ -661,6 +664,120 @@ describe("numbers and words", () => {
       result: {},
     };
     expect(metricLabel(typical)).toBe("latency (typical)");
+  });
+
+  // A topic's measure as the server saves it: the measure's name in the
+  // metric, and the topic and the measure in the label.
+  const topicExplanation = (measure, measureLabel) => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: measure,
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+      measure_label: measureLabel,
+    };
+    const label = `Refund status · ${measureLabel}`;
+    return explanation({
+      metric,
+      label,
+      request: { ...base.request, metric, label },
+    });
+  };
+
+  it("names a topic's own measure by its topic, as Topics does", () => {
+    const resolution = topicExplanation("resolution_rate", "Resolution rate");
+    expect(metricLabel(resolution)).toBe("Refund status");
+    expect(questionOf(resolution)).toBe(
+      "Why did Refund status drop from 92% to 61%?",
+    );
+    expect(shortQuestionOf(resolution)).toBe("Why did Refund status drop?");
+    // A list row with no request.
+    const { request, result, ...row } = resolution;
+    expect(request && result).toBeTruthy();
+    expect(shortQuestionOf(row)).toBe("Why did Refund status change?");
+    // A topic with no name keeps the saved label.
+    const unnamed = topicExplanation("resolution_rate", "Resolution rate");
+    delete unnamed.request.metric.name;
+    expect(metricLabel(unnamed)).toBe("Refund status · Resolution rate");
+  });
+
+  it("keeps the measure in the name of a topic's other measures", () => {
+    const latency = topicExplanation("latency_p95", "Latency p95");
+    expect(metricLabel(latency)).toBe("Refund status · Latency p95");
+    expect(shortQuestionOf(latency)).toBe(
+      "Why did Refund status · Latency p95 drop?",
+    );
+    // Two measures of one topic read apart, in the list as well.
+    const escalation = topicExplanation("escalation_rate", "Escalation rate");
+    const { request, result, ...row } = escalation;
+    expect(request && result).toBeTruthy();
+    expect(metricLabel(row)).toBe("Refund status · Escalation rate");
+    expect(metricLabel(row)).not.toBe(metricLabel(latency));
+    // With no saved label, the topic and the measure the metric names.
+    delete escalation.label;
+    delete escalation.request.label;
+    expect(metricLabel(escalation)).toBe("Refund status · Escalation rate");
+    delete escalation.request.metric.measure_label;
+    expect(metricLabel(escalation)).toBe("Refund status");
+  });
+
+  it("names a topic's measure by itself", () => {
+    const { request } = topicExplanation("escalation_rate", "Escalation rate");
+    expect(topicMeasureName(request)).toBe("Escalation rate");
+    // The topic's own measure, from a request that does not name it.
+    const own = topicExplanation("resolution_rate", "Resolution rate").request;
+    delete own.metric.measure_label;
+    expect(topicMeasureName(own)).toBe("Resolution rate");
+    delete request.metric.measure_label;
+    expect(topicMeasureName(request)).toBe("");
+    expect(topicMeasureName(explanation().request)).toBe("");
+    expect(topicMeasureName(null)).toBe("");
+  });
+
+  it("names a topic's number in a model change's table by its measure", () => {
+    const { comparisons } = explanation().result;
+    const { result } = explanation({
+      result: {
+        comparisons: {
+          ...comparisons,
+          [MODEL_EVENT]: {
+            ...comparisons[MODEL_EVENT],
+            also_moved: ALSO_MOVED,
+          },
+        },
+        cause_event_id: MODEL_EVENT,
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 92 },
+          {
+            kind: "step",
+            label: "claude-haiku-5-5",
+            d: -30,
+            event_id: MODEL_EVENT,
+            source: "model",
+          },
+          { kind: "rest", label: "Not explained", d: -1, leads: null },
+          { kind: "anchor", label: "After", value: 61 },
+        ],
+      },
+    });
+    const explained = (request, label) => {
+      const [row] = causeRows(result, undefined, request, label);
+      return row.modelTable.rows.map((measure) => measure.label);
+    };
+    const escalation = topicExplanation("escalation_rate", "Escalation rate");
+    expect(explained(escalation.request, "Refund status")).toEqual([
+      "Escalation rate",
+      "Error rate",
+      "Cost per trace",
+    ]);
+    const own = topicExplanation("resolution_rate", "Resolution rate");
+    expect(explained(own.request, "Refund status")[0]).toBe("Resolution rate");
+    // Any other number keeps the name it is given.
+    expect(explained(explanation().request, "task completion")[0]).toBe(
+      "Task completion",
+    );
   });
 
   it("asks with the levels in the metric's unit", () => {

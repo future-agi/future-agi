@@ -11,7 +11,10 @@ import CustomPopover, { usePopover } from "src/components/custom-popover";
 import { Legend, Swatch } from "src/sections/projects/Insights/parts";
 
 // A topic's sessions as one bar: its length is the sessions, its fill the
-// outcomes. A lens that records no outcomes draws a plain bar.
+// outcomes. A lens that records no outcomes draws a plain bar. Live Topics
+// names the outcomes in the project's words (`labels`, the server's
+// outcome_labels: "Completed", "Returned" on runs); these are the words
+// otherwise.
 
 const OUTCOMES = [
   ["resolved", "Resolved", (s) => s.success.solid],
@@ -51,18 +54,18 @@ function colorOf(theme, id, color, { soft, muted }) {
   return color(status);
 }
 
-function segments(theme, topic, look = {}) {
+function segments(theme, topic, look = {}, labels = null) {
   const { status } = theme.palette;
   const parts = OUTCOMES.map(([id, name, color]) => ({
     id,
-    name,
+    name: labels?.[id] || name,
     color: colorOf(theme, id, color, look),
     count: topic.outcomes?.[id] ?? 0,
   }));
   const rest = topic.sessions - parts.reduce((sum, p) => sum + p.count, 0);
   parts.push({
     id: "rest",
-    name: topic.outcomes ? "Unclear" : "Sessions",
+    name: topic.outcomes ? labels?.unclear || "Unclear" : "Sessions",
     color: status.neutral.border,
     count: Math.max(0, rest),
   });
@@ -78,9 +81,15 @@ const LEGEND_LABEL = "What the colours mean";
  *
  * `live` (live Topics) names the colours without their shares, which the
  * popover and the screen reader still give, and keeps Unclear in the key
- * whenever some sessions are unclear.
+ * whenever some sessions are unclear. `labels` names the outcomes in the
+ * project's words; the topics' own (`outcomeLabels`) when not given.
  */
-export function OutcomeLegend({ topics, soft = false, live = false }) {
+export function OutcomeLegend({
+  topics,
+  soft = false,
+  live = false,
+  labels = null,
+}) {
   const theme = useTheme();
   const popover = usePopover();
   const keyId = useId();
@@ -92,7 +101,9 @@ export function OutcomeLegend({ topics, soft = false, live = false }) {
         (total.outcomes[id] ?? 0) + (topic.outcomes?.[id] ?? 0);
     });
   });
-  const parts = segments(theme, total, { soft });
+  const words =
+    labels ?? topics.find((topic) => topic.outcomeLabels)?.outcomeLabels;
+  const parts = segments(theme, total, { soft }, words);
   const outcomes = parts.slice(0, 4);
   // With no outcome counted the key shows Unclear (Legend drops empty parts).
   const shown = live || !outcomes.some((p) => p.count > 0) ? parts : outcomes;
@@ -198,6 +209,8 @@ OutcomeLegend.propTypes = {
   topics: PropTypes.array.isRequired,
   soft: PropTypes.bool,
   live: PropTypes.bool,
+  // {resolved, partial, escalated, unresolved, unclear}: the project's words.
+  labels: PropTypes.object,
 };
 
 // A click that opens a new tab or window is left to the row's link.
@@ -211,10 +224,12 @@ const isPlainClick = (event) =>
 
 /**
  * Hovering a segment reads "Topic · Outcome · N sessions (x%)", in the
- * project's own unit when the topic carries one ("N runs"); clicking one
+ * project's own unit ("N runs": `units`, else the topic's own); clicking one
  * calls `onOpen(topic)` in place of the surrounding row link. `soft` draws the
  * greens lighter; `muted` also draws Escalated and Unresolved lighter, for a
  * row that did not get worse. Neither changes what the bar reads out.
+ * `labels` names the outcomes in the project's words, else the topic's own
+ * (`outcomeLabels`).
  */
 export default function OutcomeBar({
   topic,
@@ -222,15 +237,18 @@ export default function OutcomeBar({
   onOpen,
   soft = false,
   muted = false,
+  labels = null,
+  units = null,
 }) {
   const theme = useTheme();
   // A plain bar has one segment, so the topic name is its label.
   const plain = !topic.outcomes;
-  const parts = segments(theme, topic, { soft, muted }).map((part) =>
+  const words = labels ?? topic.outcomeLabels;
+  const parts = segments(theme, topic, { soft, muted }, words).map((part) =>
     plain && part.id === "rest" ? { ...part, name: topic.name } : part,
   );
   const visible = parts.filter((p) => p.count > 0);
-  const many = topic.units?.many || "sessions";
+  const many = units?.many || topic.units?.many || "sessions";
   return (
     <Box
       role="img"
@@ -285,4 +303,8 @@ OutcomeBar.propTypes = {
   onOpen: PropTypes.func,
   soft: PropTypes.bool,
   muted: PropTypes.bool,
+  // {resolved, partial, escalated, unresolved, unclear}: the project's words.
+  labels: PropTypes.object,
+  // {one, many}: what the project counts.
+  units: PropTypes.object,
 };

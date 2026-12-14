@@ -16,9 +16,9 @@ import {
   whyListKeys,
 } from "./whyList";
 
-// Saves a new change explanation: a measure and a window, then the server
-// works out why it changed and keeps the answer. The page it opens on
-// shows the run's progress.
+// "Explain a number": starts a new change explanation on a measure and a
+// window, then the server works out why it changed and keeps the answer.
+// The page it opens on shows the run's progress.
 
 const START_FAILED = "The explanation could not be started.";
 
@@ -66,8 +66,8 @@ export default function WhySaveDialog({ open, projectId, onClose }) {
       open={open}
       onClose={close}
       onSubmit={submit}
-      title="Save explanation"
-      actionBtnTitle="Save"
+      title="Explain a number"
+      actionBtnTitle="Start"
       isValid={Boolean(projectId)}
       isLoading={busy}
       modalWidth="420px"

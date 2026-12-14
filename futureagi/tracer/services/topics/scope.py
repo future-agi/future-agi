@@ -67,7 +67,7 @@ ORG_FIELDS = (
     ("user", "User", "string", False),
     ("user_id_type", "User ID Type", "string", False),
     ("prompt_name", "Prompt Name", "string", True),
-    ("prompt_version", "Prompt Version", "string", True),
+    ("prompt_version", "Prompt version", "string", True),
     ("prompt_label", "Prompt Label", "string", True),
 )
 ORG_VALUE_FIELDS = frozenset(column for column, _, _, listed in ORG_FIELDS if listed)

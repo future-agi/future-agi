@@ -25,6 +25,7 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.models.why import ChangeMarker, WhyExplanation
+from tracer.services.why import explain
 
 pytestmark = pytest.mark.django_db
 
@@ -320,8 +321,53 @@ def test_live_overview_and_cards_read_the_seeded_story(organization, workspace):
     assert hero["action"]["id"] == "simulate_fix"
     assert new["title"] == "New: Cancel subscription"
     assert new["series"][-1]["sessions"] == round(1240 * STORY_SCALE)
+    # A card that counts still carries the measure a day.
+    assert new["series"][-1]["measure"] is not None
     assert unmet["title"] == "Unmet: Change delivery address"
     assert unmet["chip"] == "no_tool"
+
+
+def test_the_prompt_release_is_found_on_the_units_by_its_prompt_version(
+    organization, workspace
+):
+    from tracer.services.topics import changes, release_attribution
+
+    end = _end()
+    _run(organization, workspace, scale=STORY_SCALE, end=end)
+    project = _project(organization, workspace)
+    # The release is on the units as their prompt version, not as a service
+    # version named after it.
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    assert not facts.filter(attrs__has_key="service_version").exists()
+    assert facts.filter(attrs__prompt_version="v2.4").exists()
+    marker = ChangeMarker.no_workspace_objects.get(project=project)
+    assert marker.metadata["version"] == "v2.4"
+    window = (end - timedelta(days=7), end)
+    found = release_attribution.markers_in(project, window)
+    named = [(item["name"], item["version"]) for item in found]
+    assert named == [("Prompt v2.4", "v2.4")]
+    # Over the past 24 hours the drop still names the release its chart
+    # shows.
+    day = changes.cards(
+        project,
+        "want",
+        window=(end - timedelta(days=1), end),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        filters=[],
+    )
+    refund = next(
+        card for card in day["cards"] if card["title"].startswith("Refund status")
+    )
+    assert refund["title"] == "Refund status dropped after v2.4"
+    assert refund["marker"]["name"] == "Prompt v2.4"
+    # The other projects' releases have no prompt version: they stay on the
+    # units as their service version.
+    coding = _project(organization, workspace, "coding")
+    coding_facts = TopicSessionFact._base_manager.filter(project=coding)
+    assert coding_facts.exists()
+    assert not coding_facts.exclude(attrs__has_key="service_version").exists()
 
 
 def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
@@ -355,6 +401,16 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     assert cause["kind"] == "prompt"
     version = PromptVersion.no_workspace_objects.get(pk=cause["ref"])
     assert version.template_version == "v2.4"
+    # The release names the prompt version, so the two are one change: the
+    # release is folded into the prompt version rather than listed again.
+    labels = [event["label"] for event in result["events"]]
+    assert labels.count("Prompt v2.4") == 1
+    assert all(event["kind"] != "agent" for event in result["events"])
+    assert cause[explain.FOLDED]["kind"] == "agent"
+    assert cause[explain.FOLDED]["label"] == "Prompt v2.4"
+    # The same-days check writes the groups' levels as percentages.
+    same_days = next(check for check in result["checks"] if check["id"] == "same_days")
+    assert re.match(r"With it \d+% vs without \d+%, same days", same_days["text"])
 
     refs = lookup(
         project,

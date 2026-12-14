@@ -18,10 +18,12 @@ import {
   eventRoles,
   fetchRecentChanges,
   occurrenceOf,
+  readRange,
   roleOf,
   sparkModel,
   unnamedChanges,
 } from "../whatChanged";
+import { windowText } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 const PATH = "/tracer/why/events/";
@@ -66,9 +68,55 @@ beforeEach(() => {
 });
 
 describe("allChangesWindow", () => {
-  it("covers the 14 days before the next full hour", () => {
+  it("covers the last 14 whole UTC days, today included", () => {
     expect(ALL_CHANGES_DAYS).toBe(14);
-    expect(allChangesWindow(Date.parse("2026-12-07T10:20:00Z"))).toEqual(RANGE);
+    expect(allChangesWindow(Date.parse("2026-12-07T10:20:00Z"))).toEqual({
+      start: "2026-11-24T00:00:00.000Z",
+      end: "2026-12-08T00:00:00.000Z",
+    });
+    // The days it names are the fourteen it reads.
+    expect(
+      windowText(allChangesWindow(Date.parse("2026-12-07T10:20:00Z"))),
+    ).toBe("Nov 24 – Dec 7");
+  });
+
+  it("holds still through a UTC day", () => {
+    const morning = allChangesWindow(Date.parse("2026-12-07T00:00:01Z"));
+    expect(morning.end).toBe("2026-12-08T00:00:00.000Z");
+    expect(allChangesWindow(Date.parse("2026-12-07T23:59:59Z"))).toEqual(
+      morning,
+    );
+    // At midnight itself the new day has no time in it yet.
+    expect(allChangesWindow(Date.parse("2026-12-07T00:00:00Z"))).toEqual({
+      start: "2026-11-23T00:00:00.000Z",
+      end: "2026-12-07T00:00:00.000Z",
+    });
+  });
+});
+
+describe("readRange", () => {
+  it("asks for an end the server takes just after UTC midnight", () => {
+    // Ten minutes into Dec 7 the window ends almost a day ahead: the read
+    // ends a day less an hour ahead, room for a browser clock that runs
+    // ahead of the server's.
+    const now = Date.parse("2026-12-07T00:10:00Z");
+    const range = allChangesWindow(now);
+    expect(range.end).toBe("2026-12-08T00:00:00.000Z");
+    expect(readRange(range, now)).toEqual({
+      start: "2026-11-24T00:00:00.000Z",
+      end: "2026-12-07T23:10:00.000Z",
+    });
+  });
+
+  it("keeps the window as it is from an hour into the day", () => {
+    const hour = Date.parse("2026-12-07T01:00:00Z");
+    expect(readRange(allChangesWindow(hour), hour)).toEqual(
+      allChangesWindow(hour),
+    );
+    const later = Date.parse("2026-12-07T10:20:00Z");
+    expect(readRange(allChangesWindow(later), later)).toEqual(
+      allChangesWindow(later),
+    );
   });
 });
 
@@ -78,15 +126,17 @@ describe("countLine", () => {
     end: "2026-12-07T11:00:00.000Z",
   };
 
-  it("says how many changes and on which days", () => {
-    expect(countLine(9, week)).toBe("9 changes · Nov 30 – Dec 7");
-    expect(countLine(1, week)).toBe("1 change · Nov 30 – Dec 7");
-    expect(countLine(0, week)).toBe("0 changes · Nov 30 – Dec 7");
+  it("says how many changes this week, and on which days", () => {
+    expect(countLine(9, week)).toBe("This week · 9 changes · Nov 30 – Dec 7");
+    expect(countLine(1, week)).toBe("This week · 1 change · Nov 30 – Dec 7");
+    expect(countLine(0, week)).toBe("This week · 0 changes · Nov 30 – Dec 7");
   });
 
-  it("gives the days alone without a count", () => {
-    expect(countLine(null, week)).toBe("Nov 30 – Dec 7");
-    expect(countLine(undefined, week)).toBe("Nov 30 – Dec 7");
+  it("gives the week and its days alone without a count", () => {
+    expect(countLine(null, week)).toBe("This week · Nov 30 – Dec 7");
+    expect(countLine(undefined, week)).toBe("This week · Nov 30 – Dec 7");
+    expect(countLine(3, null)).toBe("This week · 3 changes");
+    expect(countLine(null, null)).toBe("This week");
   });
 });
 
@@ -543,16 +593,116 @@ describe("sparkModel", () => {
   it("scales the series into the box and starts the change before the onset", () => {
     const model = sparkModel(explanation().result);
     expect(model.points).toHaveLength(4);
-    expect(model.points[0]).toEqual({ x: 0, y: 0 });
-    expect(model.points[3].x).toBe(1);
+    expect(model.points[0].y).toBe(0);
     expect(model.points[3].y).toBe(1);
     // The onset is Nov 24, 22:00: the stretch starts at the Nov 24 point.
     expect(model.from).toBe(1);
   });
 
+  it("puts each daily point at its day's middle, and the onset in its day", () => {
+    // Four days, Nov 23 to Nov 26: the box runs to the end of Nov 26.
+    const model = sparkModel(explanation().result);
+    expect(model.points.map((p) => p.x)).toEqual([0.125, 0.375, 0.625, 0.875]);
+    // Nov 24, 22:00 is 46 of the box's 96 hours: inside Nov 24, after its
+    // point and before Nov 25's.
+    expect(model.onsetX).toBeCloseTo(46 / 96);
+    expect(model.onsetX).toBeGreaterThan(model.points[1].x);
+    expect(model.onsetX).toBeLessThan(model.points[2].x);
+  });
+
+  // The fixture's four days with the onset at `t`.
+  const onsetAt = (t) => {
+    const base = explanation().result;
+    const change = { ...base.change, onset: { ...base.change.onset, t } };
+    return sparkModel({ ...base, change });
+  };
+
+  it("starts the stretch at the point drawn before an onset early in a day", () => {
+    // Nov 24, 06:00 is before Nov 24's point, drawn at its noon: the stretch
+    // starts at Nov 23's, and the grey line stops before the mark.
+    const model = onsetAt("2026-11-24T06:00:00+00:00");
+    expect(model.from).toBe(0);
+    expect(model.onsetX).toBeCloseTo(30 / 96);
+    expect(model.onsetX).toBeGreaterThan(model.points[0].x);
+    expect(model.onsetX).toBeLessThan(model.points[1].x);
+  });
+
+  it("starts the stretch at the point before a change found at a point's own time", () => {
+    // A change point on daily points is the first day at the new level.
+    const model = onsetAt("2026-11-25T00:00:00+00:00");
+    expect(model.from).toBe(1);
+    expect(model.onsetX).toBeCloseTo(48 / 96);
+    expect(model.onsetX).toBeGreaterThan(model.points[1].x);
+    expect(model.onsetX).toBeLessThan(model.points[2].x);
+  });
+
+  it("marks an onset on the last morning, inside the last stretch", () => {
+    const model = onsetAt("2026-11-26T06:00:00+00:00");
+    expect(model.from).toBe(2);
+    expect(model.onsetX).toBeCloseTo(78 / 96);
+    expect(model.onsetX).toBeGreaterThan(model.points[2].x);
+    expect(model.onsetX).toBeLessThan(model.points[3].x);
+  });
+
+  it("has no stretch or mark for an onset after the last point", () => {
+    // Late on the last day no point is drawn after it: nothing to colour.
+    const late = ["2026-11-26T18:00:00+00:00", "2026-11-27T00:00:00+00:00"];
+    for (const t of late) {
+      const model = onsetAt(t);
+      expect(model.from).toBeNull();
+      expect(model.onsetX).toBeNull();
+    }
+    // Before the box, the whole line is the stretch, with no mark.
+    const early = onsetAt("2026-11-22T23:00:00+00:00");
+    expect(early.from).toBe(0);
+    expect(early.onsetX).toBeNull();
+  });
+
+  it("spans hourly points from the first to the last", () => {
+    const hour = (h, value) => ({
+      t: `2026-11-24T${String(h).padStart(2, "0")}:00:00Z`,
+      value,
+    });
+    const model = sparkModel({
+      series: { points: [hour(20, 92), hour(21, 91), hour(23, 61)] },
+      change: {
+        onset: { t: "2026-11-24T22:00:00Z", delta: -31 },
+        segments: [{ mean: 92 }],
+        is_noise: false,
+      },
+    });
+    expect(model.points.map((p) => p.x)).toEqual([0, 1 / 3, 1]);
+    expect(model.onsetX).toBeCloseTo(2 / 3);
+    expect(model.from).toBe(1);
+  });
+
+  it("keeps the hours of an hourly series with a point a day", () => {
+    // A quiet topic read by the hour: one hour a day had sessions. Its
+    // points do not start their days, so they are not taken for days.
+    const model = sparkModel({
+      series: {
+        points: [
+          { t: "2026-11-23T14:00:00Z", value: 92 },
+          { t: "2026-11-24T14:00:00Z", value: 91 },
+          { t: "2026-11-25T14:00:00Z", value: 61 },
+        ],
+      },
+      change: {
+        onset: { t: "2026-11-25T14:00:00Z", delta: -31 },
+        segments: [{ mean: 92 }],
+        is_noise: false,
+      },
+    });
+    expect(model.points.map((p) => p.x)).toEqual([0, 0.5, 1]);
+    // A change at a point's own time starts at the point before it.
+    expect(model.from).toBe(1);
+    expect(model.onsetX).toBe(1);
+  });
+
   it("has no changed stretch when nothing moved", () => {
     const model = sparkModel(explanation({ result: { change: null } }).result);
     expect(model.from).toBeNull();
+    expect(model.onsetX).toBeNull();
   });
 
   it("draws a flat series across the middle", () => {

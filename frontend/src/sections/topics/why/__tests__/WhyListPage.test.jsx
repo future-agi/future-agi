@@ -460,7 +460,7 @@ describe("The list of change explanations", () => {
     expect(screen.queryByText("Moved your numbers")).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^0 changes/,
+        /^This week · 0 changes/,
       ),
     );
   });
@@ -599,16 +599,44 @@ describe("What changed this week", () => {
     const week = windowText(changeWindow());
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        `3 changes · ${week}`,
+        new RegExp(`^This week · 3 changes · ${week}$`),
       ),
     );
-    // The count is the week's read: seven days to the next full hour.
+    // The count is the week's read: seven days to the next full hour. All
+    // changes reads fourteen whole UTC days.
     const reads = vi
       .mocked(axios.get)
       .mock.calls.filter(([url]) => url === EVENTS_PATH)
       .map(([, options]) => options.params);
     const spans = reads.map((p) => Date.parse(p.end) - Date.parse(p.start));
     expect(spans).toEqual(expect.arrayContaining([7 * DAY_MS, 14 * DAY_MS]));
+    const days = reads.find(
+      (p) => Date.parse(p.end) - Date.parse(p.start) === 14 * DAY_MS,
+    );
+    expect(days).toMatchObject({
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
+    });
+  });
+
+  it("reads the two weeks to an end the server takes just after UTC midnight", async () => {
+    // Ten minutes into Dec 1 the window's end is almost a day ahead: the
+    // read ends a day less an hour ahead, for a browser clock ahead of the
+    // server's. The days the window names stay the same.
+    vi.setSystemTime(Date.parse("2026-12-01T00:10:00Z"));
+    renderPage();
+    await waitFor(() =>
+      expect(
+        vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
+      ).toHaveLength(2),
+    );
+    const reads = vi
+      .mocked(axios.get)
+      .mock.calls.filter(([url]) => url === EVENTS_PATH)
+      .map(([, options]) => options.params);
+    const twoWeeks = reads.find((p) => p.start === "2026-11-18T00:00:00.000Z");
+    expect(twoWeeks).toMatchObject({ end: "2026-12-01T23:10:00.000Z" });
+    expect(allChangesWindow().end).toBe("2026-12-02T00:00:00.000Z");
   });
 
   it("shows the week alone when the count cannot be read", async () => {
@@ -624,7 +652,7 @@ describe("What changed this week", () => {
     );
     await flush();
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^${windowText(changeWindow())}$`),
+      new RegExp(`^This week · ${windowText(changeWindow())}$`),
     );
   });
 
@@ -636,10 +664,11 @@ describe("What changed this week", () => {
       /^7% ↑5$/,
     );
     expect(within(card).getByTestId("why-card-spark")).toBeInTheDocument();
-    // The change was 46 hours into a 72 hour window. Its marker belongs
-    // there even though the first sampled point after it was at midnight.
+    // Four daily points, each holding its whole day: the box runs 96 hours
+    // and the change was 46 hours into it, late on Nov 24. Its marker
+    // belongs there even though the next point is Nov 25's.
     const marker = within(card).getByTestId("why-card-onset");
-    expect(Number(marker.getAttribute("x1"))).toBeCloseTo((46 / 72) * 300);
+    expect(Number(marker.getAttribute("x1"))).toBeCloseTo((46 / 96) * 300);
     expect(marker.getAttribute("x2")).toBe(marker.getAttribute("x1"));
     expect(within(card).getByTestId("why-card-spark-change")).toHaveAttribute(
       "stroke",
@@ -663,6 +692,47 @@ describe("What changed this week", () => {
       "stroke",
       theme.palette.status.success.solid,
     );
+  });
+
+  it.each([
+    // Early on Nov 25, before its point at noon: 54 of the box's 96 hours.
+    ["2026-11-25T06:00:00+00:00", 54],
+    // The last morning, before Nov 26's point: 78 hours in.
+    ["2026-11-26T06:00:00+00:00", 78],
+  ])("marks a change at %s inside its changed stretch", async (t, hours) => {
+    listed([ROWS[0]]);
+    server.details = {
+      a: snapshot(ROWS[0], {
+        series: MOVED_SERIES([2, 2, 7, 7]),
+        change: { ...moved(2, 5), onset: { t, delta: 5, direction: "up" } },
+        sources: [],
+      }),
+    };
+    renderPage();
+    const marker = await screen.findByTestId("why-card-onset");
+    const x = Number(marker.getAttribute("x1"));
+    expect(x).toBeCloseTo((hours / 96) * 300);
+    // The coloured stretch starts left of the mark, at the point before it.
+    const path = screen.getByTestId("why-card-spark-change").getAttribute("d");
+    expect(Number(path.match(/^M([\d.]+),/)[1])).toBeLessThan(x);
+  });
+
+  it("marks nothing for a change after the last point", async () => {
+    listed([ROWS[0]]);
+    server.details = {
+      a: snapshot(ROWS[0], {
+        series: MOVED_SERIES([2, 2, 2, 7]),
+        change: {
+          ...moved(2, 5),
+          onset: { t: "2026-11-26T18:00:00+00:00", delta: 5, direction: "up" },
+        },
+        sources: [],
+      }),
+    };
+    renderPage();
+    expect(await screen.findByTestId("why-card-spark")).toBeInTheDocument();
+    expect(screen.queryByTestId("why-card-onset")).toBeNull();
+    expect(screen.queryByTestId("why-card-spark-change")).toBeNull();
   });
 
   it("draws no change and no line for a snapshot without a series", async () => {
@@ -811,7 +881,7 @@ describe("What changed this week", () => {
     await flush();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^${windowText(changeWindow())}$`),
+      new RegExp(`^This week · ${windowText(changeWindow())}$`),
     );
     expect(rowsIn("Moved your numbers")).toHaveLength(2);
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
@@ -1101,6 +1171,13 @@ describe("An empty list", () => {
     expect(
       within(dialog).getByRole("combobox", { name: /Measure/ }),
     ).toBeInTheDocument();
+    // Named as the button that opened it, and it starts a run: it saves
+    // nothing yet.
+    expect(within(dialog).getByText("Explain a number")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Start" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
   });
 
   it("offers Explain a number while the week's changes are still read", async () => {
@@ -1135,7 +1212,7 @@ describe("An empty list", () => {
     expect(screen.queryByText("No changes found this week")).toBeNull();
     // No count either: the answer did not say how many.
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^${windowText(changeWindow())}$`),
+      new RegExp(`^This week · ${windowText(changeWindow())}$`),
     );
   });
 
@@ -1168,7 +1245,7 @@ describe("Saving an explanation", () => {
     expect(
       within(dialog).getByRole("combobox", { name: /Window/ }),
     ).toHaveTextContent("Last 14 days");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(await screen.findByText("explainer page e9")).toBeInTheDocument();
     expect(axios.post).toHaveBeenCalledWith(PATH, {
       project_id: "p1",
@@ -1196,7 +1273,7 @@ describe("Saving an explanation", () => {
     // Taken before a menu opens: an open menu hides the dialog from roles.
     const measure = within(dialog).getByRole("combobox", { name: /Measure/ });
     const span = within(dialog).getByRole("combobox", { name: /Window/ });
-    const save = within(dialog).getByRole("button", { name: "Save" });
+    const save = within(dialog).getByRole("button", { name: "Start" });
     fireEvent.mouseDown(measure);
     fireEvent.click(await screen.findByRole("option", { name: "Cost" }));
     fireEvent.mouseDown(span);
@@ -1226,7 +1303,7 @@ describe("Saving an explanation", () => {
     await screen.findAllByTestId("why-list-row");
     fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(
       await within(dialog).findByTestId("why-save-error"),
     ).toHaveTextContent("The explanation could not be started.");
@@ -1240,7 +1317,7 @@ describe("Saving an explanation", () => {
     await screen.findAllByTestId("why-list-row");
     fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(
       await within(dialog).findByTestId("why-save-error"),
     ).toHaveTextContent("The explanation could not be started.");
@@ -1257,7 +1334,7 @@ describe("Saving an explanation", () => {
     await screen.findAllByTestId("why-list-row");
     fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(
       await within(dialog).findByTestId("why-save-error"),
     ).toHaveTextContent("Too many explanations this hour. Try again later.");
@@ -1271,7 +1348,7 @@ describe("Saving an explanation", () => {
     uncontracted();
     fireEvent.click(screen.getByRole("button", { name: "Explain a number" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(
       await within(dialog).findByTestId("why-save-error"),
     ).toBeInTheDocument();
@@ -1333,7 +1410,7 @@ describe("Word caps", () => {
     await screen.findByRole("region", { name: UNEXPLAINED });
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^3 changes/,
+        /^This week · 3 changes/,
       ),
     );
     expect(

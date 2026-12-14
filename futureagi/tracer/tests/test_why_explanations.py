@@ -374,6 +374,9 @@ def test_a_run_goes_through_every_stage_and_saves_its_snapshot(
     assert states["model"] == "after"
     assert states["tool"] == "not_connected"
     assert result["verdict"]["headline"].startswith("Support v2")
+    # The same-days check writes the groups' levels in the series' unit.
+    same_days = next(check for check in result["checks"] if check["id"] == "same_days")
+    assert same_days["text"].startswith("With it 30% vs without 10%, same days,")
     assert [step["kind"] for step in result["waterfall"]] == [
         "anchor",
         "step",

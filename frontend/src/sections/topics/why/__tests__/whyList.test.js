@@ -426,6 +426,45 @@ describe("Share", () => {
     expect(lines[1]).toBe("Can't separate yet: 2 changes landed together");
   });
 
+  it("asks a topic's question by its topic, as the page and its card do", () => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const topic = explanation({
+      metric,
+      request: { ...base.request, metric, label: "Resolution rate" },
+    });
+    expect(shareLines(topic, LINK)[0]).toBe(
+      "Why did Refund status drop from 92% to 61%?",
+    );
+  });
+
+  it("keeps the measure when it asks of a topic's other measure", () => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: "escalation_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+      measure_label: "Escalation rate",
+    };
+    const label = "Refund status · Escalation rate";
+    const topic = explanation({
+      metric,
+      label,
+      request: { ...base.request, metric, label },
+    });
+    expect(shareLines(topic, LINK)[0]).toBe(
+      "Why did Refund status · Escalation rate drop from 92% to 61%?",
+    );
+  });
+
   it("reads a list row's summary when there is no snapshot", () => {
     const summary = { ...explanation(), result: undefined };
     expect(shareLines(summary, LINK)).toEqual([

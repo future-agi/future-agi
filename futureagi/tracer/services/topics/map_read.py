@@ -369,6 +369,9 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "state": "ok",
         "sorting_pct": None,
         "layout_queued": False,
+        # Why there is no map, when the read knows: "no_vectors" when no unit
+        # in the 14 days carries an embedding for the lens.
+        "reason": None,
     }
 
 
@@ -383,18 +386,22 @@ def _empty(meta: dict, layout=None) -> dict:
     }
 
 
-def _queue_layout(project, lens: str, unit: str, window) -> bool:
-    """Asks for a first layout when the lens has readings to draw, at most
-    once an hour per project and lens. True while one is asked for."""
+def _has_vectors(project, lens: str, unit: str, window) -> bool:
+    """Whether any unit read in ``window`` carries an embedding for the
+    lens: without one there is nothing to lay out."""
     from tracer.services.topics import store
 
-    has_vectors = (
+    found: bool = (
         store.facts(project, unit=unit, window=window)
         .filter(embeddings__has_key=lens)
         .exists()
     )
-    if not has_vectors:
-        return False
+    return found
+
+
+def _queue_layout(project, lens: str) -> bool:
+    """Asks for a first layout of a lens that has readings to draw, at most
+    once an hour per project and lens. True while one is asked for."""
     key = f"topics-map-kick:{project.id}:{lens}"
     if not cache.add(key, 1, timeout=KICK_SECONDS):
         return True
@@ -722,7 +729,11 @@ def map_model(
     layout = latest_layout(project, lens)
     if layout is None:
         meta["state"] = "no_layout"
-        meta["layout_queued"] = _queue_layout(project, lens, unit, (day0, end))
+        if _has_vectors(project, lens, unit, (day0, end)):
+            meta["layout_queued"] = _queue_layout(project, lens)
+        else:
+            # No layout can be drawn, and none is asked for.
+            meta["reason"] = "no_vectors"
         return _empty(meta)
 
     key = _cache_key(

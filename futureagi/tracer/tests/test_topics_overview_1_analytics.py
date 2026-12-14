@@ -427,6 +427,44 @@ def test_overview_sorts_by_position_when_topics_have_one(observe_project):
     assert [t["name"] for t in by_sessions["topics"]] == ["Big", "Small"]
 
 
+def sort_row(name, sessions, value, delta=None, position=None):
+    return {
+        "name": name,
+        "sessions": sessions,
+        "position": position,
+        "measure": {"value": value, "delta": delta},
+    }
+
+
+@pytest.mark.parametrize(
+    "sort,order",
+    [
+        (None, ["Billing", "Account access"]),
+        ("sessions", ["Billing", "Account access"]),
+        ("measure", ["Account access", "Billing"]),
+        ("change", ["Account access", "Billing"]),
+        ("name", ["Account access", "Billing"]),
+        ("position", ["Billing", "Account access"]),
+    ],
+)
+def test_the_catch_all_topic_sorts_last_in_every_order(sort, order):
+    # Most sessions, lowest rate, biggest drop, first by name and position:
+    # first in every order but for being the catch-all.
+    rows = [
+        sort_row(" other ", 99, 0.1, -0.5, position=0),
+        sort_row("Billing", 10, 0.8, 0.1, position=1),
+        sort_row("Account access", 6, 0.3, -0.2, position=2),
+    ]
+    ordered = analytics.sort_rows(rows, sort, hib=True)
+    assert [r["name"] for r in ordered] == [*order, " other "]
+
+
+def test_only_the_catch_all_topic_is_pinned():
+    rows = [sort_row("Billing", 10, 0.8), sort_row("Other payments", 20, 0.5)]
+    ordered = analytics.sort_rows(rows, "sessions", hib=True)
+    assert [r["name"] for r in ordered] == ["Other payments", "Billing"]
+
+
 # ── Units ───────────────────────────────────────────────────────────────────
 def test_unit_label_for_sessions_voice_and_traces(observe_project):
     assert analytics.unit_label(observe_project) == {

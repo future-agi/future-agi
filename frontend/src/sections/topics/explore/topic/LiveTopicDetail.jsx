@@ -50,7 +50,7 @@ import { useTopicDetail, fetchTopicUnits } from "../api/topicApi";
 import { useTopicSessions, useTranscript } from "../api/topicSessionsApi";
 import { PERIODS, liveTopicPath, reportWindow } from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
-import { metric, shortDay } from "../exploreModel";
+import { deltaText, metric, shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
 import { Choice, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
@@ -72,13 +72,15 @@ const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
 const PAGE_SIZE = 6;
 
-// What a change chip's tooltip compares against.
+// What a change chip's tooltip compares against, when the server does not
+// name its compare window.
 const COMPARED = {
   prev7: "the previous 7 days",
   prev30: "the previous 30 days",
 };
 
-// One conversation's outcome: its label and badge colour.
+// One conversation's outcome: its label and badge colour. The server's
+// outcome_labels rename them in the project's words.
 const OUTCOMES = {
   resolved: ["Resolved", "success"],
   partial: ["Partly resolved", "warning"],
@@ -86,6 +88,9 @@ const OUTCOMES = {
   unresolved: ["Unresolved", "error"],
   unclear: ["Unclear", "default"],
 };
+// The outcomes a conversation broke on: only these show the reply where it
+// broke.
+const BROKE = new Set(["unresolved", "escalated"]);
 
 // The header says what kind of topic this is, never how it moved (the
 // metric strip shows that). At most one of these shows, the first that
@@ -167,29 +172,54 @@ function headerChips(topic, alert) {
   return found.slice(0, MAX_CHIPS);
 }
 
-// A metric's change as a short chip: "↓ 31 pts" for a rate (points) and
-// "↑ 17%" for anything else (relative), so every chip carries its unit.
-// Colour only when the server calls the move significant; the colour says
-// better or worse, not up or down.
-function changeOf(cell, compare) {
+// What the changes are measured against, for a tooltip: the server's own
+// name for its compare window ("same day last week" on a one-day range),
+// else the chosen compare's.
+function againstOf(compared, compare) {
+  const label = compared?.mode !== "none" ? compared?.label : null;
+  if (label) return label.charAt(0).toLowerCase() + label.slice(1);
+  return COMPARED[compare] || "the previous period";
+}
+
+// A metric's change as a short chip, written as the topic lists write it
+// (deltaText): points for a rate ("↓ 31 pp"), the amount itself for money,
+// time and scores ("↑ $0.0070"), and the relative change for a count
+// ("↑ 6%"), so every chip carries its unit. Colour only when the server
+// calls the move significant; the colour says better or worse, not up or
+// down.
+function changeOf(cell, against) {
   if (!cell || !Number.isFinite(cell.delta)) return null;
   const points = (cell.delta_unit || cell.unit) === "pct";
   const size = Math.round(Math.abs(cell.delta) * 100);
-  const down = cell.delta < 0;
+  // The server sends a relative delta for anything but a rate; the lists
+  // show the amount, read here from the two values.
+  const amountMoved =
+    !points &&
+    cell.unit !== "count" &&
+    Number.isFinite(cell.value) &&
+    Number.isFinite(cell.previous)
+      ? cell.value - cell.previous
+      : null;
+  const down = amountMoved != null ? amountMoved < 0 : cell.delta < 0;
   const worse = cell.higher_is_better ? down : !down;
-  const moved = size > 0;
+  // A rate moved whenever it changed at all ("↑ <1 pp" under half a point,
+  // as the lists write it); anything else from 1% of the value before.
+  const moved = points ? Math.abs(cell.delta) >= 1e-8 : size > 0;
   const amount = points
-    ? `${size} ${size === 1 ? "point" : "points"}`
+    ? `${size || "under 1"} ${size > 1 ? "points" : "point"}`
     : `${size}%`;
   const share =
     points && cell.unit !== "pct" ? " as a share of this topic" : "";
-  const against = COMPARED[compare] || "the previous period";
   const before = Number.isFinite(cell.previous)
     ? ` (${metric(cell.previous, cell.unit)} before)`
     : "";
-  const unit = points ? (size === 1 ? " pt" : " pts") : "%";
+  const label = points
+    ? deltaText(cell.delta, "pct")
+    : amountMoved != null
+      ? deltaText(amountMoved, cell.unit)
+      : `${down ? "↓" : "↑"} ${size}%`;
   return {
-    label: moved ? `${down ? "↓" : "↑"} ${size}${unit}` : "–",
+    label: moved ? label : "–",
     color:
       moved && cell.significant ? (worse ? "error" : "success") : "default",
     moved,
@@ -201,13 +231,12 @@ function changeOf(cell, compare) {
 // (the compared period's rate, then this period's), not the chart's first
 // and last days. The end value takes a colour only when the move is
 // significant, as the strip's chip does.
-function chartPeriod(cell, compare) {
+function chartPeriod(cell, against) {
   if (!cell || cell.unit !== "pct") return undefined;
   if (!Number.isFinite(cell.previous) || !Number.isFinite(cell.value))
     return undefined;
   const down = cell.value < cell.previous;
   const moved = cell.value !== cell.previous && cell.significant;
-  const against = COMPARED[compare] || "the previous period";
   return {
     from: cell.previous,
     to: cell.value,
@@ -720,7 +749,7 @@ Turn.propTypes = {
   broke: PropTypes.bool,
 };
 
-function Evidence({ projectId, topicId, range, open, unit }) {
+function Evidence({ projectId, topicId, range, open, unit, labels }) {
   const [cursors, setCursors] = useState([]);
   const [failed, setFailed] = useState(false);
   const query = useTopicSessions(projectId, topicId, {
@@ -794,7 +823,7 @@ function Evidence({ projectId, topicId, range, open, unit }) {
                     <Chip
                       component="span"
                       size="small"
-                      label={outcome[0]}
+                      label={labels?.[item.outcome] || outcome[0]}
                       color={outcome[1]}
                     />
                   )}
@@ -819,7 +848,7 @@ function Evidence({ projectId, topicId, range, open, unit }) {
                   who="user"
                   text={item.ask || item.summary || item.unit_id}
                 />
-                {item.broke_reply && (
+                {item.broke_reply && BROKE.has(item.outcome) && (
                   <Turn who="agent" text={item.broke_reply} broke />
                 )}
               </ButtonBase>
@@ -860,6 +889,8 @@ Evidence.propTypes = {
   range: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
   unit: PropTypes.string,
+  // The outcomes in the project's words, by bucket.
+  labels: PropTypes.object,
 };
 
 function ChangeChip({ change, to }) {
@@ -1151,7 +1182,20 @@ function ScopedTopic({ cohort, filters, start, end }) {
         </Link>
       </Alert>
     );
-  const goal = params.has("goal") ? Number(params.get("goal")) : null;
+  // The server's goal for this window and these filters; else the one the
+  // Topics list suggested, which the address keeps only while the window
+  // and filters it was set for stay.
+  const listGoal = params.has("goal") ? Number(params.get("goal")) : null;
+  const goal = Number.isFinite(data.goal) ? data.goal : listGoal;
+  // The window the changes are measured against, as the server names it
+  // ("Previous 7 days", "Same day last week").
+  const comparedWith =
+    data.compare?.mode !== "none" && data.compare?.label
+      ? data.compare.label
+      : null;
+  const against = againstOf(data.compare, compare);
+  // The series always spans the server's 14 days, whatever the time range.
+  const seriesDays = Number.isFinite(data.series_days) ? data.series_days : 14;
   const value =
     data.metrics?.find((m) => m.id === "measure") ??
     data.metrics?.find((m) => m.id === measure);
@@ -1243,7 +1287,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
       : null;
   const chips = headerChips(topic, data.alert);
   const strip = (data.metrics ?? []).map((cell) => {
-    const change = changeOf(cell, compare);
+    const change = changeOf(cell, against);
     const explained =
       explains && change?.moved && cell.why?.explanation_id
         ? paths.dashboard.insightsHub.why(projectId, cell.why.explanation_id)
@@ -1287,19 +1331,24 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const parts = {
     time:
       dailyResolution.length > 1 ? (
-        <DetailChart
-          series={dailyResolution}
-          marker={releaseMarker(data.markers, dailyResolution)}
-          period={chartPeriod(value, compare)}
-          fit
-          smooth
-        />
+        <Box>
+          <DetailChart
+            series={dailyResolution}
+            marker={releaseMarker(data.markers, dailyResolution)}
+            period={chartPeriod(value, against)}
+            fit
+            smooth
+          />
+          <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
+            Daily · last {seriesDays} days
+          </Box>
+        </Box>
       ) : (
         entries.length > 1 && (
           <Box sx={panel}>
             <Typography component="h3" sx={{ ...titleStyle, px: 2, pt: 2 }}>
-              {value?.label || measure.replaceAll("_", " ")} ·{" "}
-              {Math.min(14, entries.length)}-day trend
+              {value?.label || measure.replaceAll("_", " ")} · last{" "}
+              {seriesDays} days
             </Typography>
             <TopicTimeline
               topics={series}
@@ -1358,7 +1407,12 @@ function ScopedTopic({ cohort, filters, start, end }) {
               {sub.name}
             </Typography>
             <Box sx={subtitle}>{formatCount(sub.sessions)}</Box>
-            <OutcomeBar topic={sub} max={topic.sessions} />
+            <OutcomeBar
+              topic={sub}
+              max={topic.sessions}
+              labels={data.outcome_labels}
+              units={data.unit_label}
+            />
             <Box sx={subtitle}>{metric(sub.measure?.value, unit)}</Box>
           </Box>
         ))}
@@ -1477,8 +1531,9 @@ function ScopedTopic({ cohort, filters, start, end }) {
               <MetricStrip items={strip} />
               {changed && (
                 <Box sx={{ ...subtitle, mt: 0.75 }}>
-                  Changes are against{" "}
-                  {COMPARED[compare] || "the previous period"}.
+                  {comparedWith
+                    ? `vs ${comparedWith}`
+                    : `Changes are against ${against}.`}
                 </Box>
               )}
             </Box>
@@ -1492,6 +1547,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
             range={range}
             open={open}
             unit={data.unit_label.many}
+            labels={data.outcome_labels}
           />
         </>
       )}

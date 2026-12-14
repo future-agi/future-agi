@@ -133,7 +133,7 @@ export default function TopicWhyButton(props) {
         variant="outlined"
         onClick={() => setOpen(true)}
       >
-        Explain change
+        Explain this change
       </Button>
       <ClosableDialog
         open={open}

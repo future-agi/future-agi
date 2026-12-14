@@ -118,6 +118,12 @@ RESULT_KEYS = {
     "signals",
     "concentration",
     "story",
+    # The page's own keys beside the contract's.
+    "compare",
+    "goal",
+    "measure_average",
+    "outcome_labels",
+    "series_days",
 }
 METRIC_KEYS = {
     "id",
@@ -361,6 +367,10 @@ def test_the_page_carries_every_contract_key(auth_client, observe_project):
     assert result["metrics"]
     for cell in result["metrics"]:
         assert METRIC_KEYS <= set(cell)
+    # What the changes are measured against, named, and the series' span.
+    assert result["compare"]["mode"] == "prev7"
+    assert result["compare"]["label"] == "Previous 7 days"
+    assert result["series_days"] == 14
 
 
 def test_a_merged_topic_names_its_target(auth_client, observe_project):
@@ -421,6 +431,34 @@ def test_filters_narrow_through_the_filters_reader(
     assert [item["column_id"] for item in filters] == ["status"]
     # The window reaches back over the compare window and the 14-day trend.
     assert window[1] - window[0] >= timedelta(days=14)
+
+
+def test_with_no_compare_filters_reach_the_month_the_goal_reads(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    kept, _ = sorted_into(observe_project, refunds, 2)
+    scope = fake_scope(monkeypatch, {kept.unit_id})
+    end = timezone.now().replace(microsecond=0)
+    start = end - timedelta(days=30)
+
+    response = get(
+        auth_client,
+        observe_project,
+        refunds.id,
+        start=start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        end=end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        compare="none",
+        filters=json.dumps([ERRORED]),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    ((_, _, _, window),) = scope.calls
+    # With no compare the goal reads the 30 days before a 30-day window, as
+    # the change cards do, so the filters are read over that month too.
+    assert window[0] <= start - timedelta(days=30)
+    assert window[1] == end
 
 
 @pytest.mark.parametrize("suffix", ["", "units/", "sessions/"])

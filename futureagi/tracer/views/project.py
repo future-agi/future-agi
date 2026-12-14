@@ -826,7 +826,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = (
                 self.get_queryset()
                 .using(DATABASE_FOR_PROJECT_LIST)
-                .only("id", "name", "created_at", "updated_at", "tags")
+                .only("id", "name", "created_at", "updated_at", "tags", "source")
             )
 
             # Tag filtering (legacy flat param: ?tags=a,b -> exact-tag AND)
@@ -881,7 +881,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
             paginated_queryset = page_source[start:end]
 
-            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            value_fields = ["id", "name", "created_at", "updated_at", "tags", "source"]
             if include_linked_agent:
                 value_fields.append("linked_agent_payload")
             projects_data = list(paginated_queryset.values(*value_fields))
@@ -1109,6 +1109,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
                     "linked_agent": project.get("linked_agent_payload"),
+                    # "simulator" marks a voice project for the pickers.
+                    "source": project["source"],
                     "id": project["id"],
                 }
                 for project in projects_data

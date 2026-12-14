@@ -2,8 +2,9 @@
 
 Facts and assignments are written straight to the store's tables, and the
 other chunks' modules (analytics, measures, stats, split, release
-attribution) are switched off through ``topic_detail._optional`` unless a
-test hands one in, so every number here comes from the page's own reading:
+attribution, changes) are switched off through ``topic_detail._optional``
+unless a test hands one in, so every number here comes from the page's own
+reading:
 
 - metrics: a pct delta is in points, a count or usd delta is relative;
   Ended badly only on falls-short topics, the measure cell left out when it
@@ -11,6 +12,11 @@ test hands one in, so every number here comes from the page's own reading:
   a move is significant only on 30 or more units;
 - sub-topics are worse at 10 points on 30 or more units; a topic of the
   other lens is "high" at twice its usual share and 10% or more;
+- the page names its compare window and its series' 14 days; a rate's goal
+  is the change cards' (back before a drop, else up to the project's
+  average, which the page also sends), with no compare read against the
+  period before as the cards do, which the filters are resolved over too;
+  no goal on the falls-short lens, whose cards count;
 - signals are {} when every fact was read without a model;
 - incidence cards divide by every unit in scope with the value, never the
   topic's own, never call out Other, bucket numbers and fold long tails;
@@ -41,7 +47,14 @@ from tracer.services.topics import topic_detail
 
 pytestmark = pytest.mark.django_db
 
-OPTIONAL = ("analytics", "measures", "stats", "split", "release_attribution")
+OPTIONAL = (
+    "analytics",
+    "measures",
+    "stats",
+    "split",
+    "release_attribution",
+    "changes",
+)
 # The real lazy import, before any test swaps it.
 REAL_OPTIONAL = topic_detail._optional
 
@@ -315,6 +328,240 @@ def test_money_moves_at_eight_percent_on_thirty_units(observe_project, config):
     # 7% is not a move.
     assert cost["delta"] == pytest.approx(0.07, abs=1e-3)
     assert cost["significant"] is False
+
+
+# ─── Compare window, goal and words ──────────────────────────────────────────
+def with_changes(name):
+    """Only the change cards' goal rule; every other module stays out."""
+    return REAL_OPTIONAL(name) if name == "changes" else None
+
+
+def seed_drop(project, topic):
+    """This week the topic resolves 20 of 40 beside 60 other units (50
+    resolved), so the project reads 70%; the week before, 32 of 40."""
+    add_facts(
+        project, topic, 40, outcome=lambda i: "resolved" if i < 20 else "unresolved"
+    )
+    add_facts(
+        project,
+        topic,
+        40,
+        days_ago=9,
+        outcome=lambda i: "resolved" if i < 32 else "unresolved",
+    )
+    add_facts(
+        project, None, 60, outcome=lambda i: "resolved" if i < 50 else "unresolved"
+    )
+
+
+def test_the_goal_is_back_to_the_level_before_a_drop(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds)
+
+    assert result["measure_average"] == pytest.approx(0.7)
+    assert result["goal"] == pytest.approx(0.8)
+
+
+def test_with_no_compare_the_goal_reads_the_period_before(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds, compare="none")
+
+    # The cards read the week before even with no compare, and so does the
+    # goal: back to 80%, not up to the project's 70%.
+    assert metric(result, "measure")["previous"] is None
+    assert result["goal"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("days", [1, 7, 14, 30, 90])
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_with_no_compare_the_filters_reach_the_period_the_goal_reads(
+    observe_project, monkeypatch, days, with_analytics
+):
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    span = window(days)
+    none = topic_detail.compare_window(observe_project, span, "none")
+    goal = topic_detail.compare_window(
+        observe_project, span, topic_detail.goal_compare(span)
+    )
+
+    earliest, latest = topic_detail.read_window(span, none)
+
+    assert none["mode"] == "none"
+    assert latest == span[1]
+    assert earliest <= goal["start"]
+    assert earliest <= span[1] - timedelta(days=14)
+
+
+def test_with_no_compare_and_filters_on_the_goal_reads_the_month_before(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    # This month the topic resolves 20 of 40 beside 60 other units (50
+    # resolved), so the scope reads 70%; the 30 days before, 32 of 40.
+    recent = add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "resolved" if i < 20 else "unresolved",
+    )
+    before = add_facts(
+        observe_project,
+        refunds,
+        40,
+        days_ago=40,
+        outcome=lambda i: "resolved" if i < 32 else "unresolved",
+    )
+    others = add_facts(
+        observe_project,
+        None,
+        60,
+        outcome=lambda i: "resolved" if i < 50 else "unresolved",
+    )
+    span = window(30)
+    # The filters match every unit, read over the span the view reads them.
+    earliest, latest = topic_detail.read_window(
+        span, topic_detail.compare_window(observe_project, span, "none")
+    )
+    unit_ids = {
+        fact.unit_id
+        for fact in recent + before + others
+        if earliest <= fact.started_at <= latest
+    }
+
+    result = topic_detail.detail(
+        observe_project,
+        refunds,
+        window=span,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=unit_ids,
+    )
+
+    # Back to the month before's 80%, not up to the scope's 70%.
+    assert result["measure_average"] == pytest.approx(0.7)
+    assert result["goal"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize(
+    ("measure_id", "average"), [("ended_badly", 0.3), ("resolution_rate", 0.7)]
+)
+def test_no_rate_goal_on_the_falls_short_lens(
+    observe_project, config, monkeypatch, measure_id, average
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_drop(observe_project, failed)
+
+    result = read(observe_project, failed, measure_id=measure_id)
+
+    # Its change cards set a goal on the units a day, not on the measure.
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(average)
+
+
+def test_without_a_drop_the_goal_is_the_project_average(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "resolved" if i < 20 else "unresolved",
+    )
+    add_facts(
+        observe_project,
+        None,
+        60,
+        outcome=lambda i: "resolved" if i < 50 else "unresolved",
+    )
+
+    result = read(observe_project, refunds)
+
+    assert result["goal"] == pytest.approx(0.7)
+
+
+def test_a_measure_that_is_not_a_rate_has_an_average_and_no_goal(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 10, metrics={"cost_usd": 0.3})
+    add_facts(observe_project, None, 10, metrics={"cost_usd": 0.1})
+
+    result = read(observe_project, refunds, measure_id="cost_per_session")
+
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(0.2)
+
+
+def test_no_goal_without_the_changes_module(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds)
+
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(0.7)
+
+
+def test_the_page_names_its_compare_window_and_series_span(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    result = read(observe_project, refunds)
+    off = read(observe_project, refunds, compare="none")
+
+    assert result["compare"]["mode"] == "prev7"
+    assert result["compare"]["label"] == "Previous 7 days"
+    assert result["compare"]["start"] < result["compare"]["end"]
+    assert result["compare"]["marker"] is None
+    assert off["compare"]["mode"] == "none"
+    assert off["compare"]["start"] is None
+    # The series spans the same 14 days whatever the window.
+    assert result["series_days"] == 14
+    # No measures module: the page keeps its own outcome words.
+    assert result["outcome_labels"] is None
+
+
+def test_outcome_labels_come_in_the_project_words(observe_project, config, monkeypatch):
+    asked = []
+    words = {
+        "resolved": "Completed",
+        "partial": "Partly",
+        "escalated": "Returned",
+        "unresolved": "Failed",
+        "unclear": "Unclear",
+    }
+
+    def outcome_words(project, unit):
+        asked.append(unit)
+        return words
+
+    measures = types.SimpleNamespace(outcome_words=outcome_words)
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: measures if name == "measures" else None
+    )
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    result = read(observe_project, refunds)
+
+    assert result["outcome_labels"] == words
+    assert asked == ["sessions"]
 
 
 # ─── Sub-topics and the other lens ───────────────────────────────────────────
@@ -719,6 +966,8 @@ def test_a_merged_topic_names_its_target_and_nothing_else(observe_project, confi
         assert result[key] == []
     assert result["signals"] == {}
     assert result["alert"] is None
+    assert result["goal"] is None
+    assert result["measure_average"] is None
     assert result["story"] == "default"
 
 
@@ -742,6 +991,9 @@ def test_the_page_opens_without_the_optional_modules(
     assert result["topic"]["why"] is None
     assert result["topic"]["chips"] == []
     assert [m["id"] for m in result["metrics"]][0] == "sessions"
+    # No changes module: an average to read against, but no goal.
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(1.0)
 
 
 def test_a_failing_module_empties_only_its_section(

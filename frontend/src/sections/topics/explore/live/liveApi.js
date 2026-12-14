@@ -19,6 +19,10 @@ const reads = {
 };
 
 const terminal = new Set([400, 401, 402, 403, 404, 409, 422, 429]);
+// The explore states that drew a view. Any other answer (could not draw,
+// still sorting) is stale at once, so opening the view again reads it again
+// instead of showing the old answer.
+const DRAWN = ["ok", "weak"];
 
 export async function readLiveTopics(kind, parameters, signal) {
   const { view, ...params } = parameters;
@@ -51,7 +55,11 @@ export function useLiveRead(kind, params, enabled = true) {
     queryKey: [...topicsKeys.all, project, kind, cohortCacheParams(params)],
     queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
     enabled: Boolean(enabled && project),
-    staleTime: staticRead ? 60_000 : 15_000,
+    staleTime: (query) => {
+      if (staticRead) return 60_000;
+      const drawn = DRAWN.includes(query.state.data?.state);
+      return kind === "explore" && !drawn ? 0 : 15_000;
+    },
     gcTime: params.filters?.length || kind === "map" ? 0 : 120_000,
     retry: (n, error) => n < 1 && !terminal.has(errorStatus(error)),
     refetchInterval: (query) => {

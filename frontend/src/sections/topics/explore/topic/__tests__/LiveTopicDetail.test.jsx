@@ -68,7 +68,7 @@ vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
 vi.mock("../../../why/TopicWhyButton", () => ({
   default: (props) => {
     h.why(props);
-    return <button type="button">Explain change</button>;
+    return <button type="button">Explain this change</button>;
   },
 }));
 vi.mock("../../TopicDetailSummary", () => ({
@@ -373,7 +373,7 @@ describe("live topic page header", () => {
     mount();
     expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
-    expect(within(strip).getByText("↓ 31 pts").closest("a")).toBeNull();
+    expect(within(strip).getByText("↓ 31 pp").closest("a")).toBeNull();
     expect(h.why).toHaveBeenCalled();
   });
 
@@ -382,7 +382,7 @@ describe("live topic page header", () => {
     mount();
     expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Explain change" }),
+      screen.getByRole("button", { name: "Explain this change" }),
     ).toBeVisible();
     expect(h.why).toHaveBeenCalledWith(
       expect.objectContaining({ measure: "resolution_rate", ...range }),
@@ -492,20 +492,22 @@ describe("live topic page header", () => {
 });
 
 describe("live topic metric strip", () => {
-  // A rate's chip carries its unit ("pts"); before, "↓ 31" and "↑ 1" had
-  // none beside the "%" chips, so these assertions changed with it.
+  // Each chip is written as the topic lists write a change: points on a
+  // rate ("↓ 31 pp"), the amount on money ("↑ $0.0070") and the relative
+  // change on a count ("↑ 6%").
   it("shows each change as a short chip, coloured only when it matters", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
     expect(within(strip).getByText("61%")).toBeVisible();
-    const drop = within(strip).getByText("↓ 31 pts");
+    const drop = within(strip).getByText("↓ 31 pp");
     expect(drop.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     // The resolution drop opens its saved explanation.
     expect(drop.closest("a").getAttribute("href")).toBe(
       "/dashboard/insights/p1/reports/why/e1",
     );
-    const cost = within(strip).getByText("↑ 17%");
+    // $0.042 → $0.049: the amount, as the lists show it, not "↑ 17%".
+    const cost = within(strip).getByText("↑ $0.0070");
     expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     expect(cost.closest("a")).toBeNull();
     // Sessions and users never take a colour on this lens.
@@ -520,11 +522,67 @@ describe("live topic metric strip", () => {
       );
     });
     // Escalated moves by its share, in points.
-    const escalated = within(strip).getByText("↑ 1 pt");
+    const escalated = within(strip).getByText("↑ 1 pp");
     expect(escalated.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorError",
     );
     expect(screen.queryByText(/Previous ·/)).toBeNull();
+  });
+
+  it("shows a rate's move under half a point as the lists do", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        metrics: [
+          {
+            ...metrics[1],
+            value: 0.614,
+            previous: 0.61,
+            delta: 0.004,
+            significant: false,
+          },
+          { ...metrics[3], delta: 0 },
+        ],
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    // "↑ <1 pp", as deltaText writes it, never a "–" that says no change.
+    const small = within(strip).getByText("↑ <1 pp");
+    expect(small.closest(".MuiChip-root")).not.toHaveClass(
+      "MuiChip-colorSuccess",
+    );
+    expect(small.closest(".MuiChip-root")).not.toHaveClass(
+      "MuiChip-colorError",
+    );
+    // A rate that did not move at all still reads "–".
+    expect(within(strip).getByText("–")).toBeInTheDocument();
+  });
+
+  it("writes a score's change as its amount", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        metrics: [
+          {
+            id: "measure",
+            label: "Sentiment",
+            value: 3.9,
+            previous: 3.6,
+            delta: 3.9 / 3.6 - 1,
+            significant: true,
+            unit: "score",
+            higher_is_better: true,
+          },
+        ],
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    const chip = within(strip).getByText("↑ 0.30");
+    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorSuccess");
+    // Its chart names the server's 14 days, whatever the time range.
+    expect(
+      screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
+    ).toBeVisible();
   });
 
   it("says what the changes are against", () => {
@@ -533,6 +591,28 @@ describe("live topic metric strip", () => {
     expect(
       within(strip).getByText("Changes are against the previous 7 days."),
     ).toBeVisible();
+  });
+
+  it("names the server's compare window under the chips", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        compare: {
+          mode: "prev7",
+          label: "Same day last week",
+          start: "2026-11-24T00:00:00+00:00",
+          end: "2026-11-25T00:00:00+00:00",
+          marker: null,
+        },
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).getByText("vs Same day last week")).toBeVisible();
+    expect(within(strip).queryByText(/Changes are against/)).toBeNull();
+    // The chart's figures say the same window.
+    expect(h.chart.mock.calls.at(-1)[0].period.tip).toContain(
+      "same day last week",
+    );
   });
 
   it("shows no chip when there is nothing to compare with", () => {
@@ -588,6 +668,15 @@ describe("live topic chart", () => {
     const { period } = h.chart.mock.calls.at(-1)[0];
     expect(period).toMatchObject({ from: 0.92, to: 0.61 });
     expect(period.worse).toBeUndefined();
+  });
+
+  it("labels the chart with the server's days, whatever the time range", () => {
+    h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
+    mount({ start: "2026-12-01T00:00:00.000Z" });
+    expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+      "Daily · last 14 days",
+    );
+    expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
   it("draws no marker when no release is attributed", () => {
@@ -804,6 +893,108 @@ describe("live topic conversations", () => {
     expect(search().get("example")).toBe("u1");
   });
 
+  it("shows the reply where it broke only on a conversation that ended badly", () => {
+    const row = {
+      started_at: "2026-11-30T10:00:00+00:00",
+      chips: [],
+      broke_turn: 2,
+      summary: "",
+    };
+    h.sessions.mockReturnValue({
+      data: {
+        total: 3,
+        next_cursor: null,
+        rows: [
+          {
+            ...row,
+            unit_id: "u1",
+            outcome: "escalated",
+            ask: "Cancel my plan",
+            broke_reply: "I am transferring you to a person now.",
+          },
+          {
+            ...row,
+            unit_id: "u2",
+            outcome: "resolved",
+            ask: "Where is my order?",
+            broke_reply: "It ships tomorrow.",
+          },
+          {
+            ...row,
+            unit_id: "u3",
+            outcome: "unresolved",
+            ask: "Refund please",
+            broke_reply: "",
+          },
+        ],
+      },
+    });
+    mount();
+    expect(
+      screen
+        .getByText("I am transferring you to a person now.")
+        .closest("[title='Broke here']"),
+    ).not.toBeNull();
+    expect(screen.queryByText("It ships tomorrow.")).toBeNull();
+    expect(screen.getAllByTitle("Broke here")).toHaveLength(1);
+  });
+
+  it("names outcomes in the project's words", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        unit_label: { one: "run", many: "runs" },
+        outcome_labels: {
+          resolved: "Completed",
+          partial: "Partly",
+          escalated: "Returned",
+          unresolved: "Failed",
+          unclear: "Unclear",
+        },
+        subtopics: [
+          {
+            id: "s1",
+            name: "Late refund",
+            sessions: 40,
+            outcomes: {
+              resolved: 10,
+              partial: 0,
+              escalated: 10,
+              unresolved: 20,
+              unclear: 0,
+            },
+            measure: { value: 0.25 },
+          },
+        ],
+      }),
+    });
+    h.sessions.mockReturnValue({
+      data: {
+        total: 1,
+        next_cursor: null,
+        rows: [
+          {
+            unit_id: "u1",
+            started_at: "2026-11-30T10:00:00+00:00",
+            outcome: "escalated",
+            chips: [],
+            ask: "Cancel my plan",
+            broke_reply: "",
+            broke_turn: null,
+            summary: "",
+          },
+        ],
+      },
+    });
+    mount();
+    expect(
+      screen.getByText("Returned").closest(".MuiChip-root"),
+    ).not.toBeNull();
+    // The subtopic's bar reads its outcomes in the same words.
+    expect(
+      screen.getByRole("img", { name: /^Completed .*, Returned .*, Failed / }),
+    ).toBeInTheDocument();
+  });
+
   it("filters with a two-way switch that shows which is on", () => {
     mount();
     const all = screen.getByRole("button", { name: "All" });
@@ -904,6 +1095,23 @@ describe("live topic scope controls", () => {
     expect(h.plan.mock.calls.at(-1)[0].goal).toBeNull();
   });
 
+  it("reads the server's goal for this window before the list's", () => {
+    h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
+    mount({ goal: 0.9 });
+    expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.85);
+  });
+
+  it("keeps the server's goal when the window moves", () => {
+    h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
+    mount({ goal: 0.9 });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 24h" }));
+    expect(search().has("goal")).toBe(false);
+    expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.85);
+  });
+
   it("names a window that matches no preset by its dates", () => {
     mount({ start: "2026-11-20T00:00:00.000Z" });
     expect(
@@ -937,7 +1145,7 @@ describe("live topic scope controls", () => {
     // With filters on, a saved whole-topic explanation is not offered.
     expect(screen.queryByRole("link", { name: "Why it dropped" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Explain change" }),
+      screen.getByRole("button", { name: "Explain this change" }),
     ).toBeVisible();
   });
 

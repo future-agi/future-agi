@@ -29,6 +29,7 @@ import {
   CHIP_TIPS,
   featureRequest,
   newTopicDays,
+  opensSavedWhy,
   shownChips,
   smoothPath,
   strongChange,
@@ -1011,6 +1012,7 @@ export default function TopicAttention({
   onFix,
   busy,
   onMore,
+  filtered,
 }) {
   // Live Topics passes null while the server ranks its cards, so a guessed
   // lead never swaps for the server's one.
@@ -1039,6 +1041,28 @@ export default function TopicAttention({
     (measure.higher_is_better
       ? lead.measure.delta < 0
       : lead.measure.delta > 0);
+  // The way into why the lead moved. A live card names the move by its
+  // direction ("Why it dropped", "Why it rose"), as the topic page does,
+  // exactly when its click opens the explanation saved for this window;
+  // with the page's filters on (dates included) it starts one instead. A
+  // saved report's card names only a decline, by the measure's direction.
+  const opensSaved =
+    live && opensSavedWhy(lead, filtered ?? Boolean(lead.filtered));
+  const moveText =
+    lead.measure.delta < 0
+      ? "Why it dropped"
+      : lead.measure.delta > 0
+        ? "Why it rose"
+        : "Why it changed";
+  const whyText = live
+    ? opensSaved
+      ? moveText
+      : "Explain this change"
+    : declining
+      ? measure.higher_is_better
+        ? "Why it dropped"
+        : "Why it rose"
+      : "Explain change";
   const goal = !volume && Number.isFinite(lead.goal) ? lead.goal : null;
   const goalText =
     goal == null
@@ -1191,7 +1215,7 @@ export default function TopicAttention({
                 }
                 onClick={() => onWhy(lead)}
               >
-                {lead.measure.delta < 0 ? "Why it dropped" : "Explain change"}
+                {whyText}
               </Button>
             )}
             {onExplain && (
@@ -1268,4 +1292,6 @@ TopicAttention.propTypes = {
   onCompare: PropTypes.func,
   busy: PropTypes.bool,
   onMore: PropTypes.func.isRequired,
+  // The page's own filters are on; else each live row's server note says.
+  filtered: PropTypes.bool,
 };

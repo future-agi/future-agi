@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   save: vi.fn(),
   sessions: vi.fn(),
   post: vi.fn(),
+  linked: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -31,6 +32,10 @@ vi.mock("../../api/topicSessionsApi", () => ({
 }));
 vi.mock("../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
+}));
+// The project's Simulate environments, as the hand-off reads them.
+vi.mock("src/api/simulate-environments/evidenceReview", () => ({
+  useLinkedEnvironments: (...args) => h.linked(...args),
 }));
 vi.mock("../closeLoopApi", () => ({
   useEvalStep: () => ({}),
@@ -112,6 +117,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.sessions.mockReturnValue({ data: undefined, isLoading: false });
   h.save.mockResolvedValue({ alert: { id: "a1" } });
+  h.linked.mockReturnValue({ data: undefined, isSuccess: false });
 });
 
 describe("watchKind", () => {
@@ -433,6 +439,52 @@ describe("Close the loop on the live topic page", () => {
     expect(
       within(dialog).getByLabelText("Resolution back above (%)"),
     ).toHaveValue(85);
+  });
+
+  it("reads the project's environments only while Simulate fix is open", async () => {
+    mount();
+    expect(h.linked).toHaveBeenLastCalledWith("p1", { enabled: false });
+    fireEvent.click(step("Simulate fix"));
+    await screen.findByRole("dialog", { name: "Simulate fix" });
+    expect(h.linked).toHaveBeenLastCalledWith("p1", { enabled: true });
+  });
+
+  it("says before the hand-off that no environment can take the project yet", async () => {
+    // One environment, still building: nothing takes the cases yet.
+    h.linked.mockReturnValue({
+      isSuccess: true,
+      data: [{ id: "e1", name: "Refunds", status: "building" }],
+    });
+    mount();
+    fireEvent.click(step("Simulate fix"));
+    const dialog = await screen.findByRole("dialog", { name: "Simulate fix" });
+    expect(
+      within(dialog).getByText(
+        "No environment can take this project yet. The next step shows what to set up.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Choose environment" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing more when an environment can take the cases", async () => {
+    h.linked.mockReturnValue({
+      isSuccess: true,
+      data: [{ id: "e1", name: "Refunds", status: "completed" }],
+    });
+    mount();
+    fireEvent.click(step("Simulate fix"));
+    const dialog = await screen.findByRole("dialog", { name: "Simulate fix" });
+    expect(within(dialog).queryByTestId("simulate-no-environment")).toBeNull();
+  });
+
+  it("says nothing more while the environments are still being read", async () => {
+    h.linked.mockReturnValue({ data: undefined, isSuccess: false });
+    mount();
+    fireEvent.click(step("Simulate fix"));
+    const dialog = await screen.findByRole("dialog", { name: "Simulate fix" });
+    expect(within(dialog).queryByTestId("simulate-no-environment")).toBeNull();
   });
 
   it("counts only the dataset with filters on, as alerts watch the whole topic", () => {

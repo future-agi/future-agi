@@ -37,9 +37,19 @@ const COMPARE = {
     bySessions(a, b),
 };
 
+// The catch-all topic ("Other", any case) is not a kind of request, so it
+// stays last in every order, as the server lists it.
+const OTHER_NAME = "other";
+const isOther = (topic) =>
+  (topic?.name ?? "").trim().toLowerCase() === OTHER_NAME;
+
 /** A sorted copy; the overview's own list is left as it is. */
-export const sortTopics = (topics, sortId) =>
-  [...topics].sort(COMPARE[topicSort(sortId).id]);
+export function sortTopics(topics, sortId) {
+  const compare = COMPARE[topicSort(sortId).id];
+  return [...topics].sort(
+    (a, b) => Number(isOther(a)) - Number(isOther(b)) || compare(a, b),
+  );
+}
 
 // The Find text keeps what was typed; matching ignores case and outer spaces.
 export const topicQuery = (q) => (q ?? "").trim().toLowerCase();

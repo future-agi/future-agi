@@ -1636,10 +1636,15 @@ class ProjectSeed:
             for key, values, cum in self.attr_table
         }
         if release is not None:
-            attrs["service_version"] = release.name if on_release else release.previous
+            # A prompt release is on the units as their prompt version; only a
+            # release with no prompt version of its own is their service version.
             if release.version:
                 attrs["prompt_version"] = (
                     release.version if on_release else release.previous_version
+                )
+            else:
+                attrs["service_version"] = (
+                    release.name if on_release else release.previous
                 )
 
         subs = self.sub_ids.get(topic.key) or []
@@ -1869,6 +1874,16 @@ class ProjectSeed:
 
     def _marker(self) -> None:
         release = self.spec.release
+        metadata = {
+            "component": release.component,
+            "previous": release.previous,
+            "current": release.name,
+            "summary": release.summary,
+        }
+        if release.version:
+            # The prompt version the units carry, so the release is found on
+            # them by it.
+            metadata["version"] = release.version
         ChangeMarker.no_workspace_objects.create(
             id=marker_id(self.project.id, release.name),
             project=self.project,
@@ -1878,12 +1893,7 @@ class ProjectSeed:
             name=release.name,
             at=self.timeline.marker_at(),
             source="api",
-            metadata={
-                "component": release.component,
-                "previous": release.previous,
-                "current": release.name,
-                "summary": release.summary,
-            },
+            metadata=metadata,
         )
         self.counts["markers"] += 1
 
@@ -1965,6 +1975,7 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
         lanes,
         topic_series,
     )
+    from tracer.services.why import events as why_events
     from tracer.services.why.collectors import agent
 
     spec, project, timeline = seed.spec, seed.project, seed.timeline
@@ -2034,7 +2045,9 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
             "share": sides["with"]["items"] / items if items else None,
         }
     release_origin, releases = agent.collect(project, start, end, None)
-    events = [event, *releases]
+    # The release names the prompt version: one change, as the explainer's
+    # own events read folds them. The agent lane stays connected.
+    events = why_events.fold_releases([event, *releases])
     claimed = {"prompt": PROMPT_ORIGIN}
     if release_origin:
         claimed["agent"] = release_origin
@@ -2047,6 +2060,7 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
         comparisons,
         bucket="day",
         metric=f"{topic.name.lower()} resolution rate",
+        unit="%",
     )
     result = {
         "series": {"points": points, "unit": "%"},

@@ -75,4 +75,20 @@ describe("Explore tiles", () => {
     fireEvent.click(screen.getByTitle("Explore conversation similarities"));
     expect(onView).toHaveBeenCalledWith("map");
   });
+
+  it("marks the view on screen", () => {
+    setup({ selected: "map" });
+    expect(
+      screen.getByTitle("Explore conversation similarities"),
+    ).toHaveAttribute("aria-current", "true");
+    expect(
+      screen.getByTitle("Change in the selected measure"),
+    ).not.toHaveAttribute("aria-current");
+  });
+
+  it("marks no tile when the view on screen is not one", () => {
+    setup({ selected: "bars" });
+    for (const tile of screen.getAllByRole("button"))
+      expect(tile).not.toHaveAttribute("aria-current");
+  });
 });

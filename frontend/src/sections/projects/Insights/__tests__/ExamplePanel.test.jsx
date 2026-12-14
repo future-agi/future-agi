@@ -1,9 +1,16 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import ExamplePanel from "../ExamplePanel";
 import { ReportProvider } from "../reportContext";
 import { useCitedImage, useRunUnit } from "../insightsApi";
@@ -52,13 +59,25 @@ const unit = (overrides = {}) => ({
   ...overrides,
 });
 
-const renderPanel = (data, context = report) => {
+const HUB = { inHub: true, projectId: "project-1", setProject: () => {} };
+
+// `hub`: opened inside the Insights hub.
+const renderPanel = (data, context = report, { hub = false } = {}) => {
   useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+  const panel = (
+    <ReportProvider value={context}>
+      <ExamplePanel open unitId={data.unit_id} onClose={() => {}} />
+    </ReportProvider>
+  );
   return render(
     <ThemeProvider theme={theme}>
-      <ReportProvider value={context}>
-        <ExamplePanel open unitId={data.unit_id} onClose={() => {}} />
-      </ReportProvider>
+      {hub ? (
+        <InsightsHubContext.Provider value={HUB}>
+          {panel}
+        </InsightsHubContext.Provider>
+      ) : (
+        panel
+      )}
     </ThemeProvider>,
   );
 };
@@ -215,6 +234,49 @@ describe("ExamplePanel", () => {
     expect(dates.dateFilter.map((value) => new Date(value).getTime())).toEqual(
       window.map((value) => new Date(value).getTime()),
     );
+  });
+
+  describe("the content's heading in the hub", () => {
+    const heading = (name) => screen.queryByRole("heading", { name });
+    const hub = { hub: true };
+    // One of the session's 30 turns.
+    const oneTurn =
+      "[Turn 1] User: Checkout fails.\nAssistant: Clear your cache.";
+
+    it("calls content with fewer turns than the session an excerpt", () => {
+      renderPanel(unit({ content: oneTurn }), report, hub);
+      expect(heading("Excerpt")).toBeInTheDocument();
+      expect(heading("Conversation")).toBeNull();
+    });
+
+    it("calls every turn of the session the conversation", () => {
+      renderPanel(unit(), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
+
+    it("counts a speaker's lines when the content has no turn markers", () => {
+      const content =
+        "User: Checkout fails.\nAssistant: Clear your cache.\nUser: Still failing.\nAssistant: Try another card.";
+      renderPanel(unit({ content, metrics: { turns: 2 } }), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      cleanup();
+      renderPanel(unit({ content, metrics: { turns: 5 } }), report, hub);
+      expect(heading("Excerpt")).toBeInTheDocument();
+    });
+
+    it("keeps calling content with no turns it can count the conversation", () => {
+      const content = "The customer asked for a refund and was sent a form.";
+      renderPanel(unit({ content, metrics: { turns: 3 } }), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
+
+    it("leaves the Observe panel's heading as it was", () => {
+      renderPanel(unit({ content: oneTurn }));
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
   });
 
   it("says plainly when the image can't be shown", () => {

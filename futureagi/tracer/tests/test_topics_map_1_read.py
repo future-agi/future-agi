@@ -405,6 +405,7 @@ def test_no_layout_asks_for_one_at_most_hourly(live_project, monkeypatch):
     for result in (first, second):
         assert result["meta"]["state"] == "no_layout"
         assert result["meta"]["layout_queued"] is True
+        assert result["meta"]["reason"] is None
         assert result["points"] == [] and result["clusters"] == []
     assert started == [
         (str(live_project.id), str(live_project.organization_id), "want")
@@ -419,6 +420,23 @@ def test_no_layout_without_readings_asks_for_nothing(live_project, monkeypatch):
     result = model_for(live_project)
     assert result["meta"]["state"] == "no_layout"
     assert result["meta"]["layout_queued"] is False
+    assert result["meta"]["reason"] == "no_vectors"
+
+
+@pytest.mark.django_db
+def test_no_layout_without_embeddings_says_so(live_project, monkeypatch):
+    starters = types.ModuleType("tfc.temporal.topics.starters")
+    starters.start_layout = lambda *a, **k: pytest.fail("no layout to ask for")
+    monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", starters)
+    # Read, but with no embedding for this lens.
+    fact(live_project, "u-1", NOW - timedelta(days=1), embeddings={})
+    fact(live_project, "u-2", NOW - timedelta(days=2), embeddings={"short": [1.0]})
+
+    result = model_for(live_project)
+
+    assert result["meta"]["state"] == "no_layout"
+    assert result["meta"]["layout_queued"] is False
+    assert result["meta"]["reason"] == "no_vectors"
 
 
 @pytest.mark.django_db

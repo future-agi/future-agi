@@ -38,33 +38,59 @@ export const ALL_CHANGES_DAYS = 14;
 export const NOT_EXPLAINED = "Not explained";
 
 const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 export const recentChangeKeys = {
   list: (projectId, end) => ["why", "recent-changes", projectId, end],
 };
 
 /**
- * The window "All changes" covers: the ALL_CHANGES_DAYS days before the
- * next full hour, so the read's key holds still within an hour.
+ * The window "All changes" covers: the last ALL_CHANGES_DAYS whole UTC
+ * days, today included, from the UTC midnight that starts the first of them
+ * to the one that ends today (the events read takes an end up to a day
+ * ahead). The days it names are the days it reads, and the read's key holds
+ * still within a day. The read itself asks up to readRange's end.
  */
 export function allChangesWindow(now = Date.now()) {
-  const end = Math.ceil(now / HOUR_MS) * HOUR_MS;
-  const start = end - ALL_CHANGES_DAYS * 24 * HOUR_MS;
+  const end = Math.ceil(now / DAY_MS) * DAY_MS;
+  const start = end - ALL_CHANGES_DAYS * DAY_MS;
   return {
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
   };
 }
 
+// How far past the browser's clock the events read may end: the server
+// takes an end up to a day past its own clock, and the hour less leaves
+// room for a browser clock that runs ahead of the server's.
+const READ_AHEAD_MS = DAY_MS - HOUR_MS;
+
 /**
- * The page's count line, "9 changes · Nov 30 – Dec 6", or the week alone
- * when there is no count to show.
+ * What the events read asks for: `range`, its end no later than a day less
+ * an hour after `now`. Just after UTC midnight the window's end is almost a
+ * day ahead, past what the server takes from a browser clock a little ahead
+ * of its own. No change is later than now, so the read finds the same
+ * changes; the window, the days it names and the read's key stay as they
+ * are.
+ */
+export function readRange(range, now = Date.now()) {
+  const latest = now + READ_AHEAD_MS;
+  const end = timeOf(range?.end);
+  if (end === null || end <= latest) return range;
+  return { ...range, end: new Date(latest).toISOString() };
+}
+
+const WEEK_WORD = "This week";
+
+/**
+ * The page's count line, "This week · 9 changes · Nov 30 – Dec 6", without
+ * the count when there is none to show.
  */
 export function countLine(count, range) {
-  const week = windowText(range);
-  if (!Number.isFinite(count)) return week;
-  const changes = `${count} change${count === 1 ? "" : "s"}`;
-  return week ? `${changes} · ${week}` : changes;
+  const changes = Number.isFinite(count)
+    ? `${count} change${count === 1 ? "" : "s"}`
+    : "";
+  return [WEEK_WORD, changes, windowText(range)].filter(Boolean).join(" · ");
 }
 
 const hasId = (value) =>
@@ -115,7 +141,8 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   const range = allChangesWindow();
   const query = useQuery({
     queryKey: recentChangeKeys.list(projectId, range.end),
-    queryFn: ({ signal }) => fetchRecentChanges(projectId, range, signal),
+    queryFn: ({ signal }) =>
+      fetchRecentChanges(projectId, readRange(range), signal),
     enabled: on,
     staleTime: CHANGE_COUNT_STALE_MS,
     refetchOnWindowFocus: false,
@@ -407,11 +434,24 @@ export function cardDelta(explanation) {
   };
 }
 
+// A day bucket starts at UTC midnight.
+const startsDay = (t) => t % DAY_MS === 0;
+
 /**
- * The card's sparkline from the snapshot's series: `{ points, from }`, each
- * point `{ x, y }` as a share of the box (y down), and `from` the index the
- * changed stretch starts at (the point before the onset), or null when
- * nothing moved. Null with fewer than two points.
+ * The card's sparkline from the snapshot's series: `{ points, from,
+ * onsetX }`, each point `{ x, y }` as a share of the box (y down). Daily
+ * points each hold their whole UTC day: the box runs from the first day's
+ * start to the last day's end and each point sits at its day's middle, so
+ * the onset falls inside its own day. Points are daily when each starts a
+ * UTC day, as a day bucket's does, and none is less than a day after the
+ * one before; an hourly series with a point a day, as a quiet topic's can
+ * be, keeps its hours. Other points span the box from the first to the
+ * last. `from` is the index the changed stretch starts at: the last point
+ * drawn before the onset, so the onset's mark falls inside the stretch (the
+ * first point when none is). `onsetX` is where the onset sits. Both are
+ * null when nothing moved, or when no point is drawn at or after the onset
+ * (late on the last day): there is no stretch to draw. `onsetX` is also
+ * null for an onset before the box. Null with fewer than two points.
  */
 export function sparkModel(result) {
   const raw = Array.isArray(result?.series?.points) ? result.series.points : [];
@@ -431,20 +471,26 @@ export function sparkModel(result) {
     hi += 1;
   }
   const first = points[0].t;
-  const span = points[points.length - 1].t - first || 1;
+  const last = points[points.length - 1].t;
+  const daily = points.every(
+    (p, i) => startsDay(p.t) && (i === 0 || p.t - points[i - 1].t >= DAY_MS),
+  );
+  // How far into its bucket a point is drawn: a day's at its middle.
+  const lead = daily ? DAY_MS / 2 : 0;
+  const width = daily ? last - first + DAY_MS : last - first || 1;
   const scaled = points.map((p) => ({
-    x: (p.t - first) / span,
+    x: (p.t + lead - first) / width,
     y: 1 - (p.v - lo) / (hi - lo),
   }));
   const onset = changeOf(result) ? timeOf(result.change.onset.t) : null;
-  let from = null;
-  if (onset !== null) {
-    const at = points.findIndex((p) => p.t >= onset);
-    if (at !== -1) from = Math.max(0, at - 1);
-  }
+  // The first point drawn at or after the onset, by where it is drawn; a
+  // change found at a point's own time starts the stretch at the point
+  // before it.
+  const next =
+    onset === null ? -1 : points.findIndex((p) => p.t + lead >= onset);
+  const from = next === -1 ? null : Math.max(0, next - 1);
+  // A point drawn at or after the onset keeps it inside the box's end.
   const onsetX =
-    onset !== null && onset >= first && onset <= points[points.length - 1].t
-      ? (onset - first) / span
-      : null;
+    from !== null && onset >= first ? (onset - first) / width : null;
   return { points: scaled, from, onsetX };
 }

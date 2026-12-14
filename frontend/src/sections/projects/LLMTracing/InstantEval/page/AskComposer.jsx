@@ -497,7 +497,7 @@ function ScopeCard({
                   ? `Still counting the ${meta.plural} these filters match; you can start now.`
                   : fixed
                     ? "Exactly the rows handed over."
-                    : `Counted with the date range and filters above${
+                    : `Counted with this date range and filters${
                         startedFrom ? `, started from ${startedFrom}` : ""
                       }.`}
             {fixed && onUseView && (

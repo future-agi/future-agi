@@ -1426,6 +1426,13 @@ describe("The breadcrumb", () => {
     state.query = loaded(topicExplanation());
     renderPage();
     expect(crumbs()).toEqual(["Insights", "Refund status"]);
+    // Asked of the topic, as its card and Share ask it.
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Why did Refund status drop from 92% to 61%?",
+      }),
+    ).toBeInTheDocument();
     const href = screen
       .getByRole("link", { name: "Refund status" })
       .getAttribute("href");
@@ -1470,6 +1477,12 @@ describe("The breadcrumb", () => {
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    // The card's own question, its levels in the heading's name.
+    const question = screen.getByRole("heading", {
+      level: 2,
+      name: "Why did Refund status drop from 92% to 61%?",
+    });
+    expect(question).toHaveTextContent(/^Why did Refund status drop\?$/);
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
@@ -1574,6 +1587,26 @@ describe("A topic's toolbar", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Before Nov 18–24 · After Nov 25–Dec 1",
     );
+  });
+
+  it("keeps a topic's other measure in Measure and the question, with no saved label", () => {
+    const saved = topicExplanation({
+      id: "escalation_rate",
+      measure_label: "Escalation rate",
+    });
+    delete saved.label;
+    delete saved.request.label;
+    state.query = loaded(saved);
+    renderPage();
+    expect(screen.getByTestId("why-scope-measure")).toHaveTextContent(
+      /^Measure Refund status · Escalation rate$/,
+    );
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Why did Refund status · Escalation rate drop from 92% to 61%?",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("says in Scope's tooltip which sessions the topic counts", async () => {

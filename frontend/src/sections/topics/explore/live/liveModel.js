@@ -97,12 +97,23 @@ export function liveTopicPath(scope, topic, action, example) {
   return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
 }
 
+// Whether the way into why a topic moved opens the explanation saved for
+// this window. Only an unfiltered page opens it: with any filter on (a date
+// filter included), a new one is started for the filtered sessions. The
+// page's click and the lead card's words both read this.
+export function opensSavedWhy(topic, filtered) {
+  return Boolean(topic?.why?.explanation_id) && !filtered;
+}
+
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
 export function liveRows(overview, changes, split, basic = false, days = 14) {
   const cards = new Map((changes?.cards ?? []).map((c) => [c.topic_id, c]));
   const splitRows = new Map((split?.rows ?? []).map((r) => [r.topic_id, r]));
   const units = overview?.unit_label?.many ? overview.unit_label : null;
+  // The outcome buckets in the project's words ("Completed", "Returned"),
+  // for the outcome bars drawn from these rows.
+  const outcomeLabels = overview?.outcome_labels ?? null;
   const filtered = Boolean(overview?.filters_note);
   return (overview?.topics ?? []).map((topic) => {
     const card = cards.get(topic.id);
@@ -123,11 +134,14 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
             }))
         : series;
     // A drop, and the hero of any kind, say what fixing the topic means: its
-    // goal and its release on the measure. The other cards' numbers are not
-    // the measure the goal is set on. Only a drop's title leads its card.
-    const same = Boolean(card) && card.value?.unit === overview.measure.unit;
-    const drop = same && ["regression", "mix_changed"].includes(card.kind);
-    const aligned = drop || (same && card.id === changes?.hero_id);
+    // title, its goal and its release on the measure. The other cards'
+    // numbers are not the measure the goal is set on, so their topic's name
+    // leads them.
+    const hero = Boolean(card) && changes?.hero_id === card.id;
+    const aligned =
+      Boolean(card) &&
+      card.value?.unit === overview.measure.unit &&
+      (["regression", "mix_changed"].includes(card.kind) || hero);
     const day = card?.marker?.at?.slice(0, 10);
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
@@ -150,9 +164,10 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       // The server's 14 days whatever the period, so a card's chart spans the
       // same days with a change card or without one.
       trend: topic.sparkline ?? [],
-      // What this project counts ("runs", "calls"), and whether filters
-      // narrow the scope.
+      // What this project counts ("runs", "calls"), its words for the
+      // outcomes, and whether filters narrow the scope.
       units,
+      outcomeLabels,
       filtered,
       daily,
       marker:
@@ -161,7 +176,7 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
           : null,
       goal: aligned ? (card.goal ?? null) : null,
       why: topic.why ?? card?.why ?? null,
-      headline: drop ? card.title : topic.name,
+      headline: aligned && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
       cells: (split?.values ?? []).map(({ v }) => {

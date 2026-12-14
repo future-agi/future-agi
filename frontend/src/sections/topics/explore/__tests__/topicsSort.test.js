@@ -69,6 +69,23 @@ describe("sortTopics", () => {
     // No outcomes counts as none unresolved.
     expect(ids(sortTopics(list, "unresolved"))).toEqual(["y", "z", "x"]);
   });
+
+  it.each(TOPIC_SORTS.map((s) => s.id))(
+    "keeps the catch-all topic last when ordering by %s",
+    (sortId) => {
+      // The most sessions, the most unresolved and the lowest rate: first in
+      // every order but for being the catch-all.
+      const list = [topic("o", " other ", 99, 50, 0.1), ...TOPICS];
+      const sorted = ids(sortTopics(list, sortId));
+      expect(sorted.at(-1)).toBe("o");
+      expect(sorted.slice(0, -1)).toEqual(ids(sortTopics(TOPICS, sortId)));
+    },
+  );
+
+  it("pins only the catch-all, not a topic whose name starts with Other", () => {
+    const list = [topic("x", "Other payment issues", 1, 0, 0.9), ...TOPICS];
+    expect(ids(sortTopics(list, "name"))).toEqual(["a", "b", "x", "r"]);
+  });
 });
 
 describe("findTopics", () => {

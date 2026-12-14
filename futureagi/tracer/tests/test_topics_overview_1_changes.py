@@ -5,7 +5,8 @@ silent, the cheaper route), the generated set on custom lenses (drop and
 mixed, peaks, volume, unresolved), the hero, at most three cards with each
 topic once, and the filtered notes (F123). Facts are written through
 topics-2's store; the release attribution, the split suggestions and the
-filters' reader are faked.
+filters' reader are faked, but for the attribution's own reading of which
+units carry a prompt release.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from tracer.services.topics import changes, scope, split, store
+from tracer.services.topics import changes, release_attribution, scope, split, store
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -37,18 +38,25 @@ def quiet_helpers(monkeypatch):
     monkeypatch.setattr(split, "suggest", lambda *args, **kwargs: [])
 
 
-def attributed(monkeypatch, name="Prompt v2.4", at=None):
+def attributed(monkeypatch, name="Prompt v2.4", at=None, version="", seen=None):
+    """A release at ``at`` attributed to every topic, when the window asked
+    about holds it; each window asked about is added to ``seen``."""
     module = types.ModuleType("tracer.services.topics.release_attribution")
     marker_id = str(uuid.uuid4())
     when = at or NOW - timedelta(days=3)
 
     def attribute(project, lens, topic_id, *, window, measure_id):
+        if seen is not None:
+            seen.append(window)
+        if not window[0] <= when < window[1]:
+            return []
         return [
             {
                 "id": marker_id,
                 "name": name,
                 "at": when,
                 "kind": "release",
+                "version": version,
                 "attributed": True,
                 "rule": "rate_gap",
             }
@@ -168,7 +176,8 @@ def test_goal_rules():
 # ── Built-in lens stories ───────────────────────────────────────────────────
 def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeypatch):
     live(observe_project)
-    marker_id = attributed(monkeypatch)
+    seen: list = []
+    marker_id = attributed(monkeypatch, version="v2.4", seen=seen)
     refunds = topic(observe_project, "Refund status")
     login = topic(observe_project, "Login")
     many(observe_project, refunds, 100, 61)
@@ -183,15 +192,51 @@ def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeyp
     assert first["kind"] == "regression"
     assert first["topic_id"] == str(refunds.id)
     assert first["title"] == "Refund status dropped after v2.4"
-    assert first["marker"]["id"] == marker_id
+    # The card names the release as before: the version it names stays out.
+    assert first["marker"] == {
+        "id": marker_id,
+        "name": "Prompt v2.4",
+        "at": NOW - timedelta(days=3),
+    }
+    # The release is looked for over the 14 days the card's chart draws.
+    assert seen
+    assert all(window == (NOW - timedelta(days=14), NOW) for window in seen)
     assert first["chip"] == "got_worse"
     assert first["goal"] == pytest.approx(0.9)
     assert first["value"]["now"] == pytest.approx(0.61)
     assert first["value"]["before"] == pytest.approx(0.92)
     assert first["action"] == {"id": "simulate_fix", "label": "Simulate fix"}
     assert len(first["series"]) == 14
+    # A drop's points are the measure a day, and carry it as the measure too.
+    assert all(point["measure"] == point["value"] for point in first["series"])
     assert first["filtered_note"] is None
     assert first["tooltip"].startswith("Resolution rate 92% to 61% this week.")
+
+
+def test_a_short_window_still_names_the_release_its_chart_shows(
+    observe_project, monkeypatch
+):
+    # The past 24 hours hold no release, but the card's 14 days do.
+    live(observe_project)
+    seen: list = []
+    marker_id = attributed(monkeypatch, at=NOW - timedelta(days=3), seen=seen)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 100, 61)
+    # The same day a week before, which a day's window is set against.
+    many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=NOW - timedelta(days=7, hours=12),
+    )
+    day = (NOW - timedelta(days=1), NOW)
+    first = cards(observe_project, window=day)["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["title"] == "Refund status dropped after v2.4"
+    assert first["marker"]["id"] == marker_id
+    assert seen
+    assert all(window == (NOW - timedelta(days=14), NOW) for window in seen)
 
 
 def test_a_drop_without_a_release_keeps_the_plain_title(observe_project):
@@ -285,6 +330,12 @@ def test_a_new_topic_card(observe_project):
     assert card["tooltip"].endswith("25% end unresolved.")
     assert card["chip"] == "new"
     assert card["action"]["id"] == "open_topic"
+    # A card that counts draws units a day, and still carries the measure a
+    # day, so the measure can be drawn for it too.
+    assert all("measure" in point for point in card["series"])
+    busy = [point for point in card["series"] if point["sessions"]]
+    assert [point["value"] for point in busy] == [40]
+    assert busy[0]["measure"] == pytest.approx(0.75)
 
 
 def test_an_unmet_card(observe_project):
@@ -557,6 +608,84 @@ def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
     assert first["value"]["before"] == pytest.approx(0.92)
 
 
+PROMPT_FILTER = [
+    {
+        "column_id": "prompt_version",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "v2.4",
+        },
+    }
+]
+
+
+def test_filtered_to_a_prompt_release_by_the_version_it_names(
+    observe_project, monkeypatch
+):
+    # "Prompt v2.4" is on the units as their prompt version "v2.4" only.
+    live(observe_project)
+    attributed(monkeypatch, name="Prompt v2.4", version="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"prompt_version": "v2.4"}
+    )
+    many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"prompt_version": "v2.3"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    fake_scope(monkeypatch, lambda window: kept if window[1] > WINDOW[0] else set())
+    first = cards(observe_project, unit_ids=kept, filters=PROMPT_FILTER)["cards"][0]
+    assert (
+        first["filtered_note"] == "Filtered to Prompt v2.4 only, so there is no before"
+    )
+    assert first["marker"] is None
+    assert first["value"]["before"] is None
+    assert first["title"] == "Refund status dropped"
+
+
 def test_no_cards_without_topics(observe_project):
     live(observe_project)
     assert cards(observe_project) == {"hero_id": None, "cards": []}
+
+
+# ── Which units carry a prompt release ──────────────────────────────────────
+def test_a_prompt_release_names_its_prompt_version():
+    version = release_attribution.prompt_version
+    assert version("Prompt v2.4") == "v2.4"
+    meta = {"component": "prompt", "version": "v2.4-rc"}
+    assert version("Prompt v2.4", meta) == "v2.4-rc"
+    # Another component's version is not a prompt version.
+    assert version("Agent 1.9", {"component": "code", "version": "1.9"}) == ""
+    assert version("Agent 1.9") == ""
+    assert version("Prompt vivid") == ""
+
+
+def test_a_prompt_release_is_read_on_the_units_by_its_prompt_version(
+    observe_project,
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
+    many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    release = {
+        "id": "m1",
+        "name": "Prompt v2.4",
+        "at": NOW - timedelta(days=3),
+        "version": "v2.4",
+    }
+    on, off = population.sides(release)
+    assert population.facts.filter(on).count() == 40
+    assert population.facts.filter(off).count() == 30
+    # A version no unit carries: the units after the release, against those
+    # before it.
+    unseen = {**release, "id": "m2", "version": "v9"}
+    on, off = population.sides(unseen)
+    assert population.facts.filter(on).count() == 70
+    assert population.facts.filter(off).count() == 0

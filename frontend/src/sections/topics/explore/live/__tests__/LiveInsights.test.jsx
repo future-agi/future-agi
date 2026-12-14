@@ -549,6 +549,55 @@ describe("What to fix first", () => {
       "fix",
     );
   });
+
+  it("says what lost counts and who is not ranked in the server's words", () => {
+    const lostNote =
+      "Lost: ended unresolved, plus escalated where the agent has no tool";
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        {
+          topic_id: "address",
+          name: "Change delivery address",
+          lost: 3172,
+          unresolved: 3001,
+          no_tool_escalated: 171,
+          running_share: 1,
+          chips: ["no_tool"],
+          ranked: true,
+        },
+        {
+          topic_id: "human",
+          name: "Talk to a human",
+          lost: 1105,
+          unresolved: 1105,
+          no_tool_escalated: 0,
+          running_share: null,
+          chips: ["always_low"],
+          ranked: false,
+        },
+      ],
+      extra: {
+        total_lost: 3172,
+        top3_share: 1,
+        not_ranked: [{ topic_id: "human", name: "Talk to a human" }],
+        not_ranked_note: "Not ranked: Talk to a human (hand-off expected)",
+        lost_note: lostNote,
+        hidden_lost: 0,
+      },
+    });
+    setup("fixfirst");
+    expect(screen.getByText(lostNote)).toBeVisible();
+    // The Lost column says it too.
+    expect(screen.getByTitle(lostNote)).toHaveTextContent("Lost");
+    expect(
+      screen.getByText("Not ranked: Talk to a human (hand-off expected)"),
+    ).toBeVisible();
+    expect(screen.queryByText(/\(handoff expected\)/)).toBeNull();
+    const address = screen.getByRole("button", {
+      name: /^Change delivery address/,
+    });
+    expect(within(address).getByText("No tool")).toBeVisible();
+  });
 });
 
 describe("Where the money goes", () => {
@@ -593,26 +642,32 @@ describe("Where the money goes", () => {
 });
 
 describe("Struggles with no error", () => {
+  const silentItems = [
+    {
+      topic_id: "promo",
+      name: "Promo code not working",
+      error_rate: 0,
+      signal_rate: 0.38,
+      silent: true,
+      expected: false,
+    },
+    {
+      topic_id: "cancel",
+      name: "Cancel subscription",
+      error_rate: 0.22,
+      signal_rate: 0.3,
+      silent: false,
+      expected: false,
+    },
+  ];
+  const follows = (first, second) =>
+    Boolean(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
   it("names the signals as the server does and draws errors beside them", () => {
     reads.views.silent = envelope("silent", {
-      items: [
-        {
-          topic_id: "promo",
-          name: "Promo code not working",
-          error_rate: 0,
-          signal_rate: 0.38,
-          silent: true,
-          expected: false,
-        },
-        {
-          topic_id: "cancel",
-          name: "Cancel subscription",
-          error_rate: 0.22,
-          signal_rate: 0.3,
-          silent: false,
-          expected: false,
-        },
-      ],
+      items: silentItems,
       extra: {
         signal: "reasked",
         avg_signal_rate: 0.12,
@@ -635,6 +690,35 @@ describe("Struggles with no error", () => {
     expect(screen.queryByRole("menuitem", { name: "Left early" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Left mid-way" }));
     expect(lastParams("silent").signal).toBe("left_mid");
+  });
+
+  it("heads the topics after the quiet ones with the server's label", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: {
+        signal: "reasked",
+        avg_signal_rate: 0.12,
+        silent_count: 1,
+        others_label: "Other topics",
+      },
+    });
+    setup("silent");
+    const promo = screen.getByRole("button", { name: /^Promo code/ });
+    const divider = screen.getByText("Other topics");
+    const cancel = screen.getByRole("button", { name: /^Cancel/ });
+    expect(divider).toBeVisible();
+    expect(follows(promo, divider)).toBe(true);
+    expect(follows(divider, cancel)).toBe(true);
+  });
+
+  it("draws no divider when no topic is quiet", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems.map((item) => ({ ...item, silent: false })),
+      extra: { signal: "reasked", silent_count: 0, others_label: null },
+    });
+    setup("silent");
+    expect(screen.getByRole("button", { name: /^Cancel/ })).toBeVisible();
+    expect(screen.queryByText("Other topics")).toBeNull();
   });
 });
 

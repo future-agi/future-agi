@@ -610,7 +610,7 @@ export default function AskRail({
         )}
         {inHub && !query && (
           <Box sx={{ mt: 2 }}>
-            <ChangeTemplate />
+            <ChangeTemplate heading="Start from a template" />
           </Box>
         )}
       </Box>

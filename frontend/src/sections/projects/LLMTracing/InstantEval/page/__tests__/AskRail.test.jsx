@@ -23,6 +23,8 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
   }),
 }));
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
 import AskRail from "../AskRail";
 import { historyRun } from "../../useInstantEval";
 
@@ -48,12 +50,12 @@ const item = (extra = {}) => ({
   counts: {},
   ...extra,
 });
-function renderRail(onRecreate = vi.fn(), props = {}, inHub = false) {
+function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
   const onOpen = vi.fn();
   render(
     <MemoryRouter>
       <ThemeProvider theme={theme}>
-        <InsightsHubContext.Provider value={{ inHub, projectId: "p1" }}>
+        <InsightsHubContext.Provider value={{ inHub, projectId: "p1", ...hub }}>
           <AskRail
             projectId="p1"
             configsById={{}}
@@ -246,6 +248,37 @@ describe("the open run's card while it is answered", () => {
       openProgress: { taskId: "other-task", settled: 2, total: 49 },
     });
     expect(screen.getByText(/8 of 49 answered/)).toBeInTheDocument();
+  });
+});
+
+describe("the change template under the history", () => {
+  beforeEach(() => {
+    setTopicsTabOverride(true);
+    setWhyExplainerOverride(true);
+  });
+  afterEach(() => {
+    setTopicsTabOverride(null);
+    setWhyExplainerOverride(null);
+  });
+
+  it("sits under its own heading in the hub, as the Reports rail writes it", () => {
+    renderRail(vi.fn(), {}, true, { hasReports: true });
+    expect(
+      screen.getByRole("heading", { name: "Start from a template" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Why did a number change?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no template outside the hub", () => {
+    renderRail(vi.fn(), {}, false, { hasReports: true });
+    expect(
+      screen.queryByRole("heading", { name: "Start from a template" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Why did a number change?" }),
+    ).toBeNull();
   });
 });
 

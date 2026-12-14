@@ -17,6 +17,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useRunUnits } from "../useRunUnits";
 import { useTopicSessions } from "../api/topicSessionsApi";
@@ -49,6 +50,10 @@ const HTTPS = /^https:\/\/\S+$/i;
 // The topic alerts the Watch step saves, and so the ones it can change in
 // place. A growth alert on the topic is a different condition.
 const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
+// An environment takes the cases as the Simulate hand-off reads it: built,
+// or with no status. One still building or stopped does not.
+const READY_ENVIRONMENT = new Set(["completed", "ready"]);
+const takesCases = (env) => !env.status || READY_ENVIRONMENT.has(env.status);
 
 // The alert a live resolution step saves: "back above" while the topic is
 // under the threshold, so it is not met before anything changes; "drops
@@ -220,6 +225,13 @@ export default function TopicFixPlan({
   });
   const read = live ? fresh : saved;
   const ids = caseIds(live ? fresh.data?.rows : saved.data, topic.id, live);
+  // Read while Simulate fix is open, so it can say before the hand-off that
+  // nothing can take the cases yet, and the hand-off reads the same list.
+  const environments = useLinkedEnvironments(projectId, {
+    enabled: canRun && active === "simulate",
+  });
+  const noEnvironment =
+    environments.isSuccess && !(environments.data ?? []).some(takesCases);
   const sampleRate = live
     ? topic.outcomes?.resolved
     : topic.stats?.outcomes?.resolved;
@@ -561,6 +573,12 @@ export default function TopicFixPlan({
                 conversations. Exact playback requires recorded tool responses
                 and a replay engine.
               </Typography>
+            )}
+            {active === "simulate" && noEnvironment && (
+              <Alert severity="info" data-testid="simulate-no-environment">
+                No environment can take this project yet. The next step shows
+                what to set up.
+              </Alert>
             )}
             {active === "watch" && (
               <>

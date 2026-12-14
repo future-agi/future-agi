@@ -11,6 +11,7 @@ import {
   liveTopicPath,
   measureChoices,
   newTopicDays,
+  opensSavedWhy,
   rankedHighlights,
   reportWindow,
   scopeParams,
@@ -168,7 +169,7 @@ describe("live Topics", () => {
     ]);
   });
 
-  it("gives the hero of any kind its goal on the measure", () => {
+  it("gives the hero of any kind its title, series and goal on the measure", () => {
     const hero = {
       id: "c2",
       kind: "concentration",
@@ -177,17 +178,45 @@ describe("live Topics", () => {
       goal: 0.8,
       value: { unit: "pct" },
       series: [{ date: "2026-06-01", value: 0.6 }],
+      marker: { name: "Version 7", at: "2026-06-01T12:00:00Z" },
     };
     const [, shipping] = liveRows(overview, { hero_id: "c2", cards: [hero] });
-    // Only a drop's title leads the card; the topic's name leads this one.
+    // The hero leads with the server's title, as a drop does.
     expect(shipping).toMatchObject({
       goal: 0.8,
-      headline: "Shipping",
+      headline: "Shipping: worst on English",
       daily: hero.series,
+      marker: { date: "2026-06-01", label: "Version 7" },
     });
-    // The same card when it is not the hero says nothing of a goal.
+    // The same card when it is not the hero says nothing of a goal, and the
+    // topic's name leads it.
     const [, side] = liveRows(overview, { hero_id: null, cards: [hero] });
-    expect(side).toMatchObject({ goal: null, headline: "Shipping" });
+    expect(side).toMatchObject({
+      goal: null,
+      marker: null,
+      headline: "Shipping",
+    });
+  });
+
+  it("keeps the topic's name on a hero whose numbers are not the measure", () => {
+    const cost = {
+      id: "c4",
+      kind: "cost",
+      title: "Shipping costs the most",
+      topic_id: "b",
+      goal: 0.04,
+      value: { unit: "usd" },
+      series: [],
+    };
+    const [, shipping] = liveRows(overview, { hero_id: "c4", cards: [cost] });
+    expect(shipping).toMatchObject({ goal: null, headline: "Shipping" });
+  });
+
+  it("carries the project's outcome words onto every row", () => {
+    const words = { resolved: "Completed", escalated: "Returned" };
+    const rows = liveRows({ ...overview, outcome_labels: words }, null);
+    expect(rows.map((row) => row.outcomeLabels)).toEqual([words, words]);
+    expect(liveRows(overview, null)[0].outcomeLabels).toBeNull();
   });
 
   it("carries the project's unit words, the filters and the 14 days", () => {
@@ -320,6 +349,15 @@ describe("live Topics", () => {
       source: "live",
       ...range,
     });
+  });
+
+  it("opens a saved explanation only on an unfiltered page", () => {
+    const saved = { id: "b", why: { explanation_id: "e1" } };
+    expect(opensSavedWhy(saved, false)).toBe(true);
+    // Any filter on, dates included, starts a new one.
+    expect(opensSavedWhy(saved, true)).toBe(false);
+    expect(opensSavedWhy({ id: "b", why: null }, false)).toBe(false);
+    expect(opensSavedWhy(undefined, false)).toBe(false);
   });
 });
 

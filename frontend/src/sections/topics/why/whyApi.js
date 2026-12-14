@@ -912,25 +912,47 @@ const METRIC_LABEL = {
   latency_p95: "latency (slowest 1 in 20)",
 };
 
+// A topic's own measure, the one Topics names by the topic alone, and its
+// name as the Topics pages write it.
+const TOPIC_OWN_MEASURE = "resolution_rate";
+const TOPIC_OWN_WORD = "Resolution rate";
+
+/**
+ * A topic's measure by its own name, e.g. "Escalation rate": as the request
+ * keeps it, or for a request that does not, the topic's own measure as
+ * Topics names it. "" for any other number, or a measure nothing names.
+ */
+export function topicMeasureName(request) {
+  const metric = request?.metric;
+  if (metric?.type !== "topic_measure") return "";
+  if (isText(metric.measure_label)) return metric.measure_label.trim();
+  return metric.id === TOPIC_OWN_MEASURE ? TOPIC_OWN_WORD : "";
+}
+
 /**
  * The measure in the page's words: the request's label, or the
  * explanation's, with the system metrics the page names itself mapped to
- * that name. "" with neither.
+ * that name. A topic's own measure is named by its topic, as Topics names
+ * it ("Why did Refund status drop?"): the page, its card and what Share
+ * copies ask the same question. Another measure of a topic keeps its saved
+ * label, the topic and the measure ("Refund status · Escalation rate"), so
+ * two measures of one topic read apart. "" with none of these.
  */
 export function metricLabel(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
   }
-  if (
-    metric?.type === "topic_measure" &&
-    metric.id === "resolution_rate" &&
-    isText(metric.name)
-  ) {
-    return `resolution for “${metric.name}”`;
-  }
+  const topic =
+    metric?.type === "topic_measure" && isText(metric.name)
+      ? metric.name.trim()
+      : "";
+  if (topic && metric.id === TOPIC_OWN_MEASURE) return topic;
   if (isText(explanation?.request?.label)) return explanation.request.label;
-  return isText(explanation?.label) ? explanation.label : "";
+  if (isText(explanation?.label)) return explanation.label;
+  // No saved label: the topic and its measure, as the label is written.
+  const measure = topic ? topicMeasureName({ metric }) : "";
+  return measure ? `${topic} · ${measure}` : topic;
 }
 
 /**
@@ -1915,7 +1937,8 @@ function landedSpan(result, eventIds) {
  * `until` when the last did, both null unless every one has a time. A single
  * change has no `until`. `dose` is doseModel's, null for a change without
  * enough rollout. `label` names the number explained in a model change's
- * table.
+ * table; a topic's number is named there by its measure (topicMeasureName),
+ * as the table's other measures are, not by its topic.
  */
 export function causeRows(
   result,
@@ -1924,6 +1947,7 @@ export function causeRows(
   label = "",
 ) {
   if (!model) return [];
+  const explained = topicMeasureName(request) || label;
   return model.columns
     .filter((column) => STEP_KINDS.includes(column.kind))
     .map((column) => {
@@ -1948,7 +1972,7 @@ export function causeRows(
           single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
         diffTitle: single ? promptDiffTitle(event) : "",
         alsoMoved: alsoMovedOf(result, eventId),
-        modelTable: single ? modelTableOf(result, eventId, label) : null,
+        modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
         dose: single ? doseModel(result, eventId, model, request) : null,
       };

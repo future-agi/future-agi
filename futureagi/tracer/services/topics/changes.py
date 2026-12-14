@@ -204,6 +204,10 @@ def _series_ids(project, unit, filters, span):
 
 
 def _attributed_marker(project, lens, topic_id, window, measure_id):
+    """The first release attributed to the topic over ``window`` (the span
+    the card's chart draws): ``{"id", "name", "at", "version"}``, where
+    ``version`` is the prompt version the release names ("" when none), or
+    None."""
     try:
         from tracer.services.topics.release_attribution import attribute
     except ImportError:
@@ -218,8 +222,20 @@ def _attributed_marker(project, lens, topic_id, window, measure_id):
         return None
     for marker in markers:
         if marker.get("attributed"):
-            return {"id": str(marker["id"]), "name": marker["name"], "at": marker["at"]}
+            return {
+                "id": str(marker["id"]),
+                "name": marker["name"],
+                "at": marker["at"],
+                "version": str(marker.get("version") or ""),
+            }
     return None
+
+
+def _card_marker(marker: dict | None) -> dict | None:
+    """The release as a card names it: ``{"id", "name", "at"}``."""
+    if not marker:
+        return None
+    return {key: marker[key] for key in ("id", "name", "at")}
 
 
 def _concentration(project, lens, topic_id, window, measure_id, unit_ids):
@@ -302,7 +318,10 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
 
 def _filtered_note(project, unit, lens, topic_id, window, unit_ids, marker, words):
     """F123: whether the filters keep only the release's units (no before)
-    or none of them; None when they keep a mix, or nothing narrows."""
+    or none of them; None when they keep a mix, or nothing narrows. A unit is
+    on the release when its service or prompt version is the release's name,
+    or its prompt version is the version a prompt release names ("v2.4" for
+    "Prompt v2.4")."""
     if unit_ids is None or not marker:
         return None
     members = _store().assignments(
@@ -312,9 +331,11 @@ def _filtered_note(project, unit, lens, topic_id, window, unit_ids, marker, word
     if not total:
         return None
     name = marker["name"]
-    on_release = members.filter(
-        Q(fact__attrs__service_version=name) | Q(fact__attrs__prompt_version=name)
-    ).count()
+    on = Q(fact__attrs__service_version=name) | Q(fact__attrs__prompt_version=name)
+    version = marker.get("version")
+    if version:
+        on |= Q(fact__attrs__prompt_version=version)
+    on_release = members.filter(on).count()
     if on_release == total:
         return "only", f"Filtered to {name} only, so there is no before"
     if on_release == 0:
@@ -425,6 +446,10 @@ def cards(
     project_rates = analytics.project_rates(now)
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
+    # A release is looked for over the days the card's chart draws, or the
+    # whole window when it is longer: a short window (the past 24 hours)
+    # still names the release its chart shows.
+    release_span = (min(start, span[0]), end)
     series = analytics.daily(
         project,
         lens,
@@ -492,12 +517,15 @@ def cards(
         )
 
     def series_of(tid, *, volume: bool):
+        # Every point carries the measure a day as well, so a card that
+        # counts can still draw the measure.
         points = series.get(tid, [])
         return [
             {
                 "date": p["date"],
                 "value": p["sessions"] if volume else p["measure"],
                 "sessions": p["sessions"],
+                "measure": p["measure"],
             }
             for p in points
         ]
@@ -814,7 +842,7 @@ def cards(
         title = candidate["title"]
         value = dict(candidate["value"])
         if kind == "regression" and not fr["count"]:
-            marker = _attributed_marker(project, lens, tid, window, measure_id)
+            marker = _attributed_marker(project, lens, tid, release_span, measure_id)
             filtered = (
                 _filtered_note(
                     project, unit, lens, tid, window, unit_ids, marker, words
@@ -847,7 +875,7 @@ def cards(
             "goal": goal,
             "chip": chip,
             "series": series_of(tid, volume=candidate.get("volume", False)),
-            "marker": marker,
+            "marker": _card_marker(marker),
             "action": candidate.get("action"),
             "why": None,
             "filtered_note": note,

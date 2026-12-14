@@ -172,8 +172,101 @@ describe("Worth your attention on live Topics", () => {
     // The title already says it dropped.
     expect(screen.queryByText("Got worse")).toBeNull();
     expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Why it dropped" }));
+    // No explanation is saved for this window, so the card starts one.
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
     expect(onWhy).toHaveBeenCalledWith(refund);
+  });
+
+  it("names the drop only when it opens an explanation saved for this window", () => {
+    const explained = { ...refund, why: { explanation_id: "e1" } };
+    const { onWhy } = renderCards({ ranked: [explained, cancel, address] });
+    fireEvent.click(screen.getByRole("button", { name: "Why it dropped" }));
+    expect(onWhy).toHaveBeenCalledWith(explained);
+  });
+
+  it("names a rise as the decline on a measure where lower is better", () => {
+    const worse = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.31, previous: 0.08, delta: 0.23 },
+    };
+    renderCards({
+      ranked: [worse, cancel, address],
+      measure: {
+        id: "ended_badly",
+        label: "Ended badly",
+        unit: "pct",
+        higher_is_better: false,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Why it rose" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts an explanation when filters are on, even with one saved", () => {
+    const filtered = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      filtered: true,
+    };
+    renderCards({ ranked: [filtered, cancel, address] });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Explain this change" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reads the page's filters, which a date-only filter turns on", () => {
+    // The server's note leaves a date filter out, so the row says unfiltered.
+    const saved = { ...refund, why: { explanation_id: "e1" } };
+    const { onWhy } = renderCards({
+      ranked: [saved, cancel, address],
+      filtered: true,
+    });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(saved);
+  });
+
+  it("names the page's own unfiltered view over a row's note", () => {
+    const noted = { ...refund, why: { explanation_id: "e1" }, filtered: true };
+    renderCards({ ranked: [noted, cancel, address], filtered: false });
+    expect(
+      screen.getByRole("button", { name: "Why it dropped" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names a rise that opens its saved explanation as the topic page does", () => {
+    const better = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.92, previous: 0.61, delta: 0.31 },
+    };
+    const { onWhy } = renderCards({ ranked: [better, cancel, address] });
+    expect(
+      screen.queryByRole("button", { name: "Explain this change" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why it rose" }));
+    expect(onWhy).toHaveBeenCalledWith(better);
+  });
+
+  it("starts an explanation for a rise with none saved", () => {
+    const better = {
+      ...refund,
+      measure: { value: 0.92, previous: 0.61, delta: 0.31 },
+    };
+    const { onWhy } = renderCards({ ranked: [better, cancel, address] });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(better);
   });
 
   it("shows a new topic's last day as a count over its daily bars", () => {

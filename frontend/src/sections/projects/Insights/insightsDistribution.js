@@ -1,29 +1,25 @@
 import { dsPalette } from "src/theme/ds-tokens";
-import { CATEGORY_SLOTS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
+import { EXTENDED_CATEGORY_COLORS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 
 // Category identities keep their slot across sorting, filters and run paging.
-// The four slots are Instant eval's category hues (blue, teal, pink and lime
-// from the data set, each mode with its own step), never a status hue: red
-// would read as the high-severity mark beside it. Hue
-// and identity bounds are independent: the original eight named series remain
-// selectable; slots five through eight use neutral marks. Only the original
+// The eight slots are Instant eval's extended category hues: its four (blue,
+// teal, pink and lime from the data set, each mode with its own step), then a
+// lighter step of each. Never a status hue: red would read as the
+// high-severity mark beside it. Each of the eight named series has a hue of
+// its own; a category past the eighth slot takes the neutral mark. Only the
 // identity overflow and unmatched items fold into labelled Other; the trend
-// names its own eight (see trendIdentities), so a category in slots five
-// through eight can fold there too. With `foldBySize` (the Insights hub) a
-// bar names its largest categories instead, folds the smaller ones into
-// "N more", and keeps Other for unmatched items alone.
-const categorySteps = (mode) =>
-  CATEGORY_SLOTS.map((i) => dsPalette(mode).data[i]);
-export const CATEGORY_PALETTE = {
-  light: categorySteps("light"),
-  dark: categorySteps("dark"),
-};
+// names its own eight (see trendIdentities). With `foldBySize` (the Insights
+// hub) a bar names its largest categories instead, folds the smaller ones
+// into "N more", and keeps Other for unmatched items alone; `foldRest` does
+// the same for the trend.
+export const CATEGORY_PALETTE = EXTENDED_CATEGORY_COLORS;
 export const OTHER_COLOR = {
   light: dsPalette("light").text.disabled,
   dark: dsPalette("dark").text.disabled,
 };
 export const OTHER_ID = "__other__";
-// The categories a size-folded bar does not name, drawn as one "N more".
+// The categories a size-folded bar does not name, drawn as one "N more"; in
+// the trend, the ones it does not name with `foldRest`.
 export const REST_ID = "__rest__";
 const IDENTITY_SLOT_LIMIT = 8;
 const hasIdentitySlot = (id, order) => {
@@ -437,11 +433,17 @@ function trendIdentities(completed, { order, taxonomy, mode }) {
   return named;
 }
 
+// The trend's series for the categories it does not name, with `foldRest`.
+export const TREND_REST_NAME = "More categories";
+
 /**
  * Series for the trend chart: the share of each top-level category in every
  * completed run, oldest first. A category keeps its slot colour on every
  * run; one the trend does not name (see trendIdentities), or an unmatched
- * one, folds into Other. `taxonomy` is the report's saved categories.
+ * one, folds into Other. With `foldRest` (the Insights hub) a category the
+ * trend does not name goes to a grey "More categories" series instead, so
+ * Other is only what matched no category. `taxonomy` is the report's saved
+ * categories.
  *   {series: [{id, name, color}],
  *    rows: [{runId, time, n, shares, counts, fresh}]}
  * `shares` and `counts` are keyed by series id; shares of a run sum to 1.
@@ -450,7 +452,7 @@ function trendIdentities(completed, { order, taxonomy, mode }) {
  */
 export function buildAreaSeries(
   runs = [],
-  { order = [], mode = "light", taxonomy } = {},
+  { order = [], mode = "light", taxonomy, foldRest = false } = {},
 ) {
   const completed = [...runs]
     .filter(hasResults)
@@ -459,18 +461,22 @@ export function buildAreaSeries(
   const names = new Map();
   const used = new Set();
   let otherUsed = false;
+  let restUsed = false;
   const rows = completed.map((run) => {
     const tops = runTops(run);
     const total = tops.reduce((sum, item) => sum + item.count, 0);
     const shares = {};
     const counts = {};
     tops.forEach((item) => {
-      const identified = !isMutedCategory(item) && named.has(item.id);
-      const key = identified ? item.id : OTHER_ID;
+      const muted = isMutedCategory(item);
+      const identified = !muted && named.has(item.id);
+      const rest = !identified && !muted && foldRest;
+      const key = identified ? item.id : rest ? REST_ID : OTHER_ID;
       if (identified) {
         names.set(item.id, item.name);
         used.add(item.id);
-      } else otherUsed = true;
+      } else if (rest) restUsed = true;
+      else otherUsed = true;
       counts[key] = (counts[key] || 0) + item.count;
     });
     Object.keys(counts).forEach((key) => {
@@ -493,6 +499,13 @@ export function buildAreaSeries(
       color:
         colorFor(id, order, mode) || OTHER_COLOR[mode] || OTHER_COLOR.light,
     }));
+  if (restUsed)
+    series.push({
+      id: REST_ID,
+      name: TREND_REST_NAME,
+      color: OTHER_COLOR[mode] || OTHER_COLOR.light,
+      muted: true,
+    });
   if (otherUsed)
     series.push({
       id: OTHER_ID,

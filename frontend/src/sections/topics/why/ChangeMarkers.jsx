@@ -28,11 +28,11 @@ import {
 // dashed onset line, with a dashed line up to the plot. With only part
 // causes no dot is filled: the largest part comes first, where it landed.
 // Changes that landed less than an hour apart, or too close to tell apart on
-// the plot, share one dot, "A + B". Hovering a dot shows each change's time,
-// what the run found about it and where it came from; a click scrolls to the
-// change's cause row when the page shows one. At the row's right end, "All
-// changes (N)" lists every change the explanation collected, the ones
-// without a dot included.
+// the plot, share one dot, "A + B", each label once. Hovering a dot shows
+// each change's time, what the run found about it and where it came from; a
+// click scrolls to the change's cause row when the page shows one. Under the
+// plot's right end, "All changes (N)" lists every change the explanation
+// collected, the ones without a dot included.
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -61,8 +61,17 @@ const LABEL_SPACE = 10;
 const CHAR_PX = 7;
 // The space kept between the last label and "All changes (N)" (px).
 const BUTTON_GAP = 8;
+// A release the explainer folds into the prompt version or model it names
+// (the same label, landed at most a day apart) is one change with it.
+const RELEASE_ORIGIN = "from release markers";
+const NAMED_KINDS = ["prompt", "model"];
+const SAME_CHANGE_MS = DAY_MS;
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
+const words = (text) => text.trim().split(/\s+/).join(" ").toLowerCase();
+// Each label once, in the order they come: "A + B", never "A + A".
+const joinLabels = (events) =>
+  [...new Set(events.map((event) => event.label))].join(" + ");
 const isFiniteNumber = (value) =>
   typeof value === "number" && Number.isFinite(value);
 const laneIndex = (kind) => {
@@ -105,6 +114,38 @@ function rolesByEvent(result) {
   return roles;
 }
 
+// The explanation's changes, each once. A snapshot saved before the
+// explainer folded releases keeps a release beside the prompt version or
+// model it names; that release is left out unless the run measured it.
+function changesOf(result, roles) {
+  const events = Array.isArray(result?.events) ? result.events : [];
+  const measured = new Set(
+    [result?.cause_event_id, leadEventId(result)].filter(isText),
+  );
+  const named = [];
+  events.forEach((event) => {
+    const at = timeOf(event?.at);
+    if (at === null || !NAMED_KINDS.includes(event.kind)) return;
+    if (isText(event.label)) named.push({ label: words(event.label), at });
+  });
+  const folded = (event) => {
+    if (event?.kind !== "agent" || event.origin !== RELEASE_ORIGIN) {
+      return false;
+    }
+    const role = roles.get(event.id)?.state;
+    if (measured.has(event.id) || role === STATE.CAUSE) return false;
+    if (role === STATE.PARTLY) return false;
+    const at = timeOf(event.at);
+    if (at === null || !isText(event.label)) return false;
+    const label = words(event.label);
+    return named.some(
+      (change) =>
+        change.label === label && Math.abs(change.at - at) <= SAME_CHANGE_MS,
+    );
+  };
+  return events.filter((event) => !folded(event));
+}
+
 // Runs of changes in the order they landed, then lane order, each landing
 // less than an hour after the one before.
 function together(events) {
@@ -139,7 +180,7 @@ function mergeClose(groups, width) {
         ? [...group.events, ...near.events]
         : [...near.events, ...group.events];
     near.key = events.map((event) => event.id).join("|");
-    near.label = events.map((event) => event.label).join(" + ");
+    near.label = joinLabels(events);
     near.main = near.main || group.main;
     near.events = events;
   });
@@ -175,7 +216,7 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const leadId = leadEventId(result);
   const roles = rolesByEvent(result);
-  const events = (Array.isArray(result?.events) ? result.events : [])
+  const events = changesOf(result, roles)
     .map((event) => ({ event, at: timeOf(event?.at) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .map(({ event, at }) => {
@@ -219,7 +260,7 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
       key: run.map((event) => event.id).join("|"),
       t,
       frac: (t - from) / (to - from),
-      label: run.map((event) => event.label).join(" + "),
+      label: joinLabels(run),
       main,
       rank: Math.min(...run.map((event) => event.rank)),
       distance: Math.min(...run.map((event) => Math.abs(event.at - onset))),
@@ -246,12 +287,13 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
  * Every change the explanation collected, in the order they landed, then
  * lane order: `{ id, kind, label, when, day, state }`, where `state` is
  * what the run found about it in words ("Cause", "Not it"), or "" when it
- * found nothing. A change with no time or no id is left out.
+ * found nothing. A change with no time or no id is left out, and so is a
+ * release saved beside the prompt version or model it names.
  */
 export function allChanges(result) {
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const roles = rolesByEvent(result);
-  return (Array.isArray(result?.events) ? result.events : [])
+  return changesOf(result, roles)
     .map((event) => ({ event, at: timeOf(event?.at) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .sort(
@@ -492,10 +534,11 @@ ChangeRow.propTypes = {
   onOpen: PropTypes.func,
 };
 
-// "All changes (N)" at the right end of the marker row: every change the
-// explanation collected, in a popover, the ones with a dot and the rest.
+// "All changes (N)" at the marker row's right end, under the plot's: every
+// change the explanation collected, in a popover, the ones with a dot and
+// the rest.
 const AllChangesButton = React.forwardRef(function AllChangesButton(
-  { changes },
+  { changes, right = 0 },
   ref,
 ) {
   const [anchor, setAnchor] = useState(null);
@@ -524,10 +567,10 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           );
           setAnchor(event.currentTarget);
         }}
-        // Centred on the dots' line at the row's right end.
+        // Centred on the dots' line, ending where the plot ends.
         sx={{
           position: "absolute",
-          right: 0,
+          right,
           top: CY,
           transform: "translateY(-50%)",
           minWidth: 0,
@@ -591,18 +634,34 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
 AllChangesButton.propTypes = {
   /** allChanges(result). */
   changes: PropTypes.array.isRequired,
+  /** How far in from the row's right end it ends (px). */
+  right: PropTypes.number,
 };
+
+/**
+ * How far in from the row's right end the plot ends (px), once the chart
+ * reports the plot and its whole box (`outer`); 0 until then. The row spans
+ * the chart's whole box, which runs wider than the plot.
+ */
+export function plotRightGap(plot) {
+  const sizes = [plot?.outer, plot?.left, plot?.width];
+  if (!sizes.every(isFiniteNumber)) return 0;
+  return Math.max(0, plot.outer - plot.left - plot.width);
+}
 
 export default function ChangeMarkers({ result, from, to, plot = null }) {
   const rowRef = useRef(null);
   const buttonRef = useRef(null);
+  // "All changes (N)" ends where the plot ends, not past it.
+  const right = plotRightGap(plot);
   // How far from the row's left a label may run, so it stays clear of "All
   // changes (N)"; null until the row and the button have a width.
   const [limit, setLimit] = useState(null);
   useLayoutEffect(() => {
     const row = rowRef.current?.offsetWidth ?? 0;
     const button = buttonRef.current?.offsetWidth ?? 0;
-    const next = row > 0 && button > 0 ? row - button - BUTTON_GAP : null;
+    const next =
+      row > 0 && button > 0 ? row - right - button - BUTTON_GAP : null;
     if (next !== limit) setLimit(next);
   });
   const markers = changeMarkers(result, { from, to, width: plot?.width });
@@ -717,7 +776,7 @@ export default function ChangeMarkers({ result, from, to, plot = null }) {
           );
         })}
         {changes.length > 0 && (
-          <AllChangesButton ref={buttonRef} changes={changes} />
+          <AllChangesButton ref={buttonRef} changes={changes} right={right} />
         )}
       </Box>
     </>
@@ -732,13 +791,14 @@ ChangeMarkers.propTypes = {
   to: PropTypes.number,
   /**
    * Where the chart's plot sits in its box, in px, once it has drawn:
-   * `bottom` is its lower edge from the box's top. The row goes right under
-   * the chart, both inside one positioned box, so the dashed line can reach
-   * the plot.
+   * `bottom` is its lower edge from the box's top, and `outer` the whole
+   * box's width. The row goes right under the chart, both inside one
+   * positioned box, so the dashed line can reach the plot.
    */
   plot: PropTypes.shape({
     left: PropTypes.number,
     width: PropTypes.number,
     bottom: PropTypes.number,
+    outer: PropTypes.number,
   }),
 };

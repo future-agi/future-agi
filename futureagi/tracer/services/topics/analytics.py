@@ -737,9 +737,16 @@ def topic_rows(
     return rows
 
 
+def _is_other(row: dict) -> bool:
+    """The catch-all topic ("Other", any case). It is not a kind of request,
+    so every order lists it last."""
+    return str(row.get("name") or "").strip().casefold() == OTHER_LABEL.casefold()
+
+
 def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
     """Server-side order; with no sort, your order when any topic has one,
-    else most units first. Missing numbers go last."""
+    else most units first. Missing numbers go last, and the catch-all topic
+    after every other."""
     if not sort:
         sort = (
             "position"
@@ -756,22 +763,25 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
         return (0, value if ascending else -value)
 
     if sort == "measure":
-        return sorted(
+        ordered = sorted(
             rows, key=lambda r: (number(r["measure"]["value"], hib), by_sessions(r))
         )
-    if sort == "change":
-        return sorted(
+    elif sort == "change":
+        ordered = sorted(
             rows, key=lambda r: (number(r["measure"]["delta"], hib), by_sessions(r))
         )
-    if sort == "name":
-        return sorted(
+    elif sort == "name":
+        ordered = sorted(
             rows, key=lambda r: (str(r.get("name") or "").casefold(), by_sessions(r))
         )
-    if sort == "position":
-        return sorted(
+    elif sort == "position":
+        ordered = sorted(
             rows, key=lambda r: (number(r.get("position"), True), by_sessions(r))
         )
-    return sorted(rows, key=by_sessions)
+    else:
+        ordered = sorted(rows, key=by_sessions)
+    others = [r for r in ordered if _is_other(r)]
+    return [r for r in ordered if not _is_other(r)] + others
 
 
 def _lens_sorting(config, lens: str) -> dict | None:

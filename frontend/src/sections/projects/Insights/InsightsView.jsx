@@ -9,6 +9,7 @@ import {
   Stack,
   useMediaQuery,
 } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import InsightsReplayScope from "src/components/insights-replay-scope";
@@ -47,6 +48,16 @@ const OBSERVE_TAB_PARAM = "tab";
 const RAIL_KEY = "insights-rail-collapsed";
 // Below this width the rail and the report's table don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
+
+// The way back a hand-off carries (`{label, href, from}`, as a topic's
+// hand-offs build it), when it says where it came from and leads to a page
+// of this app.
+const handoffBack = (seed) => {
+  const back = seed?.back;
+  const href = typeof back?.href === "string" ? back.href : "";
+  const inApp = href.startsWith("/") && !href.startsWith("//");
+  return back?.from && inApp ? back : null;
+};
 
 // The saved choice, or null when the viewer hasn't made one.
 const readRailCollapsed = (key) => {
@@ -177,8 +188,29 @@ export default function InsightsView() {
       </Box>
     );
   } else if (isNew) {
+    // Where a hand-off in the hub came from, with its way back.
+    const cameFrom = inHub ? handoffBack(seed) : null;
     content = (
       <Box sx={{ px: 3, pt: 2.5 }}>
+        {cameFrom && (
+          <Alert
+            severity="info"
+            icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                component={RouterLink}
+                to={cameFrom.href}
+              >
+                {cameFrom.label || "Back"}
+              </Button>
+            }
+            sx={{ mb: 2 }}
+          >
+            {cameFrom.from}
+          </Alert>
+        )}
         {seedKey && !seed && (
           <Alert severity="info" sx={{ mb: 2 }}>
             The rows handed over from the other view are no longer available in

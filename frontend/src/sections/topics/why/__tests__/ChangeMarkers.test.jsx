@@ -8,6 +8,7 @@ import ChangeMarkers, {
   allChanges,
   changeMarkers,
   placeLabels,
+  plotRightGap,
 } from "../ChangeMarkers";
 import {
   MODEL_EVENT,
@@ -32,6 +33,18 @@ const change = (id, kind, at, label) => ({
   label,
   ramp: null,
   origin: `span attribute ${kind}`,
+  ref: id,
+  diff: null,
+});
+
+// A release read from the release markers.
+const release = (id, at, label) => ({
+  id,
+  kind: "agent",
+  at,
+  label,
+  ramp: null,
+  origin: "from release markers",
   ref: id,
   diff: null,
 });
@@ -193,6 +206,32 @@ describe("changeMarkers", () => {
     expect(first.label).toBe("Prompt v2.4 + Routing");
     expect(first.main).toBe(true);
     expect(first.events.map((e) => e.id)).toEqual([PROMPT_EVENT, "gateway:1"]);
+  });
+
+  it("names a label once on a dot that holds it twice", () => {
+    const result = withEvents([
+      change(
+        "gateway:1",
+        "gateway",
+        "2026-11-24T22:40:00+00:00",
+        "Prompt v2.4",
+      ),
+    ]);
+    const [first] = changeMarkers(result, RANGE);
+    expect(first.label).toBe("Prompt v2.4");
+    expect(first.events.map((e) => e.id)).toEqual([PROMPT_EVENT, "gateway:1"]);
+    // Too close to tell apart on the plot: one dot, still named once.
+    const later = withEvents([
+      change(
+        "gateway:1",
+        "gateway",
+        "2026-11-24T23:10:00+00:00",
+        "Prompt v2.4",
+      ),
+    ]);
+    const merged = changeMarkers(later, { ...RANGE, width: 700 });
+    expect(merged.map((m) => m.label)).toEqual(["Prompt v2.4"]);
+    expect(merged[0].events).toHaveLength(2);
   });
 
   it("keeps changes an hour or more apart on their own dots", () => {
@@ -464,6 +503,17 @@ describe("ChangeMarkers", () => {
     }
   });
 
+  it("ends 'All changes' where the plot ends", () => {
+    const plot = { left: 48, width: 700, bottom: 190, outer: 780 };
+    expect(plotRightGap(plot)).toBe(32);
+    // Until the chart reports its whole box: the row's own right end.
+    expect(plotRightGap({ left: 48, width: 700, bottom: 190 })).toBe(0);
+    expect(plotRightGap(null)).toBe(0);
+    renderMarkers(explanation().result, RANGE, plot);
+    const button = screen.getByTestId("why-all-changes");
+    expect(getComputedStyle(button).right).toBe("32px");
+  });
+
   it("renders nothing with no changes to mark", () => {
     const noOnset = explanation({
       result: { change: { onset: null, segments: [], is_noise: true } },
@@ -559,5 +609,54 @@ describe("All changes", () => {
     } finally {
       row.remove();
     }
+  });
+});
+
+describe("A release saved beside the change it names", () => {
+  // Saved before the explainer folded the two: the prompt version and its
+  // release, the same label at the same minute.
+  const twice = (result = {}) =>
+    withEvents(
+      [release("agent:v2.4", "2026-11-24T22:10:00+00:00", "Prompt v2.4")],
+      result,
+    );
+
+  it("shows the change once, on its dot and in the list", () => {
+    const result = twice();
+    const markers = changeMarkers(result, RANGE);
+    expect(markers.map((m) => m.label)).toEqual(["Prompt v2.4"]);
+    expect(markers[0].events.map((e) => e.id)).toEqual([PROMPT_EVENT]);
+    expect(allChanges(result).map((c) => c.id)).toEqual([
+      PROMPT_EVENT,
+      MODEL_EVENT,
+    ]);
+    renderMarkers(result);
+    expect(
+      screen.getByRole("button", { name: "All changes (2)" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a release of the same name days away", () => {
+    const result = withEvents([
+      release("agent:v2.4", "2026-11-20T09:00:00+00:00", "Prompt v2.4"),
+    ]);
+    expect(allChanges(result).map((c) => c.id)).toEqual([
+      "agent:v2.4",
+      PROMPT_EVENT,
+      MODEL_EVENT,
+    ]);
+  });
+
+  it("keeps a release the run measured, its label once on the dot", () => {
+    const result = twice({
+      waterfall: [
+        { kind: "step", event_id: PROMPT_EVENT },
+        { kind: "step", event_id: "agent:v2.4" },
+      ],
+    });
+    const [dot] = changeMarkers(result, RANGE);
+    expect(dot.label).toBe("Prompt v2.4");
+    expect(dot.events.map((e) => e.id)).toEqual([PROMPT_EVENT, "agent:v2.4"]);
+    expect(allChanges(result)).toHaveLength(3);
   });
 });

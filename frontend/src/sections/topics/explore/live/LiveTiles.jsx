@@ -281,6 +281,7 @@ export default function LiveTiles({
   onView,
   measure,
   mapReady = false,
+  selected = null,
 }) {
   const views = [...DIAGNOSTICS, { id: "map", label: "Map" }].filter((item) =>
     options.some((v) => v.id === item.id),
@@ -304,6 +305,7 @@ export default function LiveTiles({
         <ButtonBase
           key={item.id}
           title={headlines[item.id]}
+          aria-current={item.id === selected ? "true" : undefined}
           onClick={() => onView(item.id)}
           sx={{
             display: "flex",
@@ -314,6 +316,11 @@ export default function LiveTiles({
             textAlign: "left",
             p: 1.5,
             "&:hover": { bgcolor: "action.hover" },
+            // The view on screen stays marked.
+            ...(item.id === selected && {
+              bgcolor: "action.selected",
+              "&:hover": { bgcolor: "action.selected" },
+            }),
             boxShadow: (theme) => `inset -1px -1px 0 ${theme.palette.divider}`,
             "&:hover .topic-preview-arrow, &.Mui-focusVisible .topic-preview-arrow":
               { opacity: 1 },
@@ -364,4 +371,6 @@ LiveTiles.propTypes = {
   // Whether a map layout exists for this scope; the Map tile draws its
   // icon until it does.
   mapReady: PropTypes.bool,
+  // The view on screen, when it is one of the tiles (the Map under the map).
+  selected: PropTypes.string,
 };

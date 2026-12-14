@@ -193,6 +193,7 @@ export default function ScopeFilterBar({
           source={config.source}
           propertyNamespace={config.propertyNamespace}
           attributeSource={config.attributeSource}
+          aiPlaceholder={config.aiPlaceholder}
           projectId={projectId}
         />
       )}

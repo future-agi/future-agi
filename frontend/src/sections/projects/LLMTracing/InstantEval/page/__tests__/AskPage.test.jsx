@@ -2203,7 +2203,7 @@ describe("a new question's date and filters", () => {
     expect(screen.queryByText(/Change them in/)).toBeNull();
     expect(
       screen.getByText(
-        "Counted with the date range and filters above, started from the Sessions view.",
+        "Counted with this date range and filters, started from the Sessions view.",
       ),
     ).toBeInTheDocument();
 
@@ -2316,7 +2316,7 @@ describe("a new question's date and filters", () => {
     renderAt(`/dashboard/observe/${PROJECT}/ask?new=1&unit=traces&tab=traces`);
     await screen.findByText(/104,233 traces in the Traces view/);
     expect(
-      screen.getByText("Counted with the date range and filters above."),
+      screen.getByText("Counted with this date range and filters."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));

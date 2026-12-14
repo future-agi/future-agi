@@ -296,13 +296,13 @@ def test_suggestions_are_cached(auth_client, observe_project, monkeypatch):
     calls = []
     item = {
         "key": "prompt_version",
-        "label": "Prompt Version",
+        "label": "Prompt version",
         "type": "system",
         "value_type": "string",
         "gap": -0.36,
         "gap_label": "↓36",
         "topic_id": str(uuid.uuid4()),
-        "why": "Prompt Version = v2.4 is 36 points lower on Refund status",
+        "why": "Prompt version = v2.4 is 36 points lower on Refund status",
         "top": True,
     }
 
@@ -325,3 +325,14 @@ def test_suggestions_are_cached(auth_client, observe_project, monkeypatch):
     other = suggest(auth_client, observe_project, measure="escalation_rate", **body)
     assert other.status_code == status.HTTP_200_OK
     assert len(calls) == 2
+
+
+def test_prompt_version_has_one_name_in_split_by_filters_and_all_projects():
+    labels = {column: label for column, label, _, _ in topic_scope.ORG_FIELDS}
+    pinned = {
+        "column_id": "prompt_version",
+        "filter_config": {"filter_op": "equals", "filter_value": "v2.4"},
+    }
+    assert labels["prompt_version"] == "Prompt version"
+    assert split_service.property_label("prompt_version") == "Prompt version"
+    assert topic_scope.describe_filters([pinned]) == "Prompt version is v2.4"

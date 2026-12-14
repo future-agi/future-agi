@@ -14,8 +14,11 @@ whether a topic is clearly worse on it:
 
 Which units carry a release: when any fact in the window has
 ``attrs.service_version`` equal to the release's name, the units with that
-version (against those with another version); otherwise the units that
-started at or after the release (against those before it).
+version (against those with another version); else, for a prompt release,
+when any fact has ``attrs.prompt_version`` equal to the version it names
+(``version``: its metadata's ``version``, or "v2.4" from "Prompt v2.4"), the
+units on that prompt version (against those on another one); otherwise the
+units that started at or after the release (against those before it).
 
 Named deviations from the literal §2.2.9 text (the owner may override them):
 
@@ -75,6 +78,10 @@ SAME_RELEASE_WINDOW = timedelta(hours=2)
 FALLS_SHORT_LENS = "short"
 DEFAULT_RATE_MEASURE = "resolution_rate"
 VERSION_KEY = "service_version"
+# A prompt release is found on the units by the prompt version it names.
+PROMPT_KEY = "prompt_version"
+PROMPT_COMPONENT = "prompt"
+PROMPT_PREFIX = "Prompt "
 AGENT_KIND = "agent"
 RATE_UNIT = "pct"
 MARKERS_TTL_S = 60
@@ -117,15 +124,17 @@ def _stamp(value: datetime) -> str:
 # ─── markers_in ──────────────────────────────────────────────────────────────
 def markers_in(project, window) -> list[dict]:
     """The project's releases in ``[start, end)``, oldest first:
-    ``[{"id", "name", "at", "kind"}]`` with ``kind`` ``"release"`` (a change
-    marker) or ``"agent"`` (a version event of the agent lane that is not a
-    marker), at most the newest 50. Never raises because of the events read.
+    ``[{"id", "name", "at", "kind", "version"}]`` with ``kind``
+    ``"release"`` (a change marker) or ``"agent"`` (a version event of the
+    agent lane that is not a marker), and ``version`` the prompt version a
+    prompt release names ("" when it names none), at most the newest 50.
+    Never raises because of the events read.
     """
     start, end = _bounds(window)
     if end <= start:
         return []
     wide_start, wide_end = _hour_floor(start), _hour_ceil(end)
-    key = f"topics:relmarkers:v1:{project.pk}:{_stamp(wide_start)}:{_stamp(wide_end)}"
+    key = f"topics:relmarkers:v2:{project.pk}:{_stamp(wide_start)}:{_stamp(wide_end)}"
     read = cache.get(key)
     if read is None:
         read = _read_markers(project, wide_start, wide_end)
@@ -141,7 +150,7 @@ def _read_markers(project, start: datetime, end: datetime) -> list[dict]:
             project_id=project.pk, kind=RELEASE, at__gte=start, at__lt=end
         )
         .order_by("-at", "-id")
-        .values("id", "name", "at")[:MAX_READ]
+        .values("id", "name", "at", "metadata")[:MAX_READ]
     )
     markers = [
         {
@@ -149,12 +158,29 @@ def _read_markers(project, start: datetime, end: datetime) -> list[dict]:
             "name": row["name"],
             "at": _aware(row["at"]),
             "kind": RELEASE,
+            "version": prompt_version(row["name"], row["metadata"]),
         }
         for row in rows
     ]
     found = markers + _version_events(project, start, end, markers)
     found.sort(key=lambda item: (item["at"], item["id"]))
     return found
+
+
+def prompt_version(name: str, metadata=None) -> str:
+    """The prompt version a release names: its metadata's ``version`` when
+    its ``component`` is a prompt, else the version a name such as
+    "Prompt v2.4" ends with ("v2.4"); "" when it names none."""
+    meta = metadata if isinstance(metadata, dict) else {}
+    version = str(meta.get("version") or "").strip()
+    if version and str(meta.get("component") or "").strip() == PROMPT_COMPONENT:
+        return version[:MARKER_NAME_MAX]
+    text = str(name or "")
+    if text.startswith(PROMPT_PREFIX):
+        rest = text[len(PROMPT_PREFIX) :].strip()
+        if rest[:1] == "v" and rest[1:2].isdigit():
+            return rest
+    return ""
 
 
 def _version_events(
@@ -201,7 +227,15 @@ def _version_events(
         if event_id in seen:
             continue
         seen.add(event_id)
-        out.append({"id": event_id, "name": name, "at": at, "kind": AGENT_KIND})
+        out.append(
+            {
+                "id": event_id,
+                "name": name,
+                "at": at,
+                "kind": AGENT_KIND,
+                "version": prompt_version(name),
+            }
+        )
     return out
 
 
@@ -279,7 +313,7 @@ def _attribution_key(project, lens, topic_id, measure_id, start, end, found) -> 
         ]
     )
     digest = hashlib.blake2s(parts.encode()).hexdigest()[:32]
-    return f"topics:relattr:v1:{project.pk}:{digest}"
+    return f"topics:relattr:v2:{project.pk}:{digest}"
 
 
 def _unit(project) -> str:
@@ -303,7 +337,9 @@ class _Population:
         self.lens = lens
         self.window = window
         self.facts = store.facts(project, unit=_unit(project), window=window)
-        self.basis: dict[str, bool] = {}
+        # By release id: the (attribute, value) its units carry, or None when
+        # the release is read by time.
+        self.basis: dict[str, tuple[str, str] | None] = {}
 
     def topic_facts(self, topic_id: str):
         members = store.assignments(
@@ -328,18 +364,29 @@ class _Population:
         return count
 
     def sides(self, marker: dict) -> tuple[Q, Q]:
-        """(units on the release, units off it): by version when any fact in
-        the window carries the release's name as its version, else by time."""
-        name = marker["name"]
+        """(units on the release, units off it): by service version when any
+        fact in the window carries the release's name as its version, else by
+        prompt version when any carries the prompt version the release names,
+        else by time."""
         if marker["id"] not in self.basis:
-            self.basis[marker["id"]] = self.facts.filter(
-                **{f"attrs__{VERSION_KEY}": name}
-            ).exists()
-        if self.basis[marker["id"]]:
-            on = Q(**{f"attrs__{VERSION_KEY}": name})
-            off = Q(attrs__has_key=VERSION_KEY) & ~on
+            self.basis[marker["id"]] = self._basis(marker)
+        basis = self.basis[marker["id"]]
+        if basis is not None:
+            key, value = basis
+            on = Q(**{f"attrs__{key}": value})
+            off = Q(attrs__has_key=key) & ~on
             return on, off
         return Q(started_at__gte=marker["at"]), Q(started_at__lt=marker["at"])
+
+    def _basis(self, marker: dict) -> tuple[str, str] | None:
+        name = marker["name"]
+        if self.facts.filter(**{f"attrs__{VERSION_KEY}": name}).exists():
+            return VERSION_KEY, name
+        version = str(marker.get("version") or "")
+        on_prompt = {f"attrs__{PROMPT_KEY}": version}
+        if version and self.facts.filter(**on_prompt).exists():
+            return PROMPT_KEY, version
+        return None
 
 
 def _evaluate(
