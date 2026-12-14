@@ -449,7 +449,7 @@ class MCPConnectorProxy:
         """
         loaded_target = (connector.server_url, connector.transport)
         try:
-            headers = self._build_headers(connector)
+            headers = await self._async_build_headers(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -536,7 +536,7 @@ class MCPConnectorProxy:
         and fallbacks included; ``AttemptRefused`` ends the call unsent.
         """
         try:
-            headers = self._build_headers(connector)
+            headers = await self._async_build_headers(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -706,6 +706,17 @@ class MCPConnectorProxy:
             ),
             "is_error": True,
         }
+
+    async def _async_build_headers(self, connector):
+        """``_build_headers`` for async callers.
+
+        An expired OAuth token is refreshed there: a blocking HTTP call and a
+        database save, neither of which may run on the event loop (Django
+        refuses the save). The sync version runs in a worker thread instead.
+        """
+        from channels.db import database_sync_to_async
+
+        return await database_sync_to_async(self._build_headers)(connector)
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server.
