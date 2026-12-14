@@ -3521,6 +3521,20 @@ class AddExperimentEvalView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
+            # V2 experiments run evals on the snapshot dataset. A column id
+            # from any other dataset (e.g. the source dataset) would error on
+            # every row, so refuse it before anything is saved.
+            eval_dataset = experiment.snapshot_dataset or experiment.dataset
+            missing_column_ids = _mapping_column_ids_missing_from_dataset(
+                (validated_data.get("config") or {}).get("mapping"),
+                eval_dataset.id,
+            )
+            if missing_column_ids:
+                return self._gm.bad_request(
+                    "Mapped columns not found in the experiment dataset: "
+                    + ", ".join(missing_column_ids)
+                )
+
             if save_as_template:
                 if (
                     EvalTemplate.objects.filter(
@@ -3580,7 +3594,6 @@ class AddExperimentEvalView(APIView):
             normalized_config = _with_default_reason_column(normalized_config)
             # Create UserEvalMetric
             # V2 experiments use snapshot_dataset for eval execution
-            eval_dataset = experiment.snapshot_dataset or experiment.dataset
             user_eval_metric = UserEvalMetric.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
@@ -4696,6 +4709,42 @@ def _translate_single_mapping_value(value, column_mapping):
         new_id = str(snapshot_col.id)
         return f"{new_id}.{json_path}" if json_path else new_id
     return value  # No mapping found — keep original
+
+
+def _mapping_column_ids_missing_from_dataset(mapping, dataset_id):
+    """Return the sorted column-id refs in ``mapping`` that are not live
+    columns of ``dataset_id``.
+
+    Special values ("output", "prompt_chain"), column names and empty values
+    are skipped; ``UUID.json.path`` and ``UUID[0]`` refs are checked by their
+    UUID part.
+    """
+    from model_hub.views.eval_runner import (
+        _extract_column_id_and_path,
+        _is_special_mapping_value,
+    )
+
+    refs = set()
+    for value in (mapping or {}).values():
+        for item in value if isinstance(value, list) else [value]:
+            if not isinstance(item, str) or not item:
+                continue
+            if _is_special_mapping_value(item):
+                continue
+            base_id, _ = _extract_column_id_and_path(item)
+            try:
+                refs.add(str(uuid.UUID(str(base_id))))
+            except (ValueError, AttributeError, TypeError):
+                continue
+    if not refs:
+        return []
+    found = {
+        str(column_id)
+        for column_id in Column.objects.filter(
+            id__in=refs, dataset_id=dataset_id, deleted=False
+        ).values_list("id", flat=True)
+    }
+    return sorted(refs - found)
 
 
 def _validate_eval_metric_mapping(template, config):
