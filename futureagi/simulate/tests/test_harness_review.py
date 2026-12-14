@@ -1023,6 +1023,17 @@ def test_data_beside_a_listed_documents_entries_is_reviewed():
     ]
 
 
+@pytest.mark.parametrize("cleared", [{"limits": {}}, {}], ids=["emptied", "dropped"])
+def test_clearing_set_limits_beside_the_entries_is_still_reviewed(cleared):
+    actors = [{"id": "a"}]
+    default = _tree(**{"actors.json": {"actors": actors, "limits": {"max": 1}}})
+    draft = _tree(**{"actors.json": {"actors": actors, **cleared}})
+
+    assert [one["id"] for one in compute_changes(default, draft)] == [
+        "file:actors.json"
+    ]
+
+
 def test_actors_added_to_a_saved_file_with_empty_limits_are_reviewed_one_by_one():
     # A built environment saves `limits: {}` and `unresolved: []`; the actors writer leaves empty ones out.
     caller = {"id": "caller", "role": "customer"}
