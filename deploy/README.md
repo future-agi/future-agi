@@ -766,10 +766,18 @@ docker volume rm futureagi_property-catalog-sequencer-data
 By default, neither `docker-compose.yml` nor `docker-compose.distributed.yml`
 starts an Omega gateway. With no upstream configured, nginx answers
 `GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}` and `/omega/api/*`
-with HTTP 404 JSON, keeping the **Agent infrastructure** (Console, Deployments,
-Sandboxes) sidebar group hidden.
+with HTTP 404 JSON.
 
-To run the Omega gateway alongside a self-hosted install, layer the matching
+> **Not usable end to end on this release yet.** This release ships the nginx
+> routes, the Compose overlays and the runtime `VITE_OMEGA_CONSOLE` /
+> `VITE_OMEGA_CONSOLE_URL` injection only. It does not ship the Omega UI
+> (the **Agent infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`),
+> the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
+> published `omega-gateway` image, or Omega EE. Until those ship, the overlay
+> below only starts a gateway you built yourself, and the Omega pages stay
+> hidden.
+
+To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
 
 - **Standalone:**
@@ -784,30 +792,36 @@ Compose overlay and enable the `omega` profile:
 Both overlays start `omega-gateway` (bound to `127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}`
 and `127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}`) and default `OMEGA_GATEWAY_UPSTREAM`
 and `OMEGA_CONSOLE_UPSTREAM` on `app` / `frontend` so nginx proxies
-`/omega/api/` and `/omega/console/` automatically.
+`/omega/api/` and `/omega/console/`. nginx resolves `omega-gateway` per
+request, so if the gateway is not running (for example it is stopped, or
+`COMPOSE_PROFILES=omega` is set in `.env` without the overlay) `/omega/*`
+answers 502 and the rest of the UI keeps working. Both upstreams take
+`http(s)://host[:port]` with no path.
 
-### Required configuration for end-to-end Omega pages
+### Required settings (`.env`)
 
-1. **Reachable Omega EE & signing keys (`.env`):**
-   - Set `OMEGA_REMOTE_BASE_URL` to your reachable Omega EE endpoint (defaults to
-     `http://host.docker.internal:8787`).
-   - Provide the gateway signing key variables required by `omega-gateway`
-     (`OMEGA_GATEWAY_HOST_EVENTS_PRIVATE_KEY` / key ID `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID`).
-   - Override `OMEGA_GATEWAY_IMAGE` if pulling from a private registry.
-2. **Runtime frontend toggle (no image rebuild required):**
-   - `VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are injected at container
-     start by `frontend/docker-entrypoint.sh` into `/config.js`.
-   - Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`,
-     or set `VITE_OMEGA_CONSOLE=true` / `false` in `.env` and restart `app` or
-     `frontend` to override without rebuilding the image.
-3. **Admit your organization:**
-   ```bash
-   # Standalone:
-   docker compose exec app python manage.py omega_rollout allow <org_id>
-   # Distributed:
-   docker compose -f docker-compose.distributed.yml exec backend python manage.py omega_rollout allow <org_id>
-   ```
+Compose refuses to start the overlay until each of these is set:
 
+| Setting | What it is |
+| --- | --- |
+| `OMEGA_GATEWAY_IMAGE` | An `omega-gateway` image you built or can pull. None is published yet, so there is no default. |
+| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
+| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
+| `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
+
+The gateway runs with a read-only root filesystem, so the four files are
+bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
+Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
+`http://host.docker.internal:8787`).
+
+### Runtime frontend toggle
+
+`VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are written into
+`/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
+them needs a restart of `app` or `frontend`, not an image rebuild. Leave
+`VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
+(on) or `0`/`false` (off). They take effect once the Omega UI ships.
 
 ## Resource sizing
 

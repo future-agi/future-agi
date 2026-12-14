@@ -3025,13 +3025,13 @@ the `omega-gateway` sidecar; see `deploy/README.md`.
     keys = ["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"]
     default = "empty"
     setups = ["S", "D"]
-    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off.'
+    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Takes effect once the Omega UI ships; this release has none.'
 
     [[part.section.row]]
     keys = ["OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"]
     default = "empty"
     setups = ["S", "D"]
-    text = 'Optional nginx upstreams for `/omega/api/` and `/omega/console/` (for example `http://omega-gateway:8088` and `http://omega-gateway:8089`). When empty, nginx returns HTTP 200 JSON `{"live":false}` on `GET /omega/api/healthz` and HTTP 404 JSON on `/omega/api/*`. Automatically defaulted when layering `deploy/docker-compose.omega.standalone.yml` or `deploy/docker-compose.omega.distributed.yml`.'
+    text = 'Optional nginx upstreams for `/omega/api/` and `/omega/console/`, as `http(s)://host[:port]` with no path (for example `http://omega-gateway:8088` and `http://omega-gateway:8089`). nginx resolves the host per request, so an upstream that is not running answers 502 on `/omega/*` without stopping the UI. When empty, nginx returns HTTP 200 JSON `{"live":false}` on `GET /omega/api/healthz` and HTTP 404 JSON on `/omega/api/*`. Automatically defaulted when layering `deploy/docker-compose.omega.standalone.yml` or `deploy/docker-compose.omega.distributed.yml`.'
 
 [[part]]
 heading = "Legacy and retired keys"

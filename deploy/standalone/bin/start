@@ -95,13 +95,33 @@ EOF
 validate_omega_upstream() {
   local name="$1"
   local value="$2"
-  case "$value" in
-    http://*|https://*) ;;
-    *) fail "${name} must start with http:// or https://" ;;
-  esac
-  case "$value" in
-    *[!a-zA-Z0-9._:/-]*) fail "${name} contains unsupported characters" ;;
-  esac
+  if ! printf '%s' "$value" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then
+    fail "${name} must be http(s)://host[:port], with no path"
+  fi
+}
+
+# Prints the proxy_pass lines of one Omega upstream (http(s)://host[:port]).
+# An IP literal or a name in /etc/hosts is proxied as is. Any other host name
+# goes through a variable, so nginx resolves it per request with the
+# container's DNS server: when it does not resolve (the gateway is not
+# running, or COMPOSE_PROFILES=omega without the overlay) /omega/* answers
+# 502 and the rest of the UI keeps working, instead of nginx refusing to
+# start with "host not found in upstream".
+omega_proxy_pass() {
+  local omega_host omega_resolvers
+  omega_host=${2#*://}
+  omega_host=${omega_host%%:*}
+  if printf '%s' "$omega_host" | grep -Eq '^[0-9.]+$' \
+    || awk -v h="$omega_host" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == h) found = 1 } END { exit !found }' /etc/hosts 2>/dev/null; then
+    printf '    proxy_pass %s;\n' "$2"
+    return 0
+  fi
+  omega_resolvers=$(awk '$1 == "nameserver" && !seen[$2]++ { ns = $2; if (ns ~ /:/) ns = "[" ns "]"; out = out (out == "" ? "" : " ") ns } END { print out }' /etc/resolv.conf 2>/dev/null || true)
+  if [ -n "$omega_resolvers" ]; then
+    printf '    resolver %s valid=10s;\n' "$omega_resolvers"
+  fi
+  printf '    set $%s %s;\n' "$1" "$2"
+  printf '    proxy_pass $%s;\n' "$1"
 }
 
 write_omega_nginx_conf() {
@@ -110,15 +130,17 @@ write_omega_nginx_conf() {
   local console_upstream="${OMEGA_CONSOLE_UPSTREAM:-}"
   if [ -n "$api_upstream" ]; then
     validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$api_upstream"
+    api_upstream=${api_upstream%/}
   fi
   if [ -n "$console_upstream" ]; then
     validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$console_upstream"
+    console_upstream=${console_upstream%/}
   fi
   {
     if [ -n "$api_upstream" ]; then
       cat <<EOF
 location ^~ /omega/api/ {
-    proxy_pass ${api_upstream};
+$(omega_proxy_pass omega_api_upstream "$api_upstream")
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
@@ -148,7 +170,9 @@ EOF
     if [ -n "$console_upstream" ]; then
       cat <<EOF
 location ^~ /omega/console/ {
-    proxy_pass ${console_upstream%/}/;
+$(omega_proxy_pass omega_console_upstream "$console_upstream")
+    # Comes after any set: break also stops set directives below it.
+    rewrite ^/omega/console/(.*)\$ /\$1 break;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
