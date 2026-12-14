@@ -4972,16 +4972,21 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     ):
         """Apply trace recording rules over every stored row of the span's trace.
 
-        Fails closed when the trace cannot be identified, when the PostgreSQL
-        sibling row count exceeds the per-request bound, or when the recording
-        evidence read or metadata lookup fails.
+        A trace whose PostgreSQL sibling rows exceed the per-request bound is
+        served in strict mode, as the evidence read serves a trace over its
+        bound. Fails closed when the trace cannot be identified, or when the
+        recording evidence read or a lookup fails or runs past its statement
+        timeout.
         """
         from django.db.utils import ProgrammingError
 
         from model_hub.utils.eval_playground_span_context import (
             TRACE_SPAN_EVIDENCE_WALL_MS,
         )
-        from simulate.utils.recording_visibility import EVERY_URL_KEYS
+        from simulate.utils.recording_visibility import (
+            EVERY_URL_KEYS,
+            _bounded_lookup,
+        )
         from tracer.services import simulation_recordings
         from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2.query_builders.trace_detail import (
@@ -4994,13 +4999,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if not resolved_trace_id:
             with simulation_recordings.recording_lookups():
                 try:
-                    pg_trace_id = (
-                        ObservationSpan.no_workspace_objects.filter(
-                            id=observation_span_id, project_id=project_id
+                    with _bounded_lookup():
+                        pg_trace_id = (
+                            ObservationSpan.no_workspace_objects.filter(
+                                id=observation_span_id, project_id=project_id
+                            )
+                            .values_list("trace_id", flat=True)
+                            .first()
                         )
-                        .values_list("trace_id", flat=True)
-                        .first()
-                    )
                 except ProgrammingError:
                     pg_trace_id = None
             if pg_trace_id is not None and str(pg_trace_id) != self._ZERO_UUID:
@@ -5026,19 +5032,21 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             row_cap = self._EVAL_DETAIL_PG_SPAN_CAP
             with simulation_recordings.recording_lookups():
                 try:
-                    pg_span_rows = list(
-                        ObservationSpan.no_workspace_objects.filter(
-                            project_id=project_uuid, trace_id=trace_uuid
-                        ).values_list(
-                            "span_attributes", "metadata", "resource_attributes"
-                        )[: row_cap + 1]
-                    )
+                    with _bounded_lookup():
+                        pg_span_rows = list(
+                            ObservationSpan.no_workspace_objects.filter(
+                                project_id=project_uuid, trace_id=trace_uuid
+                            ).values_list(
+                                "span_attributes", "metadata", "resource_attributes"
+                            )[: row_cap + 1]
+                        )
                 except ProgrammingError:
                     pg_span_rows = []
             if len(pg_span_rows) > row_cap:
-                raise simulation_recordings.TraceEvidenceUnavailable(
-                    "eval_detail_pg_span_cap_exceeded"
-                )
+                # Over the bound: strict mode, as read_trace_evidence serves
+                # a trace over its own bound (STRICT_OVER_BOUND).
+                scrubbed = simulation_recordings.strict_mode_payload(payload)
+                return _without_quoted_recordings(scrubbed, EVERY_URL_KEYS)
 
         evidence_key = simulation_recordings.trace_evidence_key(
             project_id, resolved_trace_id

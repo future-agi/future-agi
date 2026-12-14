@@ -418,10 +418,11 @@ def test_eval_details_gates_live_clickhouse_unserved_span_version(
     assert "then silence" in result["explanation"]
 
 
-def test_eval_details_fails_closed_when_pg_sibling_rows_exceed_cap(
+def test_eval_details_serves_strict_mode_when_pg_sibling_rows_exceed_cap(
     auth_client, eval_detail_context, monkeypatch
 ):
-    """Exceeding the bounded PostgreSQL sibling-span scan cap fails closed with 503."""
+    """Over the PostgreSQL sibling-span bound, the payload is served in strict
+    mode, as the evidence read serves a trace over its own bound."""
     from tracer.views.observation_span import ObservationSpanView
 
     project, config = eval_detail_context
@@ -446,6 +447,71 @@ def test_eval_details_fails_closed_when_pg_sibling_rows_exceed_cap(
         auth_client, config, span_id, ch_row, evidence_rows, monkeypatch
     )
 
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    dumped = json.dumps(result, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in dumped
+    assert "://" not in dumped
+    assert "recording_url" not in result["input_data"]
+    assert "audio_url" not in result["input_data"]
+    assert "then silence" in result["explanation"]
+    assert result["score"] == 1
+
+
+@pytest.mark.parametrize("with_trace_id", [True, False])
+def test_eval_details_timed_out_span_lookup_returns_sanitized_503(
+    auth_client, eval_detail_context, monkeypatch, with_trace_id
+):
+    """Both ObservationSpan reads (the trace_id fallback and the sibling scan)
+    run under the recording lookups' statement timeout; one that runs past it
+    is answered with the sanitized 503."""
+    from django.db import connection
+
+    from simulate.utils import recording_visibility
+
+    project, config = eval_detail_context
+    trace = Trace.objects.create(project=project, name="PG Slow Sibling Trace")
+    span_id = f"span-{uuid.uuid4().hex[:12]}"
+    # A stored span the trace_id fallback finds when it is not cut short, so
+    # only the timeout turns either read into a 503.
+    ObservationSpan.objects.create(
+        id=span_id,
+        project=project,
+        trace=trace,
+        name="Evaluated span",
+        observation_type="llm",
+        start_time=timezone.now() - timedelta(seconds=2),
+        end_time=timezone.now(),
+        span_attributes={},
+    )
+    ch_row = _eval_row(str(trace.id))
+    if not with_trace_id:
+        ch_row = {k: v for k, v in ch_row.items() if k != "trace_id"}
+    evidence_rows = {str(trace.id): [({}, {})]}
+
+    def slowed(sql):
+        if '"tracer_observation_span"' not in sql:
+            return False
+        sibling_scan = '"span_attributes"' in sql
+        # With a trace_id only the sibling scan runs; without one, slow the
+        # trace_id fallback alone.
+        return sibling_scan if with_trace_id else not sibling_scan
+
+    def outlast_the_timeout(execute, sql, params, many, context):
+        if slowed(sql):
+            sql = f"SELECT slow.* FROM ({sql}) AS slow, pg_sleep(5)"
+        return execute(sql, params, many, context)
+
+    monkeypatch.setattr(recording_visibility, "RECORDING_LOOKUP_TIMEOUT_MS", 300)
+    with connection.execute_wrapper(outlast_the_timeout):
+        response = _request_eval_detail(
+            auth_client, config, span_id, ch_row, evidence_rows, monkeypatch
+        )
+
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json().get("code") == "service_unavailable"
-    assert RECORDING_URL not in response.content.decode()
+    body = response.content.decode()
+    assert RECORDING_URL not in body
+    assert "://" not in body
+    assert "statement timeout" not in body
