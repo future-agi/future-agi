@@ -429,46 +429,25 @@ class TestKnowledgeBaseFileDelete:
         assert target.status == StatusType.DELETING.value
         assert keep.status == StatusType.COMPLETED.value
 
-    def test_delete_all_marks_every_file(
-        self, mocker, auth_client, organization, workspace
+    @pytest.mark.parametrize("with_exclusions", [False, True])
+    def test_delete_all_is_refused(
+        self, mocker, auth_client, organization, workspace, with_exclusions
     ):
         first = _file("all-1.txt")
         second = _file("all-2.txt")
         kb = _kb(organization, workspace, "delete-all-kb", files=[first, second])
-        mocker.patch(REMOVE_KB_FILES)
+        remove_kb_files = mocker.patch(REMOVE_KB_FILES)
+        payload = {"kb_id": str(kb.id), "delete_all": True}
+        if with_exclusions:
+            payload["excluded_file_ids"] = [str(second.id)]
 
-        response = auth_client.delete(
-            FILES_URL, {"kb_id": str(kb.id), "delete_all": True}, format="json"
-        )
+        response = auth_client.delete(FILES_URL, payload, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        remove_kb_files.assert_not_called()
         for file_obj in (first, second):
             file_obj.refresh_from_db()
-            assert file_obj.status == StatusType.DELETING.value
-
-    def test_delete_all_honours_excluded_file_ids(
-        self, mocker, auth_client, organization, workspace
-    ):
-        removed = _file("sweep-me.txt")
-        spared = _file("spare-me.txt")
-        kb = _kb(organization, workspace, "delete-except-kb", files=[removed, spared])
-        mocker.patch(REMOVE_KB_FILES)
-
-        response = auth_client.delete(
-            FILES_URL,
-            {
-                "kb_id": str(kb.id),
-                "delete_all": True,
-                "excluded_file_ids": [str(spared.id)],
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        removed.refresh_from_db()
-        spared.refresh_from_db()
-        assert removed.status == StatusType.DELETING.value
-        assert spared.status == StatusType.COMPLETED.value
+            assert file_obj.status == StatusType.COMPLETED.value
 
     def test_unknown_file_name_is_rejected(
         self, mocker, auth_client, organization, workspace
