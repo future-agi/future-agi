@@ -2849,6 +2849,14 @@ class RetrieveRunPromptColumnConfigView(APIView):
         try:
             # Get the column and verify it's a run prompt column
             column_id = request.query_params.get("column_id")
+            # A missing or malformed id must be a 400, not a database error
+            # caught below and returned as a 500.
+            try:
+                column_id = uuid.UUID(str(column_id)) if column_id else None
+            except ValueError:
+                column_id = None
+            if column_id is None:
+                return self._gm.bad_request("column_id must be a valid UUID.")
             column = _request_column_queryset(request).filter(id=column_id).first()
             if not column:
                 return self._gm.not_found(
