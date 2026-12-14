@@ -40,7 +40,6 @@ def update_member_role(
     workspace_id: Optional[UUID] = None,
     workspace_access: Optional[list[dict]] = None,
     workspace_access_provided: bool = False,
-    require_active_membership: bool = False,
 ) -> dict[str, Any]:
     """Apply an org-level and/or workspace-level role update for a target user.
 
@@ -99,10 +98,6 @@ def update_member_role(
             target_membership=target_membership,
             lock_invites=org_level is not None,
         )
-        # The Members page can edit a pending invitation. A workspace grant
-        # to an existing member needs an active row even if an invite exists.
-        if require_active_membership and not target_membership.is_active:
-            raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
 
         actor_membership = get_org_membership(actor, organization=organization)
         actor_level = actor_membership.level_or_legacy if actor_membership else 0
