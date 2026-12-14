@@ -10,7 +10,8 @@ from typing import cast
 
 import structlog
 from django.conf import settings
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
@@ -288,35 +289,250 @@ def _span_ids_in_other_projects(span_ids, project_id):
     )
 
 
+# Columns a migrated observation row never takes from the row it replaces.
+_MIGRATION_SKIPPED_COLUMNS = frozenset({"id", "updated_at", "deleted", "deleted_at"})
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or value == "" or value == [] or value == {}
+
+
+def _merged_tags(kept: object, legacy: object) -> list:
+    """*kept*'s tags, then each tag of *legacy* it does not hold yet."""
+    merged = list(kept) if isinstance(kept, list) else []
+    for tag in legacy if isinstance(legacy, list) else []:
+        if tag not in merged:
+            merged.append(tag)
+    return merged
+
+
+def _without_raw_lineage(metadata: object) -> object:
+    """*metadata* without the connector's upstream link, which names the
+    pre-redaction observation id, marked as the transformer marks a redacted
+    observation (``redacted_source_identity``). Other metadata is unchanged."""
+    if not isinstance(metadata, dict) or "fi.external.langfuse" not in metadata:
+        return metadata
+    cleaned = {k: v for k, v in metadata.items() if k != "fi.external.langfuse"}
+    cleaned["fi.external.langfuse.status"] = "redacted_source_identity"
+    return cleaned
+
+
+def _carry_legacy_columns(legacy: ObservationSpan, new_id: str, project_id) -> bool:
+    """Make the row *new_id* of *project_id* hold the data of *legacy*.
+
+    A missing row is created as a copy of *legacy* with every column, its
+    ``created_at`` included. A row that already exists keeps its values; each
+    column it left empty or at its default takes *legacy*'s value, the tags of
+    both are merged, and the earlier ``created_at`` is kept. Returns False, and
+    changes nothing, when *new_id* is stored under another project.
+    """
+    rows: models.QuerySet[ObservationSpan] = models.QuerySet(
+        model=ObservationSpan, using="default"
+    )
+    target = rows.filter(id=new_id).first()
+    fields = [
+        f
+        for f in ObservationSpan._meta.concrete_fields
+        if f.attname not in _MIGRATION_SKIPPED_COLUMNS
+    ]
+    columns = [f.attname for f in fields]
+    if target is None:
+        clone = ObservationSpan(
+            id=new_id, **{name: getattr(legacy, name) for name in columns}
+        )
+        clone.metadata = _without_raw_lineage(legacy.metadata)
+        rows.bulk_create([clone])
+        # auto_now_add stamps the insert time; keep the legacy row's.
+        rows.filter(id=new_id).update(created_at=legacy.created_at)
+        return True
+    if str(target.project_id) != str(project_id):
+        return False
+    updates: dict[str, object] = {}
+    for field in fields:
+        name = field.attname
+        kept, old = getattr(target, name), getattr(legacy, name)
+        default = field.get_default() if field.has_default() else None
+        if name == "created_at":
+            if old is not None and (kept is None or old < kept):
+                updates[name] = old
+        elif name == "tags":
+            merged = _merged_tags(kept, old)
+            if merged != (kept or []):
+                updates[name] = merged
+        elif name == "metadata":
+            old = _without_raw_lineage(old)
+            if _is_empty(kept) and not _is_empty(old):
+                updates[name] = old
+        elif (_is_empty(kept) or kept == default) and not (
+            _is_empty(old) or old == default
+        ):
+            # The row left this column empty or at its default; the legacy
+            # row holds a value for it.
+            updates[name] = old
+    if updates:
+        rows.filter(id=new_id).update(**updates)
+    return True
+
+
+def _repoint_related_rows(legacy_id: str, new_id: str) -> None:
+    """Move every row that references observation *legacy_id* to *new_id*.
+
+    A row that would break a unique rule the *new_id* row already fills (for
+    example a second score with the same label, annotator and queue item) is
+    moved soft-deleted, so it is kept and the live row stays the only one. A
+    row whose rule ignores soft deletion is a duplicate of a row *new_id*
+    already has and is removed. Each attempt runs in its own savepoint, so a
+    conflict never aborts the enclosing transaction.
+    """
+    for rel in ObservationSpan._meta.related_objects:
+        attname = getattr(rel.field, "attname", None)
+        if rel.many_to_many or not attname:
+            continue
+        related_model = cast(type[models.Model], rel.related_model)
+        rows: models.QuerySet[models.Model] = models.QuerySet(
+            model=related_model, using="default"
+        )
+        linked = rows.filter(**{attname: legacy_id})
+        try:
+            with transaction.atomic(using="default"):
+                linked.update(**{attname: new_id})
+            continue
+        except IntegrityError:
+            pass
+        names = {f.attname for f in related_model._meta.concrete_fields}
+        soft_delete: dict[str, object] = {}
+        if "deleted" in names:
+            soft_delete["deleted"] = True
+            if "deleted_at" in names:
+                soft_delete["deleted_at"] = timezone.now()
+        for pk in list(linked.values_list("pk", flat=True)):
+            row = rows.filter(pk=pk)
+            attempts: list[dict[str, object]] = [{attname: new_id}]
+            if soft_delete:
+                attempts.append({attname: new_id, **soft_delete})
+            for values in attempts:
+                try:
+                    with transaction.atomic(using="default"):
+                        row.update(**values)
+                    break
+                except IntegrityError:
+                    continue
+            else:
+                row.delete()
+                logger.warning(
+                    "langfuse_legacy_span_link_conflict",
+                    model=related_model._meta.label,
+                    outcome="removed_duplicate",
+                )
+                continue
+            if "deleted" in values:
+                logger.warning(
+                    "langfuse_legacy_span_link_conflict",
+                    model=related_model._meta.label,
+                    outcome="moved_soft_deleted",
+                )
+
+
 def _migrate_legacy_observation_span(
     legacy_id: str,
     new_id: str,
-    project_id: str,
+    project_id,
     trace: Trace,
-) -> None:
-    """Replace a pre-redaction observation row in the same project and trace
-    with *new_id*, moving child links and dependent FKs before removing it."""
-    legacy_qs = ObservationSpan.no_workspace_objects.using("default").filter(
-        id=legacy_id,
-        project_id=project_id,
-        trace=trace,
+) -> bool:
+    """Replace a pre-redaction observation row of *project_id* and *trace* with
+    the row *new_id*, without losing its data.
+
+    The row's columns go to *new_id* (``_carry_legacy_columns``), its children
+    and every row that references it are moved (``_repoint_related_rows``),
+    and only then is the pre-redaction row, which holds the raw id, deleted.
+    Returns whether a row was migrated.
+    """
+    legacy = (
+        ObservationSpan.no_workspace_objects.using("default")
+        .filter(id=legacy_id, project_id=project_id, trace=trace)
+        .first()
     )
-    if not legacy_qs.exists():
-        return
+    if legacy is None:
+        return False
+    if not _carry_legacy_columns(legacy, new_id, project_id):
+        return False
     ObservationSpan.no_workspace_objects.using("default").filter(
         project_id=project_id,
         trace=trace,
         parent_span_id=legacy_id,
     ).update(parent_span_id=new_id)
-    for rel in ObservationSpan._meta.related_objects:
-        attname = getattr(rel.field, "attname", None)
-        if not attname:
+    _repoint_related_rows(legacy_id, new_id)
+    ObservationSpan.no_workspace_objects.using("default").filter(
+        id=legacy_id, project_id=project_id
+    ).delete()
+    return True
+
+
+def backfill_legacy_observation_ids(
+    project, *, dry_run: bool = False, batch_size: int = 500
+) -> dict[str, int]:
+    """Migrate the observation rows of *project* stored before id redaction
+    was turned on, whose trace is never sent again.
+
+    Covers traces the Langfuse paths wrote (those with their synthetic root
+    span). Each observation id that redaction would now change
+    (``redact_span_id``, keyed mode) is migrated as a replay does
+    (``_migrate_legacy_observation_span``), one trace per transaction. A trace
+    whose ids would collide after redaction is skipped, and so is an id whose
+    redacted form is stored under another project. Running it again changes
+    nothing. Returns counts only, never ids.
+    """
+    counts = {
+        "traces_scanned": 0,
+        "traces_skipped_ambiguous": 0,
+        "spans_skipped_other_project": 0,
+        "spans_to_migrate": 0,
+        "spans_migrated": 0,
+    }
+    if not settings.ID_TOKEN_SECRET:
+        return counts
+    traces = (
+        Trace.no_workspace_objects.using("default")
+        .filter(project_id=project.pk, external_id__isnull=False)
+        .order_by("id")
+    )
+    for trace in traces.iterator(chunk_size=batch_size):
+        root_id = _root_span_id(str(trace.external_id))
+        span_ids = list(
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(project_id=project.pk, trace=trace)
+            .values_list("id", flat=True)
+        )
+        if root_id not in span_ids:
             continue
-        related_model = cast(type[models.Model], rel.related_model)
-        models.QuerySet(model=related_model, using="default").filter(
-            **{attname: legacy_id}
-        ).update(**{attname: new_id})
-    legacy_qs.delete()
+        counts["traces_scanned"] += 1
+        changed: dict[str, str] = {}
+        for span_id in span_ids:
+            if span_id == root_id:
+                continue
+            redacted = str(redact_span_id(span_id, project.pk))
+            if redacted != span_id:
+                changed[span_id] = redacted
+        if not changed:
+            continue
+        if len(set(changed.values())) != len(changed):
+            counts["traces_skipped_ambiguous"] += 1
+            continue
+        in_use = _span_ids_in_other_projects(list(changed.values()), project.pk)
+        counts["spans_skipped_other_project"] += sum(
+            1 for v in changed.values() if v in in_use
+        )
+        changed = {k: v for k, v in changed.items() if v not in in_use}
+        counts["spans_to_migrate"] += len(changed)
+        if dry_run or not changed:
+            continue
+        with transaction.atomic(using="default"):
+            for legacy_id, new_id in changed.items():
+                if _migrate_legacy_observation_span(
+                    legacy_id, new_id, project.pk, trace
+                ):
+                    counts["spans_migrated"] += 1
+    return counts
 
 
 def upsert_langfuse_trace(
@@ -537,6 +753,14 @@ def upsert_langfuse_trace(
             # appears under another project after the check above, the
             # insert fails and the transaction rolls back; that row is never
             # updated.
+            # A row stored before redaction was turned on moves to its
+            # redacted id first, with all its data, so the upsert below only
+            # replaces the columns this payload carries.
+            legacy_id = legacy_obs_ids.get(str(obs_id))
+            if legacy_id is not None and legacy_id != str(obs_id):
+                _migrate_legacy_observation_span(
+                    legacy_id, str(obs_id), project_id, trace
+                )
             ObservationSpan.no_workspace_objects.update_or_create(
                 id=obs_id,
                 project_id=project_id,
@@ -547,11 +771,6 @@ def upsert_langfuse_trace(
                     **obs_data,
                 },
             )
-            legacy_id = legacy_obs_ids.get(str(obs_id))
-            if legacy_id is not None and legacy_id != str(obs_id):
-                _migrate_legacy_observation_span(
-                    legacy_id, str(obs_id), project_id, trace
-                )
             spans_count += 1
 
         # Now compute root span timing from ALL existing observation spans

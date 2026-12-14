@@ -9,16 +9,24 @@ import base64
 import json
 import re
 import uuid
+from datetime import timedelta
+from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from django.db import OperationalError
+from django.core.management import CommandError, call_command
+from django.db import OperationalError, models
 from django.test import override_settings
+from django.utils import timezone
 from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
 from model_hub.models.ai_model import AIModel
+from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.choices import AnnotationTypeChoices
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.score import Score
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -1039,6 +1047,211 @@ def test_off_to_on_replay_migrates_legacy_observation_and_attaches_early_score(
         "trace-legacy-score": keyed_parent,
         "score-early": keyed_parent,
     }
+
+
+def _legacy_rows(monkeypatch, api_client, organization, workspace):
+    """A trace stored with redaction off, whose generation id is ``EMAIL`` and
+    whose child span points at it; then redaction is turned on. Returns the
+    project, the client and the events, to send again."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-legacy", EMAIL)
+    events.append(
+        {
+            "id": "child-event",
+            "type": "span-create",
+            "body": {
+                "id": "obs-child",
+                "traceId": "trace-legacy",
+                "parentObservationId": EMAIL,
+                "name": "child",
+            },
+        }
+    )
+    response = _post(client, events)
+    assert response.status_code == 207, response.content
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+    return project, client, events
+
+
+# Columns no Langfuse payload carries: set on the stored row by users, evals
+# or other writers, and kept when the row moves to its redacted id.
+_LEGACY_ONLY_COLUMNS = {
+    "tags": ["vip", "reviewed"],
+    "span_events": [{"name": "retry"}],
+    "resource_attributes": {"service.name": "support-bot"},
+    "input_images": ["https://example.test/a.png"],
+    "eval_input": ["checked"],
+    "eval_status": "Completed",
+    "status_message": "kept",
+    "operation_name": "chat",
+}
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_keeps_columns_the_payload_does_not_carry(
+    monkeypatch, api_client, organization, workspace
+):
+    """The migrated row keeps the legacy row's columns and its created_at."""
+    project, client, events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    org_user_id = uuid.uuid4()
+    created_at = timezone.now() - timedelta(days=30)
+    ObservationSpan.no_workspace_objects.filter(id=EMAIL).update(
+        org_user_id=org_user_id, created_at=created_at, **_LEGACY_ONLY_COLUMNS
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    keyed = expected_id_token(project, EMAIL)
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    for column, value in _LEGACY_ONLY_COLUMNS.items():
+        assert getattr(span, column) == value, column
+    assert span.org_user_id == org_user_id
+    assert span.created_at == created_at
+    assert span.input == [{"role": "user", "content": f"My email is {TOKEN}"}]
+    child = ObservationSpan.no_workspace_objects.get(id="obs-child")
+    assert child.parent_span_id == keyed
+
+
+def _queue_scores(project, organization, workspace, user, spans):
+    """For each of *spans*, a queue item of one queue and a score with the same
+    label, annotator and queue item (the first span's item)."""
+    queue = AnnotationQueue.objects.create(
+        name="Queue", organization=organization, workspace=workspace
+    )
+    label = AnnotationsLabels.objects.create(
+        name="Quality",
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=organization,
+        workspace=workspace,
+        project=project,
+    )
+    items = [
+        QueueItem.objects.create(
+            queue=queue,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+        )
+        for span in spans
+    ]
+    scores = [
+        Score.objects.create(
+            source_type="observation_span",
+            observation_span=span,
+            label=label,
+            value={"rating": rating},
+            score_source="HUMAN",
+            annotator=user,
+            queue_item=items[0],
+            organization=organization,
+            workspace=workspace,
+        )
+        for rating, span in enumerate(spans, start=1)
+    ]
+    return items, scores
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_moves_conflicting_links_without_failing(
+    monkeypatch, api_client, organization, workspace, user
+):
+    """A raw-id row and its token row both holding the same score and queue
+    entry: the replay succeeds, and the legacy links move soft-deleted."""
+    project, client, events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    keyed = expected_id_token(project, EMAIL)
+    legacy = ObservationSpan.no_workspace_objects.get(id=EMAIL)
+    legacy.tags = ["legacy-tag"]
+    legacy.save(update_fields=["tags"])
+    token_row = ObservationSpan.no_workspace_objects.create(
+        id=keyed,
+        project=project,
+        trace=legacy.trace,
+        name="token-row",
+        observation_type=legacy.observation_type,
+        tags=["token-tag"],
+    )
+    items, scores = _queue_scores(
+        project, organization, workspace, user, [token_row, legacy]
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    assert span.tags == ["token-tag", "legacy-tag"]
+    for model, rows in ((QueueItem, items), (Score, scores)):
+        stored = models.QuerySet(model=model).filter(pk__in=[r.pk for r in rows])
+        assert {r.observation_span_id for r in stored} == {keyed}, model
+        assert sorted(r.deleted for r in stored) == [False, True], model
+    live = Score.objects.get(pk=scores[0].pk)
+    assert live.value == {"rating": 1}
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_backfill_command_migrates_rows_never_replayed(
+    monkeypatch, api_client, organization, workspace
+):
+    """The command moves raw-id rows no replay reaches, keeping their data, and
+    a second run changes nothing."""
+    project, _client_, _events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    # A connector-synced row also names its raw id in its upstream link.
+    lineage = {"observation_id": EMAIL, "url": f"https://lf.example.test/{EMAIL}"}
+    ObservationSpan.no_workspace_objects.filter(id=EMAIL).update(
+        tags=["vip"], metadata={"note": "kept", "fi.external.langfuse": lineage}
+    )
+    keyed = expected_id_token(project, EMAIL)
+    command = "backfill_redacted_langfuse_span_ids"
+
+    dry = StringIO()
+    call_command(command, "--project-id", str(project.pk), "--dry-run", stdout=dry)
+    assert "spans_to_migrate=1" in dry.getvalue()
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+
+    out = StringIO()
+    call_command(command, "--project-id", str(project.pk), stdout=out)
+
+    assert "spans_migrated=1" in out.getvalue()
+    assert EMAIL not in out.getvalue()
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    assert span.tags == ["vip"]
+    assert span.name == "llm-call"
+    assert span.metadata == {
+        "note": "kept",
+        "fi.external.langfuse.status": "redacted_source_identity",
+    }
+    child = ObservationSpan.no_workspace_objects.get(id="obs-child")
+    assert child.parent_span_id == keyed
+    (trace,) = Trace.no_workspace_objects.filter(project=project)
+    scores = {s.eval_id: s.observation_span_id for s in _stored_scores([trace])}
+    assert scores == {"trace-legacy-score": keyed}
+
+    again = StringIO()
+    call_command(command, "--project-id", str(project.pk), stdout=again)
+    assert "spans_to_migrate=0" in again.getvalue()
+    assert "spans_migrated=0" in again.getvalue()
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_backfill_command_needs_the_id_token_secret():
+    with pytest.raises(CommandError):
+        call_command("backfill_redacted_langfuse_span_ids", "--dry-run")
 
 
 @pytest.mark.parametrize("redact", [True, False])
