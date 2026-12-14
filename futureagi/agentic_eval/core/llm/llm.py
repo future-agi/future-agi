@@ -25,6 +25,8 @@ from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
+    ProviderRequestRefusalError,
+    extract_provider_refusal,
     is_blank,
     require_choice,
 )
@@ -2422,12 +2424,29 @@ class LLM:
                         response_length=len(content) if content else 0,
                     )
                     return content if content is not None else ""
-            except EmptyCompletionError:
+            except (EmptyCompletionError, ProviderRequestRefusalError):
                 raise
             except ImportError:
                 if managed_transport:
                     raise
             except Exception as e:
+                if vertex_token_exchange_error(e) is None:
+                    refusal = extract_provider_refusal(e)
+                    if refusal is not None and (
+                        managed_transport or refusal[0] in (400, 422)
+                    ):
+                        status_code, sanitized_msg = refusal
+                        logger.warning(
+                            "llm_gateway_request_refused",
+                            model=self.model_name,
+                            provider=provider,
+                            status_code=status_code,
+                            error=sanitized_msg,
+                            error_type=type(e).__name__,
+                        )
+                        raise ProviderRequestRefusalError(
+                            sanitized_msg, status_code=status_code
+                        ) from e
                 if managed_transport:
                     raise
                 logger.debug(f"Gateway call failed, falling back to litellm: {str(e)}")
@@ -2563,9 +2582,30 @@ class LLM:
                 response_length=len(content) if content else 0,
             )
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except (EmptyCompletionError, ProviderRequestRefusalError):
             raise
         except Exception as e:
+            # A failed Vertex token exchange never shows the token
+            # endpoint's response body.
+            token_exchange_msg = vertex_token_exchange_error(e)
+            if token_exchange_msg is None and not isinstance(
+                e, CustomModelCredentialError
+            ):
+                refusal = extract_provider_refusal(e)
+                if refusal is not None:
+                    status_code, sanitized_msg = refusal
+                    logger.warning(
+                        "llm_call_refused",
+                        model=self.model_name,
+                        provider=provider,
+                        status_code=status_code,
+                        error=sanitized_msg,
+                        error_type=type(e).__name__,
+                    )
+                    raise ProviderRequestRefusalError(
+                        sanitized_msg, status_code=status_code
+                    ) from e
+
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.
@@ -2589,7 +2629,5 @@ class LLM:
                 error_type=type(current).__name__,
                 exc_info=True,
             )
-            # A failed Vertex token exchange never shows the token
-            # endpoint's response body.
-            user_msg = vertex_token_exchange_error(e) or root_msg
+            user_msg = token_exchange_msg or root_msg
             raise ValueError(f"LLM call failed ({self.model_name}): {user_msg}") from e

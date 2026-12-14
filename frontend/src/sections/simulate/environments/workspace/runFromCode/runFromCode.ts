@@ -5,7 +5,13 @@
   here is real.
 */
 
-export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId =
+  | "cli"
+  | "python"
+  | "node"
+  | "mcp"
+  | "improve"
+  | "rl_train";
 
 export interface RunFromCodeStep {
   title: string;
@@ -60,6 +66,7 @@ export type RunFromCodeTab = TabBase &
         steps: (input: RunFromCodeInput) => RunFromCodeStep[];
       }
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
+    | { kind: "rl_access" }
   );
 
 // Concrete published client versions that carry `client.simulation.environments.run`,
@@ -101,7 +108,7 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   improveIntro: "The same Epoch as on the Epochs tab.",
   askAgent: "Ask your coding agent",
   mcpNote:
-    "Results, failures and Epochs from your coding agent. Connect it once in",
+    "Results, failures, Epochs, and RL training tools (create_rl_run, list_rl_run_episodes) from your coding agent. Connect it once in",
   mcpLink: "Settings → MCP Server",
 });
 
@@ -330,7 +337,108 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     intro: RUN_FROM_CODE_COPY.improveIntro,
     steps: improveSteps,
   },
+  {
+    id: "rl_train",
+    label: "Train externally",
+    kind: "rl_access",
+  },
 ]);
+
+export function openRewardExample({
+  baseUrl,
+  envName,
+}: {
+  baseUrl: string;
+  envName: string;
+}): string {
+  const trimmedBase = baseUrl.replace(/\/+$/, "");
+  return `import json
+import os
+import time
+import requests
+
+BASE = "${trimmedBase}"
+ENV_NAME = "${envName}"
+AUTH = {
+    "X-Api-Key": os.environ["FI_RL_API_KEY"],
+    "X-Secret-Key": os.environ["FI_RL_SECRET_KEY"],
+}
+
+
+def parse_sse(response: requests.Response) -> dict[str, str]:
+    events: dict[str, str] = {}
+    event_name = ""
+    for line in response.text.splitlines():
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:") and event_name:
+            events[event_name] = line[5:].strip()
+    return events
+
+
+# 1. Open a session (SSE returns task_id as the session ID)
+open_resp = requests.post(
+    f"{BASE}/create_session",
+    headers={**AUTH, "X-Deployment": ENV_NAME, "Accept": "text/event-stream"},
+    timeout=30,
+)
+open_resp.raise_for_status()
+session_id = parse_sse(open_resp)["task_id"]
+SESSION_HEADERS = {**AUTH, "X-Deployment": ENV_NAME, "X-Session-ID": session_id}
+
+try:
+    # 2. List train-split tasks (test split is refused)
+    tasks_resp = requests.post(
+        f"{BASE}/tasks",
+        json={"split": "train"},
+        headers=SESSION_HEADERS,
+        timeout=30,
+    )
+    tasks_resp.raise_for_status()
+    print("train tasks:", tasks_resp.json()["tasks"])
+
+    # 3. Start an episode on train task 0 (retry while sandbox is starting)
+    for _ in range(10):
+        created = requests.post(
+            f"{BASE}/create",
+            json={"split": "train", "index": 0},
+            headers=SESSION_HEADERS,
+            timeout=60,
+        )
+        if created.status_code == 503 and created.headers.get("X-Backend-State") == "starting":
+            time.sleep(2)
+            continue
+        created.raise_for_status()
+        break
+
+    # 4. Inspect tools and call a tool (SSE end event carries output.reward)
+    tools = requests.get(f"{BASE}/task_tools", headers=SESSION_HEADERS, timeout=30).json()
+    terminal_tool = tools["terminal_tool"]["name"]
+    end_resp = requests.post(
+        f"{BASE}/call",
+        json={"name": terminal_tool, "input": {}},
+        headers={**SESSION_HEADERS, "Accept": "text/event-stream"},
+        timeout=60,
+    )
+    end_resp.raise_for_status()
+    end_event = json.loads(parse_sse(end_resp)["end"])
+    print("reward:", end_event["output"]["reward"])
+finally:
+    # 5. Release the episode and close the session
+    requests.post(f"{BASE}/delete", headers=SESSION_HEADERS, timeout=30)
+    requests.post(f"{BASE}/delete_session", headers=SESSION_HEADERS, timeout=30)`;
+}
+
+export function rlAccessLookupCommand({
+  apiUrl,
+  envId,
+}: {
+  apiUrl: string;
+  envId: string;
+}): string {
+  const origin = apiUrl.replace(/\/+$/, "");
+  return `curl -sS -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" "${origin}/simulate/api/rl-access/${envId}/"`;
+}
 
 export const visibleTabs = (epochs: boolean): RunFromCodeTab[] =>
   RUN_FROM_CODE_TABS.filter((tab) => !tab.epoch || epochs);
