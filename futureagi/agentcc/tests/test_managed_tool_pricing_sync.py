@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from agentcc.services.managed_tool_pricing import (
     BYO_EXECUTION_FEE_MICROS,
     DEFAULT_MANAGED_TOOL_MARKUP_BPS,
@@ -89,6 +91,9 @@ def test_byo_and_managed_execution_fees_and_exa_zero_markup_rating():
     assert exa_paid["total_billed_micros"] == 5500
 
 
+# The activity wrapper closes stale DB connections first, so it needs DB access
+# whenever an earlier test on the same worker left a connection open.
+@pytest.mark.django_db
 def test_managed_tool_pricing_schedule_and_sync_activity():
     schedule_ids = {s.schedule_id for s in ALL_SCHEDULES}
     assert "agentcc-managed-tool-pricing-sync" in schedule_ids
