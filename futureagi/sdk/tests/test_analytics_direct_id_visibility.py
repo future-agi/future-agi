@@ -186,6 +186,7 @@ def _attach_non_user_job(kind, organization, workspace, run_test, execution):
             workspace=workspace,
             version_number=1,
             description="Base version",
+            commit_message="",
         )
         fix_run = AgentFixRun.objects.create(
             organization=organization,
