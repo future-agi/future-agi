@@ -5190,6 +5190,130 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Observation span fields could not be loaded")
 
+    _EVAL_DETAIL_PG_SPAN_CAP = 5000
+    _ZERO_UUID = "00000000-0000-0000-0000-000000000000"
+
+    def _gate_eval_detail_payload(
+        self,
+        payload,
+        *,
+        observation_span_id,
+        project_id,
+        trace_id,
+    ):
+        """Apply trace recording rules over every stored row of the span's trace.
+
+        A trace whose PostgreSQL sibling rows exceed the per-request bound is
+        served in strict mode, as the evidence read serves a trace over its
+        bound. Fails closed when the trace cannot be identified, or when the
+        recording evidence read or a lookup fails or runs past its statement
+        timeout.
+        """
+        from django.db.utils import ProgrammingError
+
+        from model_hub.utils.eval_playground_span_context import (
+            TRACE_SPAN_EVIDENCE_WALL_MS,
+        )
+        from simulate.utils.recording_visibility import (
+            EVERY_URL_KEYS,
+            _bounded_lookup,
+        )
+        from tracer.services import simulation_recordings
+        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _without_quoted_recordings,
+        )
+
+        resolved_trace_id = (
+            str(trace_id) if trace_id and str(trace_id) != self._ZERO_UUID else None
+        )
+        if not resolved_trace_id:
+            with simulation_recordings.recording_lookups():
+                try:
+                    with _bounded_lookup():
+                        pg_trace_id = (
+                            ObservationSpan.no_workspace_objects.filter(
+                                id=observation_span_id, project_id=project_id
+                            )
+                            .values_list("trace_id", flat=True)
+                            .first()
+                        )
+                except ProgrammingError:
+                    pg_trace_id = None
+            if pg_trace_id is not None and str(pg_trace_id) != self._ZERO_UUID:
+                resolved_trace_id = str(pg_trace_id)
+        if not resolved_trace_id:
+            raise simulation_recordings.TraceEvidenceUnavailable(
+                "eval_detail_trace_id_missing"
+            )
+
+        organization = simulation_recordings.request_organization(self.request)
+        memo = simulation_recordings.request_recording_memo(self.request)
+        trace_metadata = simulation_recordings.trace_row_metadata(
+            resolved_trace_id, project_id
+        )
+        pg_span_rows = []
+        try:
+            trace_uuid = uuid.UUID(str(resolved_trace_id))
+            project_uuid = uuid.UUID(str(project_id))
+        except (TypeError, ValueError):
+            trace_uuid = None
+            project_uuid = None
+        if trace_uuid is not None and project_uuid is not None:
+            row_cap = self._EVAL_DETAIL_PG_SPAN_CAP
+            with simulation_recordings.recording_lookups():
+                try:
+                    with _bounded_lookup():
+                        pg_span_rows = list(
+                            ObservationSpan.no_workspace_objects.filter(
+                                project_id=project_uuid, trace_id=trace_uuid
+                            ).values_list(
+                                "span_attributes", "metadata", "resource_attributes"
+                            )[: row_cap + 1]
+                        )
+                except ProgrammingError:
+                    pg_span_rows = []
+            if len(pg_span_rows) > row_cap:
+                # Over the bound: strict mode, as read_trace_evidence serves
+                # a trace over its own bound (STRICT_OVER_BOUND).
+                scrubbed = simulation_recordings.strict_mode_payload(payload)
+                return _without_quoted_recordings(scrubbed, EVERY_URL_KEYS)
+
+        evidence_key = simulation_recordings.trace_evidence_key(
+            project_id, resolved_trace_id
+        )
+        evidence = simulation_recordings.read_trace_evidence(
+            [evidence_key],
+            execute=simulation_recordings.evidence_execute,
+            deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+            memo=memo,
+        )
+        gate_attrs: list[dict[str, Any]] = [{}]
+        gate_keys: list[Any] = [evidence_key]
+        gate_meta: list[Any] = [trace_metadata]
+        gate_resources: list[dict[str, Any] | None] = [None]
+        for attrs, meta, resources in pg_span_rows:
+            gate_attrs.append(attrs if isinstance(attrs, dict) else {})
+            gate_keys.append(evidence_key)
+            gate_meta.append(meta)
+            gate_resources.append(
+                simulation_recordings.recording_resource_marks(resources)
+            )
+        gate = simulation_recordings.TracePageRecordingGate(
+            organization,
+            gate_attrs,
+            gate_keys,
+            span_metadata=gate_meta,
+            span_resources=gate_resources,
+            evidence=evidence,
+            memo=memo,
+        )
+        if not gate.withholds_trace(evidence_key):
+            return payload
+
+        scrubbed = simulation_recordings.strict_mode_payload(payload)
+        return _without_quoted_recordings(scrubbed, EVERY_URL_KEYS)
+
     def _get_evaluation_details_clickhouse(
         self,
         observation_span_id,
@@ -5219,13 +5343,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         # Handle error case — consistent with retrieve() and _retrieve_clickhouse()
         if row.get("error") or row.get("output_str") == "ERROR":
+            payload = {
+                **localization,
+                "score": None,
+                "explanation": row.get("error_message"),
+                "error": True,
+            }
             return self._gm.success_response(
-                {
-                    **localization,
-                    "score": None,
-                    "explanation": row.get("error_message"),
-                    "error": True,
-                }
+                self._gate_eval_detail_payload(
+                    payload,
+                    observation_span_id=observation_span_id,
+                    project_id=project_id,
+                    trace_id=row.get("trace_id"),
+                )
             )
 
         evaluation_result = (
@@ -5243,12 +5373,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             else row.get("error_message")
         )
 
+        payload = {
+            **localization,
+            "score": evaluation_result,
+            "explanation": evaluation_explanation,
+        }
         return self._gm.success_response(
-            {
-                **localization,
-                "score": evaluation_result,
-                "explanation": evaluation_explanation,
-            }
+            self._gate_eval_detail_payload(
+                payload,
+                observation_span_id=observation_span_id,
+                project_id=project_id,
+                trace_id=row.get("trace_id"),
+            )
         )
 
     @staticmethod
@@ -5351,7 +5487,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
 
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            from tracer.services import simulation_recordings
+
+            if is_clickhouse_api_read_unavailable_error(exc) or isinstance(
+                exc,
+                (
+                    simulation_recordings.TraceEvidenceUnavailable,
+                    simulation_recordings.RecordingLookupUnavailable,
+                ),
+            ):
                 logger.warning(
                     "evaluation_detail_query_unavailable",
                     span_id=str(observation_span_id or ""),
