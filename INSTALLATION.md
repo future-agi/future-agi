@@ -78,7 +78,7 @@ branch other than `main`, add `--from-source`; see
    [deployment telemetry](#telemetry-and-outbound-connections) sends and how
    to opt out.
 
-The first boot sets up the databases and takes a few minutes (on a slow or busy
+The first boot sets up the databases and typically takes 10–15 minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
 <http://localhost:3000> meanwhile shows a **Future AGI is starting** page with the
 current phase, and the API answers `503` with
@@ -1067,6 +1067,11 @@ JSON file, set `GOOGLE_APPLICATION_CREDENTIALS` to its absolute host path:
 Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
+
+Vertex AI credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN`
+together with `GCP_PROJECT_ID` and `GCP_LOCATION`) are also required if you use
+synthetic data generation. Without Vertex AI configured, synthetic dataset
+generation requests will fail with a missing provider credentials error.
 
 For an operator-configured Vertex provider on an official Google endpoint, you
 can omit `api_key`. With no explicit provider credentials, the gateway uses the

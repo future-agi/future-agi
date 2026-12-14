@@ -292,7 +292,10 @@ from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import SimulationCallType
 from simulate.selectors.runs import user_executions
-from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+from simulate.services.branch_deviation_analyzer import (
+    BranchDeviationAnalyzer,
+    serialize_branch_analysis,
+)
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
     is_harness_run_test,
@@ -3284,18 +3287,14 @@ class TestExecutor:
                             logger.error(f"Error creating transcript record: {str(e)}")
                             traceback.print_exc()
 
-                # Perform branch analysis on the committed transcript
+                # Perform branch analysis on the committed transcript; store it
+                # with the input fingerprint so later graph or transcript edits
+                # trigger a recompute.
                 analyzer = BranchDeviationAnalyzer()
+                input_fingerprint = analyzer.input_fingerprint_for_call(call_execution)
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
 
-                # Format response
-                response_data = {
-                    "new_nodes": analysis.new_nodes,
-                    "new_edges": analysis.new_edges,
-                    "current_path": analysis.current_path,
-                    "expected_path": analysis.expected_path,
-                    "analysis_summary": analysis.analysis_summary,
-                }
+                response_data = serialize_branch_analysis(analysis, input_fingerprint)
 
                 # An unavailable analysis has no path; do not store it.
                 if analysis.current_path:

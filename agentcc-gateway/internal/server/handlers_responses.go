@@ -202,7 +202,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return nil
 	}
 
-	if err := h.processTextInspection(ctx, rc, "responses.create", providerCall); err != nil {
+	// The response is stored for retrieval only once the response-side checks
+	// have accepted it, and before it is exported to the observers, so what a
+	// later GET returns is what this caller was given.
+	commit := func(context.Context, *models.RequestContext) *models.APIError {
+		h.storeCreatedResponse(orgID, respBody)
+		return nil
+	}
+	if err := h.processCommittedTextInspection(ctx, rc, "responses.create", providerCall, commit); err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
@@ -221,27 +228,29 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return
 	}
 
-	// Store the response for later retrieval if a store is configured.
-	if h.responsesStore != nil {
-		var parsed struct {
-			ID    string `json:"id"`
-			Store *bool  `json:"store"`
-		}
-		if err := json.Unmarshal(respBody, &parsed); err == nil && parsed.ID != "" {
-			shouldStore := true
-			if parsed.Store != nil {
-				shouldStore = *parsed.Store
-			}
-			if shouldStore {
-				h.responsesStore.Put(parsed.ID, orgID, respBody)
-			}
-		}
-	}
-
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
+}
+
+// storeCreatedResponse keeps a created response for GET /v1/responses/{id},
+// unless no store is configured or the response itself has store set to false.
+func (h *Handlers) storeCreatedResponse(orgID string, body []byte) {
+	if h.responsesStore == nil || body == nil {
+		return
+	}
+	var parsed struct {
+		ID    string `json:"id"`
+		Store *bool  `json:"store"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.ID == "" {
+		return
+	}
+	if parsed.Store != nil && !*parsed.Store {
+		return
+	}
+	h.responsesStore.Put(parsed.ID, orgID, body)
 }
 
 func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, reqBody []byte, orgID string) {

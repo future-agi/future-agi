@@ -19,6 +19,7 @@ from ..types import (
 )
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 from .stepper import RandomSearchStepper
 
 # Type for the per-trial callback
@@ -276,7 +277,7 @@ def _get_max_output_tokens(model: str) -> int:
             if max_tokens:
                 return int(max_tokens)
     except Exception as e:
-        logger.warning(f"ParametersValidator lookup failed for {model}: {e}")
+        logger.warning("ParametersValidator lookup failed", extra=error_log_fields(e))
 
     # Fallback: litellm.get_max_tokens
     try:
@@ -364,8 +365,11 @@ Original Prompt ({len(initial_prompt)} characters — each variation must be sim
         return prompt_variations.variations
 
     except (ValidationError, json.JSONDecodeError) as e:
-        logger.error(f"Failed to parse teacher model response: {e}")
+        logger.error(
+            "Failed to parse teacher model response", extra=error_log_fields(e)
+        )
         raise RuntimeError("Teacher model returned invalid JSON") from e
     except Exception as e:
-        logger.error(f"An error occurred with the teacher model: {e}")
-        raise RuntimeError(f"Teacher model call failed: {e}") from e
+        logger.error("Teacher model call failed", extra=error_log_fields(e))
+        reason = neutral_provider_error_reason(e, default="generation failed")
+        raise RuntimeError(f"Teacher model call failed: {reason}") from e
