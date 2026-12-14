@@ -9,7 +9,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from django.db import close_old_connections
 from temporalio import activity
@@ -168,39 +168,60 @@ def _setup_experiment_sync(experiment_id: str) -> dict:
 
     try:
         from model_hub.models.choices import StatusType
+        from model_hub.models.experiments import ExperimentsTable
         from model_hub.views.experiment_runner import ExperimentRunner
 
         runner = ExperimentRunner(uuid.UUID(experiment_id))
         runner.load_experiment()
 
-        # Set status to RUNNING
-        runner.experiment.status = StatusType.RUNNING.value
-        runner.experiment.save(update_fields=["status"])
+        experiment: Any = runner.experiment
+        dataset: Any = runner.dataset
+        if experiment is None or dataset is None:
+            raise RuntimeError(f"Failed to load experiment {experiment_id}")
+
+        # Set status to RUNNING only if not already CANCELLED.
+        updated = (
+            ExperimentsTable.objects.filter(id=experiment.id)
+            .exclude(status=StatusType.CANCELLED.value)
+            .update(status=StatusType.RUNNING.value)
+        )
+        experiment.refresh_from_db(fields=["status"])
+        if updated == 0 and experiment.status == StatusType.CANCELLED.value:
+            return {
+                "experiment_id": str(experiment.id),
+                "dataset_id": str(dataset.id),
+                "prompt_configs": [],
+                "eval_template_ids": [],
+                "agent_configs": [],
+                "experiment_type": experiment.experiment_type,
+                "has_base_column": experiment.column_id is not None,
+                "status": "CANCELLED",
+            }
 
         # Prepare evaluation columns (critical for re-runs)
         runner.empty_or_create_evals_column()
 
         # V2: Get prompt/agent config IDs
-        prompt_config_ids, agent_config_ids = _get_config_ids(runner.experiment)
+        prompt_config_ids, agent_config_ids = _get_config_ids(experiment)
 
         eval_template_ids = list(
-            runner.experiment.user_eval_template_ids.values_list("id", flat=True)
+            experiment.user_eval_template_ids.values_list("id", flat=True)
         )
 
         activity.logger.info(
             f"Setup experiment {experiment_id}: "
             f"{len(prompt_config_ids)} prompts, {len(agent_config_ids)} agents, "
-            f"{len(eval_template_ids)} evals, dataset {runner.dataset.id}"
+            f"{len(eval_template_ids)} evals, dataset {dataset.id}"
         )
 
         return {
-            "experiment_id": str(runner.experiment.id),
-            "dataset_id": str(runner.dataset.id),
+            "experiment_id": str(experiment.id),
+            "dataset_id": str(dataset.id),
             "prompt_configs": [str(pc_id) for pc_id in prompt_config_ids],
             "eval_template_ids": [str(eid) for eid in eval_template_ids],
             "agent_configs": [str(ac_id) for ac_id in agent_config_ids],
-            "experiment_type": runner.experiment.experiment_type,
-            "has_base_column": runner.experiment.column_id is not None,
+            "experiment_type": experiment.experiment_type,
+            "has_base_column": experiment.column_id is not None,
             "status": "READY",
         }
     finally:
@@ -215,9 +236,9 @@ def _mark_experiment_failed_sync(experiment_id: str) -> None:
         from model_hub.models.choices import StatusType
         from model_hub.models.experiments import ExperimentsTable
 
-        ExperimentsTable.objects.filter(id=experiment_id).update(
-            status=StatusType.FAILED.value
-        )
+        ExperimentsTable.objects.filter(id=experiment_id).exclude(
+            status=StatusType.CANCELLED.value
+        ).update(status=StatusType.FAILED.value)
     finally:
         close_old_connections()
 
@@ -235,9 +256,22 @@ def _mark_experiment_running_sync(experiment_id: str) -> dict:
         from model_hub.models.choices import StatusType
         from model_hub.models.experiments import ExperimentsTable
 
+        updated = (
+            ExperimentsTable.objects.filter(id=uuid.UUID(experiment_id))
+            .exclude(status=StatusType.CANCELLED.value)
+            .update(status=StatusType.RUNNING.value)
+        )
         experiment = ExperimentsTable.objects.get(id=uuid.UUID(experiment_id))
-        experiment.status = StatusType.RUNNING.value
-        experiment.save(update_fields=["status"])
+        if updated == 0 and experiment.status == StatusType.CANCELLED.value:
+            return {
+                "experiment_id": str(experiment.id),
+                "dataset_id": str(experiment.snapshot_dataset_id),
+                "prompt_configs": [],
+                "agent_configs": [],
+                "eval_template_ids": [],
+                "has_base_column": experiment.column_id is not None,
+                "status": "CANCELLED",
+            }
 
         eval_template_ids = list(
             experiment.user_eval_template_ids.values_list("id", flat=True)
@@ -1021,8 +1055,8 @@ def _run_base_evaluation_sync(
         # the callback attribute, point it at evaluation_tracker so that
         # StopUserEvalView's request_cancel breaks the loop at row level.
         if hasattr(runner, "_check_cancel_callback"):
-            runner._check_cancel_callback = (
-                lambda eid=user_eval_metric.id: evaluation_tracker.should_cancel(eid)
+            runner._check_cancel_callback = lambda eid=user_eval_metric.id: (
+                evaluation_tracker.should_cancel(eid)
             )
 
         # If base column is a run_prompt column and eval needs prompt_chain,
@@ -1143,8 +1177,6 @@ def _run_base_evaluation_sync(
         raise
     finally:
         close_old_connections()
-
-
 
 
 def _check_column_status_sync(column_id: str) -> dict:
@@ -2088,7 +2120,9 @@ def _create_error_eval_cells_sync(
                             for row in row_map.values()
                         ]
                         if reason_cells:
-                            Cell.objects.bulk_create(reason_cells, ignore_conflicts=True)
+                            Cell.objects.bulk_create(
+                                reason_cells, ignore_conflicts=True
+                            )
 
             except Exception as e:
                 activity.logger.exception(
@@ -2334,10 +2368,8 @@ def _process_row_evals_sync(
                 # Wire distributed cancel check so the runner aborts the
                 # row mid-flight if the user presses Stop during execution.
                 if hasattr(runner, "_check_cancel_callback"):
-                    runner._check_cancel_callback = (
-                        lambda eid=eval_template.id: (
-                            evaluation_tracker.should_cancel(eid)
-                        )
+                    runner._check_cancel_callback = lambda eid=eval_template.id: (
+                        evaluation_tracker.should_cancel(eid)
                     )
 
                 # Run evaluation for this single row
@@ -2765,8 +2797,7 @@ async def stop_experiment_cleanup_activity(
 
     except Exception as e:
         activity.logger.exception(
-            f"Error in stop_experiment_cleanup_activity for "
-            f"{input.experiment_id}: {e}"
+            f"Error in stop_experiment_cleanup_activity for {input.experiment_id}: {e}"
         )
         return StopExperimentCleanupOutput(
             experiment_id=input.experiment_id,

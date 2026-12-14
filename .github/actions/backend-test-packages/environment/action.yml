@@ -1,0 +1,57 @@
+name: Prepare backend shard environment
+description: Install the observed shard toolchain and frozen extras, and join the real service health gate.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: date +%s > "$RUNNER_TEMP/backend-setup-start"
+    - id: uv
+      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      with:
+        version: "0.13.9"
+        enable-cache: ${{ inputs.uv-cache }}
+        prune-cache: ${{ inputs.include-torch == 'true' }}
+        cache-suffix: ${{ inputs.include-torch == 'true' && 'full-v2' || 'no-torch-v2' }}
+        cache-dependency-glob: futureagi/uv.lock
+    - if: inputs.install-apt == 'true'
+      uses: ./.github/actions/backend-test-packages
+      with:
+        cache-key-prefix: ${{ inputs.apt-cache-prefix }}
+    - shell: bash
+      working-directory: futureagi
+      env:
+        PROFILE: ${{ inputs.profile }}
+        UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
+        UV_PYTHON: "3.12.3"
+        SERVICES: ${{ inputs.services }}
+        INCLUDE_TORCH: ${{ inputs.include-torch }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+    - uses: ./.github/actions/backend-test-packages/lock-wheels
+      with:
+        # setup.sh skipped hdbscan: the plan job built its wheel once.
+        built: "true"
+inputs:
+  profile:
+    description: Baseline (copy/eager, serial health), overlap, or tuned (hardlink/lazy, overlapped health).
+    default: tuned
+  uv-cache:
+    # Off-pool merge-queue shards pass "false": no uv cache restore or save.
+    description: Whether setup-uv restores and saves its cache ("true" or "false").
+    default: "true"
+  services:
+    # The plan job's own migrate needs no object store: it skips test-minio.
+    description: Compose services to pull and start, space-separated; empty starts them all.
+    default: ""
+  apt-cache-prefix:
+    # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
+    description: Prefix for the apt package cache key; empty keeps the shared key.
+    default: ""
+  install-apt:
+    # Metrics shards and fresh-migrate jobs need neither ffmpeg, xmlsec1, nor pgbouncer.
+    description: Whether to install apt test packages ("true" or "false").
+    default: "true"
+  include-torch:
+    # Only the agentic_eval shard suite imports torch; every other job skips the
+    # ~2.6 GiB Torch/CUDA stack and preserves the unpruned no-torch uv wheel cache.
+    description: Whether to install Torch/CUDA wheels from core-backend[ml] ("true" or "false").
+    default: "false"

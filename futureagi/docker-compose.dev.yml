@@ -17,12 +17,6 @@ services:
       - HOSTED_RUNNER_VOICE_ENABLED=${HOSTED_RUNNER_VOICE_ENABLED:-false}
       - ALK_RUNNER_API_URL=${ALK_RUNNER_API_URL:-http://backend}
 
-  # The dev LiveKit target agent greets immediately on room dispatch. Let it
-  # speak before the simulator so the two agents do not interrupt each other.
-  worker-simulation-runner:
-    environment:
-      - SIMULATOR_CONVERSATION_DIRECTION=${SIMULATOR_CONVERSATION_DIRECTION:-agent_first}
-
   # Single Temporal worker for all queues (development only)
   temporal-worker-dev:
     platform: linux/amd64
@@ -48,6 +42,9 @@ services:
       # Lower concurrency for dev (saves memory)
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_DEV_MAX_ACTIVITIES:-20}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_DEV_MAX_WORKFLOWS:-20}
+    # Runs code evals on code-executor, which is on the executor network only
+    # (see docker-compose.yml).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy

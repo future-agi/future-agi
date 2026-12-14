@@ -38,7 +38,6 @@ anyio==4.15.1
     #   google-genai
     #   httpx
     #   httpx-ws
-    #   httpx2
     #   mcp
     #   openai
     #   sse-starlette
@@ -251,8 +250,6 @@ drf-yasg==1.21.10
     # via core-backend (pyproject.toml)
 e2b==2.37.1
     # via core-backend (pyproject.toml)
-ecdsa==0.19.1
-    # via python-jose
 elementpath==4.8.0
     # via xmlschema
 et-xmlfile==2.0.0
@@ -376,7 +373,6 @@ grpcio-tools==1.71.2
 h11==0.16.0
     # via
     #   httpcore
-    #   httpcore2
     #   uvicorn
     #   wsproto
 h2==4.2.0
@@ -389,8 +385,6 @@ httpcore==1.0.9
     # via
     #   httpx
     #   httpx-ws
-httpcore2==2.13.0
-    # via httpx2
 httplib2==0.32.0
     # via
     #   google-api-python-client
@@ -405,14 +399,12 @@ httpx==0.28.1
     #   langfuse
     #   langsmith
     #   litellm
+httpx-sse==0.4.3
+    # via mcp
 httpx-ws==0.7.2
     # via
     #   core-backend (pyproject.toml)
     #   daytona
-httpx2==2.13.0
-    # via
-    #   mcp
-    #   openai
 huggingface-hub==0.33.2
     # via tokenizers
 humanize==4.12.3
@@ -425,7 +417,6 @@ idna==3.19
     # via
     #   anyio
     #   httpx
-    #   httpx2
     #   requests
     #   yarl
 importlib-metadata==8.7.0
@@ -511,15 +502,11 @@ markupsafe==3.0.2
     # via jinja2
 marshmallow==3.26.1
     # via dataclasses-json
-mcp==2.2.0
+mcp==1.30.0
     # via core-backend (pyproject.toml)
-mcp-types==2.2.0
-    # via mcp
 mdurl==0.1.2
     # via markdown-it-py
 minio==7.2.15
-    # via core-backend (pyproject.toml)
-mixpanel==4.10.1
     # via core-backend (pyproject.toml)
 msgpack==1.1.1
     # via channels-redis
@@ -536,7 +523,7 @@ mypy-extensions==1.1.0
     #   typing-inspect
 nexus-rpc==1.4.0
     # via temporalio
-nltk==3.8.1
+nltk==3.10.3
     # via
     #   core-backend (pyproject.toml)
     #   rouge-score
@@ -757,7 +744,7 @@ platformdirs==4.3.8
     # via virtualenv
 ply==3.11
     # via jsonpath-ng
-posthog==7.54.0
+posthog==7.9.12
     # via core-backend (pyproject.toml)
 pre-commit==4.2.0
     # via core-backend (pyproject.toml)
@@ -805,7 +792,6 @@ psycopg-pool==3.2.6
 pyasn1==0.6.4
     # via
     #   pyasn1-modules
-    #   python-jose
     #   rsa
     #   webauthn
 pyasn1-modules==0.4.2
@@ -836,10 +822,11 @@ pydantic==2.13.5
     #   langsmith
     #   litellm
     #   mcp
-    #   mcp-types
     #   openai
 pydantic-core==2.46.5
     # via pydantic
+pydantic-settings==2.16.3
+    # via mcp
 pydub==0.25.1
     # via core-backend (pyproject.toml)
 pygments==2.19.2
@@ -894,8 +881,6 @@ python-engineio==4.14.0
     # via python-socketio
 python-ipware==3.0.0
     # via django-ipware
-python-jose==3.5.0
-    # via core-backend (pyproject.toml)
 python-levenshtein==0.27.1
     # via core-backend (pyproject.toml)
 python-multipart==0.0.32
@@ -950,7 +935,6 @@ requests==2.32.4
     #   langchain-community
     #   langfuse
     #   langsmith
-    #   mixpanel
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2
@@ -973,9 +957,7 @@ rpds-py==0.26.0
     #   jsonschema
     #   referencing
 rsa==4.9.1
-    # via
-    #   google-auth
-    #   python-jose
+    # via google-auth
 s3transfer==0.13.0
     # via boto3
 scikit-learn==1.7.0
@@ -994,8 +976,6 @@ simple-websocket==1.1.0
     # via python-engineio
 six==1.17.0
     # via
-    #   ecdsa
-    #   mixpanel
     #   python-dateutil
     #   rouge-score
 slack-sdk==3.35.0
@@ -1014,9 +994,9 @@ sqlparse==0.5.3
     # via
     #   django
     #   django-debug-toolbar
-sse-starlette==3.4.11
+sse-starlette==3.3.3
     # via mcp
-starlette==1.6.0
+starlette==1.10.0
     # via
     #   mcp
     #   sse-starlette
@@ -1063,10 +1043,6 @@ traceai-openai==0.1.10
     # via core-backend (pyproject.toml)
 traceai-vertexai==0.1.10
     # via core-backend (pyproject.toml)
-truststore==0.10.4
-    # via
-    #   httpcore2
-    #   httpx2
 types-cffi==2.1.0.20260827
     # via types-pyopenssl
 types-protobuf==7.35.1.20260906
@@ -1106,11 +1082,9 @@ typing-extensions==4.16.0
     #   fi-instrumentation-otel
     #   google-cloud-aiplatform
     #   google-genai
-    #   httpx2
     #   huggingface-hub
     #   langchain-core
     #   mcp
-    #   mcp-types
     #   minio
     #   mypy
     #   nexus-rpc
@@ -1164,11 +1138,10 @@ urllib3==2.8.0
     #   daytona-toolbox-api-client
     #   django-anymail
     #   minio
-    #   mixpanel
     #   requests
     #   sentry-sdk
     #   types-requests
-uvicorn==0.35.0
+uvicorn==0.40.0
     # via mcp
 uvloop==0.21.0
     # via granian

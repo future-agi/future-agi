@@ -70,6 +70,12 @@ const REVIEW_STATUS_OPTIONS = [
   { value: "rejected", label: "Rejected" },
 ];
 
+const pruneToMembers = (userIds, memberIds) =>
+  new Set(Array.from(userIds).filter((uid) => memberIds.has(uid)));
+
+const BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID =
+  "bulk-assign-choice-left-queue-warning";
+
 export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
@@ -152,6 +158,23 @@ export default function QueueDetailView() {
       ),
     [queue?.annotators],
   );
+  const queueAnnotatorIds = useMemo(
+    () =>
+      new Set(queueAnnotators.map((annotator) => String(annotator.user_id))),
+    [queueAnnotators],
+  );
+  // Annotators can leave the queue while the bulk-assign dialog is open, and
+  // one departed id fails the whole "set". Send only those still in the queue.
+  const bulkAssignMemberIds = useMemo(
+    () => pruneToMembers(bulkAssignUserIds, queueAnnotatorIds),
+    [bulkAssignUserIds, queueAnnotatorIds],
+  );
+  // Every chosen annotator left: wait for a new choice rather than clearing.
+  const bulkAssignChoiceLeftQueue =
+    bulkAssignUserIds.size > 0 && bulkAssignMemberIds.size === 0;
+  // With no annotators left at all, the "none configured" line shows instead.
+  const showBulkAssignChoiceLeftQueueWarning =
+    bulkAssignChoiceLeftQueue && queueAnnotators.length > 0;
 
   const queueItemCount = progress?.total ?? totalCount;
   const canStartWork =
@@ -280,6 +303,25 @@ export default function QueueDetailView() {
     setBulkAssignOpen(true);
   }, []);
 
+  const allAssigneesSelected = useMemo(
+    () =>
+      queueAnnotators.length > 0 &&
+      queueAnnotators.every((annotator) =>
+        bulkAssignUserIds.has(String(annotator.user_id)),
+      ),
+    [queueAnnotators, bulkAssignUserIds],
+  );
+
+  const handleToggleAllAssignees = useCallback(() => {
+    setBulkAssignUserIds(
+      allAssigneesSelected
+        ? new Set()
+        : new Set(
+            queueAnnotators.map((annotator) => String(annotator.user_id)),
+          ),
+    );
+  }, [allAssigneesSelected, queueAnnotators]);
+
   const handleAddedSortChange = useCallback((direction) => {
     setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
   }, []);
@@ -316,6 +358,7 @@ export default function QueueDetailView() {
     if (
       selectedIds.size === 0 ||
       queueAnnotators.length === 0 ||
+      bulkAssignChoiceLeftQueue ||
       isAssigningItems
     ) {
       return;
@@ -325,7 +368,7 @@ export default function QueueDetailView() {
       {
         queueId,
         itemIds: Array.from(selectedIds),
-        userIds: Array.from(bulkAssignUserIds),
+        userIds: Array.from(bulkAssignMemberIds),
         action: "set",
         assignees: queueAnnotators,
       },
@@ -341,7 +384,8 @@ export default function QueueDetailView() {
     assignItems,
     queueId,
     selectedIds,
-    bulkAssignUserIds,
+    bulkAssignMemberIds,
+    bulkAssignChoiceLeftQueue,
     queueAnnotators,
     isAssigningItems,
     clearSelectedItems,
@@ -511,7 +555,11 @@ export default function QueueDetailView() {
         <Tabs
           value={activeTab}
           onChange={(_, v) => setActiveTab(v)}
-          sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider" }}
+          sx={{
+            boxShadow: "none",
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
         >
           <Tab label="Items" />
           {isManager && <Tab label="Settings" />}
@@ -537,7 +585,10 @@ export default function QueueDetailView() {
       )}
       {currentTab === "agreement" && (
         <Box sx={{ px: 3, overflow: "auto", flex: 1 }}>
-          <QueueAgreementTab queueId={queueId} />
+          <QueueAgreementTab
+            queueId={queueId}
+            canViewSubmissions={canViewSubmissions}
+          />
         </Box>
       )}
       {currentTab === "rules" && (
@@ -811,6 +862,24 @@ export default function QueueDetailView() {
         <DialogTitle>Assign Selected Items</DialogTitle>
         <DialogContent>
           <Stack spacing={0.5} sx={{ mt: 1 }}>
+            {queueAnnotators.length > 1 && (
+              <Stack direction="row" spacing={1}>
+                <Button
+                  size="small"
+                  onClick={handleToggleAllAssignees}
+                  disabled={isAssigningItems}
+                >
+                  {allAssigneesSelected ? "Deselect All" : "Select All"}
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => setBulkAssignUserIds(new Set())}
+                  disabled={isAssigningItems}
+                >
+                  Select None
+                </Button>
+              </Stack>
+            )}
             {queueAnnotators.map((annotator) => {
               const uid = String(annotator.user_id);
               return (
@@ -822,7 +891,7 @@ export default function QueueDetailView() {
                       disabled={isAssigningItems}
                       onChange={(event) => {
                         setBulkAssignUserIds((prev) => {
-                          const next = new Set(prev);
+                          const next = pruneToMembers(prev, queueAnnotatorIds);
                           if (event.target.checked) next.add(uid);
                           else next.delete(uid);
                           return next;
@@ -839,6 +908,18 @@ export default function QueueDetailView() {
                 No annotators are configured for this queue.
               </Typography>
             )}
+            {showBulkAssignChoiceLeftQueueWarning && (
+              <Typography
+                id={BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID}
+                role="status"
+                aria-live="polite"
+                variant="body2"
+                color="status.warning.fg"
+              >
+                The annotators you chose are no longer in this queue. Choose
+                again to assign or clear these items.
+              </Typography>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -852,7 +933,16 @@ export default function QueueDetailView() {
             variant="contained"
             onClick={handleApplyBulkAssign}
             loading={isAssigningItems}
-            disabled={queueAnnotators.length === 0 || selectedIds.size === 0}
+            disabled={
+              queueAnnotators.length === 0 ||
+              selectedIds.size === 0 ||
+              bulkAssignChoiceLeftQueue
+            }
+            aria-describedby={
+              showBulkAssignChoiceLeftQueueWarning
+                ? BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID
+                : undefined
+            }
           >
             Assign
           </LoadingButton>

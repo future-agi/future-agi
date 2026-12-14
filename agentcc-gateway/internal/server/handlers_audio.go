@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -62,6 +64,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.SpeechRequest = &req
 
+	rc.Metadata["client_ip"] = h.clientIP(r)
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
 
@@ -113,6 +116,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
+
 	var audioData []byte
 	var contentType string
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
@@ -136,7 +142,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
+	if err := h.processInputInspection(ctx, rc, "audio.speech", providerCall); err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
@@ -209,6 +215,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.TranslationReq = &req
 
+	rc.Metadata["client_ip"] = h.clientIP(r)
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
 
@@ -267,9 +274,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.TranslationResp = resp
 		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranslationReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranslationReq.FileData)
 		return nil
 	}
 
@@ -349,6 +354,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.TranscriptionReq = &req
 
+	rc.Metadata["client_ip"] = h.clientIP(r)
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
 
@@ -407,9 +413,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		}
 		rc.TranscriptionResp = resp
 		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranscriptionReq.FileData)
 		return nil
 	}
 
@@ -450,6 +454,14 @@ func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestCont
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(resp.Body)
+}
+
+func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64, fileData []byte) {
+	if providerSeconds > 0 && !math.IsInf(providerSeconds, 0) {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(providerSeconds))
+	} else if secs, ok := wavDurationSeconds(fileData); ok {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+	}
 }
 
 func formatAudioSeconds(seconds float64) string {
@@ -552,6 +564,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.SpeechRequest = &req
 
+	rc.Metadata["client_ip"] = h.clientIP(r)
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
 
@@ -609,11 +622,14 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
+
 	// Post-plugins run once the stream has ended, when the audio size is known.
 	rc.IsStream = true
 	var audioStream io.ReadCloser
 	var contentType string
-	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
 		audioStream, contentType, callErr = sp.CreateSpeech(ctx, rc.SpeechRequest)
 		return callErr
@@ -679,7 +695,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 			// Headers are already sent, so a cut-off clip is reported in-band
 			// instead of being closed out as complete.
 			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", readErr)
-			apiErr := models.ErrUpstreamProvider(0, "reading speech stream: "+readErr.Error())
+			apiErr := models.ErrUpstreamProvider(0, "reading speech stream: "+common.TransportCause(readErr))
 			rc.AddError(apiErr)
 			sse.WriteError(apiErr)
 			finalize(false)

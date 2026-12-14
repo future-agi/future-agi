@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,9 +25,13 @@ const openAIProviderID = "openai"
 
 // resolveOpenAIProvider returns the org's own "openai" provider when it has
 // one configured, and otherwise the global one, which keys limited to their
-// org's providers may not use.
+// org's providers may not use. An org whose config could not be built gets
+// neither (unbuiltOrgError).
 func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		if pcfg := orgCfg.Providers[openAIProviderID]; pcfg != nil && pcfg.Enabled && pcfg.HasCredentials() {
 			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, openAIProviderID, pcfg.APIKey, pcfg)
@@ -85,7 +90,7 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 	rc.TraceID = r.Header.Get("x-agentcc-trace-id")
 	rc.EndpointType = "assistants"
 	rc.Metadata["assistants_operation"] = operation
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = h.clientIP(r)
 
 	setAuthMetadataFromRequest(rc, r)
 	// Caller dimensions, from the x-agentcc-metadata header.
@@ -120,6 +125,21 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, method, upstreamPath string, body []byte, queryParams url.Values) []byte {
+	// These calls skip the pipeline, but not its access checks.
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return nil
+	}
+	if rc.Model != "" {
+		if err := h.keyModelAllowed(rc, rc.Model); err != nil {
+			models.WriteErrorFromError(w, err)
+			return nil
+		}
+		if apiErr := h.engine.AdmitModel(ctx, rc, rc.Model); apiErr != nil {
+			models.WriteError(w, apiErr)
+			return nil
+		}
+	}
 	respBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, method, upstreamPath, body, queryParams)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
@@ -166,6 +186,8 @@ func (h *Handlers) CreateAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	// Check key, access-group, and RBAC model lists against the requested name.
+	rc.Model = modelName
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
@@ -177,7 +199,7 @@ func (h *Handlers) CreateAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Replace model name with resolved (strip prefix).
-	if modelName != "" && rc.Model != modelName {
+	if modelName != "" {
 		if replaced, replErr := models.ReplaceModelInBody(body, resolveModelNameForAssistants(modelName)); replErr == nil {
 			body = replaced
 		}
@@ -255,6 +277,7 @@ func (h *Handlers) UpdateAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	rc.Model = modelName
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
@@ -597,6 +620,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.enforceRunModelAccess(w, ctx, rc, ap, body) {
+		return
+	}
+
 	if modelName != "" {
 		if replaced, replErr := models.ReplaceModelInBody(body, resolveModelNameForAssistants(modelName)); replErr == nil {
 			body = replaced
@@ -840,6 +867,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.enforceRunModelAccess(w, ctx, rc, ap, body) {
+		return
+	}
+
 	if modelName != "" {
 		if replaced, replErr := models.ReplaceModelInBody(body, resolveModelNameForAssistants(modelName)); replErr == nil {
 			body = replaced
@@ -894,4 +925,119 @@ func resolveModelNameForAssistants(model string) string {
 		return model[idx+1:]
 	}
 	return model
+}
+
+// hasRunModelRestrictions reports whether the caller or pipeline enforces any
+// model-level access restrictions that must be checked against an assistant's
+// configured model when a run request omits an explicit model override.
+func (h *Handlers) hasRunModelRestrictions(rc *models.RequestContext) bool {
+	if key := h.lookupRequestKey(rc); key != nil && len(key.AllowedModels) > 0 {
+		return true
+	}
+	if h.accessGroupChecker.IsEnabled() && len(splitCSV(rc.Metadata["key_access_groups"])) > 0 {
+		return true
+	}
+	return h.engine != nil && h.engine.HasModelAdmission()
+}
+
+// extractAssistantIDFromBody parses assistant_id from a run creation body and
+// rejects non-string values or path-traversal characters.
+func extractAssistantIDFromBody(body []byte) (string, *models.APIError) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", nil
+	}
+	raw, ok := payload["assistant_id"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var id string
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id must be a string")
+	}
+	if id == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(id, "/\\?#") || strings.Contains(id, "..") {
+		return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters")
+	}
+	for _, ch := range id {
+		if ch < 0x20 || ch == 0x7f {
+			return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters")
+		}
+	}
+	return id, nil
+}
+
+// enforceRunModelAccess checks caller model permissions for CreateRun and
+// CreateThreadAndRun. When the request omits an explicit model and the caller
+// or pipeline has model restrictions, it resolves the assistant's configured
+// model from upstream and validates it against key, access-group, and RBAC
+// model permissions before starting the run.
+func (h *Handlers) enforceRunModelAccess(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, body []byte) bool {
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return false
+	}
+	if rc.Model != "" {
+		if err := h.keyModelAllowed(rc, rc.Model); err != nil {
+			models.WriteErrorFromError(w, err)
+			return false
+		}
+		return true
+	}
+	if !h.hasRunModelRestrictions(rc) {
+		return true
+	}
+	assistantID, idErr := extractAssistantIDFromBody(body)
+	if idErr != nil {
+		models.WriteError(w, idErr)
+		return false
+	}
+	if assistantID == "" {
+		models.WriteError(w, models.ErrBadRequest("missing_id", "assistant_id is required"))
+		return false
+	}
+	asstBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, http.MethodGet, "/v1/assistants/"+url.PathEscape(assistantID), nil, nil)
+	if err != nil {
+		models.WriteErrorFromError(w, err)
+		return false
+	}
+	if statusCode >= http.StatusBadRequest {
+		h.writeAssistantsResponse(w, rc, asstBody, statusCode, respHeaders)
+		return false
+	}
+	asstModel := models.ExtractModelFromBody(asstBody)
+	if asstModel == "" {
+		models.WriteError(w, models.ErrForbidden("cannot verify assistant model against caller permissions"))
+		return false
+	}
+	// OpenAI stores the model without the provider prefix, while key model
+	// lists may name it with one ("openai/gpt-4o-mini"). Try both forms and
+	// keep the first one admitted in rc.Model, because the pipeline's auth
+	// and RBAC plugins check rc.Model again.
+	candidates := []string{asstModel}
+	if !strings.HasPrefix(asstModel, openAIProviderID+"/") {
+		candidates = append(candidates, openAIProviderID+"/"+asstModel)
+	}
+	var firstErr error
+	for _, candidate := range candidates {
+		rc.Model = candidate
+		if err := h.keyModelAllowed(rc, candidate); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if apiErr := h.engine.AdmitModel(ctx, rc, candidate); apiErr != nil {
+			if firstErr == nil {
+				firstErr = apiErr
+			}
+			continue
+		}
+		return true
+	}
+	rc.Model = asstModel
+	models.WriteErrorFromError(w, firstErr)
+	return false
 }

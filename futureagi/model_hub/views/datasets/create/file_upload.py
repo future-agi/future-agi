@@ -8,9 +8,11 @@ from io import BytesIO
 
 import pandas as pd
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -40,11 +42,14 @@ from model_hub.serializers.develop_dataset_contracts import (
     LocalFileDatasetCreateStartedResponseSerializer,
 )
 from model_hub.utils.file_reader import FileProcessor
+from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.storage import (
@@ -57,7 +62,7 @@ from tfc.utils.storage_client import (
     extract_object_key,
     get_storage_client,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
 try:
     from ee.usage.utils.usage_entries import (
         ROW_LIMIT_REACHED_MESSAGE,
@@ -77,7 +82,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -139,6 +145,9 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
 
         bucket_name = UPLOAD_BUCKET_NAME
         minio_client = get_storage_client()
+        # Build the URL first: a misconfigured MINIO_URL then fails the upload
+        # before an object is written that nothing would reference.
+        url = get_object_url(bucket_name, object_key)
         ensure_bucket(minio_client, bucket_name)
 
         # Reset file pointer to beginning
@@ -169,7 +178,11 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
                 except ImportError:
                     emit = None
 
-                if emit is not None and UsageEvent is not None and BillingEventType is not None:
+                if (
+                    emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
                         UsageEvent(
                             org_id=str(org_id),
@@ -181,7 +194,6 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
             except (ImportError, TypeError):
                 pass
 
-        url = get_object_url(bucket_name, object_key)
         return url
     except Exception as e:
         logger.error(f"Error uploading file to Minio: {str(e)}")
@@ -1001,31 +1013,38 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
 
-            # Enforce file size limit (aligned with UI: max 25 MB)
-            if file:
-                from model_hub.validators.dataset_validators import validate_file_size
-
-                try:
-                    validate_file_size(file)
-                except Exception as validation_err:
-                    return self._gm.bad_request(str(validation_err.detail[0]))
-
-            # Quick file validation and row count check
-            data, error = FileProcessor.process_file(file_obj=file)
-            if error:
-                return self._gm.bad_request(error)
-
-            organization = _request_organization(request)
-            new_dataset_name = new_dataset_name if new_dataset_name else file.name
-
-            from model_hub.validators.dataset_validators import (
-                validate_dataset_name_unique,
-            )
+            organization = getattr(request, "organization", None)
+            workspace = getattr(request, "workspace", None)
+            if (
+                organization is None
+                or workspace is None
+                or workspace.organization_id != organization.id
+            ):
+                return self._gm.bad_request("An active workspace is required.")
 
             try:
-                validate_dataset_name_unique(new_dataset_name, organization)
-            except Exception as validation_err:
-                return self._gm.bad_request(str(validation_err.detail[0]))
+                dataset_validators.validate_file_size(file)
+                data, error = FileProcessor.process_file(file_obj=file)
+                if error:
+                    return self._gm.bad_request(error)
+
+                new_dataset_name = new_dataset_name or file.name
+                dataset = Dataset(
+                    name=new_dataset_name,
+                    organization=organization,
+                    workspace=workspace,
+                    model_type=model_type,
+                    source=source,
+                    user=request.user,
+                )
+                dataset.full_clean()
+                dataset_validators.validate_dataset_name_unique(
+                    new_dataset_name, organization
+                )
+            except DRFValidationError as exc:
+                return self._gm.bad_request(exc.detail)
+            except DjangoValidationError as exc:
+                return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
 
             rows_in_dataset = data.shape[0]
 
@@ -1034,8 +1053,10 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
-                    sdk_source=True if source == DatasetSourceChoices.SDK.value else False,
-                    workspace=request.workspace,
+                    sdk_source=True
+                    if source == DatasetSourceChoices.SDK.value
+                    else False,
+                    workspace=workspace,
                 )
                 refusal = dataset_add_refusal(
                     call_log_row_entry,
@@ -1051,7 +1072,7 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": rows_in_dataset},
-                    workspace=request.workspace,
+                    workspace=workspace,
                 )
                 if (
                     call_log_row is None
@@ -1069,23 +1090,19 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             logger.info(f"File key: {file_key}")
 
             # Create dataset with initial metadata
-            dataset = Dataset.objects.create(
-                name=new_dataset_name,
-                organization=organization,
-                workspace=getattr(request, "workspace", None),
-                model_type=model_type,
-                source=source,
-                dataset_config={
-                    "dataset_source_local": True,
-                    "file_processing_status": "queued",
-                    "file_processing_queued_at": pd.Timestamp.now().isoformat(),
-                    "original_filename": file.name,
-                    "file_url": file_url,
-                    "estimated_rows": rows_in_dataset,
-                    "estimated_columns": data.shape[1],
-                },
-                user=request.user,
-            )
+            dataset.dataset_config = {
+                "dataset_source_local": True,
+                "file_processing_status": "queued",
+                "file_processing_queued_at": pd.Timestamp.now().isoformat(),
+                "original_filename": file.name,
+                "file_url": file_url,
+                "estimated_rows": rows_in_dataset,
+                "estimated_columns": data.shape[1],
+            }
+            try:
+                dataset.save(force_insert=True)
+            except DjangoValidationError as exc:
+                return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
 
             # Start background processing
             process_dataset_from_file.delay(str(dataset.id), file_url, file.name)

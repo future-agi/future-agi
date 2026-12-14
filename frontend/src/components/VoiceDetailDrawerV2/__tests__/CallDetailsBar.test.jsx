@@ -66,4 +66,28 @@ describe("CallDetailsBar", () => {
       within(menu).getByRole("menuitem", { name: /download raw data/i }),
     ).toBeInTheDocument();
   });
+
+  it("formats raw provider 'others' as Phone and hides raw LiveKit teardown errors", () => {
+    renderWithClient(
+      <CallDetailsBar
+        data={{
+          call_type: "voice",
+          status: "error",
+          provider: "others",
+          ended_reason:
+            "Failed to create the LiveKit room; call teardown failed at room_end:ServerError, room_delete:ServerError",
+        }}
+        onAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Provider\s*:\s*Phone/)).toBeInTheDocument();
+    expect(screen.queryByText(/others/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Voice call could not start \(platform voice bridge error\)\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/room_end:ServerError/)).not.toBeInTheDocument();
+  });
 });

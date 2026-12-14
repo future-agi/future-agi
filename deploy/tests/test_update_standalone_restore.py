@@ -5,7 +5,10 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -194,6 +197,97 @@ class RestoreTests(unittest.TestCase):
         self.assertIn(row['Id'], self.fixture.daemon.containers)
         self.assertFalse(any(c[0] == 'rm' for c in self.fixture.daemon.calls))
         self.assertEqual(self.ledger.snapshot['volumes'], {})
+
+    def test_failed_start_with_the_helper_still_alive_records_state_stops_it_and_keeps_refusing(self):
+        # An extract whose local client failed (for example EPIPE on its stdin)
+        # can leave the helper container running. The exact helper is stopped,
+        # never removed, and its start operation stays pending: a fresh process
+        # must still refuse, never remove it or clear data.
+        from deploy.update.contracts import ReasonCode
+        from deploy.update.processes import ProcessError
+        row, helper = self.registered_helper()
+        row['State'].update(Running=True, Status='running', ExitCode=0, OOMKilled=False)
+        sequence = self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, stderr_class='unexpected_eof')
+        self.fixture.daemon.calls.clear()
+        helper._start_failed(sequence, row['Id'], error)
+        self.assertEqual(self.fixture.daemon.calls, [['inspect', row['Id']], ['stop', '--time', '10', row['Id']],
+                                                     ['inspect', row['Id']]])  # exact ID only
+        self.assertEqual((error.reason_code, error.uncertain, error.helper_state),
+                         (ReasonCode.PROCESS_FAILED, True, 'running'))  # the state seen at the failure
+        evidence = json.loads((self.ledger.directory / ('helper-%04d-start-failed.json' % sequence)).read_bytes())
+        self.assertEqual(evidence, dict(reason='process_failed', uncertain=True, returncode=None,
+                                        stderr_class='unexpected_eof',
+                                        helper=dict(status='running', running=True, exit_code=0, oom_killed=False),
+                                        cleanup=dict(stopped=True, status='exited')))
+        self.assertFalse(self.fixture.daemon.containers[row['Id']]['State']['Running'])
+        reopened = RecoveryLedger.open(self.ledger.directory)
+        self.assertEqual(reopened.snapshot['pending']['kind'], 'extract')
+        replacement = REAL_HELPERS(self.fixture.install, json.loads(self.fixture.binding.raw), reopened,
+                                   policy=self.fixture.adapter.policy)
+        self.fixture.daemon.calls.clear()
+        with self.assertRaisesRegex(restore.RestoreError, 'restore_child_ambiguous'):
+            replacement.retire_helpers()
+        self.assertIn(row['Id'], self.fixture.daemon.containers)
+        self.assertFalse(any(c[0] in ('rm', 'stop', 'start', 'kill') for c in self.fixture.daemon.calls))
+        self.assertEqual(RecoveryLedger.open(self.ledger.directory).snapshot['pending']['kind'], 'extract')
+        self.assertEqual(reopened.snapshot['volumes'], {})
+
+    def test_fresh_process_stops_an_old_helper_still_alive_but_keeps_refusing(self):
+        # The updater was killed during an extract and its helper outlived it.
+        # A fresh process stops that exact helper (never removes it), keeps the
+        # pending operation and still refuses, so nothing is cleared or redone.
+        row, _ = self.registered_helper()
+        row['State'].update(Running=True, Status='running', ExitCode=0)
+        self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        reopened = RecoveryLedger.open(self.ledger.directory)
+        fresh = REAL_HELPERS(self.fixture.install, json.loads(self.fixture.binding.raw), reopened,
+                             policy=self.fixture.adapter.policy)
+        self.fixture.daemon.calls.clear()
+        with self.assertRaisesRegex(restore.RestoreError, 'restore_child_ambiguous'):
+            fresh.retire_helpers()
+        self.assertEqual([c for c in self.fixture.daemon.calls if c[0] in ('rm', 'stop', 'start', 'kill', 'run')],
+                         [['stop', '--time', '10', row['Id']]])
+        self.assertIn(row['Id'], self.fixture.daemon.containers)
+        self.assertFalse(self.fixture.daemon.containers[row['Id']]['State']['Running'])
+        sequence = reopened.snapshot['pending']['sequence']
+        evidence = json.loads((self.ledger.directory / ('helper-op-%04d-stop.json' % sequence)).read_bytes())
+        self.assertEqual(evidence, dict(stopped=True, status='exited'))
+        after = RecoveryLedger.open(self.ledger.directory)
+        self.assertEqual(after.snapshot['pending']['kind'], 'extract')
+        self.assertEqual(after.snapshot['volumes'], {})
+        # A second fresh attempt still refuses and sends no further stop.
+        self.fixture.daemon.calls.clear()
+        with self.assertRaisesRegex(restore.RestoreError, 'restore_child_ambiguous'):
+            REAL_HELPERS(self.fixture.install, json.loads(self.fixture.binding.raw), after,
+                         policy=self.fixture.adapter.policy).retire_helpers()
+        self.assertFalse(any(c[0] in ('rm', 'stop', 'start', 'kill') for c in self.fixture.daemon.calls))
+
+    def test_fresh_process_never_stops_a_container_it_cannot_identify(self):
+        row, _ = self.registered_helper()
+        row['State'].update(Running=True, Status='running')
+        row['Config'] = dict(row['Config'], Labels=dict(row['Config']['Labels'], changed='yes'))
+        self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        fresh = REAL_HELPERS(self.fixture.install, json.loads(self.fixture.binding.raw),
+                             RecoveryLedger.open(self.ledger.directory), policy=self.fixture.adapter.policy)
+        self.fixture.daemon.calls.clear()
+        with self.assertRaisesRegex(restore.RestoreError, 'restore_child_ambiguous'):
+            fresh.retire_helpers()
+        self.assertFalse(any(c[0] in ('rm', 'stop', 'start', 'kill') for c in self.fixture.daemon.calls))
+        self.assertTrue(self.fixture.daemon.containers[row['Id']]['State']['Running'])
+
+    def test_failed_start_evidence_never_replaces_the_original_error(self):
+        from deploy.update.contracts import ReasonCode
+        from deploy.update.processes import ProcessError
+        row, helper = self.registered_helper()
+        sequence = self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=2, stderr_class='tar_error')
+        helper._start_failed(sequence, '0' * 64, error)  # the daemon no longer knows this ID
+        self.assertEqual((error.reason_code, error.returncode, error.stderr_class, error.helper_state),
+                         (ReasonCode.PROCESS_FAILED, 2, 'tar_error', 'unknown'))
+        evidence = json.loads((self.ledger.directory / ('helper-%04d-start-failed.json' % sequence)).read_bytes())
+        self.assertIsNone(evidence['helper'])
+        self.assertEqual(self.ledger.snapshot['pending']['kind'], 'extract')
 
     def test_v2_cold_hold_never_restarts_a_and_has_no_inventory_proof_cycle(self):
         f = self.fixture
@@ -517,3 +611,23 @@ class RestoreScanHardlinkTests(unittest.TestCase):
             rows, read = self.scan(root, max_bytes=8192)
         self.assertEqual(read, 8192)
         self.assertEqual([row['hardlinks'] for row in rows if row['type'] == 'file'], [[], []])
+
+
+class InterruptedRunLockTests(unittest.TestCase):
+    def test_a_killed_holders_update_lock_never_blocks_the_next_run(self):
+        # flock is released when its holder dies; the leftover lock file (with
+        # the dead holder's pid text) must not block a fresh recovery process.
+        from deploy.update.receipt import StateDir
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        code = ('import os,signal,sys\nsys.path.insert(0,sys.argv[1])\nfrom pathlib import Path\n'
+                'from deploy.update.receipt import StateDir\n'
+                'with StateDir(Path(sys.argv[2])).lock(automation=True):\n'
+                '    os.kill(os.getpid(),signal.SIGKILL)\n')
+        child = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(ROOT), str(root)],
+                               capture_output=True, timeout=60)
+        self.assertEqual(child.returncode, -signal.SIGKILL, child.stderr)
+        state = StateDir(root)
+        self.assertTrue(state.lock_path.is_file())
+        with state.lock(automation=True):
+            pass

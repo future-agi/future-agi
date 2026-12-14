@@ -18,6 +18,8 @@ import { useDevelopSelectedRowsStoreShallow } from "../states";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getCreatedRowsDatasetId } from "./createDatasetRowsResponse";
+import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
+import { EVIDENCE_COPY } from "src/sections/simulate/environments/evidence/evidence.constants";
 
 const DevelopDataSelectionActive = () => {
   const { dataset } = useParams();
@@ -26,6 +28,7 @@ const DevelopDataSelectionActive = () => {
   const [isDuplicate, setIsDuplicate] = useState(false);
   const [isDelete, setIsDelete] = useState(false);
   const [isRunEval, setIsRunEval] = useState(false);
+  const [isEvidence, setIsEvidence] = useState(false);
   const [noOfCopies, setNoOfCopies] = useState(0);
   const [anchorEl, setAnchorEl] = React.useState(null);
   const [anchorElSubmenu, setAnchorElSubmenu] = React.useState(null);
@@ -281,6 +284,12 @@ const DevelopDataSelectionActive = () => {
             ),
           },
           {
+            label: EVIDENCE_COPY.action,
+            icon: "solar:test-tube-linear",
+            disabled: !RolePermission.DATASETS[PERMISSIONS.UPDATE][role],
+            onClick: () => setIsEvidence(true),
+          },
+          {
             label: "Delete",
             icon: "solar:trash-bin-trash-linear",
             disabled: !RolePermission.DATASETS[PERMISSIONS.DELETE][role],
@@ -323,6 +332,17 @@ const DevelopDataSelectionActive = () => {
           <DuplicateRowAction setNoOfCopies={setNoOfCopies} />
         </CustomDialog>
       )}
+
+      {isEvidence ? (
+        <CreateEnvironmentTestDialog
+          open
+          onClose={() => setIsEvidence(false)}
+          datasetId={dataset}
+          sourceKind="dataset"
+          ids={toggledNodes}
+          selectedAllRows={selectAll}
+        />
+      ) : null}
 
       {isDelete && (
         <CustomDialog

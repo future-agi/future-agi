@@ -79,8 +79,14 @@ const MCPManagementSection = () => {
   const handleReload = () => {
     if (!gatewayId) return;
     reloadMutation.mutate(gatewayId, {
-      onSuccess: () => {
-        enqueueSnackbar("Configuration reloaded", { variant: "success" });
+      onSuccess: (result) => {
+        const pushed = result?.gateway_synced === true;
+        enqueueSnackbar(
+          pushed
+            ? "Settings sent to the gateway. Reloading does not connect MCP servers."
+            : "Gateway configuration sync was not confirmed.",
+          { variant: pushed ? "info" : "warning" },
+        );
       },
       onError: () => {
         enqueueSnackbar("Failed to reload config", { variant: "error" });
@@ -164,9 +170,7 @@ const MCPManagementSection = () => {
 
       {!mcpEnabled && (
         <Alert severity="info" sx={{ mb: 3 }}>
-          MCP is not enabled in the gateway configuration. Add an MCP server to
-          get started, or enable the &quot;mcp.enabled&quot; flag in the gateway
-          config.
+          MCP is disabled in the gateway configuration.
         </Alert>
       )}
 
@@ -205,13 +209,15 @@ const MCPManagementSection = () => {
       {tab === 4 && (
         <MCPPromptsTab mcpPrompts={mcpPrompts} isLoading={promptsLoading} />
       )}
-      {tab === 5 && (
+      {/* Keep the draft mounted while navigating between MCP tabs. */}
+      <Box hidden={tab !== 5}>
         <MCPGuardrailsTab
+          key={gatewayId}
           config={config}
           mcpStatus={mcpStatus}
           gatewayId={gatewayId}
         />
-      )}
+      </Box>
       {tab === 6 && (
         <MCPPlaygroundTab mcpTools={mcpTools} gatewayId={gatewayId} />
       )}

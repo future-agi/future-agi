@@ -1,6 +1,6 @@
 import SelectionBar from "src/components/selection-bar";
 import ErrorState from "src/components/error-state";
-import { Badge, Box, Button, LinearProgress, Typography } from "@mui/material";
+import { Badge, Box, Button, Typography } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,11 +13,12 @@ import axiosInstance from "src/utils/axios";
 import { useSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import { readObserveProjectPage } from "src/api/project/observe-project-list";
+import { observeProjectsPageQuery } from "src/api/project/observe-project-list";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
+import useObserveProjectPermissions from "./useObserveProjectPermissions";
 import ProjectObserveContextProvider from "./context/ProjectObserveContextProvider";
 import ProjectExperimentContextProvider from "./context/ProjectExperimentContextProvider";
 import ProjectRightSection from "./RightSection/ProjectRightSection";
@@ -51,22 +52,31 @@ const ProjectWrapperView = () => {
   const location = useLocation();
   const gridRef = useRef(null);
   const currentTab = location.pathname.split("/").pop();
+  const observePermissions = useObserveProjectPermissions();
+  // Only prototype projects skip the Observe role check.
+  const canDelete = currentTab === "prototype" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: [`project-${currentTab}-list`],
-    queryFn: ({ signal }) =>
-      currentTab === "observe"
-        ? readObserveProjectPage({ signal })
-        : axios.get(endpoints.project.projectExperimentList, {
-            signal,
-            params: {
-              project_type: "experiment",
-            },
-          }),
-    retry: currentTab === "observe" ? false : 1,
-    select: (response) => (currentTab === "observe" ? response : response.data),
-  });
+  const { data, isLoading, isError, error, refetch } = useQuery(
+    currentTab === "observe"
+      ? // Only the total is read here (first-run or list). The grid's first
+        // view is this same query, so the page sends one list request. Keep
+        // the app's 5 s freshness for the first-run decision, so a first
+        // trace sent from another tab shows up on return.
+        { ...observeProjectsPageQuery(), staleTime: 5_000 }
+      : {
+          queryKey: [`project-${currentTab}-list`],
+          queryFn: ({ signal }) =>
+            axios.get(endpoints.project.projectExperimentList, {
+              signal,
+              params: {
+                project_type: "experiment",
+              },
+            }),
+          retry: 1,
+          select: (response) => response.data,
+        },
+  );
 
   // Nothing traced yet: search and filter have nothing to act on, but Add
   // Project stays so a first-run user can still create one.
@@ -158,11 +168,13 @@ const ProjectWrapperView = () => {
     },
   });
 
-  if (isLoading) {
-    return <LinearProgress />;
-  }
-
-  if (isError) {
+  // The count only decides first-run vs list. While it loads, render the list
+  // so its own query runs in parallel and the table shows the only loader.
+  // On the observe tab the count shares the grid's first-view query, which
+  // later refreshes (reload, delete, focus) also refetch. A failed refresh
+  // keeps the earlier total; the grid shows its own error, so only a first
+  // read with nothing to show replaces the page.
+  if (isError && !(currentTab === "observe" && data !== undefined)) {
     return (
       <ErrorState
         title="Could not load projects"
@@ -172,7 +184,7 @@ const ProjectWrapperView = () => {
     );
   }
 
-  if (!isProjectCount) {
+  if (!isLoading && !isProjectCount) {
     return <ProjectFtux />;
   }
 
@@ -218,7 +230,8 @@ const ProjectWrapperView = () => {
                 color="text.tertiary"
                 fontWeight={"fontWeightRegular"}
               >
-                Send traces from your agents to inspect every step, debug failures and track cost and latency.
+                Send traces from your agents to inspect every step, debug
+                failures and track cost and latency.
               </Typography>
             </Box>
           </Box>
@@ -279,6 +292,10 @@ const ProjectWrapperView = () => {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
                     onClick: handleDelete,
+                    disabled: !canDelete,
+                    tooltip: canDelete
+                      ? undefined
+                      : "Only workspace or organization admins can delete projects.",
                   },
                 ]}
               />
@@ -298,6 +315,7 @@ const ProjectWrapperView = () => {
                 setSelectedRowsData={setSelectedRowsData}
                 filters={observeFilters}
                 onFirstRunChange={setObserveFirstRun}
+                countPending={isLoading}
               />
               <TraceFilterPanel
                 anchorEl={filterAnchorEl}
@@ -322,7 +340,7 @@ const ProjectWrapperView = () => {
             />
           )}
           <ConfirmDialog
-            open={deleteModalOpen}
+            open={canDelete && deleteModalOpen}
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={

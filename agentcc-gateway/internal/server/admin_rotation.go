@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -11,27 +10,26 @@ import (
 
 // RotationHandlers provides admin endpoints for provider key rotation.
 type RotationHandlers struct {
-	manager    *rotation.Manager
-	adminToken string
+	manager     *rotation.Manager
+	checkBearer adminBearerCheck
 }
 
 // NewRotationHandlers creates rotation admin handlers.
-func NewRotationHandlers(manager *rotation.Manager, adminToken string) *RotationHandlers {
+func NewRotationHandlers(manager *rotation.Manager, checkBearer adminBearerCheck) *RotationHandlers {
 	return &RotationHandlers{
-		manager:    manager,
-		adminToken: adminToken,
+		manager:     manager,
+		checkBearer: checkBearer,
 	}
 }
 
 func (h *RotationHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if h.adminToken == "" {
+	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
+	if !configured {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + h.adminToken
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))

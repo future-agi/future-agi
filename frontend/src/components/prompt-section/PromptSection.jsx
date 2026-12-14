@@ -8,7 +8,6 @@ import {
   useTheme,
 } from "@mui/material";
 import React, { useState, useRef, useEffect } from "react";
-import "react-quill/dist/quill.snow.css";
 import Iconify from "src/components/iconify";
 import "./PromptSection.css"; // Create this CSS file
 import PropTypes from "prop-types";
@@ -528,7 +527,7 @@ export const PromptSection = ({
             verticalAlign: "top",
             overflowY: "auto", // Ensure only vertical scroll
             lineHeight: "1.5",
-            fontSize: "13px",
+            fontSize: "12px",
             transition: "height 0.1s ease-out",
             "&::placeholder": {
               color: theme.palette.text.secondary,
