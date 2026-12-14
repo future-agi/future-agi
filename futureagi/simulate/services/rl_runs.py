@@ -786,15 +786,8 @@ def _episodes_slice(
         ),
         Prefetch(
             "call_execution__chat_messages",
-            queryset=ChatMessageModel.objects.order_by(
-                *ChatMessageModel.TRANSCRIPT_ORDER
-            ).only(
-                "call_execution_id",
-                "role",
-                "content",
-                "tool_calls",
-                "created_at",
-                "receipt_ordinal",
+            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
+                "call_execution_id", "role", "content", "tool_calls", "created_at"
             ),
         ),
     ).order_by("source_scenario__scenario_key", "trial_index", "id")[

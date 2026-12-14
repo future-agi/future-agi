@@ -12,15 +12,12 @@ from django.db import connection
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.models.hosted_harness import HostedHarnessJob
 from tracer.models.monitor import UserAlertMonitor
-from tracer.models.saved_view import SavedView
 
 CASES = [
     (AgentVersionSetup, "contract_object_key", ""),
     (AgentVersionSetup, "origin", "build"),
     (HostedHarnessJob, "cancel_confirmed_by", ""),
-    (HostedHarnessJob, "credentials_revoked_through", 0),
     (UserAlertMonitor, "alert_when", "point"),
-    (SavedView, "revision", 1),
 ]
 
 
@@ -44,11 +41,6 @@ def test_column_keeps_a_database_default_equal_to_its_default(model, name, value
 
     default, nullable = _column(model._meta.db_table, field.column)
     assert nullable == "NO"
-    # PostgreSQL reports a text literal default as e.g. 'point'::character varying
-    # and integer defaults as e.g. '0' or '1'.
+    # PostgreSQL reports a text literal default as e.g. 'point'::character varying.
     assert default is not None
-    raw_default = default.split("::")[0]
-    if isinstance(value, int):
-        assert raw_default == str(value)
-    else:
-        assert raw_default == f"'{value}'"
+    assert default.split("::")[0] == f"'{value}'"

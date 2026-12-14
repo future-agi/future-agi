@@ -60,7 +60,6 @@ class SavedView(BaseModel):
     position = models.IntegerField(default=0)
     icon = models.CharField(max_length=50, blank=True, null=True)
     config = models.JSONField(default=dict, blank=True)
-    revision = models.PositiveIntegerField(default=1, db_default=1)
 
     class Meta:
         db_table = "tracer_saved_view"

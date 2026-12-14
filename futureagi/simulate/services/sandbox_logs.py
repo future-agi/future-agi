@@ -2068,7 +2068,7 @@ def _agent_turn_windows(
         ChatMessageModel.no_workspace_objects.filter(
             call_execution=call,
             role=ChatMessageModel.RoleChoices.ASSISTANT,
-        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        ).order_by("created_at")
     )
     windows = []
     for idx, msg in enumerate(chat_messages):

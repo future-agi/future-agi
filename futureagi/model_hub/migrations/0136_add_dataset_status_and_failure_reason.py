@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('model_hub', '0135_backfill_api_column_failed_cells'),
+        ('model_hub', '0134_provider_key_auth_email_claim'),
     ]
 
     operations = [
