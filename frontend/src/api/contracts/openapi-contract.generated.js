@@ -93683,6 +93683,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["failed", "flaky"],
         },
+        persona_id: {
+          title: "Persona id",
+          description:
+            "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
       },
     },
     HarnessRunCreateResponse: {
