@@ -432,6 +432,8 @@ export async function stopFixRun(fixId) {
   return res.data;
 }
 
+// The winner ships as is; a trial only its must-pass check refused ships with
+// the user's reason (options.overrideReason).
 export async function shipCandidate(fix, candidateId, options = {}) {
   const body = options?.overrideReason
     ? { override_reason: options.overrideReason }

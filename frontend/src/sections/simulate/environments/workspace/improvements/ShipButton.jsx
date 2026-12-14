@@ -1,6 +1,14 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  InputBase,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
@@ -21,35 +29,159 @@ import {
   isReadyToShip,
   isShipped,
   isStaleForShip,
+  overridableOf,
   shipLabel,
   winnerOf,
 } from "./fixRunView";
 
-const shipHint = (fix, winner) => {
-  const num = candidateNumber(winner, fix.candidates);
+const REASON_MAX = 2000;
+
+// Ship refusals in the product's words; the server's are written for logs.
+const SHIP_ERROR_COPY = {
+  fix_override_reason_required: "Give a reason to ship this candidate anyway.",
+  fix_override_not_needed:
+    "This candidate passed every check. Ship it without a reason.",
+  fix_candidate_not_proven:
+    "This candidate can't ship: it failed more than a must-pass check.",
+  fix_run_active: "Wait for the epoch to finish, then ship.",
+};
+
+const shipHint = (fix, candidate, anyway) => {
+  const num = candidateNumber(candidate, fix.candidates);
+  if (anyway) {
+    return `Ships Candidate ${num} although it broke must-pass checks, with your reason`;
+  }
   return !isVerifyChange(fix) && fix.agent?.kind === "github"
     ? `Opens a pull request with Candidate ${num}'s change on the agent's repository`
     : `Makes Candidate ${num}'s version the environment's default`;
 };
 
-// Ship: only the fix's winner, only once the fix is ready, and only after the
-// user confirms what it will do. An uploaded agent's winner becomes the
-// environment's default; a GitHub agent's opens a pull request, with the patch
-// as the way out when the repository cannot take one.
+const trialLabel = (c, all) =>
+  `Candidate ${candidateNumber(c, all)} · ${c.outcome === "winner" ? "Winner" : "Broke must-pass checks"}`;
+
+// A labelled line in the ship drawer, as its destination rows.
+function Row({ label, children }) {
+  return (
+    <Stack direction="row" spacing={1.5} alignItems="flex-start">
+      <Typography
+        sx={{
+          typography: "s1",
+          color: "text.secondary",
+          width: 64,
+          flexShrink: 0,
+          pt: 0.5,
+        }}
+      >
+        {label}
+      </Typography>
+      <Box sx={{ flex: 1, minWidth: 0 }}>{children}</Box>
+    </Stack>
+  );
+}
+Row.propTypes = { label: PropTypes.string.isRequired, children: PropTypes.node };
+
+// Which trial ships, when more than one can: the winner first, then each trial
+// only its must-pass check refused.
+function TrialPicker({ trials, all, picked, onPick }) {
+  return (
+    <Row label="Candidate">
+      {/* The house picker, as RunDialog's version fields. */}
+      <TextField
+        select
+        size="small"
+        fullWidth
+        value={picked.id}
+        onChange={(e) => onPick(e.target.value)}
+        inputProps={{ "aria-label": "Candidate to ship" }}
+      >
+        {trials.map((c) => (
+          <MenuItem key={c.id} value={c.id}>
+            {trialLabel(c, all)}
+          </MenuItem>
+        ))}
+      </TextField>
+    </Row>
+  );
+}
+TrialPicker.propTypes = {
+  trials: PropTypes.array.isRequired,
+  all: PropTypes.array,
+  picked: PropTypes.object.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
+// A trial shipped anyway: the must-pass checks it broke, and the reason, which
+// is required.
+function AnywayFields({ picked, reason, onReason }) {
+  return (
+    <Stack spacing={1.25}>
+      <Row label="Broke">
+        {picked.override.regressions.map((r) => (
+          <Typography key={r} sx={{ typography: "s2", pt: 0.5 }}>
+            {`Must-pass ${r}`}
+          </Typography>
+        ))}
+      </Row>
+      <Row label="Reason">
+        <InputBase
+          multiline
+          minRows={3}
+          fullWidth
+          value={reason}
+          onChange={(e) => onReason(e.target.value)}
+          placeholder="Why ship it anyway? Required, and kept with your name."
+          inputProps={{
+            maxLength: REASON_MAX,
+            "aria-label": "Why ship it anyway?",
+          }}
+          sx={{
+            typography: "s2",
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "6px",
+            px: 1.25,
+            py: 1,
+          }}
+        />
+        <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}>
+          {`${reason.length}/${REASON_MAX}`}
+        </Typography>
+      </Row>
+    </Stack>
+  );
+}
+AnywayFields.propTypes = {
+  picked: PropTypes.object.isRequired,
+  reason: PropTypes.string.isRequired,
+  onReason: PropTypes.func.isRequired,
+};
+
+// One Ship for every trial that can ship: the winner once the fix is ready to
+// ship, and any trial only its must-pass check refused, on the user's reason.
+// With no winner it reads Ship anyway. It acts only after the user confirms. An
+// uploaded agent's trial becomes the environment's default; a GitHub agent's
+// opens a pull request, with the patch as the way out when the repository
+// cannot take one.
 export default function ShipButton({ fix }) {
-  const winner = winnerOf(fix);
+  const winner = isReadyToShip(fix) ? winnerOf(fix) : null;
+  const trials = [winner, ...overridableOf(fix)].filter(Boolean);
   const ship = useShipCandidate(fix);
   const [offerPatch, setOfferPatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  if (!isReadyToShip(fix) || !winner) return null;
+  const [pickedId, setPickedId] = useState(null);
+  const [reason, setReason] = useState("");
+  const shipped = trials.find((c) => c.pull_request_url || isShipped(fix, c));
+  const candidate = trials.find((c) => c.id === pickedId) || trials[0];
+  if (!candidate) return null;
+  const anyway = candidate.outcome !== "winner";
 
-  if (winner.pull_request_url) {
+  if (shipped?.pull_request_url) {
     return (
       <Button
         size="small"
         variant="contained"
-        href={winner.pull_request_url}
+        href={shipped.pull_request_url}
         target="_blank"
         rel="noopener noreferrer"
         endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
@@ -58,10 +190,11 @@ export default function ShipButton({ fix }) {
       </Button>
     );
   }
-  if (isShipped(fix, winner)) {
+  if (shipped) {
+    // Named, since the page leads with the winner and a trial shipped anyway may be another.
     return (
       <Button size="small" variant="contained" disabled>
-        Default
+        {`Candidate ${candidateNumber(shipped, fix.candidates)} is the default`}
       </Button>
     );
   }
@@ -73,8 +206,8 @@ export default function ShipButton({ fix }) {
         startIcon={<Iconify icon="solar:download-linear" width={16} />}
         onClick={async () =>
           downloadText(
-            patchFileName(fix.id, winner.attempt),
-            await fetchCandidatePatch(fix.id, winner.id),
+            patchFileName(fix.id, candidate.attempt),
+            await fetchCandidatePatch(fix.id, candidate.id),
           )
         }
       >
@@ -82,14 +215,17 @@ export default function ShipButton({ fix }) {
       </Button>
     );
   }
-  const shipWinner = async (overrideReason) => {
+  // The drawer's own reason, for a winner it asks one of; a trial shipped
+  // anyway carries this page's.
+  const shipIt = async (drawerReason) => {
     setBusy(true);
     try {
-      const shipped = await ship.mutateAsync(
-        overrideReason ? { candidateId: winner.id, overrideReason } : winner.id,
-      );
+      const result = await ship.mutateAsync({
+        candidateId: candidate.id,
+        overrideReason: anyway ? reason.trim() : drawerReason,
+      });
       setConfirming(false);
-      if (shipped?.kind === "validating") {
+      if (result?.kind === "validating") {
         enqueueSnackbar(
           "It becomes the default once it passes a check with this environment",
           { variant: "info" },
@@ -99,7 +235,8 @@ export default function ShipButton({ fix }) {
       const parsed = fixErrorOf(error);
       if (parsed.offerPatch) setOfferPatch(true);
       setConfirming(false);
-      enqueueSnackbar(parsed.message || "Could not ship this change", {
+      const message = SHIP_ERROR_COPY[parsed.code] || parsed.message;
+      enqueueSnackbar(message || "Could not ship this change", {
         variant: "error",
       });
     } finally {
@@ -115,7 +252,7 @@ export default function ShipButton({ fix }) {
     ? "Reopen this epoch before shipping"
     : stale
       ? "Agent moved on. Re-check the change on the current version before shipping."
-      : shipHint(fix, winner);
+      : shipHint(fix, trials[0], !winner);
   return (
     <>
       <Stack direction="row" alignItems="center" spacing={1}>
@@ -137,18 +274,38 @@ export default function ShipButton({ fix }) {
               startIcon={<Iconify icon="solar:upload-linear" width={16} />}
               onClick={() => setConfirming(true)}
             >
-              {shipLabel(fix)}
+              {winner ? shipLabel(fix) : "Ship anyway"}
             </Button>
           </Box>
         </CustomTooltip>
       </Stack>
       <ShipCandidateDrawer
         fix={fix}
-        winner={winner}
+        winner={candidate}
         open={confirming}
         busy={busy}
+        confirmDisabled={anyway && !reason.trim()}
         onClose={() => setConfirming(false)}
-        onConfirm={shipWinner}
+        onConfirm={shipIt}
+        picker={
+          trials.length > 1 ? (
+            <TrialPicker
+              trials={trials}
+              all={fix.candidates}
+              picked={candidate}
+              onPick={setPickedId}
+            />
+          ) : null
+        }
+        overrideFields={
+          anyway ? (
+            <AnywayFields
+              picked={candidate}
+              reason={reason}
+              onReason={setReason}
+            />
+          ) : null
+        }
       />
     </>
   );
