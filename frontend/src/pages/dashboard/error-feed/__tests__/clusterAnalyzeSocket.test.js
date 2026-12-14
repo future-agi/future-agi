@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { prewarmSocket, runFollowUp, startRun } from "../clusterAnalyzeSocket";
 import { MESSAGE_TYPE, RUN_STATE, STREAM_STATUS } from "../constants";
 import { useErrorFeedStore } from "../store";
@@ -12,7 +13,12 @@ vi.mock("src/sections/falcon-ai/hooks/useFalconAPI", () => ({
   createConversation: vi.fn(),
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+// The signed-in tab knows its account, so its sockets open at once.
+beforeEach(() => sessionStorage.setItem(SS_KEY_USER_ID, "u1"));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 it("prewarms the Falcon handshake in the selected workspace", () => {
   const socket = vi.fn(function () {});
@@ -22,7 +28,7 @@ it("prewarms the Falcon handshake in the selected workspace", () => {
 
   expect(socket).toHaveBeenCalledWith(
     "ws://api.example.test/ws/falcon-ai/?workspace_id=ws%2F1",
-    ["fi.auth.v1", "bearer.padded%3D%3D"],
+    ["fi.auth.v1", "bearer.padded%3D%3D", "uid.u1"],
   );
 });
 

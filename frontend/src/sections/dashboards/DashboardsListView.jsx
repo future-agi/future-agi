@@ -538,7 +538,7 @@ export default function DashboardsListView() {
           ) : (
             <EmptyLayout
               title="No dashboards yet"
-              description="Chart traces, evals and simulation metrics side by side, with your own filters and time ranges."
+              description="Chart traces, evals and environment metrics side by side, with your own filters and time ranges."
               link="https://docs.futureagi.com"
               linkText="Read the docs"
               icon="/assets/icons/navbar/ic_dashboard.svg"

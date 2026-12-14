@@ -398,6 +398,9 @@ class LiveWebRunMetricsSerializer(serializers.Serializer):
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
     live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
+    # Whether any call in the run recorded step-level visual trajectories, the
+    # data the RLDS and SFT exports read.
+    has_step_trajectories = serializers.BooleanField(required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -1085,6 +1088,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         child=serializers.CharField(),
         help_text="Names of the required evaluations this call failed; any one fails the call.",
     )
+    outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
     evaluations = EvaluationResultSerializer(many=True)
     function_calls = FunctionCallSerializer(many=True)
@@ -1119,6 +1123,10 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     scoring_status = serializers.ChoiceField(choices=SCORING_STATUSES)
     csat_status = serializers.ChoiceField(choices=CSAT_STATUSES)
     csat_reason = serializers.CharField(allow_null=True)
+    failure_domain = serializers.ChoiceField(
+        choices=HARNESS_FAILURE_DOMAINS, allow_null=True
+    )
+    failure_code = serializers.CharField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1133,6 +1141,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "sub_goal_results",
             "outcome",
             "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "function_calls",
@@ -1149,6 +1158,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
         ]
 
 
@@ -1466,6 +1477,12 @@ class RunCallsV3View(APIView):
                 "live_web_metrics": live_web_run_metrics_from_rows(
                     calls_page["execution_rows"], only_if_present=True
                 ),
+                # Over the whole run, so the RLDS and SFT exports are offered
+                # only where some call recorded a step trajectory.
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
@@ -1571,6 +1588,7 @@ def build_call_execution_detail(
             "sub_goal_results": normalized["sub_goal_results"],
             "outcome": normalized["outcome"],
             "required_evals_failed": normalized["required_evals_failed"],
+            "outcome_reason": normalized["outcome_reason"],
             "overall_score": normalized["csat"],
             "csat_score": normalized["csat"],
             "cost_breakdown_cents": normalized["cost_breakdown_cents"],
@@ -1589,6 +1607,8 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
+            "failure_domain": normalized["failure_domain"],
+            "failure_code": normalized["failure_code"],
             "visual_evidence": build_visual_evidence(call),
         }
     )
@@ -1799,6 +1819,12 @@ class RunReliabilityV3View(APIView):
         return Response(reliability)
 
 
+_CSV_UNSCORED_LABELS = {
+    "not_applicable": "Not applicable",
+    "unmeasured": "Not measured",
+}
+
+
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
@@ -1901,14 +1927,20 @@ def _csv_rows(
         evaluations = {item["id"]: item for item in row["evaluations"]}
         sub_goals = []
         for goal in row["sub_goal_results"]:
-            verdict = (
-                "passed"
-                if goal["passed"] is True
-                else "failed"
-                if goal["passed"] is False
-                else "inconclusive"
-            )
-            sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+            # passed is None for three different verdicts; result tells them apart.
+            if goal.get("result") in _CSV_UNSCORED_LABELS:
+                label = _CSV_UNSCORED_LABELS[goal["result"]]
+            else:
+                verdict = (
+                    "passed"
+                    if goal["passed"] is True
+                    else "failed"
+                    if goal["passed"] is False
+                    else "inconclusive"
+                )
+                label = OUTCOME_LABELS[verdict]
+            # display_name carries the worker, so same-named checks stay distinct.
+            sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [

@@ -2,6 +2,12 @@ import { enqueueSnackbar } from "notistack";
 import { PromptRoles, WS_CLOSE_CODES } from "src/utils/constants";
 import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
+import { openSocketWithToken } from "src/components/websocket/open-authenticated-socket";
+import {
+  ACCOUNT_SWITCHED_CLOSE_CODE,
+  ACCOUNT_SWITCHED_CLOSE_REASON,
+  getCurrentAccessToken,
+} from "src/components/websocket/socket-auth";
 import { extractVariables } from "./Playground/common";
 
 export function normalizeMessagesForLoad(messages) {
@@ -29,12 +35,26 @@ export const isAuthFailCloseCode = (event) =>
   event?.code === WS_CLOSE_CODES.NOT_FOUND ||
   event?.code === WS_CLOSE_CODES.UNAUTHENTICATED;
 
+export const ACCOUNT_SWITCHED_MESSAGE =
+  "Another account signed in from a different tab. Reload this page to continue.";
+
 /**
  * Extract the human-visible reason from an auth-fail CloseEvent. Falls back
  * to a canonical FE string when the server didn't attach one (e.g. some
- * browsers strip long reasons per RFC 6455's 123-byte limit).
+ * browsers strip long reasons per RFC 6455's 123-byte limit). The server's
+ * account-switch close (4001 "account_switched": the shared token now belongs
+ * to an account another tab signed in to) becomes a reload hint; other 4001
+ * closes carry no such reason and keep the generic text.
  */
-export const authFailMessage = (event) => event?.reason || "Permission denied";
+export const authFailMessage = (event) => {
+  if (
+    event?.code === ACCOUNT_SWITCHED_CLOSE_CODE &&
+    event?.reason === ACCOUNT_SWITCHED_CLOSE_REASON
+  ) {
+    return ACCOUNT_SWITCHED_MESSAGE;
+  }
+  return event?.reason || "Permission denied";
+};
 
 /**
  * Shared `onClose` body for every `runPromptOverSocket` consumer's
@@ -236,14 +256,32 @@ export function normalizeConfigurationForLoad(configuration) {
   return result;
 }
 
+/**
+ * Open the prompt-stream socket and send `payload` once it opens.
+ *
+ * The access token travels in the subprotocol offer, never in `url`. The
+ * stored token wins over `token` (for example a stale auth-context value),
+ * because the REST client refreshes storage only. Without any token the
+ * socket opens without an offer and the server closes it with 4003.
+ *
+ * The offer is the protocol name, the bearer token and the account this tab
+ * shows, built by `authProtocols`; until the tab knows its account the socket
+ * waits (`openSocketWithToken`). When the stored token belongs to another
+ * account (another tab signed in to it), the server closes with 4001 and
+ * reason "account_switched" instead of running anything as that account. The
+ * caller's `onClose` turns an auth-fail close into a message via
+ * `authFailMessage`.
+ */
 export function runPromptOverSocket({
   url,
   payload,
   onMessage,
   onError,
   onClose,
+  token,
 }) {
-  const socket = new WebSocket(url);
+  const accessToken = getCurrentAccessToken(token);
+  const socket = openSocketWithToken(url, accessToken);
 
   socket.onopen = () => {
     socket.send(JSON.stringify(payload));

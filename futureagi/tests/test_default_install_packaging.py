@@ -138,7 +138,12 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -353,8 +358,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
@@ -786,6 +792,7 @@ def test_app_urls_have_working_defaults_in_both_setups() -> None:
 # one setup's backend environment reaches the other.
 STANDALONE_OWN_BACKEND_ENV = {
     # Services inside the app container, on loopback.
+    "AGENTCC_ADMIN_URL": "the gateway runs in the app container",
     "AGENTCC_GATEWAY_INTERNAL_URL": "the gateway runs in the app container",
     "AGENTCC_INTERNAL_URL": "the gateway runs in the app container",
     "ALK_RUNNER_API_URL": "the API runs in the app container",
@@ -806,6 +813,9 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 
@@ -828,6 +838,31 @@ def test_standalone_backend_env_matches_distributed_outside_its_own_keys() -> No
         f"{sorted(differing - set(STANDALONE_OWN_BACKEND_ENV))}; "
         f"listed but equal: {sorted(set(STANDALONE_OWN_BACKEND_ENV) - differing)}"
     )
+
+
+def test_gateway_admin_api_binds_to_internal_listener_by_default() -> None:
+    standalone = _compose(STANDALONE_COMPOSE)["services"]["app"]
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}"
+    )
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}"
+    )
+    assert not any(":8081" in str(p) for p in standalone.get("ports", []))
+
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    gw = distributed["services"]["agentcc-gateway"]
+    assert (
+        gw["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-:8081}"
+    )
+    assert (
+        distributed["x-backend-env"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}"
+    )
+    assert not any(":8081" in str(p) for p in gw.get("ports", []))
 
 
 def test_every_distributed_backend_probes_the_collector_on_the_network() -> None:
