@@ -55,6 +55,13 @@ vi.mock("src/utils/CommonStores/pdfPreviewStore", () => ({
     }),
 }));
 vi.mock("src/components/loading-screen", () => ({ LoadingScreen: () => null }));
+// The Office viewer opens in ExternalContentFrame, which asks for consent
+// before it mounts the frame; these tests read the frame as it is once
+// approved, with the props the drawer passes it.
+vi.mock("src/components/external-content/ExternalContentFrame", async () => {
+  const React = await import("react");
+  return { default: (props) => React.createElement("iframe", props) };
+});
 vi.mock("src/utils/logger", () => ({ default: { error: vi.fn() } }));
 vi.mock("src/sections/knowledge-base/sheet-view/icons", () => ({
   getFileIcon: () => "/icon.svg",

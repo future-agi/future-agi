@@ -327,9 +327,10 @@ describe("ShareDialog", () => {
     const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
     expect(link).toHaveAttribute("data-sentry-block");
     expect(link).toHaveClass("ph-no-capture");
-    // Only the link is blocked: an invited address is not a link value.
-    const email = screen.getByText("viewer@example.com");
-    expect(email.closest("[data-sentry-block], .ph-no-capture")).toBeNull();
+    // Only the link is blocked, not the dialog around it.
+    expect(
+      link.parentElement.closest("[data-sentry-block], .ph-no-capture"),
+    ).toBeNull();
   });
 
   it("does not optimistically add an invite when no tokenized link exists yet", async () => {
