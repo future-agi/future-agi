@@ -2364,7 +2364,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
 ):
     """Every environment's runs are read together: one locked environment and
     five, each with a run that has a finished held-out result and an untagged attempt, cost
-    the same queries plus one per shown held-out result, and a never-locked one adds none. A
+    the same queries plus two per shown held-out result, and a never-locked one adds none. A
     page reads only its own runs' held-out results. Each environment's rows stay the ones its
     own runs list shows."""
     from django.db import connection
@@ -2399,8 +2399,11 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
             request_digest=f"held-out-{env.id.hex[:6]}",
         )
 
+    # A finished policy-only held-out summary reads its trials and its exposure count.
+    per_held_out = 2
+
     def queries(params=""):
-        """The read's queries less one per held-out result it shows."""
+        """The read's queries less the cost of the held-out results it shows."""
         # Warm once: the first read after a change fills per-process caches.
         assert signed_in_client.get(WORKSPACE_RUNS + params).status_code == 200
         with CaptureQueriesContext(connection) as captured:
@@ -2409,7 +2412,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         shown = [
             row for row in body.json()["results"] if row["run"] and row["run"]["held_out"]
         ]
-        return len(captured.captured_queries) - len(shown)
+        return len(captured.captured_queries) - per_held_out * len(shown)
 
     with_attempts(lock)
     one = queries()

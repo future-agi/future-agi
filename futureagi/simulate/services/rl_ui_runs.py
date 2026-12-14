@@ -922,11 +922,12 @@ def list_workspace_runs(
     environment with no run yet is one row with ``run`` null, dated by its latest lock, or by
     its creation when it was never locked (``active_lock`` null too).
 
-    Cost: a fixed number of queries however many environments the workspace has, plus one
-    per shown run with a held-out result. The runs of every ever-locked environment are read
-    together, one query per kind, then grouped, sorted and paged in memory; a never-locked
-    one has no run, since a run needs a lock. Only the page's runs become rows, so only
-    they summarise a held-out result."""
+    Cost: a fixed number of queries however many environments the workspace has, plus the
+    held-out summary of each shown run that has one (two queries for a finished policy-only
+    result: its trials and its exposure count). The runs of every ever-locked environment are
+    read together, one query per kind, then grouped, sorted and paged in memory; a
+    never-locked one has no run, since a run needs a lock. Only the page's runs become rows,
+    so only they summarise a held-out result."""
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
