@@ -221,18 +221,14 @@ def _trace_call_sql(start: str) -> str:
     return f"argMinIf(span_call, ({start}, span_call), names_call)"
 
 
-def _call_trace_ids_sql() -> str:
-    """Candidate trace ids carrying the requested call mark after its last reset."""
-    return (
+def run_traces_sql() -> str:
+    is_root = "parent_span_id = ''"
+    call_trace_ids = (
         "SELECT DISTINCT trace_id FROM spans "
         f"{_job_scope_sql()}"
         f"AND {cols.ATTRS_STRING}['{CALL_MARK_KEY}'] = %(call_execution_id)s "
         "AND start_time > %(attempt_since)s"
     )
-
-
-def run_traces_sql() -> str:
-    is_root = "parent_span_id = ''"
     return (
         "SELECT trace_id, "
         f"countIf({is_root}) > 0 AS has_root, "
@@ -243,7 +239,7 @@ def run_traces_sql() -> str:
         f"{_CALL_OF_TRACE} "
         "FROM spans FINAL "
         f"{_job_scope_sql()}"
-        f"AND trace_id IN ({_call_trace_ids_sql()}) "
+        f"AND trace_id IN ({call_trace_ids}) "
         "GROUP BY trace_id "
         "HAVING call_execution_id = %(call_execution_id)s "
         # Only the traces begun after the call's last reset: an earlier attempt's spans
