@@ -24,7 +24,9 @@ from ee.agenthub.deterministic_agent.prompts import (
     PLANNING_PROMPT,
     VALIDATION_PROMPT,
 )
+from ee.licensing.activation_client import ManagedServiceError
 from ee.turing.client import TuringClient
+from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import download_image_from_url, get_file_from_s3
 

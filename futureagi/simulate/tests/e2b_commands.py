@@ -13,6 +13,7 @@ from typing import Any
 
 from simulate.services.hosted_sandbox.base import SandboxCommandRequest
 from simulate.services.hosted_sandbox.e2b import E2BProcess
+from simulate.tests.sandbox_reads import answer_read
 
 _EXEC_PREFIX = "set +e; ( "
 _EXEC_SUFFIX = " ); _futureagi_code=$?; "
@@ -61,6 +62,22 @@ class RecordingCommands:
         return []
 
     def run(self, command: str, **kwargs: Any) -> SimpleNamespace:
+        if (
+            self.files
+            and not kwargs.get("background")
+            and command.startswith(_EXEC_PREFIX)
+            and _EXEC_SUFFIX in command
+        ):
+            given = command.removeprefix(_EXEC_PREFIX).partition(_EXEC_SUFFIX)[0]
+            answered_file = answer_read(self.files, given)
+            if answered_file is not None:
+                start = command.index(_EXIT_MARKER)
+                marker = command[
+                    start : command.index("__", start + len(_EXIT_MARKER)) + 2
+                ]
+                output = str(getattr(answered_file, "result", "") or "")
+                code = int(getattr(answered_file, "exit_code", 0) or 0)
+                return SimpleNamespace(stdout=f"{output}\n{marker}{code}\n", stderr="")
         self.calls.append((command, kwargs))
         if self.stop_at is not None and self.stop_at in command:
             raise StopAtCommand(self.stop_at)

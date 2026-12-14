@@ -1852,15 +1852,17 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
-                    # A refusal says why; rerunning the same input cannot help.
-                    reason_text = (
-                        str(refusal)
-                        if refusal is not None
-                        else (
-                            error_message
-                            or "No reasoning available. Please rerun the evaluation."
+                    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
+                    # Actionable errors/refusals say why; generic failures keep fallback text.
+                    if refusal is not None:
+                        reason_text = str(refusal)
+                    elif error_message and error_message != EVALUATION_FAILED_REASON:
+                        reason_text = error_message
+                    else:
+                        reason_text = (
+                            "No reasoning available. Please rerun the evaluation."
                         )
-                    )
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
@@ -3625,14 +3627,8 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
-                                refusal = input_too_large_refusal(e)
-                                reason_text = (
-                                    str(refusal)
-                                    if refusal is not None
-                                    else (
-                                        error_msg
-                                        or "No reasoning available. Please rerun the evaluation."
-                                    )
+                                from model_hub.views.utils.evals import (
+                                    EVALUATION_FAILED_REASON,
                                 )
 
                                 refusal = input_too_large_refusal(e)

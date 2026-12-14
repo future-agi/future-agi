@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -576,6 +577,7 @@ def run_reading(
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
+    on_progress: Callable[[ReadingProgress], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
@@ -1393,6 +1395,7 @@ def read_version_contract(
         collect=_collect_contract_with_diagnostics,
         files=files,
         still_wanted=still_wanted,
+        on_progress=diagnostics.on_progress,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1738,16 +1741,16 @@ def scan_source(scan_id: UUID | str) -> None:
             )
             return
 
-    captured_diagnostics: list[dict[str, Any] | None] = [None]
+    diagnostics = _DiagnosticsRecorder(
+        scope="scan",
+        organization_id=scan.organization_id,
+        resource_id=scan.id,
+        save_meta=lambda meta: _save_scan_diagnostics(scan.id, meta),
+    )
 
     def collect(run: SandboxRun):
         secrets = _all_reading_secrets(run)
-        captured_diagnostics[0] = _persist_reading_diagnostics(
-            run,
-            scope="scan",
-            organization_id=scan.organization_id,
-            resource_id=scan.id,
-        )
+        diagnostics.ensure_final(run)
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
@@ -1787,13 +1790,14 @@ def scan_source(scan_id: UUID | str) -> None:
             labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
             collect=collect,
             on_created=keep_sandbox_id,
+            on_progress=diagnostics.on_progress,
         )
     except Exception:
         if _scan_stopped(scan.id):
             logger.info("agent_scan_stopped_while_reading", scan_id=str(scan.id))
             return
         raise
-    diagnostics_meta = captured_diagnostics[0]
+    diagnostics_meta = diagnostics.meta
     if spend:
         try:
             record_agent_reading_usage(
