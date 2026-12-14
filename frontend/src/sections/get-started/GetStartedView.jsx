@@ -1,3 +1,4 @@
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import Box from "@mui/material/Box/Box";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import GetStartedHeaderView from "./GetStartedHeaderView";
@@ -6,12 +7,14 @@ import { useAuthContext } from "src/auth/hooks";
 import { getStartedPage } from "./constant";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
-import { menuesConstant } from "./constant";
+import { countedSteps, listedSteps, menuesConstant } from "./constant";
+import { useInviteAccess } from "./useInviteAccess";
+import { useLocation } from "react-router-dom";
 import { useSearchParams } from "src/routes/hooks";
 import { ShowComponent } from "src/components/show";
+import { useOrganization } from "src/contexts/OrganizationContext";
 import { Loader } from "src/components/loading-screen";
 import ErrorState from "src/components/error-state";
-import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
@@ -43,21 +46,61 @@ const getSetupStatusErrorDetail = (err, isOrgNotReady) => {
   return "This is usually temporary. Try again in a moment.";
 };
 
-// The query selector stays pure: React Query may run it while rendering (for
-// example with cached data), so it must not navigate or update state.
-const selectSetupStatus = (response) => response?.data?.result;
+// The checks endpoint answers { result: { keys, dataset, ... } }.
+const selectChecks = (response) => response?.data?.result;
+
+// Shown while this visit's checks load, before the first unfinished step is
+// known. Never remembered.
+const PLACEHOLDER_STEP = "addKeys";
+
+// Steps that show the ways to call a model themselves (ModelRoutes); the
+// feature cards under them do not repeat the box.
+const STEPS_WITH_MODEL_ROUTES = [
+  "addKeys",
+  "createFirstDataset",
+  "createFirstEvaluation",
+  "RunFirstExperiment",
+];
+
+// The step the user was last on, per person, organization and workspace (the
+// checks are scoped to the workspace), for this browser tab. The left-menu entry opens Get started with no step in the
+// address, and an organization switch keeps this tab's storage.
+const LAST_STEP_KEY = "getStarted.lastStep";
+const lastStepKey = (identity) => `${LAST_STEP_KEY}:${identity}`;
+// "completed" is the summary view after the last step.
+const isKnownStep = (label) =>
+  label === "completed" ||
+  menuesConstant.menusList.some((item) => item.label === label);
+
+const readLastStep = (identity) => {
+  try {
+    const label = window.sessionStorage.getItem(lastStepKey(identity));
+    return isKnownStep(label) ? label : null;
+  } catch {
+    return null;
+  }
+};
+
+const rememberStep = (identity, label) => {
+  try {
+    window.sessionStorage.setItem(lastStepKey(identity), label);
+  } catch {
+    // Storage can be unavailable (private mode); the page still works.
+  }
+};
 
 const GetStartedView = () => {
   const { menusList, keySelector } = menuesConstant;
-  const [currentLabel, setQueryParamState] = useSearchParams({
-    tab: "addKeys",
-  });
+  const { user } = useAuthContext();
+  const { countsInvite } = useInviteAccess();
+  const { currentOrganizationId, isReady: orgContextReady } =
+    useOrganization() ?? {};
+  const { currentWorkspaceId: workspaceId } = useWorkspace() ?? {};
+  const identity = `${user?.id ?? ""}:${currentOrganizationId ?? ""}:${workspaceId ?? ""}`;
+  const { search } = useLocation();
+  const [currentLabel, setQueryParamState] = useSearchParams();
   const [_showDemoModal, setShowDemoModal] = useState(false);
-  const { user: _user } = useAuthContext();
-  const { currentOrganizationId: organizationId, isReady: orgContextReady } =
-    useOrganization();
-  const { currentWorkspaceId: workspaceId } = useWorkspace();
-  const hasOrganization = Boolean(organizationId);
+  const hasOrganization = Boolean(currentOrganizationId);
   const [orgWaitExpired, setOrgWaitExpired] = useState(false);
   const [hasShownError, setHasShownError] = useState(false);
   const { contactUs: _contactUs, getStartedVideo: _getStartedVideo } =
@@ -69,10 +112,6 @@ const GetStartedView = () => {
   const lastReportedErrorAtRef = useRef(0);
   const orgNotReadyReportedRef = useRef(false);
   const totalAttemptsRef = useRef(0);
-
-  const setCurrentLabel = (label) => {
-    setQueryParamState({ tab: label });
-  };
 
   useEffect(() => {
     if (hasOrganization) {
@@ -94,27 +133,33 @@ const GetStartedView = () => {
 
   const {
     data,
+    isFetching,
     isLoading,
     isError,
-    isFetching,
     error,
     failureCount,
     errorUpdatedAt,
+    dataUpdatedAt,
     refetch,
   } = useQuery({
-    queryKey: ["get-started", "first-checks", organizationId, workspaceId],
+    queryKey: [
+      "get-started",
+      "first-checks",
+      currentOrganizationId,
+      workspaceId,
+    ],
     queryFn: ({ signal }) =>
       axios.get(endpoints.getStarted.getTabs, { signal }),
     enabled: hasOrganization,
     staleTime: 2 * 1000,
     retry: shouldRetrySetupStatus,
     meta: { errorHandled: true },
-    select: selectSetupStatus,
+    select: selectChecks,
   });
 
   useEffect(() => {
     setHasShownError(false);
-  }, [organizationId, workspaceId]);
+  }, [currentOrganizationId, workspaceId]);
 
   useEffect(() => {
     if (!hasOrganization || !isError || isFetching || !errorUpdatedAt) return;
@@ -183,22 +228,120 @@ const GetStartedView = () => {
   const showLoader =
     !showError && ((!hasOrganization && !orgNotReady) || isLoading);
 
-  // After the setup status loads or changes, open the first incomplete step.
-  // A tab the user picks is kept until the status itself changes.
-  useEffect(() => {
-    if (!data) return;
-    const firstIncomplete = menusList.find(
-      (item) => !data?.[keySelector[item.label]],
-    );
-    if (firstIncomplete) setCurrentLabel(firstIncomplete.label);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  // The step in the address when the page opened (browser Back, or a link
+  // to a step).
+  const openedOn = useRef(undefined);
+  if (openedOn.current === undefined) {
+    const inAddress = new URLSearchParams(search).get("tab");
+    openedOn.current = isKnownStep(inAddress) ? inAddress : null;
+  }
 
-  // The demo prompt and page-load event happen once per visit.
-  const announced = useRef(false);
+  // Coming back reopens the step the user was on: the one in the address
+  // when the page opened, else the one this person was on last in this
+  // organization and workspace. Decided when the page opens, and again when
+  // the person, the organization or the workspace changes while it is open.
+  // Right after sign-in the organization and workspace are known a moment
+  // after the page opens, so the address still counts then; after a real
+  // change it belongs to the one before.
+  const visit = useRef(null);
+  if (visit.current?.identity !== identity) {
+    const before = visit.current;
+    const fromAddress =
+      !before || !before.organizationId || !before.workspaceId
+        ? openedOn.current
+        : null;
+    const stored = readLastStep(identity);
+    // The summary in the address (browser Back) is reopened only for
+    // whoever finished: after an organization switch, Back can land on the
+    // other organization's address.
+    const trusted =
+      fromAddress === "completed" && stored !== "completed"
+        ? null
+        : fromAddress;
+    visit.current = {
+      identity,
+      organizationId: currentOrganizationId,
+      workspaceId,
+      returnStep: trusted ?? stored,
+      // The step on screen once it is the user's, for the left-menu entry
+      // while the page is open.
+      lastStep: null,
+      openedFirstStep: false,
+      // After a change, wait for checks asked for this person and
+      // organization.
+      checksFrom: before ? Date.now() : 0,
+      addressIsStale: Boolean(before) || fromAddress !== trusted,
+    };
+  }
+  const thisVisit = visit.current;
+
+  const _handleClose = () => {
+    setShowDemoModal(false);
+  };
+
+  const setCurrentLabel = (label) => {
+    setQueryParamState({ tab: label });
+  };
+
+  // The step on screen: the one in the address, else (the bare left-menu
+  // entry, another query, an unknown step) the one the user was on, else
+  // the placeholder until this visit's checks pick the first unfinished one.
+  const inAddress = currentLabel.tab;
+  const shownStep =
+    isKnownStep(inAddress) && !thisVisit.addressIsStale
+      ? inAddress
+      : thisVisit.lastStep ?? thisVisit.returnStep ?? PLACEHOLDER_STEP;
+
+  // Keep the address on the step on screen, so the page never falls back to
+  // the summary for want of a step, and Back returns to it.
   useEffect(() => {
-    if (!data || announced.current) return;
-    announced.current = true;
+    if (inAddress === shownStep) {
+      visit.current.addressIsStale = false;
+      return;
+    }
+    setCurrentLabel(shownStep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, identity]);
+
+  // A new person or organization while the page is open: ask the checks
+  // again, for them.
+  useEffect(() => {
+    if (visit.current.checksFrom && hasOrganization) refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity]);
+
+  // Remember the step on screen once it is the user's (a returning step, the
+  // first unfinished one, or one they picked), never the "Add keys"
+  // placeholder shown while the checks load.
+  useEffect(() => {
+    const current = visit.current;
+    if (!current.openedFirstStep && !current.returnStep) return;
+    current.lastStep = shownStep;
+    rememberStep(identity, shownStep);
+  }, [shownStep, identity]);
+
+  // Without a step to return to, open the first unfinished step once per
+  // visit, from this visit's checks (not a cached answer that is still being
+  // refreshed). Later refetches, such as the one when the user comes back to
+  // the tab, must leave the user on the step they chose.
+  useEffect(() => {
+    const current = visit.current;
+    if (!data || isFetching || current.openedFirstStep) return;
+    if (dataUpdatedAt < current.checksFrom) return;
+    current.openedFirstStep = true;
+
+    // The first unfinished step among the ones that count for this reader,
+    // the same steps their progress counts.
+    const counted = countedSteps(listedSteps(menusList), countsInvite);
+    const firstUnfinished = current.returnStep
+      ? null
+      : counted.find((item) => !data[keySelector[item.label]]);
+    const opened = firstUnfinished?.label ?? shownStep;
+    current.lastStep = opened;
+    current.addressIsStale = false;
+    if (opened !== inAddress) setCurrentLabel(opened);
+    rememberStep(identity, opened);
+
     if (!Object.values(data).some(Boolean)) {
       if (sessionStorage.getItem("videoShows") !== "yes") {
         sessionStorage.setItem("videoShows", "yes");
@@ -206,11 +349,8 @@ const GetStartedView = () => {
       }
     }
     trackEvent(Events.demoVideoPageLoaded, { [PropertyName.status]: "Loaded" });
-  }, [data]);
-
-  const _handleClose = () => {
-    setShowDemoModal(false);
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, isFetching, dataUpdatedAt]);
 
   return (
     <Box
@@ -245,11 +385,14 @@ const GetStartedView = () => {
         <SetupStepsView
           setShowDemoModal={setShowDemoModal}
           data={data}
-          currentLabel={currentLabel.tab}
+          currentLabel={shownStep}
           setCurrentLabel={setCurrentLabel}
         />
         <Suspense>
-          <TryOutFeatures />
+          <TryOutFeatures
+            onAddProviderKey={() => setCurrentLabel("addKeys")}
+            showModelRoutes={!STEPS_WITH_MODEL_ROUTES.includes(shownStep)}
+          />
         </Suspense>
       </ShowComponent>
       {/* <Suspense>
@@ -271,7 +414,7 @@ const GetStartedView = () => {
                 width: "100%",
               }}
             >
-              <iframe
+              <ExternalContentFrame
                 src={getStartedVideo}
                 title="Quick Product Overview | Future AGI"
                 frameBorder="0"

@@ -18,5 +18,6 @@ describe("AnnotatorPerformace", () => {
     expect(screen.getAllByText("unknown")).toHaveLength(2);
     expect(screen.getByText("1.75 mins")).toBeInTheDocument();
     expect(screen.queryByText("0 mins")).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
   });
 });

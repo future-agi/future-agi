@@ -27,7 +27,9 @@ describe("Core drawer adoption of shared SideDrawer (OME-1755)", () => {
       const fullPath = path.join(FRONTEND_ROOT, relPath);
       const source = fs.readFileSync(fullPath, "utf8");
       expect(source).toContain('from "src/components/side-drawer"');
+      expect(source).toContain("<SideDrawer");
       expect(source).not.toMatch(/<Drawer\b/);
+      expect(source).not.toMatch(/width:\s*["']\d+vw["']/);
     },
   );
 });

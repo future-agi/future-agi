@@ -295,8 +295,6 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

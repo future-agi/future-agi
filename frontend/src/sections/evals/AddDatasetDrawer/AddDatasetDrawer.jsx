@@ -42,8 +42,6 @@ const AddDatasetDrawer = ({
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -76,8 +74,6 @@ const AddDatasetDrawer = ({
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{

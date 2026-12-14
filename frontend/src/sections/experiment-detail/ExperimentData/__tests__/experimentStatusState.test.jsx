@@ -48,6 +48,7 @@ const buildEvalCellProps = ({
 describe("Experiment terminal status helpers", () => {
   it("treats Completed, Failed, Error, and Cancelled as terminal statuses", () => {
     expect(isTerminalExperimentStatus("Completed")).toBe(true);
+    expect(isTerminalExperimentStatus("PartialCompleted")).toBe(true);
     expect(isTerminalExperimentStatus("Failed")).toBe(true);
     expect(isTerminalExperimentStatus("FAILED")).toBe(true);
     expect(isTerminalExperimentStatus("Error")).toBe(true);

@@ -10,7 +10,13 @@ import {
 import { act } from "@testing-library/react";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
+import { enqueueSnackbar } from "notistack";
 import BuilderConsole from "../console/BuilderConsole";
+
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
 import { CONSOLE_COPY } from "../build.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
 import { focusBuilderChat } from "../console/builderChatFocusBus";
@@ -679,8 +685,14 @@ describe("BuilderConsole", () => {
     );
     const field = screen.getByPlaceholderText("Still building");
     expect(field).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+
+    // Pressing Enter on an empty frozen draft stays quiet.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
 
     fireEvent.change(field, { target: { value: "keep this draft" } });
+    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
     expect(field).toHaveValue("keep this draft");
 
     // Pressing Enter blocks sending without clearing the draft and shows an inline note.
@@ -695,6 +707,8 @@ describe("BuilderConsole", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).not.toHaveBeenCalled();
     expect(field).toHaveValue("keep this draft");
+    // The inline note replaces the release's snackbar; no toast fires as well.
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
 
     // Once the build finishes, the inline note clears and the draft sends as is.
     rerender(
@@ -708,6 +722,62 @@ describe("BuilderConsole", () => {
     expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("keep this draft", []);
+  });
+
+  it("keeps the composer disabled when chat is permanently unavailable", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        frozen
+        unavailable
+        frozenReason="This run has no saved workspace to restore, so chat isn't available."
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(
+      "This run has no saved workspace to restore, so chat isn't available.",
+    );
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("hydrates initialDraft and notifies onDraftChange on edits and send", () => {
+    const onSend = vi.fn();
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        initialDraft="carried from approval"
+        onDraftChange={onDraftChange}
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried from approval");
+    fireEvent.change(field, { target: { value: "carried from approval + more" } });
+    expect(onDraftChange).toHaveBeenCalledWith("carried from approval + more");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("carried from approval + more", []);
+    expect(onDraftChange).toHaveBeenLastCalledWith("");
+  });
+
+  it("uses the default building message in the inline note when frozen without a custom reason", () => {
+    const onSend = vi.fn();
+    render(<BuilderConsole turns={[]} running={false} onSend={onSend} frozen />);
+
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.frozen);
+    fireEvent.change(field, { target: { value: "add an edge case" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByTestId("builder-send-blocked-note")).toHaveTextContent(
+      CONSOLE_COPY.blockedWhileBuilding,
+    );
   });
 
   it("shows the default building message when sending during a running build", () => {

@@ -15,6 +15,7 @@ const statusRole = {
 
 const TERMINAL_EXPERIMENT_STATUSES = new Set([
   "completed",
+  "partialcompleted",
   "failed",
   "error",
   "cancelled",

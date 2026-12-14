@@ -354,6 +354,12 @@ describe("Run from code", () => {
           ),
         ).toBeVisible();
       }
+      // No install line in the tab's code blocks goes without the pin.
+      const installs = within(panel)
+        .queryAllByText((_, el) => el?.tagName === "PRE")
+        .flatMap((pre) => (pre.textContent ?? "").split("\n"))
+        .filter((line) => /\b(pip|npm) install\b/.test(line));
+      for (const line of installs) expect(line).toBe(entry.install);
     }
   });
 

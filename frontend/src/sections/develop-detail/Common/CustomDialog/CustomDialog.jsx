@@ -5,7 +5,6 @@ import {
   Button,
   DialogActions,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -80,10 +79,15 @@ const CustomDialog = ({
       }}
     >
       <StyledBox>
+        {/* Decoration beside the title: not a control, hidden from assistive technology. */}
         {preTitleIcon && (
-          <IconButton size="small" disableRipple>
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ display: "inline-flex", alignItems: "center", flexShrink: 0 }}
+          >
             <Iconify icon={preTitleIcon} sx={{ color: "text.primary" }} />
-          </IconButton>
+          </Box>
         )}
         <DialogTitle id="custom-dialog-title">
           <Typography

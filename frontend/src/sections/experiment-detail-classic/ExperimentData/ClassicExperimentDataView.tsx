@@ -56,6 +56,7 @@ import CustomExperimentGroupHeader from "./CustomExperimentGroupHeader";
 import ExperimentDetailDrawer from "./ExperimentDetailDrawer";
 import ExperimentStatusBar from "./ExperimentStatusBar";
 import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import { isTerminalExperimentStatus } from "src/sections/experiment-detail/ExperimentData/Common";
 import RenderCellRunningOptions from "./RenderCellRunningOptions";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import {
@@ -188,6 +189,9 @@ function ClassicExperimentDataViewInner() {
   const isRefreshingColumns = useRef<boolean | null>(null);
   const columnCountRef = useRef(0);
 
+  const [experimentStatus, setExperimentStatus] = useState<string | null>(
+    null,
+  );
   const [columnDefs, setColumnDefs] =
     useState<GridColumnDef[]>(DEFAULT_COLUMN_DEFS);
   const showSummary = useShowSummaryStoreShallow(
@@ -584,7 +588,10 @@ function ClassicExperimentDataViewInner() {
         );
 
         const rows = result.table;
-        isRefreshingColumns.current = result.status !== "Completed";
+        setExperimentStatus(result.status ?? null);
+        isRefreshingColumns.current = !isTerminalExperimentStatus(
+          result.status,
+        );
         if (gridApiRef.current?.api) {
           gridApiRef.current.api.applyServerSideTransaction({ update: rows });
         }
@@ -853,7 +860,10 @@ function ClassicExperimentDataViewInner() {
 
           setExperimentMeta(metadata);
           setTotalRows(metadata.total_rows);
-          isRefreshingColumns.current = result.status !== "Completed";
+          setExperimentStatus(result.status ?? null);
+          isRefreshingColumns.current = !isTerminalExperimentStatus(
+            result.status,
+          );
           setReadError(null);
           params.success({
             rowData: rows,
@@ -877,6 +887,22 @@ function ClassicExperimentDataViewInner() {
       experimentSearch,
       storeAllDisplayedRows,
     ],
+  );
+
+  const outputColumnIds = useMemo(
+    () =>
+      columnConfig
+        .filter((col) => {
+          const ot = (col?.origin_type || col?.originType || "").toLowerCase();
+          return ot === "experiment" || ot === "run_prompt" || ot === "agent";
+        })
+        .map((col) => col.id),
+    [columnConfig],
+  );
+
+  const gridContext = useMemo(
+    () => ({ experimentStatus, outputColumnIds }),
+    [experimentStatus, outputColumnIds],
   );
 
   const statusBar = useMemo(
@@ -1033,6 +1059,7 @@ function ClassicExperimentDataViewInner() {
             pagination={false}
             cacheBlockSize={INTERACTIVE_TABLE_PAGE_SIZE}
             statusBar={statusBar}
+            context={gridContext}
             pinnedBottomRowData={pinnedBottomRowData}
             gridOptions={gridOptions}
             getMainMenuItems={menuList}
