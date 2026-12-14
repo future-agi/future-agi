@@ -381,8 +381,10 @@ class TestProjectVersionWorkspaceScopeAPI:
         run.refresh_from_db()
         assert task.deleted and task.status == EvalTaskStatus.DELETED
         assert run.cancelled_at is not None and run.answers_version == 1
-        assert not InstantEvalRow.objects.filter(task=task).exists()
-        assert not InstantEvalAnswer.objects.filter(task=task).exists()
+        # Soft delete only: the retired task's rows and answers stay; reads
+        # resolve the task (deleted=False) first.
+        assert InstantEvalRow.objects.filter(task=task).exists()
+        assert InstantEvalAnswer.objects.filter(task=task).exists()
         assert paused == [str(task.pk)]
         for (kept_task, kept_run, kept_row), kept_status in (
             (sibling_copy, EvalTaskStatus.COMPLETED),
@@ -522,8 +524,11 @@ class TestProjectVersionWorkspaceScopeAPI:
         run.refresh_from_db()
         assert (run.cancelled_at is not None) is allowed
         assert run.answers_version == int(allowed)
-        assert InstantEvalRow.objects.filter(pk=row.pk).exists() is not allowed
-        assert InstantEvalAnswer.objects.filter(row=row).exists() is not allowed
+        assert (task.status == EvalTaskStatus.DELETED) is allowed
+        # Soft delete only: the retired task's rows and answers stay; reads
+        # resolve the task (deleted=False) first.
+        assert InstantEvalRow.objects.filter(pk=row.pk).exists()
+        assert InstantEvalAnswer.objects.filter(row=row).exists()
 
     @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
     def test_delete_empty_version_preserves_populated_version(

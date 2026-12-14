@@ -265,6 +265,19 @@ func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, mode
 	return nil
 }
 
+// HasModelAdmission reports whether any registered plugin implements ModelAdmission.
+func (e *Engine) HasModelAdmission() bool {
+	if e == nil {
+		return false
+	}
+	for _, p := range e.plugins {
+		if _, ok := p.(ModelAdmission); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // AdmitProvider runs the ProviderAdmission checks for provider, in priority
 // order, and returns the first refusal. Like AdmitModel it runs after the
 // pre-plugins, whose results these checks read.
