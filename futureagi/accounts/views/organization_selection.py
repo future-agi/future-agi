@@ -416,7 +416,7 @@ def get_current_organization(request):
                 source = "primary"
 
         membership = user.get_membership(selected_org) if selected_org else None
-        if membership is not None:
+        if selected_org is not None and membership is not None:
             return _gm.success_response(
                 {
                     "organization": {
