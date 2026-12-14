@@ -1572,6 +1572,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl-access/{environment_id}/": ["get"],
       "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/": ["get"],
       "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/": [
         "get",
@@ -3589,6 +3590,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl-access/{environment_id}/": ["get"],
   "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/": ["get"],
   "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/": [
     "get",
