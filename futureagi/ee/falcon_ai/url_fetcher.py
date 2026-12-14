@@ -2,6 +2,7 @@
 
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlparse
 
 import httpx
 import structlog
@@ -38,6 +39,22 @@ class HTMLTextExtractor(HTMLParser):
 
     def get_text(self):
         return " ".join(p for p in self.text_parts if p).strip()
+
+
+def _url_for_log(url: str) -> str:
+    """Return scheme, host/port, and path without userinfo, query, or fragment."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        if parsed.port is not None:
+            host = f"{host}:{parsed.port}"
+        if parsed.scheme and host:
+            return f"{parsed.scheme}://{host}{parsed.path}"
+        return parsed.path or "<redacted-url>"
+    except (ValueError, TypeError, AttributeError):
+        return "<redacted-url>"
 
 
 def extract_urls(text):
@@ -111,7 +128,11 @@ def fetch_url_content(url, timeout=15):
 
         return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
     except Exception as e:
-        logger.warning("url_fetch_failed", url=url, error=str(e))
+        logger.warning(
+            "url_fetch_failed",
+            url=_url_for_log(url),
+            error_type=type(e).__name__,
+        )
         return f"[Failed to fetch URL: {url} — {str(e)}]"
 
 

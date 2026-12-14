@@ -63,7 +63,9 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentMessageResponseSerializer,
     ExperimentNameSuggestionResponseSerializer,
     ExperimentNameValidationResponseSerializer,
+    ExperimentRerunStartResponseSerializer,
     ExperimentRowDiffResponseSerializer,
+    ExperimentRunStartResponseSerializer,
     ExperimentStatsResponseSerializer,
     ExperimentStopResponseSerializer,
     ExperimentStringResultResponseSerializer,
@@ -186,6 +188,39 @@ def _scoped_experiment_queryset(request, organization=None):
     )
 
 
+def _scoped_prompt_template_queryset(organization, *, request=None, workspace=None):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptTemplate.objects.filter(
+        organization=organization,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(_request_workspace_filter(request, "workspace"))
+    if workspace is not None:
+        return qs.filter(workspace_filter(workspace, field_name="workspace"))
+    return qs
+
+
+def _scoped_prompt_version_queryset(organization, *, request=None, workspace=None):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptVersion.objects.select_related("original_template").filter(
+        original_template__organization=organization,
+        original_template__deleted=False,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(
+            _request_workspace_filter(request, "original_template__workspace")
+        )
+    if workspace is not None:
+        return qs.filter(
+            workspace_filter(workspace, field_name="original_template__workspace")
+        )
+    return qs
+
+
 def _scoped_dataset_queryset(request, organization=None):
     organization = organization or getattr(request, "organization", None)
     if organization is None:
@@ -216,6 +251,28 @@ def _scoped_eval_template(organization, template_id):
         | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
         id=template_id,
     ).first()
+
+
+def _readable_eval_template_filter(
+    request, organization=None, field_prefix="template__"
+):
+    """Scope related eval templates to built-in or caller-readable org/workspace rows."""
+    built_in_filter = Q(
+        **{
+            f"{field_prefix}owner": OwnerChoices.SYSTEM.value,
+            f"{field_prefix}organization__isnull": True,
+            f"{field_prefix}workspace__isnull": True,
+        }
+    )
+    organization = organization or getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(request.user, "organization", None)
+    if organization is None:
+        return built_in_filter
+    return built_in_filter | (
+        Q(**{f"{field_prefix}organization": organization})
+        & _request_workspace_filter(request, f"{field_prefix}workspace")
+    )
 
 
 def _bounded_experiment_read_error(*, status_code, code, detail):
@@ -542,7 +599,7 @@ class ExperimentsTableView(APIView):
     @validated_request(
         request_serializer=ExperimentsTableSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -571,15 +628,20 @@ class ExperimentsTableView(APIView):
                 experiment.user_eval_template_ids.set(eval_metrics)
 
             # Start Temporal workflow immediately (don't wait for periodic task)
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_workflow
 
-                workflow_id = start_experiment_workflow(
+                started_id = start_experiment_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
-                    f"Started Temporal workflow {workflow_id} for new experiment {experiment.id}"
+                    "Started Temporal workflow %s for new experiment %s",
+                    started_id,
+                    experiment.id,
                 )
             except Exception as e:
                 logger.warning(
@@ -587,7 +649,14 @@ class ExperimentsTableView(APIView):
                     "Will be picked up by periodic task."
                 )
 
-            return self._gm.success_response("Experiment created successfully.")
+            return self._gm.success_response(
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in creating experiment: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_EXP"))
@@ -1593,7 +1662,11 @@ class DatasetExperimentsView(APIView):
             descriptions = {
                 str(eval.id): eval.template.description
                 for eval in experiment.user_eval_template_ids.select_related("template")
-                .filter(deleted=False, template__deleted=False)
+                .filter(
+                    _readable_eval_template_filter(request),
+                    deleted=False,
+                    template__deleted=False,
+                )
                 .all()
             }
             response_data = {
@@ -3740,7 +3813,7 @@ class ExperimentRerunView(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -3776,14 +3849,18 @@ class ExperimentRerunView(APIView):
                     status=StatusType.QUEUED.value
                 )
 
-                workflow_ids = []
+                run_ids: list[str] = []
                 for experiment_id in experiment_ids:
                     try:
                         workflow_id = start_experiment_workflow(
                             experiment_id=str(experiment_id),
                             max_concurrent_rows=max_concurrent_rows,
                         )
-                        workflow_ids.append(workflow_id)
+                        run_ids.append(
+                            workflow_id
+                            if isinstance(workflow_id, str) and workflow_id
+                            else str(experiment_id)
+                        )
                         logger.info(
                             f"Started Temporal workflow {workflow_id} for experiment {experiment_id}"
                         )
@@ -3799,9 +3876,17 @@ class ExperimentRerunView(APIView):
                             status=StatusType.RUNNING.value
                         )
                         process_experiments.apply_async(args=([str(experiment_id)],))
+                        run_ids.append(str(experiment_id))
 
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": run_ids[0] if run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
             else:
                 # Use Celery (legacy)
@@ -3810,7 +3895,14 @@ class ExperimentRerunView(APIView):
                 )
                 process_experiments.apply_async(args=(experiment_ids,))
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": experiment_ids[0] if experiment_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": list(experiment_ids),
+                        "status": StatusType.RUNNING.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except Exception as e:
@@ -4010,7 +4102,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4072,12 +4164,10 @@ class ExperimentsTableV2View(APIView):
                         validated_agent_versions[entry["agent_version"]] = gv
                     else:
                         try:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         except PromptVersion.DoesNotExist:
                             return self._gm.bad_request(
                                 f"PromptVersion {entry['prompt_version']} not found."
@@ -4204,12 +4294,10 @@ class ExperimentsTableV2View(APIView):
                             entry["prompt_version"]
                         )
                         if not prompt_version:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         prompt_template = prompt_version.original_template
 
                     # Resolve voice_input_column for STT
@@ -4304,16 +4392,19 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, snapshot_dataset)
 
             # Start V2 Temporal workflow
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_v2_workflow
 
-                workflow_id = start_experiment_v2_workflow(
+                started_id = start_experiment_v2_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
                     "Started V2 Temporal workflow for experiment",
-                    workflow_id=workflow_id,
+                    workflow_id=started_id,
                     experiment_id=str(experiment.id),
                 )
             except Exception as e:
@@ -4323,12 +4414,13 @@ class ExperimentsTableV2View(APIView):
                     error=str(e),
                 )
 
-            # Carry the id in the message: the response contract is
-            # {status, result: str}, and without the id a caller that just
-            # created an experiment has no handle to poll it with. Keeping it
-            # inside `result` avoids changing the published response shape.
             return self._gm.success_response(
-                f"Experiment created successfully. experiment_id={experiment.id}"
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
             )
 
         except ValueError as e:
@@ -4387,6 +4479,7 @@ class ExperimentsTableV2View(APIView):
                     data["prompt_config"],
                     organization,
                     workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
             # --- Update column_id with change detection ---
@@ -4430,6 +4523,8 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data["prompt_config"],
                     organization,
+                    workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
                 # Pre-create eval columns for NEW EDTs so the FE can
@@ -4691,6 +4786,22 @@ def _kb_id_in_organization(kb_id, organization):
     ).exists()
 
 
+def _stored_eval_params_unchanged(stored: Any, entry: dict[str, Any]) -> bool:
+    """True when an existing metric keeps its template and its stored params.
+
+    Rows saved before params were checked may hold no params. Sending such a
+    row back unchanged must neither fail the params check nor re-run the eval.
+    Absent, None and empty params count as equal.
+    """
+    if stored is None:
+        return False
+    if str(stored.template_id) != str(entry.get("template_id")):
+        return False
+    stored_params = (stored.config or {}).get("params") or {}
+    incoming_params = (entry.get("config") or {}).get("params") or {}
+    return stored_params == incoming_params
+
+
 class _EvalTemplateOutOfScope(ValueError):
     """An eval template that is neither built-in nor owned by the organization."""
 
@@ -4705,7 +4816,8 @@ def _check_eval_entries_before_write(
     Every knowledge base must be in the organization, every template must be
     built-in or owned by the organization, and every required mapping key must
     be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
-    keeps its stored kb_id is left as is, so older rows keep working.
+    keeps its stored kb_id, or its template and stored params, is left as is
+    for that check, so older rows keep working.
 
     Returns the templates keyed by template id. Raises ValueError on the first
     refusal; a template refusal raises _EvalTemplateOutOfScope.
@@ -4732,9 +4844,12 @@ def _check_eval_entries_before_write(
     # Mapping translation to snapshot column ids keeps keys and empty values,
     # so checking the incoming mapping gives the same answer as the helpers.
     for entry in eval_entries:
-        _validate_eval_metric_mapping(
-            templates[str(entry["template_id"])], entry.get("config")
-        )
+        template = templates[str(entry["template_id"])]
+        _validate_eval_metric_mapping(template, entry.get("config"))
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        if _stored_eval_params_unchanged(stored, entry):
+            continue
+        normalize_eval_runtime_config(template.config, entry.get("config"))
     return templates
 
 
@@ -4744,6 +4859,7 @@ def _check_config_entries_before_write(
     organization: Any,
     *,
     workspace: Any = None,
+    request: Any = None,
 ) -> None:
     """Check prompt and agent refs before any V2 experiment update write.
 
@@ -4806,18 +4922,34 @@ def _check_config_entries_before_write(
             prompt_template = stored_epc.prompt_template
             prompt_version = stored_epc.prompt_version
         else:
-            prompt_template = PromptTemplate.objects.filter(
-                id=entry["prompt_id"],
-                organization=organization,
-            ).first()
+            effective_workspace = workspace or getattr(
+                experiment.dataset, "workspace", None
+            )
+            prompt_template = (
+                _scoped_prompt_template_queryset(
+                    organization,
+                    request=request,
+                    workspace=effective_workspace,
+                )
+                .filter(id=entry["prompt_id"])
+                .first()
+            )
             if prompt_template is None:
                 raise ValueError(f"Prompt {entry['prompt_id']} not found.")
             prompt_version_id = entry.get("prompt_version")
             if prompt_version_id:
-                prompt_version = PromptVersion.objects.filter(
-                    id=prompt_version_id,
-                    original_template__organization=organization,
-                ).first()
+                prompt_version = (
+                    _scoped_prompt_version_queryset(
+                        organization,
+                        request=request,
+                        workspace=effective_workspace,
+                    )
+                    .filter(
+                        id=prompt_version_id,
+                        original_template=prompt_template,
+                    )
+                    .first()
+                )
                 if prompt_version is None:
                     raise ValueError(f"PromptVersion {prompt_version_id} not found.")
         if prompt_version is not None and prompt_version.is_draft:
@@ -4882,6 +5014,7 @@ def _create_eval_metrics_inline(
             }
 
         _validate_eval_metric_mapping(template, config)
+        config = normalize_eval_runtime_config(template.config, config)
 
         metric = UserEvalMetric.objects.create(
             name=entry["name"],
@@ -5126,7 +5259,9 @@ def _update_epc_fields(
     epc.save()
 
 
-def _diff_and_update_configs(experiment, new_entries, organization):
+def _diff_and_update_configs(
+    experiment, new_entries, organization, *, workspace=None, request=None
+):
     """Diff old EPC/EAC configs with new entries using ID-based matching.
 
     For each entry in new_entries:
@@ -5285,18 +5420,34 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     prompt_template = existing_epc.prompt_template
                     prompt_version = existing_epc.prompt_version
                 else:
-                    prompt_template = PromptTemplate.objects.filter(
-                        id=entry["prompt_id"],
-                        organization=organization,
-                    ).first()
+                    effective_workspace = workspace or getattr(
+                        experiment.dataset, "workspace", None
+                    )
+                    prompt_template = (
+                        _scoped_prompt_template_queryset(
+                            organization,
+                            request=request,
+                            workspace=effective_workspace,
+                        )
+                        .filter(id=entry["prompt_id"])
+                        .first()
+                    )
                     if prompt_template is None:
                         raise ValueError(f"Prompt {entry['prompt_id']} not found.")
                     prompt_version_id = entry.get("prompt_version")
                     if prompt_version_id:
-                        prompt_version = PromptVersion.objects.filter(
-                            id=prompt_version_id,
-                            original_template__organization=organization,
-                        ).first()
+                        prompt_version = (
+                            _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                                workspace=effective_workspace,
+                            )
+                            .filter(
+                                id=prompt_version_id,
+                                original_template=prompt_template,
+                            )
+                            .first()
+                        )
                         if prompt_version is None:
                             raise ValueError(
                                 f"PromptVersion {prompt_version_id} not found."
@@ -5419,11 +5570,18 @@ def _diff_and_update_configs(experiment, new_entries, organization):
     return rerun_prompt_ids, rerun_agent_ids
 
 
-def _has_eval_changed(metric, entry, translated_mapping):
+def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None):
     """Check if any field on an eval metric has changed."""
     old_mapping = (metric.config or {}).get("mapping", {})
     old_config_inner = (metric.config or {}).get("config", {})
-    new_config_inner = (entry.get("config") or {}).get("config", {})
+    old_params = (metric.config or {}).get("params") or {}
+    incoming_cfg = (
+        normalized_config
+        if normalized_config is not None
+        else (entry.get("config") or {})
+    )
+    new_config_inner = incoming_cfg.get("config", {})
+    new_params = incoming_cfg.get("params") or {}
 
     if str(metric.template_id) != str(entry["template_id"]):
         return True
@@ -5434,6 +5592,8 @@ def _has_eval_changed(metric, entry, translated_mapping):
     if json.dumps(old_config_inner, sort_keys=True) != json.dumps(
         new_config_inner, sort_keys=True
     ):
+        return True
+    if json.dumps(old_params, sort_keys=True) != json.dumps(new_params, sort_keys=True):
         return True
     if (metric.model or "") != (entry.get("model") or ""):
         return True
@@ -5488,16 +5648,25 @@ def _diff_and_update_evals(
             if template is None:
                 raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
+            if _stored_eval_params_unchanged(metric, entry):
+                # Unchanged params stay as stored, so a row saved before
+                # params were checked keeps working and does not re-run.
+                normalized_config = _with_default_reason_column(entry["config"])
+            else:
+                normalized_config = normalize_eval_runtime_config(
+                    template.config, _with_default_reason_column(entry["config"])
+                )
+            normalized_config["mapping"] = incoming_mapping
 
-            if _has_eval_changed(metric, entry, incoming_mapping):
+            if _has_eval_changed(
+                metric, entry, incoming_mapping, normalized_config=normalized_config
+            ):
                 # Update in-place — same metric ID → same column source_ids → no duplicates
-                new_config = _with_default_reason_column(entry["config"])
-                new_config["mapping"] = incoming_mapping
                 metric.name = entry["name"]
                 if str(metric.template_id) != str(entry["template_id"]):
                     metric.pinned_version = None
                 metric.template_id = entry["template_id"]
-                metric.config = new_config
+                metric.config = normalized_config
                 metric.model = entry.get("model", "")
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
@@ -5783,7 +5952,7 @@ class ExperimentRerunV2View(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -5814,19 +5983,39 @@ class ExperimentRerunV2View(APIView):
 
             from tfc.temporal.experiments import start_experiment_v2_workflow
 
+            run_ids_by_exp: dict[str, str] = {}
             for experiment in experiments:
+                exp_id_str = str(experiment.id)
                 try:
-                    start_experiment_v2_workflow(
-                        experiment_id=str(experiment.id),
+                    started_id = start_experiment_v2_workflow(
+                        experiment_id=exp_id_str,
                         max_concurrent_rows=max_concurrent_rows,
+                    )
+                    run_ids_by_exp[exp_id_str] = (
+                        started_id
+                        if isinstance(started_id, str) and started_id
+                        else exp_id_str
                     )
                     logger.info(f"Started V2 workflow for experiment {experiment.id}")
                 except Exception as e:
+                    run_ids_by_exp[exp_id_str] = exp_id_str
                     logger.exception(
                         f"Failed V2 workflow for experiment {experiment.id}: {e}"
                     )
 
-            return self._gm.success_response("Re-Run has started for the experiments.")
+            ordered_run_ids = [
+                run_ids_by_exp.get(exp_id, exp_id) for exp_id in experiment_ids
+            ]
+            return self._gm.success_response(
+                {
+                    "experiment_id": experiment_ids[0] if experiment_ids else None,
+                    "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                    "experiment_ids": experiment_ids,
+                    "run_ids": ordered_run_ids,
+                    "status": StatusType.QUEUED.value,
+                    "message": "Re-Run has started for the experiments.",
+                }
+            )
 
         except Exception as e:
             logger.exception(f"Error in re-run experiment: {str(e)}")

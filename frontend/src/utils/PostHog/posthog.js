@@ -9,6 +9,7 @@ import {
   AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
   maskReplayInput,
+  REPLAY_BLOCK_CLASS,
   REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
@@ -16,6 +17,7 @@ import {
   hasVisitedTokenReplayPath,
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
+import { withoutDocumentAddresses } from "src/utils/replay-link-events";
 import {
   analyticsUrl,
   MAX_DEPTH,
@@ -440,7 +442,7 @@ export const keepSharedTokensOutOfStoredValues = () => {
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
-  return withoutSharedTokens(event);
+  return withoutDocumentAddresses(withoutSharedTokens(event));
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
@@ -518,6 +520,7 @@ export const initPostHog = () => {
         // pages replay must not show, is masked. This is the SDK default
         // class, so a project-level text mask selector still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,

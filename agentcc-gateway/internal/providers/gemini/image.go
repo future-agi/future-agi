@@ -100,7 +100,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: image request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 

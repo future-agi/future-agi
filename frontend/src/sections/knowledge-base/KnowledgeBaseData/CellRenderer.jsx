@@ -1,5 +1,5 @@
 import React from "react";
-import { Box } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
 import Iconify from "src/components/iconify";
@@ -17,7 +17,12 @@ const STATUS_KEY = {
 };
 const STATUS_ROLE = { Completed: "success" };
 
-export const ProcessingStatusCell = ({ value, data }) => {
+export const ProcessingStatusCell = ({
+  value,
+  data,
+  onRetry,
+  retrying = false,
+}) => {
   const status = value === "PartialCompleted" ? "Processing" : value;
 
   return (
@@ -38,12 +43,41 @@ export const ProcessingStatusCell = ({ value, data }) => {
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>
-          <Iconify
-            icon="solar:info-circle-linear"
-            color="text.secondary"
-            width={14}
-            height={14}
-          />
+          <IconButton
+            size="small"
+            aria-label={`Indexing error: ${data.error}`}
+            onClick={(event) => event.stopPropagation()}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
+            <Iconify
+              icon="solar:info-circle-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
+        </CustomTooltip>
+      )}
+      {status === "Failed" && typeof onRetry === "function" && (
+        <CustomTooltip show={true} title="Retry indexing" arrow>
+          <IconButton
+            size="small"
+            aria-label="Retry indexing"
+            data-testid="kb-retry-button"
+            disabled={retrying}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry(data);
+            }}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
+            <Iconify
+              icon="solar:restart-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
         </CustomTooltip>
       )}
     </Box>
@@ -53,6 +87,8 @@ export const ProcessingStatusCell = ({ value, data }) => {
 ProcessingStatusCell.propTypes = {
   value: PropTypes.string,
   data: PropTypes.object,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };
 
 export const DateFormat = ({ value }) => {

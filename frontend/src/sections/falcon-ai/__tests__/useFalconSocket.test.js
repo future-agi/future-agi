@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 let lastWsInstance = null;
 
@@ -38,6 +39,8 @@ describe("useFalconSocket error routing", () => {
 
   beforeEach(async () => {
     lastWsInstance = null;
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "mock-user");
     const storeMod = await import("../store/useFalconStore");
     useFalconStore = storeMod.default;
     useFalconStore.getState().resetAll();
@@ -48,6 +51,7 @@ describe("useFalconSocket error routing", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
