@@ -5,6 +5,7 @@ import React, {
   useState,
   useRef,
 } from "react";
+import { flushSync } from "react-dom";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router";
@@ -306,7 +307,9 @@ const WorkbenchProvider = ({ children }) => {
       const isEmptyAnyPrompt =
         prompts.length === 0 ||
         prompts.some(({ prompts }) => prompts.length === 0);
-      return !isNewPromptDraft && selectedVersions.length > 1 && isEmptyAnyPrompt;
+      return (
+        !isNewPromptDraft && selectedVersions.length > 1 && isEmptyAnyPrompt
+      );
     },
     select: (data) => data.data.result,
   });
@@ -669,7 +672,23 @@ const WorkbenchProvider = ({ children }) => {
           const result = res?.data?.result || {};
           const rootTemplateId = result.root_template;
           if (!rootTemplateId) {
-            throw new Error("Prompt draft creation did not return a template id.");
+            throw new Error(
+              "Prompt draft creation did not return a template id.",
+            );
+          }
+          queryClient.invalidateQueries({ queryKey: ["folder-items"] });
+          queryClient.invalidateQueries({ queryKey: ["prompt-templates"] });
+          if (!mountedRef.current) {
+            // The user left while the draft was being created. The save that
+            // asked for it (and any queued behind it) still lands on this draft,
+            // but no state or URL may change: a URL write from this page would
+            // pull the user back to it.
+            promptIdRef.current = rootTemplateId;
+            return rootTemplateId;
+          }
+          if (promptIdRef.current !== "new") {
+            // Another prompt was opened on this page meanwhile; leave it alone.
+            return rootTemplateId;
           }
           promptIdRef.current = rootTemplateId;
           skipLatestLoadOnce.current = true;
@@ -690,11 +709,18 @@ const WorkbenchProvider = ({ children }) => {
               return next;
             });
           }
-          queryClient.invalidateQueries({ queryKey: ["folder-items"] });
-          queryClient.invalidateQueries({ queryKey: ["prompt-templates"] });
-          navigate(`/dashboard/workbench/create/${rootTemplateId}`, {
-            replace: true,
-            state: location.state,
+          // Keep the query string: `selected-versions` lives there, and dropping
+          // it resets the columns. flushSync renders the new route before this
+          // returns, so a URL-state setter the caller runs next (e.g. Run marking
+          // the column) resolves against the new path, not /create/new.
+          flushSync(() => {
+            navigate(
+              {
+                pathname: `/dashboard/workbench/create/${rootTemplateId}`,
+                search: window.location.search,
+              },
+              { replace: true, state: location.state },
+            );
           });
           return rootTemplateId;
         })
@@ -1052,12 +1078,14 @@ const WorkbenchProvider = ({ children }) => {
 
       return {
         type: "run_template",
-        template_id: id,
+        // Not the route id: a Run on a new prompt creates its draft first, and
+        // this can run before the route re-renders with the new id.
+        template_id: promptIdRef.current,
         version: selectedVersion?.version,
         is_run: "prompt",
       };
     },
-    [id, selectedVersions],
+    [selectedVersions],
   );
 
   const pollPromptRunStatus = useCallback(
@@ -1097,7 +1125,7 @@ const WorkbenchProvider = ({ children }) => {
         `Timed out waiting for prompt run output: ${JSON.stringify(lastPayload)}`,
       );
     },
-    [id, selectedVersions],
+    [selectedVersions],
   );
 
   const applyPromptRunStatus = useCallback(
@@ -1128,7 +1156,7 @@ const WorkbenchProvider = ({ children }) => {
       applyPromptRunStatus(index, runStatus);
       return runStatus;
     },
-    [applyPromptRunStatus, getSaveTemplatePayload, id, pollPromptRunStatus],
+    [applyPromptRunStatus, getSaveTemplatePayload, pollPromptRunStatus],
   );
 
   const { mutateAsync: saveOrRunPromptTemplate } = useMutation({
@@ -1145,10 +1173,20 @@ const WorkbenchProvider = ({ children }) => {
       if (!isRun && !selectedVersions[index]?.isDraft) {
         return Promise.resolve(null);
       }
-      const url = endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current);
       const payload = getSaveTemplatePayload(index, isRun);
-
-      return axios.post(url, payload);
+      // An unsaved prompt has no name yet; let the backend keep the draft's own.
+      if (!payload.name) delete payload.name;
+      const post = (promptId) =>
+        axios.post(
+          endpoints.develop.runPrompt.runTemplatePrompt(promptId),
+          payload,
+        );
+      if (promptIdRef.current && promptIdRef.current !== "new") {
+        return post(promptIdRef.current);
+      }
+      // A new prompt (/create/new) has no backend draft until its first save:
+      // create it here (concurrent callers share one create-draft) and save to it.
+      return ensurePromptDraft().then(post);
     },
   });
 

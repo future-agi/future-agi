@@ -200,20 +200,29 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     await test.step('UI: create, name and configure the prompt from scratch', async () => {
       await page.goto('/dashboard/workbench/all', { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Create prompt', exact: true }).first().click();
-      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}create-draft/` &&
-        r.request().method() === 'POST', { timeout: UI_READY });
       await page.getByText('Start from scratch', { exact: true }).click();
-      const response = await draft;
-      expect(response.status()).toBe(200);
-      ids.promptId = (await response.json()).result.root_template;
-      await expect(page).toHaveURL(new RegExp(`/dashboard/workbench/create/${ids.promptId}`), { timeout: UI_READY });
+      // CreateNewPrompt opens an unsaved prompt; WorkbenchProvider creates the draft
+      // on the first rename, edit, save or run, so opening one creates nothing.
+      await expect(page).toHaveURL(/\/dashboard\/workbench\/create\/new(?:[?#]|$)/, { timeout: UI_READY });
+      expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(0);
       // PromptActions.jsx: the pencil next to the prompt name in the breadcrumb.
       await page.getByRole('button', { name: 'Rename prompt', exact: true }).click();
       await page.locator('input:focus').fill(promptName);
-      const named = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}${ids.promptId}/save-name/`,
-        { timeout: UI_READY });
+      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}create-draft/` &&
+        r.request().method() === 'POST', { timeout: UI_READY });
+      const named = page.waitForResponse(r => {
+        const path = new URL(r.url()).pathname;
+        return path.startsWith(PROMPTS) && path.endsWith('/save-name/');
+      }, { timeout: UI_READY });
       await page.locator('input:focus').press('Enter');
-      expect((await named).status()).toBe(200);
+      const response = await draft;
+      expect(response.status()).toBe(200);
+      ids.promptId = (await response.json()).result.root_template;
+      const nameResponse = await named;
+      expect(new URL(nameResponse.url()).pathname).toBe(`${PROMPTS}${ids.promptId}/save-name/`);
+      expect(nameResponse.status()).toBe(200);
+      expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(1);
+      await expect(page).toHaveURL(new RegExp(`/dashboard/workbench/create/${ids.promptId}`), { timeout: UI_READY });
       // PromptCard/PromptEditor uses Quill. The default cards are system, user.
       await expect(page.locator('.ql-editor[contenteditable="true"]')).toHaveCount(2, { timeout: UI_READY });
       await page.locator('.ql-editor[contenteditable="true"]').nth(1).fill(input);
