@@ -98,7 +98,7 @@ def resolve_sandbox_entitlement_payload(org: Organization) -> dict[str, Any]:
     try:
         from ee.cloud.billing import entitlements_v2 as ev2
 
-        eff = ev2.effective_limits_for_org(org)
+        eff = ev2.org_effective_limits(org)
         if isinstance(eff, dict):
             v2_plan = str(eff.get("plan") or "").lower()
             if v2_plan:
