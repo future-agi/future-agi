@@ -501,7 +501,7 @@ describe("AgentDefinitionTab", () => {
     expect(screen.queryByTestId("agent-flow-note")).toBeNull();
   });
 
-  it("notes hand-offs the reading couldn't find and keeps the Gaps row", async () => {
+  it("notes hand-offs the reading couldn't find once, not again under Gaps", async () => {
     serve(
       CODE_AGENT_DETAIL,
       { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
@@ -519,8 +519,8 @@ describe("AgentDefinitionTab", () => {
     expect(await screen.findByTestId("agent-flow-note")).toHaveTextContent(
       "Hand-offs between these agents weren't found in the code.",
     );
-    expect(screen.getByText("Gaps")).toBeInTheDocument();
-    expect(screen.getByText("Flow not described")).toBeInTheDocument();
+    expect(screen.queryByText("Gaps")).toBeNull();
+    expect(screen.queryByText("Flow not described")).toBeNull();
   });
 
   it("says a code agent's reading came from the code", async () => {

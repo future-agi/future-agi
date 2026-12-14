@@ -14,7 +14,7 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
-//     FI_PII_SCRUB, ...)
+//     FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -98,7 +98,7 @@ func main() {
 	defer writer.Close()
 
 	authEnabled := cfg.Auth.IsEnabled()
-	piiOption, err := startupPIIScrubOption(log, authEnabled)
+	piiOption, err := server.StartupPIIScrubOption(log, authEnabled, os.Getenv)
 	if err != nil {
 		log.Error("invalid PII scrub configuration", "err", err)
 		os.Exit(1)
@@ -393,6 +393,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
 		}
 	}
+	// FI_BATCH_MAX_AGE: a Go duration ("200ms", "5s"), how long an unfilled
+	// batch waits before flushing to ClickHouse. Production default stays 5s.
+	if v := os.Getenv("FI_BATCH_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.BatchMaxAge = d
+		} else {
+			log.Warn("ignoring invalid FI_BATCH_MAX_AGE (want a duration such as 5s)", "value", v)
+		}
+	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
 	// every OTLP request, so it is not read: setting it to a gzip-sized value
 	// would otherwise shrink the whole budget.
@@ -506,35 +515,6 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	// gate and the rest of the enable path stay wired (trajectoryOptions) for
 	// the release that lifts this.
 	return c.Trajectory.RequireDormant()
-}
-
-// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
-// the default; a mistyped setting is an error and never turns redaction off.
-func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
-	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
-	if err != nil {
-		return server.PIIScrubConfig{}, err
-	}
-	return server.PIIScrubConfig{Mode: mode}, nil
-}
-
-// startupPIIScrubOption logs the effective mode and wires it into the server.
-func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, error) {
-	cfg, err := piiScrubConfig(os.Getenv)
-	if err != nil {
-		return server.Option{}, err
-	}
-	switch {
-	case !authEnabled:
-		cfg.Mode = server.PIIScrubOff
-		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
-	case cfg.Mode == server.PIIScrubOff:
-		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
-			"pii_scrub", cfg.Mode.String())
-	default:
-		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
-	}
-	return server.WithPIIScrub(cfg), nil
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -699,7 +679,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission, usage)
+	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

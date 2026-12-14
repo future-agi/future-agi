@@ -34,14 +34,19 @@ def cascade_soft_delete_graph(graph: Graph) -> None:
     Soft-deletes in order:
     1. Execution data for each node execution
     2. Node executions for each graph execution
-    3. Graph executions for each version
+    3. Graph executions for each version, including descendant executions
+       (module runs of referenced graphs); the referenced graphs' own
+       content is kept
     4. Ports for each node
     5. Nodes for each version
-    6. Edges for each version
+    6. Edges and node connections for each version
     7. Prompt-template node links
     8. Graph versions
     9. Linked graph dataset, dataset columns, rows, and cells
     10. The graph itself
+
+    Temporal cancellation of every retired execution is requested after the
+    surrounding transaction commits.
 
     Args:
         graph: The Graph instance to soft-delete.
@@ -84,6 +89,19 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
         graph_version=version
     )
     execution_ids = list(executions.values_list("pk", flat=True))
+
+    # Module runs of referenced graphs are children of these executions.
+    seen = set(execution_ids)
+    frontier = set(execution_ids)
+    while frontier:
+        children = set(
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(parent_node_execution__graph_execution_id__in=frontier)
+            .values_list("pk", flat=True)
+        )
+        frontier = children - seen
+        seen |= frontier
+    execution_ids = list(seen)
     node_executions = NodeExecution.no_workspace_objects.filter(
         graph_execution_id__in=execution_ids
     )
@@ -93,7 +111,9 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     ).update(deleted=True, deleted_at=now)
 
     node_executions.update(deleted=True, deleted_at=now)
-    executions.filter(pk__in=execution_ids).update(deleted=True, deleted_at=now)
+    GraphExecution.no_workspace_objects.using("default").filter(
+        pk__in=execution_ids
+    ).update(deleted=True, deleted_at=now)
 
     Edge.no_workspace_objects.filter(graph_version=version).update(
         deleted=True, deleted_at=now

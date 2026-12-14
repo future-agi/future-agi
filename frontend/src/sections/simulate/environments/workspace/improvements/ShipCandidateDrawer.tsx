@@ -23,7 +23,11 @@ import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import SideDrawer from "../../components/SideDrawer";
 import { downloadText } from "./downloadText";
-import { provenOnTargetsOnly, strengthLabel } from "./fixRunView";
+import {
+  candidateNumber,
+  provenOnTargetsOnly,
+  strengthLabel,
+} from "./fixRunView";
 import { parseDiff } from "./parseDiff";
 
 const num = { fontVariantNumeric: "tabular-nums" };
@@ -249,6 +253,7 @@ export default function ShipCandidateDrawer({
   const summaryText = winner.wording?.changes || winner.summary || "";
   const confirmDisabled =
     busy || (needsOverride && overrideReason.trim().length === 0);
+  const candidateNum = candidateNumber(winner, fix.candidates);
 
   const handleDownloadPatch = async () => {
     if (!fix.id || !winner.id) return;
@@ -284,14 +289,14 @@ export default function ShipCandidateDrawer({
           }}
         >
           <Typography id={titleId} sx={{ typography: "m1", fontWeight: 600 }}>
-            {`Ship Candidate ${winner.attempt}`}
+            {`Ship Candidate ${candidateNum}`}
           </Typography>
           <Typography
             sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
           >
             {github
-              ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository.`
-              : `Makes Candidate ${winner.attempt}'s version the environment's default.`}
+              ? `Opens a pull request with Candidate ${candidateNum}'s change on the agent's repository.`
+              : `Makes Candidate ${candidateNum}'s version the environment's default.`}
           </Typography>
         </Box>
 

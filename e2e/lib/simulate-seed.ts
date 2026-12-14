@@ -208,6 +208,22 @@ export function seedCallExecutions(opts: {
   }
 }
 
+export interface SimulateListRow { id: string; name: string }
+type AgentTypeRows = { voice: SimulateListRow; chat: SimulateListRow };
+
+/** A voice and a chat scenario, each linked to its own simulation in the actor's workspace. */
+export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: string }) {
+  const suffix = seedSuffix();
+  const search = `e2e-sim2-${suffix}`;
+  const rows = runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
+    `agent-type-list-${suffix}.py`,
+    { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
+  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  return { ...rows, search };
+}
+
 /** A built, versioned Environment and the ids of its default pairing. */
 export interface HarnessEnvironmentSeed {
   environmentId: string;
@@ -224,6 +240,8 @@ export interface HarnessEnvironmentSeed {
   callExecutionId?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
+  /** With `chatEval`: the run's live eval config. */
+  evalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -303,7 +321,12 @@ export interface HarnessEnvironmentSeedOptions {
    * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
    * ended in `outcome`. Not with `trial`. An empty list is refused.
    */
-  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed'; eval?: 'passed' | 'failed' | 'input_missing' }[];
+  /**
+   * With `chatCalls`: the run gets a live eval config named `name`, and every chat call must carry `eval`, its
+   * result for that eval, stored as the eval writer stores it (`input_missing`: the eval had no input to grade).
+   */
+  chatEval?: { name: string };
   /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
   completedRuns?: CompletedRunSeedInput[];
   /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
@@ -314,6 +337,8 @@ export interface HarnessEnvironmentSeedOptions {
   mustPassKeys?: string[];
   /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
   useCases?: Record<string, string>;
+  /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
+  suggestedEvals?: string[];
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -334,6 +359,7 @@ export function buildHarnessEnvironmentSeedOptions(
     workers: opts.workers ?? null,
     refund_worker_budget: opts.refundWorkerBudget ?? false,
     chat_calls: opts.chatCalls ?? null,
+    chat_eval: opts.chatEval ?? null,
     completed_runs: opts.completedRuns
       ? opts.completedRuns.map((run) => ({
         outcomes: run.outcomes,
@@ -351,6 +377,7 @@ export function buildHarnessEnvironmentSeedOptions(
     editable_scenarios: opts.editableScenarios ?? false,
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
+    suggested_evals: opts.suggestedEvals ?? null,
   };
 }
 
@@ -831,6 +858,8 @@ export function seedSourceAgentModels(opts: { organizationId: string; workspaceI
  * `store_agent` (`futureagi/simulate/services/agent_setup.py`) the way the kit's reading arrives: `main` starts the
  * conversation and hands off to `researcher` and `writer`, `researcher` hands back to `main`, and `writer` has no
  * prompt. The agent's name and the two prompts carry a suffix minted per call, so the page can only show this seed's.
+ * With `handoffsFound: false` the reading found no hand-offs: every agent's transitions are empty and its gaps are
+ * `flow_not_described`, as a reading that could not follow the hand-offs stores them.
  * Built through the ORM for the same reason as `seedSourceAgentModels`: no reader runs on this stack.
  */
 export interface MultiAgentReadingSeed {
@@ -841,7 +870,7 @@ export interface MultiAgentReadingSeed {
   researcherPrompt: string;
 }
 
-const MULTI_AGENT_READING_SEED_SCRIPT = `
+const multiAgentReadingSeedScript = (handoffsFound: boolean) => `
 import json
 import os
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
@@ -852,6 +881,12 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
 from simulate.services.agent_setup import store_agent
+
+HANDOFFS_FOUND = ${handoffsFound ? 'True' : 'False'}
+
+
+def handoffs(*targets):
+    return list(targets) if HANDOFFS_FOUND else []
 
 
 def main():
@@ -866,9 +901,9 @@ def main():
         "provider_ref": None,
         "behaviour": [
             {"id": "main", "shape": "external", "instructions": main_prompt, "tools": [],
-             "transitions": ["researcher", "writer"]},
+             "transitions": handoffs("researcher", "writer")},
             {"id": "researcher", "shape": "external", "instructions": researcher_prompt, "tools": ["web_search"],
-             "transitions": ["main"]},
+             "transitions": handoffs("main")},
             {"id": "writer", "shape": "external", "instructions": None, "tools": ["write_report"],
              "transitions": []},
         ],
@@ -879,7 +914,8 @@ def main():
              "endpoint": None},
         ],
         "model": {"provider": None, "name": "gpt-4.1", "temperature": None, "max_tokens": None},
-        "voice": None, "telephony": [], "supports": [], "direction_answer": None, "gaps": [],
+        "voice": None, "telephony": [], "supports": [], "direction_answer": None,
+        "gaps": [] if HANDOFFS_FOUND else ["flow_not_described"],
         "instrumentation": "none", "extension": {}, "setup_hash": "sh1:" + "e" * 64,
     }
     agent = AgentDefinition.objects.create(
@@ -905,8 +941,12 @@ def main():
 main()
 `;
 
-export function seedMultiAgentReading(opts: { organizationId: string; workspaceId: string }): MultiAgentReadingSeed {
-  return runInlineSeed<MultiAgentReadingSeed>('e2e-multi-agent-', MULTI_AGENT_READING_SEED_SCRIPT, opts);
+export function seedMultiAgentReading(opts: {
+  organizationId: string;
+  workspaceId: string;
+  handoffsFound?: boolean;
+}): MultiAgentReadingSeed {
+  return runInlineSeed<MultiAgentReadingSeed>('e2e-multi-agent-', multiAgentReadingSeedScript(opts.handoffsFound ?? true), opts);
 }
 
 /**

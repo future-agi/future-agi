@@ -963,6 +963,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,
@@ -1309,6 +1316,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="tracer_eval_logger and traces",
         ),
+        "DashboardQueryBuilder._eval_root_rows": _DASHBOARD_SOURCE,
+        "DashboardQueryBuilder._eval_root_witnesses": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._spans_source": _DASHBOARD_SOURCE,
         "_resolved_spans_source": _DASHBOARD_SOURCE,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
@@ -1781,6 +1790,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.query_builders.dashboard": {
         "DashboardQueryBuilderV2._build_custom_attr_query": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
@@ -2792,6 +2802,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "GroupingFeatureStore.write_and_verify": _GROUPING_STORE,
         "nearest_sql": _GROUPING_STORE,
     },
+    "tracer.services.grouping.lsh_narrowing": {
+        "lsh_bucket_sql": _GROUPING_STORE,
+    },
     "tracer.services.instant_eval_rows": {
         "_FACET_SQL": filed(
             BY_ID_ALONE,
@@ -2814,6 +2827,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "recording evidence of the (project, trace) keys of a page its "
                 "caller already read; the project only narrows the read"
+            ),
+        ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
             ),
         ),
     },
@@ -2942,6 +2962,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3003,9 +3024,9 @@ _RUN_USAGE_CALLERS = frozenset(
 # way so that a new route to a builder fails here too.
 ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
-    # tracer.views.trace._project_queryset_for_request, a manager that leaves
-    # out simulation projects, and takes no run scope, so it never opens a
-    # hidden project.
+    # tracer.utils.request_authority.project_queryset_for_request, a manager
+    # that leaves out simulation projects, and takes no run scope, so it never
+    # opens a hidden project.
     "read_trace_detail": (
         None,
         frozenset(
@@ -3055,6 +3076,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
         "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
     ),
 }
 

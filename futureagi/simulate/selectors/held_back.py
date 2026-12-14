@@ -30,6 +30,7 @@ from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
     FailureCause,
@@ -37,8 +38,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import (
-    failed_by_required_eval,
-    trial_passed,
+    trial_verdict,
     wilson_interval,
 )
 
@@ -212,6 +212,7 @@ START_TIMEOUT_LINE = (
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    "bundle_source_mismatch": BUNDLE_SOURCE_STALE,
     START_TIMEOUT_CODE: START_TIMEOUT_LINE,
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
@@ -437,15 +438,15 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(
+        verdict = trial_verdict(
             receipt.get("sub_goals"),
             receipt.get("status"),
             receipt.get("failure"),
-            required_eval_failed=judged_by_required
-            and failed_by_required_eval(
-                call_metadata.get("harness_outcome_status"),
-                call_outcome(call, configs, specs),
-            ),
+            harness_status=call_metadata.get("harness_outcome_status"),
+            call_outcome=call_outcome(call, configs, specs)
+            if judged_by_required
+            else None,
+            judged=judged_by_required,
         )
         passed += verdict is True
         failed += verdict is False

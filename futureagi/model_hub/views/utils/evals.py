@@ -1,15 +1,18 @@
 import copy
 import json
+import re
 import time
-import traceback
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
+from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -18,6 +21,8 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -41,8 +46,8 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -50,10 +55,59 @@ logger = structlog.get_logger(__name__)
 # run was checked against (``run_eval_func``'s ``playground_call_id``).
 PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 
+# The reason a failed run records when it failed for any reason other than a
+# setup error below. The judge runner's exception text can quote a provider's
+# reply, so it is never recorded or logged; the log names the error class.
+EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
+
+# Setup errors whose text is always the backend's own and says what to change
+# (the views show it as it is), so a failed run records that text.
+_SETUP_ERRORS = (
+    EvalConfigError,
+    CodeEvalSetupError,
+    UnavailableModelError,
+    MissingProviderKeyError,
+    ProviderKeyRejectedError,
+    ServingUnavailableError,
+)
+
+# The agent evaluator refuses a mapping that lacks a required input with a
+# ValueError in exactly this shape. It names only the template's and the
+# mapping's keys, never their values, and says what to change, so a failed run
+# records it. Only a whole message of this shape counts, and every key in it
+# must be a plain identifier.
+_INPUT_KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+_INPUT_KEY_LIST = rf"\[(?:'{_INPUT_KEY}'(?:, '{_INPUT_KEY}')*)?\]"
+MISSING_INPUT_MESSAGE = re.compile(
+    rf"Missing required input\(s\) for eval: {_INPUT_KEY}(?:, {_INPUT_KEY})*\. "
+    rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
+    rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
+    r"in this evaluator's variable mapping\."
+)
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+
+def failed_evaluation_reason(error: BaseException) -> str:
+    """The reason recorded for a run that failed with ``error``.
+
+    A failed Jev run gets its fixed text, and a setup error or a missing input
+    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
+    its own text.
+    """
+    from tfc.ee_gates import jev_error_message
+
+    jev_message = jev_error_message(error)
+    if jev_message is not None:
+        return jev_message
+    if isinstance(error, _SETUP_ERRORS):
+        return str(error)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return EVALUATION_FAILED_REASON
 
 
 def _canonical_playground_output(
@@ -182,9 +236,20 @@ def run_eval_func(
                 protect = True
                 is_only_eval = False
 
+        # Clean any call_context carried inside config/params before evaluator
+        # setup, usage logging, or code-eval kwargs injection without mutating
+        # the caller's dict.
+        safe_config = (
+            without_call_context_urls(config) if isinstance(config, dict) else config
+        )
+
         # Run the evaluation and get the result
         # The evaluator set-up writes its settings into the dict it is given.
-        data_config = copy.deepcopy(config.get("config")) if config else {}
+        data_config = (
+            copy.deepcopy(safe_config.get("config"))
+            if isinstance(safe_config, dict)
+            else {}
+        )
         if not isinstance(data_config, dict):
             data_config = {}
         eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
@@ -256,7 +321,7 @@ def run_eval_func(
             eval_class=eval_class,
             model=model,
             kb_id=kb_id,
-            runtime_config=config,
+            runtime_config=safe_config,
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
@@ -264,8 +329,8 @@ def run_eval_func(
             # evaluator as template variables.
             eval_instance.read_inputs_as_text = True
 
-        if not mappings:
-            for key, value in config.items():
+        if not mappings and isinstance(safe_config, dict):
+            for key, value in safe_config.items():
                 # Exclude "mapping" to avoid a self-reference cycle: the view
                 # passes `mappings` as a reference to `config["mapping"]`
                 # when no top-level mapping is provided; copying that key
@@ -316,7 +381,11 @@ def run_eval_func(
                 required_field=param_keys,
                 mapping=param_values,
                 eval_template=template,
-                config=config.get("config") if kwargs.get("test", False) else {},
+                config=(
+                    safe_config.get("config")
+                    if kwargs.get("test", False) and isinstance(safe_config, dict)
+                    else {}
+                ),
                 bypass=kwargs.get("test", False),
             )
 
@@ -347,7 +416,7 @@ def run_eval_func(
         # written after the caller's keys. The caller's dict is not modified.
         source_config = merge_under_server_fields(
             source_config,
-            config,
+            safe_config,
             server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
         )
         if kwargs.get("read_inputs_as_text"):
@@ -379,7 +448,9 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model, template=template, runtime_config=config)
+            else _get_api_call_type(
+                model, template=template, runtime_config=safe_config
+            )
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -428,6 +499,16 @@ def run_eval_func(
         # evaluator will substitute "(... data not provided)" placeholders
         # for references it can't resolve.
         _run_kwargs = dict(updated_mapping)
+        # For code evals, inject static user-defined params as kwargs so
+        # the user's evaluate() function can receive them via **kwargs.
+        # Params use cleaned call_context values and are merged before
+        # server-resolved auto-context kwargs so params cannot replace them.
+        if _is_code_eval:
+            code_eval_params = (
+                safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
+            )
+            if isinstance(code_eval_params, dict):
+                _run_kwargs.update(code_eval_params)
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -438,13 +519,6 @@ def run_eval_func(
             _run_kwargs["session_context"] = session_context
         if call_context is not None:
             _run_kwargs["call_context"] = call_context
-
-        # For code evals, inject static user-defined params as kwargs so
-        # the user's evaluate() function can receive them via **kwargs.
-        if _is_code_eval:
-            code_eval_params = config.get("params", {})
-            if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
 
         if with_examples:
             GroundTruthService.inject_context(
@@ -700,15 +774,13 @@ def run_eval_func(
     except Exception as e:
         try:
             if api_call_log_row:
-                from tfc.ee_gates import jev_error_message
-
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 current_config = json.loads(api_call_log_row.config)
                 current_config.update(
                     {
                         "output": {
                             "output": None,
-                            "reason": jev_error_message(e) or str(e),
+                            "reason": failed_evaluation_reason(e),
                         },
                         "mappings": mappings,
                         "required_keys": list(mappings.keys()),
@@ -716,9 +788,14 @@ def run_eval_func(
                 )
                 api_call_log_row.config = json.dumps(current_config, default=str)
                 api_call_log_row.save()
-        except Exception as exc:
-            logger.exception(f"Error updating api call log row status: {str(exc)}")
-            pass
+        except Exception as exc:  # noqa: BLE001 - best-effort record of a failure
+            # Raised while handling the run's failure: a rendered traceback
+            # would quote the run's exception too, so log classes and frames.
+            logger.error(
+                "evaluation_failure_not_recorded",
+                error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
+            )
 
         if isinstance(e, UnavailableModelError):
             # A saved model retired from the catalog is the user's to replace,
@@ -728,13 +805,74 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 model=e.model_name,
             )
-        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+        elif isinstance(
+            e, (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError)
+        ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
         else:
-            logger.exception(f"Error running evaluation: {str(e)}")
+            logger.error(
+                "evaluation_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         raise e
+
+
+def _is_scope_id(value: object) -> bool:
+    return isinstance(value, (uuid.UUID, str, int)) and not isinstance(value, bool)
+
+
+def _resolve_preview_scope(
+    row, user, *, runner=None, organization=None, workspace=None
+):
+    """Resolve the request organization and workspace for a preview row.
+
+    Prefer an explicit ``organization`` argument when the caller passes one,
+    then the request-scoped ``row.dataset`` relation loaded inside the
+    metadata retry boundary, then an explicit ``runner.organization_id``,
+    falling back to ``get_current_organization()`` or ``user.organization``
+    only for synthetic callers without a dataset or organization scope.
+    """
+    row_dataset = getattr(row, "dataset", None)
+    raw_row_org_id = getattr(row_dataset, "organization_id", None)
+    row_org_id = raw_row_org_id if _is_scope_id(raw_row_org_id) else None
+    raw_workspace_id = (
+        getattr(workspace, "id", None)
+        if workspace is not None
+        else getattr(row_dataset, "workspace_id", None)
+    )
+    row_workspace_id = raw_workspace_id if _is_scope_id(raw_workspace_id) else None
+
+    if organization is not None:
+        raw_org_id = getattr(organization, "id", None)
+        cred_org_id = raw_org_id if _is_scope_id(raw_org_id) else None
+        cred_workspace_id = None
+        if (
+            row_org_id is not None
+            and cred_org_id is not None
+            and str(row_org_id) == str(cred_org_id)
+        ):
+            cred_workspace_id = row_workspace_id
+        return organization, cred_org_id, cred_workspace_id
+
+    if row_dataset is not None and row_org_id is not None:
+        preview_org = getattr(row_dataset, "organization", None)
+        return preview_org, row_org_id, row_workspace_id
+
+    if isinstance(runner, EvaluationRunner):
+        raw_runner_org_id: Any = getattr(runner, "organization_id", None)
+        if _is_scope_id(raw_runner_org_id):
+            raw_runner_ws_id = getattr(runner, "workspace_id", None)
+            runner_ws_id = raw_runner_ws_id if _is_scope_id(raw_runner_ws_id) else None
+            preview_org = Organization.objects.filter(id=raw_runner_org_id).first()
+            return preview_org, raw_runner_org_id, runner_ws_id
+
+    preview_org = get_current_organization() or getattr(user, "organization", None)
+    raw_fallback_org_id = getattr(preview_org, "id", None)
+    cred_org_id = raw_fallback_org_id if _is_scope_id(raw_fallback_org_id) else None
+    return preview_org, cred_org_id, None
 
 
 def process_eval_for_single_row(
@@ -751,17 +889,10 @@ def process_eval_for_single_row(
     dataset_id,
     model=ModelChoices.TURING_LARGE.value,
     runtime_config=None,
+    organization=None,
 ):
     try:
         close_old_connections()
-        eval_template = runner._prepare_template(eval_template)
-        runner.eval_template = eval_template
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
-            model=model,
-            runtime_config=runtime_config,
-        )
 
         # Extract base column IDs from mappings (handle JSON paths like uuid.field)
         mapping_uids = []
@@ -774,9 +905,31 @@ def process_eval_for_single_row(
                     mapping_uids.append(base_col_id)
 
         col_map = read_evaluation_column_types(mapping_uids)
-        # process_mapping reads the row's dataset and workspace. Load them
-        # inside the retry boundary first so those checks use the cache.
-        read_evaluation_workspace(row)
+        # process_mapping and credential scope read the row's dataset and
+        # workspace. Load them inside the retry boundary first so those checks
+        # use the cache.
+        preview_workspace = read_evaluation_workspace(row)
+        preview_org, cred_org_id, cred_workspace_id = _resolve_preview_scope(
+            row,
+            user,
+            runner=runner,
+            organization=organization,
+            workspace=preview_workspace,
+        )
+
+        eval_template = runner._prepare_template(eval_template)
+        runner.eval_template = eval_template
+        create_eval_kwargs = {
+            "config": data_config,
+            "eval_class": eval_class,
+            "model": model,
+            "runtime_config": runtime_config,
+        }
+        if cred_org_id is not None:
+            create_eval_kwargs["organization_id"] = cred_org_id
+            create_eval_kwargs["workspace_id"] = cred_workspace_id
+        eval_instance = runner._create_eval_instance(**create_eval_kwargs)
+
         required_field, mapping = process_mapping(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
@@ -795,7 +948,7 @@ def process_eval_for_single_row(
             mappings,
             config=api_call_config,
             eval_template=eval_template,
-            org=get_current_organization() or user.organization,
+            org=preview_org,
             preview=True,
             req_map={"required_field": required_field, "mapping": mapping},
         )
@@ -875,11 +1028,17 @@ def process_eval_for_single_row(
         output["output_type"] = eval_template.config.get("output")
         output["runtime"] = response.get("runtime")
 
+        if cred_org_id is not None:
+            gt_org_id = cred_org_id
+            gt_workspace_id = cred_workspace_id
+        else:
+            gt_org_id = runner.organization_id
+            gt_workspace_id = runner.workspace_id
         output["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
             eval_template=eval_template,
             eval_inputs=eval_inputs,
-            organization_id=runner.organization_id,
-            workspace_id=runner.workspace_id,
+            organization_id=gt_org_id,
+            workspace_id=gt_workspace_id,
         )
 
         # if source == DatasetSourceChoices.SDK.value:
@@ -896,17 +1055,21 @@ def process_eval_for_single_row(
             "error_code": error.code,
         }
     except Exception as e:
+        reason = failed_evaluation_reason(e)
         try:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             current_config = json.loads(api_call_log_row.config)
-            current_config.update({"output": {"output": None, "reason": str(e)}})
+            current_config.update({"output": {"output": None, "reason": reason}})
             api_call_log_row.config = json.dumps(current_config, default=str)
             api_call_log_row.save()
         except Exception:
             pass
-        traceback.print_exc()
-        response = {"reason": get_specific_error_message(e), "output_type": "reason"}
-        return response
+        logger.error(
+            "evaluation_row_run_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
+        return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
 
@@ -1009,4 +1172,10 @@ def run_eval_func_task(
     except Exception as e:
         if log_lookup_failed:
             raise
-        logger.exception(f"Error running evaluation for feedback: {str(e)}")
+        # Usually the run's own failure, raised again by run_eval_func: its
+        # text is not logged there, so it is not logged here either.
+        logger.error(
+            "feedback_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )

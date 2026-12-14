@@ -232,6 +232,61 @@ describe("mapAgentDetail", () => {
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
   });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
+
+  it("reports initialCheckStep only while no ready version exists and newest is pending", () => {
+    const reading = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      active_version: null,
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    });
+    expect(reading.initialCheckStep).toBe("reading");
+
+    const withReady = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      versions: [
+        {
+          id: "v2",
+          version_number: 2,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "passed",
+          check_step: null,
+        },
+      ],
+    });
+    expect(withReady.initialCheckStep).toBeNull();
+  });
 });
 
 describe("mapVersionDetail", () => {

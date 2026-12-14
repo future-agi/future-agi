@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -70,6 +71,7 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 if TYPE_CHECKING:
+    from simulate.services.harness_capacity import WidthLimit
     from simulate.services.harness_designs import DesignLaunch
 
 logger = structlog.get_logger(__name__)
@@ -499,12 +501,18 @@ def container_image_provenance(
         or metadata.get("source_kind") != "container_image"
     ):
         return None
-    return {
+    provenance: dict[str, Any] = {
         "image_ref": metadata.get("image_ref") or None,
         "resolved_image_digest": metadata.get("resolved_image_digest") or None,
         "runtime": metadata.get("runtime") or None,
         "inspected_at": metadata.get("inspected_at") or None,
     }
+    raw_sources = metadata.get("artifact_sources")
+    if isinstance(raw_sources, Mapping):
+        from simulate.services.harness_image_worlds import normalize_artifact_sources
+
+        provenance["artifact_sources"] = normalize_artifact_sources(raw_sources)
+    return provenance
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -753,6 +761,32 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
+        if (expected_ci := expected_design.get("container_image")) is not None:
+            from simulate.services.harness_image_worlds import CHECK_NAMES
+
+            meta = release.get("metadata") or {}
+            proof_checks = (meta.get("proof") or {}).get("checks") or []
+            check_by_name = {
+                str(c.get("name") or ""): bool(c.get("passed"))
+                for c in proof_checks
+                if isinstance(c, dict)
+            }
+            required_checks = set(CHECK_NAMES)
+            if (
+                meta.get("source_kind") != "container_image"
+                or meta.get("image_ref") != expected_ci.get("image_ref")
+                or meta.get("resolved_image_digest")
+                != expected_ci.get("resolved_image_digest")
+                or meta.get("source_model_fingerprint")
+                != expected_ci.get("source_model_fingerprint")
+                or not required_checks.issubset(check_by_name)
+                or not all(check_by_name.values())
+            ):
+                raise _error(
+                    "container_image_changed",
+                    "The sealed release does not match the inspected container image or failed container checks.",
+                    409,
+                )
 
     with owned_by_organization(organization), transaction.atomic():
         environment = _store_environment(organization, environment_dir, release)
@@ -889,13 +923,15 @@ def _environment_chain(
     return [parent, environment] if parent is not None else [environment]
 
 
-def _admitted_parallelism(payload: dict[str, Any]) -> int:
+def _composition_width(payload: dict[str, Any]) -> tuple[int, WidthLimit | None]:
     """The most worlds this deployment admits for a composition's runs: the parallelism flag,
     certified templates and the sandbox's resources, as admission would clamp a request for 8. A
     release world is a fresh database clone with no fixed ports, so its scenarios can always run
-    side by side; voice runs also stay within the sandbox's CPU units."""
+    side by side; voice runs also stay within the sandbox's CPU units. Returns the width and,
+    when a suite of several scenarios is held to one world, the reason. Runs copy this width
+    and ask for no more, so this is the only place such a hold can be reported."""
     from simulate.services.harness_capacity import configured_capacity
-    from simulate.services.hosted_harness import clamp_parallelism
+    from simulate.services.hosted_harness import guard_admission
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
 
     runtime = payload["runtime"]
@@ -906,13 +942,19 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
         capacity = configured_capacity(widest)
     except ValueError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    admitted, _ = clamp_parallelism(
+    admitted, reason = guard_admission(
         8, capacity.snapshot_digest or sandbox_runtime_policy().digest
     )
-    admitted = min(admitted, capacity.parallelism)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    held = (
+        reason
+        if admitted == 1 and int(payload.get("scenario_count") or 1) > 1
+        else None
+    )
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
         admitted = min(admitted, capacity.cpu_units)
-    return max(1, admitted)
+    return max(1, admitted), held
 
 
 # One transaction: a retried call must never find the idempotent job without its scenarios.
@@ -954,7 +996,6 @@ def create_composition(
         ALKSimulateIngestionError,
         provision_alk_sim_run_test,
     )
-    from simulate.services.harness_scenarios import index_scenarios
     from simulate.services.harness_versioning.release_versions import (
         land_release_pair,
     )
@@ -983,8 +1024,9 @@ def create_composition(
     if not serializer.is_valid():
         raise _error("composition_invalid", json.dumps(serializer.errors, default=str))
     payload = serializer.validated_data
+    held_by = None
     if not parallelism:
-        payload["runtime"]["parallelism"] = _admitted_parallelism(payload)
+        payload["runtime"]["parallelism"], held_by = _composition_width(payload)
     connector = payload["agent"]["connector"]
     if (connector, payload["agent"].get("mode")) not in COMPOSABLE:
         raise _error(
@@ -1113,14 +1155,7 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        files = archive_files(_download(suite.object_key))
-        index_scenarios(
-            job,
-            scenario_documents(suite.manifest, files.__getitem__),
-            strict_keys=True,
-            # A reconnect to an edited suite drops the scenarios the new one doesn't have.
-            prune=bool(onto),
-        )
+        index_suite_release_scenarios(job, suite, prune=bool(onto))
         # Its releases as versions, so it can be locked; never its default pointers.
         land_release_pair(job)
         now = timezone.now()
@@ -1142,6 +1177,19 @@ def create_composition(
         from simulate.services.harness_release_locks import inherit_release_lock
 
         inherit_release_lock(job)
+    if held_by:
+        # Its runs inherit this width, so a composition held to one world is where the team
+        # is told; logged only once it is committed, never for a refused or replayed request.
+        transaction.on_commit(
+            partial(
+                logger.error,
+                "harness_parallelism_clamped",
+                composition_id=str(job.id),
+                requested=min(8, len(personas)),
+                admitted=1,
+                reason=held_by,
+            )
+        )
     return job
 
 
@@ -2445,13 +2493,93 @@ def _world_outputs(
     ], tables
 
 
+def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, str]]:
+    """Extract `{name, description}` tool entries from a sealed environment release."""
+    return [
+        {
+            "name": (
+                tool.get("name")
+                or (
+                    tool.get("function", {}).get("name")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+            "description": (
+                tool.get("description")
+                or (
+                    tool.get("function", {}).get("description")
+                    if isinstance(tool.get("function"), dict)
+                    else ""
+                )
+                or ""
+            ),
+        }
+        for tool in (environment.tools or [])
+        if isinstance(tool, dict)
+    ]
+
+
+def index_suite_release_scenarios(
+    job: HostedHarnessJob,
+    suite: HarnessSuiteRelease,
+    *,
+    prune: bool = False,
+) -> int:
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    from simulate.services.harness_scenarios import index_scenarios
+
+    files = archive_files(_download(suite.object_key))
+    return index_scenarios(
+        job,
+        scenario_documents(suite.manifest, files.__getitem__),
+        strict_keys=True,
+        prune=prune,
+    )
+
+
+def _agent_policy_constraints(
+    environment: HarnessEnvironmentRelease,
+) -> list[str]:
+    """Extract agent-policy hard constraint strings from a sealed environment release."""
+    rules = (environment.policy or {}).get("rules") or []
+    return [
+        rule.get("text") or rule["id"]
+        for rule in rules
+        if rule.get("class") == "agent_policy"
+    ]
+
+
 def design_world_outputs(
     environment: HarnessEnvironmentRelease,
+    *,
+    include_contract: bool = False,
+    modality: str | None = None,
 ) -> list[dict[str, Any]]:
-    """What a sealed design adds to its own stage outputs: the world it sealed. Its contract,
-    scenarios and sub-goals are already there from the session's checkpoints."""
-    outputs, _tables = _world_outputs(_environment_chain(environment))
-    return outputs
+    """What a sealed design adds to its own stage outputs: the world it sealed, plus a
+    release-derived `contract` stage output when no checkpointed contract exists yet."""
+    outputs, tables = _world_outputs(_environment_chain(environment))
+    if not include_contract:
+        return outputs
+    manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
+    raw_catalogue = manifest.get("catalogue")
+    catalogue: dict[str, Any] = raw_catalogue if isinstance(raw_catalogue, dict) else {}
+    summary = str(catalogue.get("summary") or "").strip()
+    contract_output: dict[str, Any] = {
+        "id": "release-contract",
+        "kind": "contract",
+        "title": "Contract",
+        "summary": environment.name,
+        "data": {
+            "one_liner": summary or f"{environment.name} environment",
+            "modality": modality or str(catalogue.get("channel") or "chat"),
+            "tools": _contract_tools(environment),
+            "hard_constraints": _agent_policy_constraints(environment),
+            "data_schema": {table["name"]: table["types"] for table in tables},
+        },
+    }
+    return [contract_output, *outputs]
 
 
 def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
@@ -2486,7 +2614,6 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
-    rules = (environment.policy or {}).get("rules") or []
     try:
         world, tables = _world_outputs(chain)
     except _WorldSampleTooLarge:
@@ -2509,35 +2636,8 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "runtime": "our hosted agent"
                 if connector == HOSTED_AGENT
                 else f"your {connector} agent",
-                "tools": [
-                    {
-                        "name": (
-                            tool.get("name")
-                            or (
-                                tool.get("function", {}).get("name")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                        "description": (
-                            tool.get("description")
-                            or (
-                                tool.get("function", {}).get("description")
-                                if isinstance(tool.get("function"), dict)
-                                else ""
-                            )
-                            or ""
-                        ),
-                    }
-                    for tool in (environment.tools or [])
-                    if isinstance(tool, dict)
-                ],
-                "hard_constraints": [
-                    rule.get("text") or rule["id"]
-                    for rule in rules
-                    if rule.get("class") == "agent_policy"
-                ],
+                "tools": _contract_tools(environment),
+                "hard_constraints": _agent_policy_constraints(environment),
                 "data_schema": {table["name"]: table["types"] for table in tables},
             },
         },
@@ -2549,14 +2649,13 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
     `adaptation_result.run_failure`, which leaves the composition Ready to run by hand."""
-    from django.conf import settings
-
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.hosted_harness import (
         create_selected_harness_run,
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -2590,6 +2689,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                     409,
                 )
             require_harness_call_usage(environment)
+            public_base_url()
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=[
@@ -2605,7 +2705,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+                public_base_url(),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

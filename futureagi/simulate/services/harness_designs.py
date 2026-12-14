@@ -53,6 +53,7 @@ from simulate.services.harness_releases import (
     _visible,
     copy_modality,
     design_world_outputs,
+    index_suite_release_scenarios,
     register_release,
 )
 from simulate.services.harness_storage import put_private, read_private
@@ -66,6 +67,7 @@ DESIGN_OUTPUT_MAX_BYTES = 64 * 1024 * 1024
 DESIGN_OUTPUT_MEMBERS_MAX = 10_000
 DOCUMENTS_ROOT = "/work/documents"
 DOCUMENTS_ARCHIVE = "/work/documents.tar.gz"
+CONTAINER_IMAGE_INSPECTION = "/work/container-image.json"
 PRIVATE_SNAPSHOT = "/run/futureagi/design-snapshot.json"
 PRIVATE_CONTROLLER_JOB = "/run/futureagi/reviewed-source-job.json"
 AWAITING_REVIEW = "awaiting_source_review"
@@ -588,6 +590,8 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         resume_from=job,
     )
     payload["metadata"]["design"]["documents"] = design.get("documents") or []
+    if design.get("container_image"):
+        payload["metadata"]["design"]["container_image"] = design["container_image"]
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
@@ -768,6 +772,15 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
             f"mkdir -p {root} && tar -xzf {shlex.quote(DOCUMENTS_ARCHIVE)} -C {root} && "
             f"rm {shlex.quote(DOCUMENTS_ARCHIVE)} && chmod -R a-w {root}"
         )
+    if ref := design.get("container_image"):
+        from simulate.services.harness_image_worlds import image_world_launch_bytes
+
+        uploads.append(
+            (
+                CONTAINER_IMAGE_INSPECTION,
+                image_world_launch_bytes(job.organization, ref),
+            )
+        )
     if design.get("resume_from"):
         from simulate.services.hosted_harness_conversation import load_workspace_archive
 
@@ -899,6 +912,7 @@ def _expected_design(job, result):
             )
     return {
         "source": {"id": pin["id"], "digest": pin["digest"]} if pin else None,
+        "container_image": (metadata.get("design") or {}).get("container_image"),
         "digests": tuple(
             (result.get(key) or {}).get("digest") for key in ("environment", "suite")
         ),
@@ -932,11 +946,17 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             )
     world: list[dict[str, Any]] = []
     if design_result:
+        has_contract = any(
+            isinstance(item, dict) and item.get("kind") == "contract"
+            for item in (job.stage_outputs or [])
+        )
         try:
             world = design_world_outputs(
                 HarnessEnvironmentRelease.no_workspace_objects.select_related(
                     "parent"
-                ).get(id=design_result["environment"]["id"])
+                ).get(id=design_result["environment"]["id"]),
+                include_contract=not has_contract,
+                modality=design_result.get("modality"),
             )
         except Exception:  # noqa: BLE001 - the world view is a convenience; the seal stands
             logger.warning(
@@ -956,11 +976,19 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     job.payload = payload
     if world:
         # The workspace shows the sealed world beside what the session checkpointed.
+        replaced_kinds = {
+            item.get("kind")
+            for item in world
+            if isinstance(item, dict) and item.get("kind")
+        }
         job.stage_outputs = [
             output
             for output in (job.stage_outputs or [])
-            if output.get("kind") not in ("environment", "stores")
+            if output.get("kind") not in replaced_kinds
         ] + world
+    sealed_scenarios = (design_result.get("suite") or {}).get("scenarios")
+    if isinstance(sealed_scenarios, int) and sealed_scenarios >= 0:
+        job.scenario_count = sealed_scenarios
     job.state = (
         HostedHarnessJob.State.FAILED if failure else HostedHarnessJob.State.COMPLETED
     )
@@ -972,6 +1000,7 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         update_fields=[
             "payload",
             "stage_outputs",
+            "scenario_count",
             "state",
             "current_stage",
             "failure",
@@ -980,6 +1009,19 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if design_result and (design_result.get("suite") or {}).get("id"):
+        from simulate.models import HarnessSuiteRelease
+
+        try:
+            with transaction.atomic():
+                suite_release = HarnessSuiteRelease.no_workspace_objects.get(
+                    id=design_result["suite"]["id"]
+                )
+                index_suite_release_scenarios(job, suite_release, prune=True)
+        except Exception:  # noqa: BLE001 - savepoint rolls back partial writes; seal stands
+            logger.warning(
+                "design scenario indexing unavailable job=%s", job.id, exc_info=True
+            )
     # The builder has finished; nothing it asked is left to answer here. A parked
     # question is asked again by the design that continues this one.
     # Its sandbox is gone too, so a turn cut off mid-reply no longer reads as running.
@@ -988,6 +1030,14 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         state=HostedHarnessConversation.State.COLD,
         updated_at=now,
     )
+    if (
+        ((job.payload or {}).get("metadata") or {})
+        .get("design", {})
+        .get("container_image")
+    ):
+        from simulate.services.harness_image_worlds import settle_image_world_build
+
+        settle_image_world_build(job)
     return job
 
 

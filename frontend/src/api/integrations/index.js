@@ -91,6 +91,7 @@ export const useStartSlackInstall = () =>
       axios.post(
         endpoints.integrations.slack.install,
         connectionId ? { connection_id: connectionId } : {},
+        { withCredentials: true },
       ),
   });
 

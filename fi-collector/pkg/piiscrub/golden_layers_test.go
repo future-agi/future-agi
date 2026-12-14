@@ -24,14 +24,16 @@ type layerException struct {
 }
 
 const (
-	layerPhoneReason = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
+	layerPhoneReason      = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
+	layerDatedModelReason = "The phone-shaped matcher also masks the eight-digit date in a dated model id."
 )
 
 var layerExceptions = map[string]layerException{
-	"attr-messages-input-01": {layerPhoneReason, "gen_ai.input.messages", []layerExtraMask{
+	"attr-messages-input-01": {reason: layerPhoneReason, key: "gen_ai.input.messages", extra: []layerExtraMask{
 		{"123-45-6789", "<PHONE_NUMBER>"},
 	}},
-	"value-tool-args-01": {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
+	"attr-whole-dated-model-02": {reason: layerDatedModelReason, key: "llm.model_name", extra: []layerExtraMask{{"20241022", "<PHONE_NUMBER>"}}},
+	"value-tool-args-01":        {reason: layerPhoneReason, extra: []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
 }
 
 // The reference file was written with sorted object keys. Recover Python's
@@ -147,7 +149,7 @@ func layerCheck(t *testing.T, id string, input, got, python pcommon.Value) {
 	defer target.SetStr(target.Str()) // the two input forms share the Python result
 	target.SetStr(text)
 	if !layerEqual(input, got, python, layerRenamedKeys[id]) {
-		t.Fatal("output does not preserve Python's redactions plus the enumerated additional ranges")
+		t.Fatal("output does not match Python with the enumerated ranges applied")
 	}
 }
 

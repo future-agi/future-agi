@@ -26,6 +26,7 @@ import ChatSplitPane from "../../components/ChatSplitPane";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { designApproved } from "../../design/designQuestion";
 import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import SourceReviewDesign from "../../design/SourceReviewDesign";
@@ -82,6 +83,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
   const finished = terminalStages.has(state);
   // Paused on a question nobody answered: the design waits, kept, for Continue.
   const parked = state === "parked";
+  const approved = designApproved(job?.conversation);
   const canRecover =
     state === "failed" && metadata.customization_can_continue === true;
   const validation = designValidationProgress(job?.conversation);
@@ -246,7 +248,10 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 </Typography>
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
                   The builder starts from the ready world and adds your change.
-                  Nothing is saved until you approve it in the chat.
+                  {!finished &&
+                    (approved
+                      ? " Approved. The copy is building from this design."
+                      : " Nothing is saved until you approve it in the chat.")}
                 </Typography>
               </Box>
               <Box

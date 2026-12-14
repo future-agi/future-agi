@@ -9,18 +9,26 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.user import User
+from accounts.services.organization_access import is_organization_admin
 from accounts.utils import get_request_organization
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
+from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
@@ -328,6 +336,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
+            # A request that reads no workspace rows reads no project; otherwise
+            # the organization filter is the whole scope.
+            if withholds_workspace_rows(self.request):
+                return no_rows_q()
             return models.Q()
 
         if getattr(workspace, "is_default", False):
@@ -356,6 +368,23 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
+    def _can_delete_observe_projects(self) -> bool:
+        """Org admins, or admins of the request's own workspace, as in the UI role matrix."""
+        workspace = getattr(self.request, "workspace", None)
+        user = self.request.user
+        if workspace is None:
+            return isinstance(user, User) and is_organization_admin(
+                user, self._request_organization()
+            )
+        return is_workspace_admin(user, workspace)
+
+    def _ensure_can_delete(self, projects: models.QuerySet) -> None:
+        if (
+            projects.filter(trace_type="observe").exists()
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can delete Observe projects.")
+
     def _invalidate_pii_cache(self, project: Project, names: Iterable[str]) -> None:
         """Clear the PII setting cached for each name of *project* on commit."""
         try:
@@ -379,6 +408,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         # project.  The explicit no-workspace manager keeps authorization bound
         # to the authenticated request while avoiding inherited worker/request
         # context from changing the result.
+        #
+        # The viewset mixin's rule still holds: no workspace for a caller below
+        # organization Admin, or a request authentication marked, reads no
+        # project. Admins and Owners without one read the organization's.
+        if reads_no_workspace_rows(getattr(self, "request", None)):
+            return Project.no_workspace_objects.none()
         queryset = self._project_scope_queryset()
 
         project_id = self.kwargs.get("pk")
@@ -416,6 +451,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
         previous_trace_type = serializer.instance.trace_type
+        next_trace_type = serializer.validated_data.get(
+            "trace_type", previous_trace_type
+        )
+        if (
+            previous_trace_type == "observe"
+            and next_trace_type != "observe"
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can change an Observe project's type.")
         instance = serializer.save()
         if instance.trace_type != previous_trace_type:
             # The collector caches each project's trace_type; drop it on commit,
@@ -523,6 +567,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     config=get_default_project_version_config(),
                 )
                 self._invalidate_pii_cache(project, [project.name])
+                if serializer.validated_data.get("trace_type") == "experiment":
+                    # The collector briefly caches that a name has no Experiment
+                    # project; drop that on commit so the new one is seen at once.
+                    project_ids = [str(project.id)]
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids
+                        )
+                    )
 
                 return self._gm.success_response(
                     {
@@ -580,6 +633,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project_ids:
                 return self._gm.bad_request(get_error_message("PROJECT_ID_REQUIRED"))
             projects = self._project_scope_queryset().filter(id__in=project_ids)
+            self._ensure_can_delete(projects)
             if projects.exists():
                 self._soft_delete_projects(projects, project_type)
 
@@ -590,6 +644,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the project: {str(e)}")
 
@@ -598,16 +654,16 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @validated_request(
         responses={
             400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         }
     )
     def destroy(self, request, *args, **kwargs):
         project = self.get_object()
-        self._soft_delete_projects(
-            self._project_scope_queryset().filter(id=project.id),
-            project.trace_type,
-        )
+        projects = self._project_scope_queryset().filter(id=project.id)
+        self._ensure_can_delete(projects)
+        self._soft_delete_projects(projects, project.trace_type)
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
@@ -1377,6 +1433,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            # A request that resolved no workspace queues no graph refresh.
+            graph_organization_id: str | None = (
+                str(project.organization_id) if workspace_id else None
+            )
 
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
@@ -1404,7 +1464,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         metric_id=metric_id,
                         timeout_ms=graph_action_remaining_ms(deadline),
                         refresh=refresh,
-                        organization_id=str(project.organization_id),
+                        organization_id=graph_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                     )
                     graph_data = enforce_exact_graph_data_contract(graph_data)
@@ -1448,7 +1508,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
@@ -1470,7 +1530,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
+                            organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:

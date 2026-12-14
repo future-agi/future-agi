@@ -6,7 +6,7 @@ Views call services here — never queries directly.
 Returns typed dataclasses from tracer.types.feed_types.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -90,14 +90,15 @@ def update_feed_issue(
     payload: FeedUpdatePayload,
 ) -> FeedDetailCore | None:
     """Update status/severity/assignee on a cluster. Returns fresh detail."""
-    logger.info(
-        "feed_issue_updated",
-        cluster_id=cluster_id,
-        status=payload.status,
-        severity=payload.severity,
-        assignee=payload.assignee,
-    )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload)
+    detail = feed_queries.update_cluster(cluster_id, project_ids, payload)
+    if detail is not None:
+        logger.info(
+            "feed_issue_updated",
+            cluster_id=cluster_id,
+            status=payload.status,
+            severity=payload.severity,
+        )
+    return detail
 
 
 def get_overview_tab(
@@ -135,20 +136,39 @@ def get_sidebar(
     project_ids: list[str] | None = None,
     *,
     trace_id: str | None = None,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> FeedSidebar | None:
     """Right panel: timeline, AI metadata, evaluations, co-occurring issues.
 
     ``trace_id`` scopes AI Metadata + Evaluations to that specific trace
     so the sidebar stays in sync with the Overview tab's selection.
     """
-    return feed_queries.get_sidebar(cluster_id, project_ids, trace_id=trace_id)
+    return feed_queries.get_sidebar(
+        cluster_id,
+        project_ids,
+        trace_id=trace_id,
+        organization=organization,
+        memo=memo,
+    )
 
 
 def get_deep_analysis(
-    cluster_id: str, project_ids: list[str] | None = None, *, trace_id: str
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    trace_id: str,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> DeepAnalysisResponse | None:
     """Read the cached deep analysis for a cluster's trace."""
-    return feed_queries.get_deep_analysis(cluster_id, trace_id, project_ids)
+    return feed_queries.get_deep_analysis(
+        cluster_id,
+        trace_id,
+        project_ids,
+        organization=organization,
+        memo=memo,
+    )
 
 
 def dispatch_deep_analysis(
@@ -190,6 +210,7 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     from integrations.services.credentials import CredentialManager
     from integrations.services.linear_service import LinearService
     from tracer.models.trace_error_analysis import TraceErrorGroup
+    from tracer.services.feed_recording_gate import strict_text
     from tracer.views.feed.linear_issue_view import _cluster_url
 
     cluster = (
@@ -211,13 +232,19 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     if connection is None:
         return False
 
+    synthesis = (strict_text(cluster.rca_synthesis) or "").strip()
+    fix = (strict_text(cluster.rca_fix) or "").strip() if cluster.rca_fix else None
+    if not synthesis and not fix:
+        return False
+
     parts = [f"**RCA completed** (confidence: {cluster.rca_confidence or '—'})"]
     url = _cluster_url(cluster.cluster_id)
     if url:
         parts[0] += f" — [view cluster]({url})"
-    parts.append(cluster.rca_synthesis)
-    if cluster.rca_fix:
-        parts.append(f"**Recommended fix**\n\n{cluster.rca_fix}")
+    if synthesis:
+        parts.append(synthesis)
+    if fix:
+        parts.append(f"**Recommended fix**\n\n{fix}")
 
     try:
         credentials = CredentialManager.decrypt(connection.encrypted_credentials)

@@ -155,13 +155,26 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) (removed []string) {
 // MergeBulk merges successfully parsed org configs into the store.
 //   - Orgs in parsedConfigs are added or updated.
 //   - Orgs present in the control plane response (allOrgIDs) but NOT in
-//     parsedConfigs failed to parse here or could not be built by the control
-//     plane — their existing store entries are preserved.
+//     parsedConfigs failed to parse here — their existing store entries are
+//     preserved.
 //   - Orgs in the store that are NOT in allOrgIDs were removed from the control
 //     plane — they are deleted from the store.
 //
 // Fires the onChange callback for each org that was added, updated, or removed.
 func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[string]struct{}) {
+	s.mergeBulk(parsedConfigs, allOrgIDs, nil)
+}
+
+// mergeBulk is MergeBulk for a sync whose response also lists the orgs the
+// control plane could not build (unbuilt, each also in allOrgIDs). The entry
+// of each of those the store holds is replaced by a copy without providers,
+// marked unbuilt (see OrgConfig.Unbuilt): the org keeps its other settings,
+// but not credentials it may since have deleted or rotated. The entry it
+// replaces is not modified, since a request may still be reading it. An
+// unbuilt org the store does not hold gets no entry, and one that also has a
+// parsed config takes that config. A later sync or admin write with a config
+// that could be built replaces the copy.
+func (s *Store) mergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[string]struct{}, unbuilt []string) {
 	// Hashing serializes every config, so it runs before the write lock every request's Get waits on.
 	hashes := make(map[string][32]byte, len(parsedConfigs))
 	for orgID, cfg := range parsedConfigs {
@@ -190,6 +203,24 @@ func (s *Store) MergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 			changed = append(changed, orgID)
 		}
 		s.configs[orgID] = cfg
+		s.configHash[orgID] = newHash
+	}
+
+	// Each copy is made from the entry it replaces, so it is built and hashed
+	// under the lock. Few orgs are unbuilt at once.
+	for _, orgID := range unbuilt {
+		old := s.configs[orgID]
+		if _, parsed := parsedConfigs[orgID]; parsed || old == nil || old.unbuilt {
+			continue
+		}
+		suspended := *old
+		suspended.Providers = nil
+		suspended.unbuilt = true
+		newHash := hashConfig(&suspended)
+		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
+			changed = append(changed, orgID)
+		}
+		s.configs[orgID] = &suspended
 		s.configHash[orgID] = newHash
 	}
 

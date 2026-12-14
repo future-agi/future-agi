@@ -14,7 +14,11 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RefusesWorkspaceBoundKey, RequiresIndependentAuth
+from accounts.permissions import (
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -109,6 +113,7 @@ class GetKeysView(APIView):
         IsNotViewer,
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -145,6 +150,11 @@ class GetKeysView(APIView):
             )
 
 
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, IsNotViewer]
@@ -154,6 +164,8 @@ class SecretKeyAPIViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
