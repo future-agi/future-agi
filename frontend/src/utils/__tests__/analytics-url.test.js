@@ -39,6 +39,7 @@ describe("analyticsUrl", () => {
     "oauth_code",
     "onboarding_token",
     "onboarding_gcp_token",
+    "aws_link_code",
     // The OpenID token, and any other marketplace sign-up name (onboarding_*).
     "id_token",
     "onboarding_partner_token",

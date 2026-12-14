@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import axios from "src/utils/axios";
+import { AWS_LINK_CODE_STORAGE_KEY } from "src/auth/aws-marketplace-link";
 import RegionSelect from "../RegionSelect";
 
 vi.mock("src/utils/axios", () => ({
@@ -34,7 +35,10 @@ async function renderAfterRequest() {
 afterEach(() => {
   axios.get.mockReset();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
 });
+
+const REGION_NOTE = /launch the software again from AWS Marketplace/;
 
 describe("RegionSelect", () => {
   it.each(["/auth/jwt/login", "/auth/jwt/register"])(
@@ -75,5 +79,20 @@ describe("RegionSelect", () => {
     axios.get.mockRejectedValue(new Error("Config unavailable"));
     await renderAfterRequest();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("warns about a pending AWS Marketplace link", async () => {
+    sessionStorage.setItem(AWS_LINK_CODE_STORAGE_KEY, "synthetic-code");
+    axios.get.mockResolvedValue({ data: hostedUS });
+    await renderAfterRequest();
+    expect(screen.getByRole("combobox")).toBeInTheDocument();
+    expect(screen.getByText(REGION_NOTE)).toBeInTheDocument();
+  });
+
+  it("shows no link note without a pending link", async () => {
+    axios.get.mockResolvedValue({ data: hostedUS });
+    await renderAfterRequest();
+    expect(screen.getByRole("combobox")).toBeInTheDocument();
+    expect(screen.queryByText(REGION_NOTE)).not.toBeInTheDocument();
   });
 });

@@ -1,18 +1,25 @@
+import hashlib
 import json
+import secrets
 import uuid as _uuid
 from datetime import date, datetime
 
 import structlog
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils.functional import SimpleLazyObject
 
 from accounts.models.aws_marketplace import AWSMarketplaceCustomer, SubscriptionStatus
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from accounts.services.aws_marketplace import AWSMarketplaceService
-from accounts.services.token_service import issue_tokens
+from accounts.services.aws_marketplace import (
+    AWSMarketplaceNotConfigured,
+    AWSMarketplaceService,
+)
 from accounts.utils import generate_password, process_post_registration
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
 logger = structlog.get_logger(__name__)
@@ -38,6 +45,35 @@ except ImportError:
 aws_marketplace_service = SimpleLazyObject(AWSMarketplaceService)
 
 
+class AWSMarketplaceUserError(ValueError):
+    """A sign-up refusal whose message is a fixed literal written here.
+
+    Views may show ``user_message`` to the caller. Any other exception's text
+    stays in the server log only.
+    """
+
+    def __init__(self, user_message):
+        super().__init__(user_message)
+        self.user_message = user_message
+
+
+ONBOARDING_TOKEN_INVALID = "Invalid or expired onboarding token"
+ACCOUNT_EMAIL_EXISTS = "An account with this email already exists"
+CUSTOMER_HAS_ACCOUNT = "This AWS Marketplace customer already has an account"
+LAUNCH_TOKEN_INVALID = "Invalid or expired AWS Marketplace token"
+LAUNCH_PROCESSING_FAILED = "Could not process the marketplace launch."
+
+
+def registration_token_ref(registration_token):
+    """A short sha256 prefix of the registration token, for log correlation.
+
+    Never log the token itself or any of its characters.
+    """
+    if not isinstance(registration_token, str) or not registration_token:
+        return None
+    return hashlib.sha256(registration_token.encode("utf-8")).hexdigest()[:12]
+
+
 def get_aws_customer_defaults(
     customer_aws_account_id, product_code, product_id, agreement_id
 ):
@@ -55,19 +91,23 @@ def get_aws_customer_defaults(
 def get_or_create_aws_customer(
     customer_identifier, customer_aws_account_id, product_code, product_id, agreement_id
 ):
+    """
+    Return the customer record, creating it (as SUBSCRIBE_PENDING) the first
+    time this marketplace customer is seen.
+
+    An existing record is returned unchanged. verify-token is anonymous and its
+    product and agreement ids come from the form body, so it must not rewrite
+    them or move the subscription status. The status changes only through the
+    entitlement path (process_aws_entitlements), which reads AWS itself.
+    """
     defaults = get_aws_customer_defaults(
         customer_aws_account_id, product_code, product_id, agreement_id
     )
 
-    aws_customer, created = AWSMarketplaceCustomer.objects.get_or_create(
+    aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
         customer_identifier=customer_identifier,
         defaults=defaults,
     )
-
-    if not created:
-        for k, v in defaults.items():
-            setattr(aws_customer, k, v)
-        aws_customer.save()
 
     return aws_customer
 
@@ -145,13 +185,13 @@ def get_onboarding_session(onboarding_token):
     if onboarding_token:
         onboarding_session = cache.get(f"aws_onboard:{onboarding_token}")
         if not onboarding_session:
-            raise ValueError("Invalid or expired onboarding token")
+            raise AWSMarketplaceUserError(ONBOARDING_TOKEN_INVALID)
 
     customer_identifier = (onboarding_session or {}).get("customer_identifier")
     product_code = (onboarding_session or {}).get("product_code")
 
     if not product_code:
-        raise ValueError("Invalid or expired onboarding token")
+        raise AWSMarketplaceUserError(ONBOARDING_TOKEN_INVALID)
 
     return customer_identifier, product_code
 
@@ -165,7 +205,7 @@ def check_if_user_exists(email):
     Check if a user with this email already exists, ignoring case
     """
     if User.objects.filter(email__iexact=_normalize_email(email)).exists():
-        raise ValueError("An account with this email already exists")
+        raise AWSMarketplaceUserError(ACCOUNT_EMAIL_EXISTS)
 
 
 def _create_user_account(email, full_name, aws_customer):
@@ -184,7 +224,6 @@ def _create_user_account(email, full_name, aws_customer):
     )
 
     from accounts.models.organization_membership import OrganizationMembership
-    from tfc.constants.levels import Level
 
     OrganizationMembership.objects.get_or_create(
         user=user,
@@ -212,7 +251,7 @@ def process_aws_signup(email, full_name, customer_identifier):
         and aws_customer.organization
         and aws_customer.organization.members.exists()
     ):
-        raise ValueError("This AWS Marketplace customer already has an account")
+        raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
 
     user, generated_password = _create_user_account(email, full_name, aws_customer)
 
@@ -307,30 +346,78 @@ def _parse_expiration_date(expiration_date_str):
         return None
 
 
+# The plan each legacy tier stands for, as the billing backfill (usage
+# migration 0015) mapped them.
+_TIER_NAME_TO_PLAN = {
+    "basic": "payg",
+    "basic_yearly": "payg",
+    "custom": "enterprise",
+}
+
+
+def _refresh_plan_caches_on_commit(organization_id, plan=None):
+    """Drop the cached plan and entitlements once the new plan is committed."""
+
+    def _refresh():
+        from ee.usage.services.entitlements import invalidate_plan_caches
+        from ee.usage.services.metering import publish_quotas_for_org
+
+        try:
+            invalidate_plan_caches(str(organization_id))
+            publish_quotas_for_org(str(organization_id), plan=plan)
+        except Exception:
+            # The plan is committed; the caches expire on their own.
+            logger.exception(
+                "aws_marketplace_plan_cache_refresh_failed",
+                organization_id=str(organization_id),
+            )
+
+    transaction.on_commit(_refresh)
+
+
 def _update_organization_subscription(aws_customer, tier_name, expiration_date):
     """
-    Update or create organization subscription with the specified tier
+    Put the organization on ``tier_name`` and on the plan that tier stands for,
+    billed through AWS Marketplace. The wallet is set only when the tier
+    changes, so applying the same tier again keeps the current balance.
     """
+    from ee.usage.models.usage import BillingMethodChoices
+
     try:
         subscription_tier = SubscriptionTier.objects.get(name=tier_name)
-
-        OrganizationSubscription.objects.update_or_create(
-            organization=aws_customer.organization,
-            defaults={
-                "subscription_tier": subscription_tier,
-                "next_renewal_date": expiration_date,
-                "wallet_balance": subscription_tier.wallet_refill_amount,
-            },
-        )
-        logger.info(
-            f"Set organization {aws_customer.organization.id} to tier {tier_name}"
-        )
-        return True
     except SubscriptionTier.DoesNotExist:
         logger.error(
             f"SubscriptionTier '{tier_name}' not found. Organization will remain on default tier."
         )
         return False
+
+    plan = _TIER_NAME_TO_PLAN.get(tier_name)
+    if plan is None:
+        logger.error("aws_marketplace_tier_without_plan", tier=tier_name)
+        return False
+
+    organization = aws_customer.organization
+    current = OrganizationSubscription.objects.filter(organization=organization).first()
+    defaults = {
+        "subscription_tier": subscription_tier,
+        "next_renewal_date": expiration_date,
+        "plan": plan,
+        "billing_method": BillingMethodChoices.AWS_MARKETPLACE,
+    }
+    if current is None or current.subscription_tier_id != subscription_tier.id:
+        defaults["wallet_balance"] = subscription_tier.wallet_refill_amount
+
+    OrganizationSubscription.objects.update_or_create(
+        organization=organization,
+        defaults=defaults,
+    )
+    _refresh_plan_caches_on_commit(organization.id, plan=plan)
+    logger.info(
+        "aws_marketplace_organization_tier_updated",
+        organization_id=str(organization.id),
+        tier=tier_name,
+    )
+    return True
 
 
 def _process_entitlement_tier(aws_customer, entitlements):
@@ -353,9 +440,36 @@ def _process_entitlement_tier(aws_customer, entitlements):
     return result
 
 
+def _fetch_entitlements(customer_identifier, product_code):
+    """
+    The customer's current entitlements as AWS reports them. Empty when AWS
+    has none or the lookup fails.
+    """
+    return aws_marketplace_service.get_customer_entitlements(
+        customer_identifier, product_code
+    )
+
+
+def _apply_entitlements(aws_customer, entitlements):
+    """
+    Store ``entitlements`` on the customer and apply its tier. Returns True
+    only when a recognised tier was applied to the organization.
+    """
+    # Serialize entitlements and save to customer
+    serialized_entitlements = _serialize_entitlements(entitlements)
+    aws_customer.entitlements = serialized_entitlements
+
+    # Process entitlements to update subscription
+    applied = _process_entitlement_tier(aws_customer, entitlements)
+
+    aws_customer.save()
+    return applied
+
+
 def process_aws_entitlements(customer_identifier, product_code):
     """
-    Process the AWS entitlements for a customer
+    Process the AWS entitlements for a customer. Returns True only when a
+    recognised tier was applied.
     """
     try:
         aws_customer = AWSMarketplaceCustomer.objects.get(
@@ -365,22 +479,13 @@ def process_aws_entitlements(customer_identifier, product_code):
         logger.error(f"AWS customer with identifier '{customer_identifier}' not found")
         return False
 
-    entitlements = aws_marketplace_service.get_customer_entitlements(
-        customer_identifier, product_code
-    )
+    entitlements = _fetch_entitlements(customer_identifier, product_code)
 
     if not entitlements:
         logger.warning(f"No entitlements found for customer {customer_identifier}")
         return False
 
-    # Serialize entitlements and save to customer
-    serialized_entitlements = _serialize_entitlements(entitlements)
-    aws_customer.entitlements = serialized_entitlements
-
-    # Process entitlements to update subscription
-    _process_entitlement_tier(aws_customer, entitlements)
-
-    aws_customer.save()
+    return _apply_entitlements(aws_customer, entitlements)
 
 
 def _create_onboarding_token_for_launch(
@@ -408,28 +513,215 @@ def _create_onboarding_token_for_launch(
     return onboarding_token
 
 
-def _issue_launch_tokens(user):
-    access_seconds = getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60) * 60
-    return issue_tokens(
-        user,
-        accept_invites=False,
-        access_cache_seconds=access_seconds,
-        refresh_cache_seconds=access_seconds * 24 * 7,
+# A pending marketplace link waits in the cache between the AWS "Launch
+# software" redirect and the user's own sign-in. The cache key holds only the
+# sha256 of the code, never the code itself, and the value names only the
+# marketplace customer.
+LAUNCH_LINK_CODE_TTL_SECONDS = 15 * 60
+_LAUNCH_LINK_CACHE_PREFIX = "aws_launch_link:"
+
+
+def _launch_link_cache_key(code):
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    return f"{_LAUNCH_LINK_CACHE_PREFIX}{digest}"
+
+
+def create_launch_link_code(customer_identifier):
+    """
+    Store a short-lived, single-use code naming the marketplace customer and
+    return the raw code. Only its sha256 is kept.
+    """
+    code = secrets.token_urlsafe(32)
+    cache.set(
+        _launch_link_cache_key(code),
+        {"customer_identifier": customer_identifier},
+        timeout=LAUNCH_LINK_CODE_TTL_SECONDS,
+    )
+    return code
+
+
+def _take_launch_link_code(code):
+    """
+    Return the pending link stored for ``code`` and remove it, or None.
+
+    Only the caller whose delete removes the key gets the link, so two claims
+    racing for one code cannot both succeed.
+    """
+    if not isinstance(code, str) or not code:
+        return None
+    key = _launch_link_cache_key(code)
+    pending = cache.get(key)
+    if not isinstance(pending, dict):
+        return None
+    if not cache.delete(key):
+        return None
+    return pending
+
+
+def _is_active_owner(user, organization):
+    """
+    Whether ``user`` is an active Owner of ``organization``: an active account
+    with an active membership at Owner level (the legacy role field counts
+    only for accounts with no membership rows, as in User.get_membership_level).
+    """
+    if organization is None or not getattr(user, "is_active", False):
+        return False
+    level = user.get_membership_level(organization)
+    return level is not None and level >= Level.OWNER
+
+
+# Launch issues a link code only in these states, and a claim honours one
+# only while the customer is still in them.
+LAUNCH_ELIGIBLE_STATUSES = (
+    SubscriptionStatus.SUBSCRIBE_SUCCESS,
+    SubscriptionStatus.SUBSCRIBE_PENDING,
+)
+
+
+class _ClaimRefused(Exception):
+    """Ends a claim inside its transaction, so none of its writes are kept."""
+
+
+def _is_active_owner_from_locked(locked_user, organization, locked_memberships):
+    """
+    Decide active Owner status strictly from the locked primary rows so a
+    demotion committed on the primary cannot be missed on a lagging replica.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    if organization is None or not getattr(locked_user, "is_active", False):
+        return False
+    if locked_memberships:
+        return any(
+            m.is_active
+            and not getattr(m, "deleted", False)
+            and (m.level_or_legacy or 0) >= Level.OWNER
+            for m in locked_memberships
+        )
+    if locked_user.organization_id and locked_user.organization_id == organization.id:
+        has_any_membership = (
+            OrganizationMembership._base_manager.using("default")
+            .filter(user_id=locked_user.pk, organization_id=organization.id)
+            .exists()
+        )
+        if not has_any_membership:
+            return (
+                Level.ORG_STRING_TO_LEVEL.get(
+                    locked_user.organization_role, Level.VIEWER
+                )
+                >= Level.OWNER
+            )
+    return False
+
+
+def _claim_allowed(aws_customer, user, organization, *, locked_memberships=None):
+    """
+    Whether ``user`` may apply ``aws_customer``'s entitlements from a request
+    resolved to ``organization``: the customer already belongs to that
+    organization, its subscription is still eligible, and ``user`` is an
+    active Owner there.
+    """
+    owner_ok = (
+        _is_active_owner(user, organization)
+        if locked_memberships is None
+        else _is_active_owner_from_locked(user, organization, locked_memberships)
+    )
+    return (
+        aws_customer is not None
+        and aws_customer.organization_id is not None
+        and str(aws_customer.organization_id) == str(organization.id)
+        and aws_customer.subscription_status in LAUNCH_ELIGIBLE_STATUSES
+        and owner_ok
     )
 
 
-def _get_user_for_launch(aws_customer):
+def claim_launch_link(code, user, organization):
     """
-    Get the appropriate user for launch (owner first, then first member)
-    """
+    Apply the entitlements of the marketplace customer named by ``code`` to
+    ``organization``, the organization the signed-in request resolved to.
+    Returns True only when AWS reports a recognised entitlement and it was
+    applied.
 
-    owner_user = aws_customer.organization.members.filter(
-        organization_role=OrganizationRoles.OWNER
+    The first claim uses the code up, whatever its outcome. A claim succeeds
+    only for a customer already linked to ``organization`` (launch sends a
+    customer with no organization to sign-up instead), while its subscription
+    is in a state launch accepts, and when ``user`` is an active Owner of
+    ``organization``. Requests refused by authentication (401/403) never
+    reach this function and leave the code unused.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    pending = _take_launch_link_code(code)
+    if not pending:
+        return False
+    customer_identifier = pending.get("customer_identifier")
+    if not customer_identifier or organization is None:
+        return False
+
+    aws_customer = AWSMarketplaceCustomer.objects.filter(
+        customer_identifier=customer_identifier
     ).first()
+    if aws_customer is None or not _claim_allowed(aws_customer, user, organization):
+        return False
 
-    user = owner_user or aws_customer.organization.members.first()
+    initial_updated_at = aws_customer.updated_at
+    initial_entitlements = aws_customer.entitlements
 
-    return user
+    # AWS is read before any row is locked; the checks run again under the
+    # locks, so a role or status change made during the lookup is honoured.
+    entitlements = _fetch_entitlements(customer_identifier, aws_customer.product_code)
+    if not entitlements:
+        return False
+
+    try:
+        with transaction.atomic():
+            # The account row, then its membership rows, as every
+            # member-changing path takes them, then the customer row.
+            locked_user = (
+                User.objects.using("default")
+                .select_for_update(no_key=True)
+                .filter(pk=user.pk)
+                .first()
+            )
+            locked_memberships = list(
+                OrganizationMembership.no_workspace_objects.using("default")
+                .select_for_update()
+                .filter(user_id=user.pk, organization_id=organization.id)
+                .order_by("pk")
+            )
+            aws_customer = (
+                AWSMarketplaceCustomer.objects.using("default")
+                .select_for_update()
+                .filter(customer_identifier=customer_identifier)
+                .first()
+            )
+            if (
+                locked_user is None
+                or aws_customer is None
+                or aws_customer.updated_at != initial_updated_at
+                or aws_customer.entitlements != initial_entitlements
+                or not _claim_allowed(
+                    aws_customer,
+                    locked_user,
+                    organization,
+                    locked_memberships=locked_memberships,
+                )
+            ):
+                raise _ClaimRefused
+            if not _apply_entitlements(aws_customer, entitlements):
+                raise _ClaimRefused
+    except _ClaimRefused:
+        return False
+    except Exception:
+        logger.exception("aws_marketplace_launch_link_failed")
+        return False
+
+    logger.info(
+        "aws_marketplace_launch_link_claimed",
+        customer_identifier=customer_identifier,
+        user_id=str(user.id),
+    )
+    return True
 
 
 def process_aws_launch_software(registration_token):
@@ -439,16 +731,34 @@ def process_aws_launch_software(registration_token):
     This function handles the business logic for launching software:
     1. Resolves the registration token to get customer info
     2. Checks if customer exists and has users
-    3. Returns appropriate response (signup needed or access tokens)
+    3. Returns either signup info (no user yet) or a single-use link code
+       that the user claims after signing in the normal way
+
+    It never signs anyone in and never touches existing sessions.
 
     Returns:
-        dict: Response data with either signup info or access tokens
+        dict: Response data with either signup info or a link code
         str: Error message if processing fails
     """
     try:
-        customer_identifier, customer_aws_account_id, product_code = (
-            aws_marketplace_service.resolve_customer_token(registration_token)
-        )
+        try:
+            customer_identifier, customer_aws_account_id, product_code = (
+                aws_marketplace_service.resolve_customer_token(registration_token)
+            )
+        except (
+            BotoCoreError,
+            ClientError,
+            AWSMarketplaceNotConfigured,
+            ValueError,
+            KeyError,
+        ) as exc:
+            # The error type only: AWS error text can repeat the request.
+            logger.warning(
+                "aws_marketplace_launch_token_resolve_failed",
+                token_ref=registration_token_ref(registration_token),
+                error_type=type(exc).__name__,
+            )
+            return None, LAUNCH_TOKEN_INVALID
 
         try:
             aws_customer = AWSMarketplaceCustomer.objects.get(
@@ -474,20 +784,16 @@ def process_aws_launch_software(registration_token):
             return response_data, None
 
         # Check subscription status
-        if aws_customer.subscription_status not in [
-            SubscriptionStatus.SUBSCRIBE_SUCCESS,
-            SubscriptionStatus.SUBSCRIBE_PENDING,
-        ]:
+        if aws_customer.subscription_status not in LAUNCH_ELIGIBLE_STATUSES:
             return None, "Your subscription is not active"
 
-        # Get user for launch
-        user = _get_user_for_launch(aws_customer)
-        if not user:
-            return None, "No user account found. Please complete signup first."
-
+        # The customer already has an account. Whoever launched from AWS
+        # signs in the normal way (password, 2FA or SSO); the signed-in
+        # browser then claims this code to link the subscription.
         response_data = {
-            **_issue_launch_tokens(user),
-            "new_org": aws_customer.organization.is_new,
+            "valid": True,
+            "action": "login",
+            "link_code": create_launch_link_code(customer_identifier),
         }
 
         return response_data, None
@@ -495,20 +801,33 @@ def process_aws_launch_software(registration_token):
     except Exception as e:
         # The text can carry the registration token or a provider error body.
         logger.error(
-            "aws_marketplace_launch_processing_failed", error_type=type(e).__name__
+            "aws_marketplace_launch_processing_failed",
+            token_ref=registration_token_ref(registration_token),
+            error_type=type(e).__name__,
         )
-        return None, "Could not process the marketplace launch."
+        return None, LAUNCH_PROCESSING_FAILED
 
 
 def process_aws_onboarding(onboarding_token, email, full_name):
     """
-    Process the AWS onboarding process
+    Process the AWS onboarding process.
+
+    Validates sign-up eligibility before writing any billing state, and
+    commits account creation together with the entitlement update so a
+    refused sign-up leaves the organization's plan unchanged.
     """
     email = _normalize_email(email)
     customer_identifier, product_code = get_onboarding_session(onboarding_token)
-    process_aws_entitlements(customer_identifier, product_code)
     check_if_user_exists(email)
-    aws_customer, user_email = process_aws_signup(email, full_name, customer_identifier)
+    entitlements = _fetch_entitlements(customer_identifier, product_code)
+
+    with transaction.atomic():
+        check_if_user_exists(email)
+        aws_customer, user_email = process_aws_signup(
+            email, full_name, customer_identifier
+        )
+        if entitlements:
+            _apply_entitlements(aws_customer, entitlements)
 
     # delete the onboarding token after successful onboarding
     delete_onboarding_token(onboarding_token)

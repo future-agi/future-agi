@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-
 import axios, { endpoints } from "src/utils/axios";
 import { Ic, Select } from "src/sections/auth/signal/parts";
+import { hasPendingAwsMarketplaceLink } from "src/auth/aws-marketplace-link";
+
+// The link code stays in this region's tab storage and is never sent to
+// another region, so say so before the person switches.
+const AWS_LINK_REGION_NOTE =
+  "Your AWS Marketplace link works only in this region. If you switch, launch the software again from AWS Marketplace.";
 
 // Data region: the first field in the log-in and sign-up card. Only on the
 // hosted product, and only when more than one region is available. Picking
@@ -44,6 +49,9 @@ export default function RegionSelect({ sx }) {
         }))}
         onChange={handleChange}
       />
+      {hasPendingAwsMarketplaceLink() && (
+        <p className="sg-foot">{AWS_LINK_REGION_NOTE}</p>
+      )}
     </div>
   );
 }
