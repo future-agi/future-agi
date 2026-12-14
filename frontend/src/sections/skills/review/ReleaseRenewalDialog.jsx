@@ -28,6 +28,10 @@ import {
   useRenewalPreview,
   useRenewReleaseRequest,
 } from "src/api/skills/review-production";
+import {
+  getSkillErrorCode,
+  operationStatus,
+} from "src/api/skills/operation-errors";
 import { OperationFeedback, useReviewedOperation } from "./ReleaseRequestPanel";
 
 // Intent: an assigned reviewer sees exactly what changed after a race and
@@ -135,24 +139,22 @@ export default function ReleaseRenewalDialog({
   // whenever the renewal the server shows changes.
   const inspection = useAcknowledgment(value?.fingerprint ?? null);
   const current =
-    preview.isError && preview.error?.code === "review_current";
-  const previewStatus =
-    preview.error?.status ?? preview.error?.response?.status;
+    preview.isError && getSkillErrorCode(preview.error) === "review_current";
+  const previewStatus = operationStatus(preview.error);
   const closedConflict =
     preview.isError &&
     !current &&
     (previewStatus === 409 ||
       ["request_closed", "review_closed", "release_request_closed"].includes(
-        preview.error?.code,
+        getSkillErrorCode(preview.error),
       ));
   const operationError = operation.failure ?? operation.error;
-  const operationStatusCode =
-    operationError?.status ?? operationError?.response?.status;
+  const operationStatusCode = operationStatus(operationError);
   const renewClosedConflict =
     Boolean(operationError) &&
     (operationStatusCode === 409 ||
       ["request_closed", "review_closed", "release_request_closed"].includes(
-        operationError?.code,
+        getSkillErrorCode(operationError),
       ));
   const acknowledged = Boolean(value) && inspection.acknowledgedIdentity === value.fingerprint;
   const rules = ruleChanges(value);

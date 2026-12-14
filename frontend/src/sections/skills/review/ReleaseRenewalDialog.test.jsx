@@ -111,7 +111,7 @@ describe('ReleaseRenewalDialog', () => {
       data: undefined,
       isLoading: false,
       isError: true,
-      error: { status: 409, code: 'request_closed' },
+      error: { statusCode: 409 },
     });
     render(<ReleaseRenewalDialog open requestId="request" onClose={vi.fn()} />);
     expect(
@@ -123,7 +123,7 @@ describe('ReleaseRenewalDialog', () => {
   });
 
   it('shows a clear closed-request message when renewing from a stale page returns 409', async () => {
-    renew.mockRejectedValueOnce({ status: 409, code: 'request_closed' });
+    renew.mockRejectedValueOnce({ statusCode: 409 });
     show({ ...base, changes: [security], policyChanges: [protection] });
     fireEvent.click(screen.getByRole('checkbox', { name: TICK }));
     fireEvent.click(screen.getByRole('button', { name: 'Renew and decide later' }));
