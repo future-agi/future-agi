@@ -873,15 +873,18 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 		rc.Metadata["org_cache_backend"] = cache.Backend
 	}
 
-	// Semantic tier is a separate org opt-in (default off when only the org
-	// exact cache switch is on).
-	if cache.Semantic != nil && cache.Semantic.Enabled {
-		rc.Metadata["org_cache_semantic_enabled"] = "true"
-		if cache.Semantic.Threshold > 0 {
-			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
+	// An org semantic block turns the semantic tier on or off for that org.
+	// With no block the org keeps the gateway's semantic setting, so existing
+	// org overrides that predate the block are not switched off.
+	if cache.Semantic != nil {
+		if cache.Semantic.Enabled {
+			rc.Metadata["org_cache_semantic_enabled"] = "true"
+			if cache.Semantic.Threshold > 0 {
+				rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
+			}
+		} else {
+			rc.Metadata["org_cache_semantic_enabled"] = "false"
 		}
-	} else {
-		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
 }
 

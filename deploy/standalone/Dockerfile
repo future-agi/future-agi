@@ -56,6 +56,10 @@ FROM ${MINIO_IMAGE} AS object_storage
 
 FROM ${BACKEND_IMAGE}
 ARG BACKEND_IMAGE
+# The backend image now ends as appuser; the build steps below and
+# supervisord (see the header) need root.
+# hadolint ignore=DL3002
+USER root
 
 # Identifies this backend build. bin/bootstrap.py re-runs migrations and seeds
 # whenever it changes; this layer is rebuilt only when the base image changes.
@@ -139,9 +143,9 @@ ENV FI_CDC_MODE=outbox
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005
-RUN mkdir -p /data /run/futureagi /var/lib/nginx/body /var/lib/nginx/proxy /var/lib/nginx/fastcgi /var/lib/nginx/uwsgi /var/lib/nginx/scgi /var/log/nginx /etc/futureagi/secrets \
-    && chown -R appuser:appuser /data /run /var/lib/nginx /var/log/nginx /etc/futureagi /srv/frontend
-USER appuser
+# See the header: supervisord needs root.
+# hadolint ignore=DL3002
+USER root
 # supervisord stops every program (the API drains its Temporal worker for up
 # to 50 s, stopwaitsecs) on SIGTERM; give `docker stop` -t 60 or more.
 STOPSIGNAL SIGTERM

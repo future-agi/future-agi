@@ -18,7 +18,7 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
     # Dataset uploads and long LLM calls.
-    nginx.ingress.kubernetes.io/proxy-body-size: 10m
+    nginx.ingress.kubernetes.io/proxy-body-size: 1g
     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
   tls:

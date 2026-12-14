@@ -44,7 +44,7 @@ data:
             {{- end }}
             server_name _;
             server_tokens off;
-            client_max_body_size 10m;
+            client_max_body_size 1G;
             root /usr/share/nginx/html;
 
             # nginx drops server-level add_header in a location that sets its

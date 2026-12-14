@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	otelpkg "github.com/futureagi/agentcc-gateway/internal/otel"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -453,21 +452,4 @@ func isHex(s string, n int) bool {
 		}
 	}
 	return true
-}
-
-// ExporterMetrics returns Prometheus metrics for the OTel exporter, including
-// dropped spans so drops are visible on /-/metrics rather than log-only.
-func (p *Plugin) ExporterMetrics() []metrics.Family {
-	var dropped int64
-	if d, ok := p.exporter.(interface{ Dropped() int64 }); ok {
-		dropped = d.Dropped()
-	}
-	return []metrics.Family{
-		{
-			Name:    "agentcc_otel_spans_dropped_total",
-			Type:    "counter",
-			Help:    "Total OTel trace spans dropped by the gateway exporter due to queue overflow, payload limits, or retry exhaustion",
-			Samples: []metrics.Sample{{Value: float64(dropped)}},
-		},
-	}
 }

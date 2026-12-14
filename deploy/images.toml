@@ -27,7 +27,7 @@ name = "futureagi/standalone"
 runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, code-evals sandbox, UI, Redis and object storage under supervisord. Built on the `-slim` backend"
 setups = "Standalone"
 ports = "3000 UI, 8000 API, 4317/4318 OTLP, 8080 gateway, 9005 object storage"
-user = "appuser (1000)"
+user = "root"
 health_check = "the five URLs of the compose `app` healthcheck"
 architectures = ["amd64", "arm64"]
 

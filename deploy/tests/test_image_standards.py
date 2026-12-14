@@ -53,7 +53,7 @@ IMAGES = {
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
-        "user": "appuser",
+        "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # :latest for a build from the newest release's tag; a release

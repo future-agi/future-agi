@@ -274,28 +274,9 @@ func (e *OTLPExporter) flushNow() {
 		e.mu.Unlock()
 		return
 	}
-	n := len(e.buffer)
-	if n > otlpBatchSize {
-		n = otlpBatchSize
-	}
-	spans := make([]*Span, n)
-	copy(spans, e.buffer[:n])
-	var drainedBytes int
-	for _, s := range spans {
-		drainedBytes += spanSize(s)
-	}
-	if n == len(e.buffer) {
-		e.buffer = make([]*Span, 0, otlpBatchSize)
-		e.bufferBytes = 0
-	} else {
-		remaining := make([]*Span, len(e.buffer)-n)
-		copy(remaining, e.buffer[n:])
-		e.buffer = remaining
-		e.bufferBytes -= drainedBytes
-		if e.bufferBytes < 0 {
-			e.bufferBytes = 0
-		}
-	}
+	spans := e.buffer
+	e.buffer = make([]*Span, 0, otlpBatchSize)
+	e.bufferBytes = 0
 	e.mu.Unlock()
 
 	e.send(spans)
@@ -323,8 +304,8 @@ func (e *OTLPExporter) send(spans []*Span) {
 			return
 		}
 		mid := len(spans) / 2
-		e.send(spans[:mid:mid])
-		e.send(spans[mid:len(spans):len(spans)])
+		e.send(spans[:mid])
+		e.send(spans[mid:])
 		return
 	}
 

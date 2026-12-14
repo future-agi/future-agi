@@ -492,9 +492,6 @@ func main() {
 		otelPlugin.SetRedactor(globalRedactor)
 		plugins = append(plugins, otelPlugin)
 		wiring.otelPlugin = otelPlugin // MCP borrows this same exporter after server creation.
-		if metricsRegistry != nil {
-			metricsRegistry.SetCollector("otel_exporter", otelPlugin.ExporterMetrics)
-		}
 		slog.Info("otel enabled", "exporter", cfg.OTel.Exporter, "sample_rate", cfg.OTel.SampleRate)
 	}
 
