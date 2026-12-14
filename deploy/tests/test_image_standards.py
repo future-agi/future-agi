@@ -2635,6 +2635,7 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "Referrer-Policy",
                 "Permissions-Policy",
                 "Content-Security-Policy",
+                "Content-Security-Policy-Report-Only",
             ],
         )
 

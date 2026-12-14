@@ -7,7 +7,7 @@ import ChangePasswordSection from "../ChangePasswordSection";
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   setSession: vi.fn(),
-  setRefreshToken: vi.fn(),
+  adoptRefreshCookie: vi.fn(),
   enqueueSnackbar: vi.fn(),
 }));
 
@@ -20,7 +20,7 @@ vi.mock("src/utils/axios", () => ({
 
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: mocks.setSession,
-  setRefreshToken: mocks.setRefreshToken,
+  adoptRefreshCookie: mocks.adoptRefreshCookie,
 }));
 
 vi.mock("notistack", () => ({
@@ -43,14 +43,13 @@ describe("ChangePasswordSection", () => {
     vi.clearAllMocks();
   });
 
-  it("calls POST /accounts/change-password/, updates session tokens, and resets inputs on success", async () => {
+  it("calls POST /accounts/change-password/, adopts the refresh cookie, and resets inputs on success", async () => {
     mocks.post.mockResolvedValueOnce({
       data: {
         status: true,
         result: {
           message: "Password changed successfully.",
           access: "new-access-token",
-          refresh: "new-refresh-token",
         },
       },
     });
@@ -75,7 +74,7 @@ describe("ChangePasswordSection", () => {
     });
 
     expect(mocks.setSession).toHaveBeenCalledWith("new-access-token", null);
-    expect(mocks.setRefreshToken).toHaveBeenCalledWith("new-refresh-token");
+    expect(mocks.adoptRefreshCookie).toHaveBeenCalledTimes(1);
     expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
       "Password changed successfully.",
       { variant: "success" },
@@ -83,6 +82,37 @@ describe("ChangePasswordSection", () => {
     expect(currentInput.value).toBe("");
     expect(newInput.value).toBe("");
     expect(confirmInput.value).toBe("");
+  });
+
+  it("does not adopt the refresh cookie when a response still returns refresh in its body", async () => {
+    mocks.post.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: {
+          message: "Password changed successfully.",
+          access: "new-access-token",
+          refresh: "body-refresh-token",
+        },
+      },
+    });
+
+    renderSection();
+
+    fireEvent.change(screen.getByLabelText("Current Password"), {
+      target: { value: "OldPass!123" },
+    });
+    fireEvent.change(screen.getByLabelText("New Password"), {
+      target: { value: "NewPass!4567" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirm New Password"), {
+      target: { value: "NewPass!4567" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update Password" }));
+
+    await waitFor(() => {
+      expect(mocks.setSession).toHaveBeenCalledWith("new-access-token", null);
+    });
+    expect(mocks.adoptRefreshCookie).not.toHaveBeenCalled();
   });
 
   it("surfaces real API errors without faking success", async () => {
