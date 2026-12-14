@@ -468,6 +468,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"slack_webhook_url": exc.messages}
+            )
+            return self._gm.bad_request(detail)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")

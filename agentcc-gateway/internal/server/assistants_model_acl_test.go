@@ -31,7 +31,9 @@ func newAssistantsACLUpstream(t *testing.T, assistantModels map[string]string) (
 		raw, _ := io.ReadAll(r.Body)
 		rec.mu.Lock()
 		rec.requests = append(rec.requests, r.Method+" "+r.URL.Path)
-		rec.bodies = append(rec.bodies, string(raw))
+		if r.Method == http.MethodPost {
+			rec.bodies = append(rec.bodies, string(raw))
+		}
 		rec.mu.Unlock()
 
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/assistants/") {
