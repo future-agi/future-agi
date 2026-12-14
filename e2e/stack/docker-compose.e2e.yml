@@ -87,6 +87,9 @@ services:
       # webhook rejects every batch the gateway sends.
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"

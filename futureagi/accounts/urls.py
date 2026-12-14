@@ -49,6 +49,7 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos import SosRedeemView
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -97,6 +98,7 @@ router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
 auth_urls = [
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
+    path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
 ]
 
 signup_urls = [

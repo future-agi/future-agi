@@ -24,7 +24,7 @@
         // pages as a path pattern. A test compares the ids and params, and
         // checks each pattern against the entry's pages on sample paths.
         var pageParams = [
-          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
+          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh", "code"] },
           { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
           { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
           { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },

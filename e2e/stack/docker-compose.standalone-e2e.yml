@@ -35,6 +35,9 @@ services:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       # Literal values: a value exported in the caller's shell would otherwise
       # replace the env file's loopback telemetry address.
       FUTURE_AGI_TELEMETRY_DISABLED: "true"

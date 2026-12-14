@@ -117,9 +117,10 @@ const MCP_OAUTH_ROUTES = Object.freeze([
 export const PAGE_PARAMS = Object.freeze([
   {
     id: "support-sign-in",
-    // The support sign-in page reads its session values from ?access=&refresh=.
+    // The support sign-in page reads a one-time ?code=; older links carried
+    // the session itself in ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
-    params: ["access", "refresh"],
+    params: ["access", "refresh", "code"],
   },
   {
     id: "mcp-authorization",

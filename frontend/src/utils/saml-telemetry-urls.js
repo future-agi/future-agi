@@ -296,7 +296,7 @@ function scrubSignInUrl(value) {
 
 // Names that hold a one-time value only on the page that receives them
 // (PAGE_PARAMS in analytics-url.js), such as request_id, code and state on
-// the MCP authorization routes, access and refresh on /sos, and code and
+// the MCP authorization routes, access, refresh and code on /sos, and code and
 // state on connector callbacks and the GitHub install return. The same
 // names on other pages are kept. Sign-in callbacks keep their own path rule
 // (isCallbackPath and CALLBACK_KEYS above); `callback` adds the other names
