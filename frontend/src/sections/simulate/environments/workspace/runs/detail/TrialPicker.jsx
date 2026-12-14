@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { TRIAL_PICKER_COPY as C } from "./callTraces.constants";
-import { runOutcome } from "./trace/traceTable.constants";
+import { callRowOutcome } from "./trace/traceTable.constants";
 
 const FITS_WHOLE = 3;
 
@@ -51,7 +51,7 @@ export default function TrialPicker({ trials, currentId, onPick }) {
         {trials.map((trial) => {
           // Named and coloured as the run's calls table names a call's outcome.
           // A compared trial has one outcome per run, so it gets no dot.
-          const outcome = trial.status ? runOutcome(trial.status) : null;
+          const outcome = trial.status ? callRowOutcome(trial) : null;
           let label = C.plain(trial.trialIndex);
           if (outcome)
             label = trial.whose
@@ -103,6 +103,7 @@ TrialPicker.propTypes = {
       id: PropTypes.string.isRequired,
       trialIndex: PropTypes.number.isRequired,
       status: PropTypes.string,
+      failureCode: PropTypes.string,
       // Whose outcome the dot shows, when it isn't this call's (compare: the baseline).
       whose: PropTypes.string,
     }),

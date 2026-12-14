@@ -491,14 +491,27 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             live_update_send.reset(token)
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
+        this_organization = organization_id in (None, self.organization_id)
         # A SAML socket must not reuse its cached credential check either.
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if this_organization and not await self._membership.ensure_member(force=True):
+            return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change).
+        if not await self._guard.ensure_token_live():
+            return
+        if not this_organization:
             return
         if self._pending_subscription_frames and await self._guard.ensure_live(
             inbound=False

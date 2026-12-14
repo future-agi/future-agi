@@ -19,9 +19,17 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
+// applyPulled applies keys as a key sync pull does: the pull starts, then its
+// response is applied.
+func applyPulled(ks *KeyStore, keys []SyncedKey) int {
+	loaded, _ := ks.ApplyPulledKeys(ks.BeginKeySyncPull(), keys)
+	return loaded
+}
+
 var syncPaths = map[string]func(*KeyStore, []SyncedKey) int{
-	"SyncFromHashes": (*KeyStore).SyncFromHashes,
-	"LoadFromHashes": (*KeyStore).LoadFromHashes,
+	"SyncFromHashes":  (*KeyStore).SyncFromHashes,
+	"LoadFromHashes":  (*KeyStore).LoadFromHashes,
+	"ApplyPulledKeys": applyPulled,
 }
 
 // Config-file keys are counted in their own cfg_ namespace, never key_.

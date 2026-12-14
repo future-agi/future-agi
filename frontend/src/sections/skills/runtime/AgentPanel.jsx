@@ -20,6 +20,19 @@ import {
 const COLUMNS = ['traces', 'failed', 'p95', 'cost', 'topEval', 'last'];
 
 /**
+ * The fields that name the panel, or null when nothing may be shown. A
+ * successful read wins. A failed one shows nothing about the agent: React
+ * Query keeps the last page through a later error, and that page, like the
+ * opener's fields, may predate a denial. Before the first answer, the opener's
+ * fields (taken from a list this user could read) name the panel.
+ */
+function shownAgent(agent, query) {
+  if (query.isSuccess) return { ...agent, ...query.data?.agent };
+  if (query.isError) return null;
+  return agent ?? null;
+}
+
+/**
  * The agent panel (SKILL-TRACES §7.5, UX-10), fed by endpoint 8. Every agent
  * name opens it: the Loaded by table, the context runtime table, the Observe
  * Agent column (lane ST9 mounts it there) and the trace detail rows. It needs
@@ -44,10 +57,13 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
     to,
     enabled: Boolean(open && agent?.projectId),
   });
-  const header = { ...agent, ...(query.data?.agent || {}) };
-  const unnamed = header.nameSource === 'project' || !(header.name || header.agentName);
-  const title = unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName;
-  const rows = query.data?.rows ?? [];
+  const result = query.isSuccess ? query.data : null;
+  const identity = shownAgent(agent, query);
+  const header = identity ?? {};
+  const unnamed = identity !== null && (header.nameSource === 'project' || !(header.name || header.agentName));
+  let title = AGENT_PANEL_TITLE;
+  if (identity) title = unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName;
+  const rows = result?.rows ?? [];
   const topEval = useMemo(() => topEvalConfig(rows), [rows]);
   const columns = COLUMNS.filter((column) => column !== 'topEval' || topEval);
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
@@ -57,7 +73,8 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
       <Stack spacing={2} sx={{ p: 3, minHeight: 0, height: '100%', overflowY: 'auto' }}>
         <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
           <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-            <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>
+            {/* Without a name to show, the title itself already reads "Agent". */}
+            {identity !== null && <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>}
             <Stack direction="row" spacing={1} alignItems="baseline" useFlexGap sx={{ flexWrap: 'wrap' }}>
               <Typography id={titleId} variant="m1" component="h2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</Typography>
               {unnamed && <NameIt />}
@@ -77,7 +94,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
           {header.bindingId && <StatusBadge status="connected" role="info" variant="badge" label={CONNECTED_APP_BADGE} />}
         </Stack>
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={RUNTIME_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this agent's skills" rows={4} />
-        {query.data && !rows.length && (
+        {result && rows.length === 0 && (
           <EmptyState variant="no-results" title={NO_LOADS_RECORDED} description={`${DIAGNOSIS.unknown}`} sx={{ flex: '0 0 auto', height: 'auto', py: 3 }} />
         )}
         {rows.length > 0 && (
@@ -113,7 +130,14 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
 
           </Stack>
         )}
-        <RuntimePagination paging={paging} query={query} />
+        {/* Paged as on the Runtime tab: kept through a later page's load or
+            failure, Next only from a successful page, hidden on a denial. */}
+        {errorKind !== 'denied' && (
+          <RuntimePagination
+            paging={paging}
+            query={{ data: result, isFetching: query.isFetching, isPending: query.isPending }}
+          />
+        )}
       </Stack>
     </Drawer>
   );
