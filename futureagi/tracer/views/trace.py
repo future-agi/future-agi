@@ -2375,6 +2375,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )

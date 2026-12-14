@@ -11,9 +11,12 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.utils.api_errors import ApiErrorCode
 from tracer.models.project import Project
 from tracer.models.trace import Trace, TraceErrorAnalysisStatus
 from tracer.models.trace_error_analysis import (
@@ -288,26 +291,122 @@ class TestErrorClusterDetailAPI:
         cluster.refresh_from_db()
         assert cluster.assignee_id is None
 
-    def test_patch_cluster_rejects_other_org_assignee(self, auth_client, project):
-        """Assignee emails must belong to the cluster organization."""
+    @pytest.mark.parametrize("user_exists", [True, False], ids=["foreign", "unknown"])
+    def test_patch_cluster_rejects_other_org_assignee(
+        self, auth_client, project, mocker, user_exists
+    ):
+        """Foreign and unknown assignees get the same validation error."""
+        logger = mocker.patch("tracer.views.feed.detail_view.logger")
+        feed_logger = mocker.patch("tracer.utils.feed.logger")
         cluster = make_feed_group(project, "PATCH-FOREIGN", priority=Priority.MEDIUM)
-        other_org = Organization.objects.create(name="Other Assignee Org")
-        other_user = User.objects.create_user(
-            email=f"other-assignee-{uuid.uuid4()}@example.com",
-            password="test",
-            name="Other Assignee",
-            organization=other_org,
-        )
+        email = f"other-assignee-{uuid.uuid4()}@example.com"
+        if user_exists:
+            other_org = Organization.objects.create(name="Other Assignee Org")
+            other_user = User.objects.create_user(
+                email=email,
+                password="test",
+                name="Other Assignee",
+                organization=other_org,
+                organization_role="Member",
+            )
+            OrganizationMembership.no_workspace_objects.create(
+                user=other_user,
+                organization=other_org,
+                role="Member",
+                level=Level.MEMBER,
+                is_active=True,
+            )
 
         response = auth_client.patch(
             f"/tracer/feed/issues/{cluster.cluster_id}/",
-            {"assignee": other_user.email},
+            {"assignee": email},
             format="json",
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        message = "Assignee is not an active member of this organization"
+        assert get_result(response) == message
+        assert response.json()["code"] == ApiErrorCode.INVALID.value
+        logger.exception.assert_not_called()
+        logger.error.assert_not_called()
+        feed_logger.info.assert_not_called()
         cluster.refresh_from_db()
         assert cluster.assignee_id is None
+
+    def test_patch_cluster_rejects_removed_member_assignee(
+        self, auth_client, project, mocker
+    ):
+        """A removed member keeps the legacy org FK but must not be assignable."""
+        feed_logger = mocker.patch("tracer.utils.feed.logger")
+        cluster = make_feed_group(project, "PATCH-REMOVED", priority=Priority.MEDIUM)
+        org = project.organization
+        members = {}
+        for label in ("active", "removed"):
+            member = User.objects.create_user(
+                email=f"{label}-assignee-{uuid.uuid4()}@example.com",
+                password="test",
+                name=f"{label.title()} Assignee",
+                organization=org,
+                organization_role="Member",
+            )
+            membership = OrganizationMembership.no_workspace_objects.create(
+                user=member,
+                organization=org,
+                role="Member",
+                level=Level.MEMBER,
+                is_active=True,
+            )
+            members[label] = (member, membership)
+        active, _ = members["active"]
+        removed, removed_membership = members["removed"]
+        url = f"/tracer/feed/issues/{cluster.cluster_id}/"
+
+        response = auth_client.patch(url, {"assignee": active.email}, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        cluster.refresh_from_db()
+        assert cluster.assignee_id == active.id
+        # The update log is written, but never names the assignee or the email.
+        feed_logger.info.assert_called_once()
+        for logged in feed_logger.mock_calls:
+            assert "assignee" not in repr(logged)
+            assert active.email not in repr(logged)
+
+        # Member removal only deactivates the membership row (rbac_views).
+        removed_membership.is_active = False
+        removed_membership.save(update_fields=["is_active"])
+        removed.refresh_from_db()
+        assert removed.is_active and removed.organization_id == org.id
+
+        response = auth_client.patch(url, {"assignee": removed.email}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        message = "Assignee is not an active member of this organization"
+        assert get_result(response) == message
+        assert response.json()["code"] == ApiErrorCode.INVALID.value
+        feed_logger.info.assert_called_once()
+        cluster.refresh_from_db()
+        assert cluster.assignee_id == active.id
+
+    def test_patch_cluster_keeps_unexpected_value_error_private(
+        self, auth_client, project, mocker
+    ):
+        cluster = make_feed_group(project, "PATCH-FAILURE")
+        mocker.patch(
+            "tracer.queries.feed.update_cluster", side_effect=ValueError("internal")
+        )
+        logger = mocker.patch("tracer.views.feed.detail_view.logger")
+
+        response = auth_client.patch(
+            f"/tracer/feed/issues/{cluster.cluster_id}/",
+            {"assignee": None},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_result(response) == "Failed to update feed issue"
+        logger.exception.assert_called_once_with(
+            "feed_update_failed", cluster_id=cluster.cluster_id
+        )
 
     def test_deep_analysis_cached_dispatch_does_not_start_task(
         self, auth_client, project, mocker

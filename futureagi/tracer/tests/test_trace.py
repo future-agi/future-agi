@@ -92,13 +92,9 @@ class TestTraceRetrieveAPI:
         )
 
         response = auth_client.get(f"/tracer/trace/{other_trace.id}/")
-        # Should fail or return empty/error - depends on implementation
-        # Some implementations return 200 with empty data, some return 400
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-        ]
+        # A trace outside the caller's organization is indistinguishable
+        # from a missing trace: the detail API answers 404, not 400.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.integration

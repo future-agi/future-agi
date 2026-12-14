@@ -34,6 +34,7 @@ from tfc.middleware.workspace_context import (
 
 LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
+SSE_SERVER_URL = "https://mcp.example.com/sse"
 MARKER = "marker-kept-in-first-session"
 NOTHING_STORED = "nothing stored in this session"
 # Function names OpenAI and Anthropic accept in tool declarations.
@@ -70,6 +71,7 @@ class StatefulMCPServer:
         self.sessions = {}
         self.issued = []
         self.calls = []
+        self.request_urls = []
         self.reject_sessions = False
 
     def handle(self, request):
@@ -78,6 +80,7 @@ class StatefulMCPServer:
         session_id = request.headers.get("mcp-session-id")
         tool = (body.get("params") or {}).get("name")
         self.calls.append((session_id, method, tool))
+        self.request_urls.append(str(request.url))
 
         if method == "initialize":
             session_id = f"session-{len(self.issued) + 1}"
@@ -648,6 +651,57 @@ class TestConnectorsSharingOneURL:
         assert not again.is_error
         assert again.content == MARKER
 
+    def test_transport_only_edit_opens_new_session_on_new_transport(
+        self, auth_client, user, workspace, mcp_server
+    ):
+        proxy = MCPConnectorProxy()
+        connector = MCPConnector.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Notes",
+            server_url=SSE_SERVER_URL,
+            transport="streamable_http",
+            auth_type="none",
+            created_by=user,
+        )
+
+        discover_url = f"{LIST_URL}{connector.id}/discover/"
+        detail_url = f"{LIST_URL}{connector.id}/"
+
+        resp = auth_client.post(discover_url, {}, format="json")
+        assert resp.status_code == 200
+        stored = _chat(user, workspace, "remember", value=MARKER)
+        assert not stored.is_error
+        first_read = _chat(user, workspace, "recall")
+        assert not first_read.is_error
+        assert first_read.content == MARKER
+        assert mcp_server.issued == ["session-1"]
+        assert proxy._get_cached_session(connector) == ("session-1", SSE_SERVER_URL)
+
+        edit_resp = auth_client.patch(detail_url, {"transport": "sse"}, format="json")
+        assert edit_resp.status_code == 200
+        edited = edit_resp.json()["result"]
+        assert edited["transport"] == "sse"
+        assert edited["is_verified"] is False
+
+        after_edit = len(mcp_server.calls)
+        resp = auth_client.post(discover_url, {}, format="json")
+        assert resp.status_code == 200
+        second_read = _chat(user, workspace, "recall")
+        assert second_read.is_error
+        assert NOTHING_STORED in second_read.content
+        assert MARKER not in second_read.content
+
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert all(url == SERVER_URL for url in mcp_server.request_urls[after_edit:])
+        connector.refresh_from_db()
+        assert proxy._get_cached_session(connector) == ("session-2", SERVER_URL)
+        assert len(MCPConnectorProxy._session_cache) == 1
+
 
 class TestSessionCacheKey:
     def _connector(self, **overrides):
@@ -784,3 +838,106 @@ class TestSessionCacheKey:
         initializes = [c for c in mcp_server.calls if c[1] == "initialize"]
         assert len(initializes) == 2
         assert proxy._get_cached_session(connector) == (None, None)
+
+    @pytest.mark.parametrize(
+        "initial_transport,new_transport",
+        [
+            ("streamable_http", "sse"),
+            ("sse", "streamable_http"),
+        ],
+    )
+    def test_changed_transport_opens_a_new_session_sync(
+        self, mcp_server, initial_transport, new_transport
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport=initial_transport)
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = new_transport
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert MARKER not in result["content"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    @pytest.mark.parametrize(
+        "initial_transport,new_transport",
+        [
+            ("streamable_http", "sse"),
+            ("sse", "streamable_http"),
+        ],
+    )
+    def test_changed_transport_opens_a_new_session_async(
+        self, mcp_server, initial_transport, new_transport
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport=initial_transport)
+        async_to_sync(proxy.execute_tool)(connector, "remember", {"value": MARKER})
+        first_read = async_to_sync(proxy.execute_tool)(connector, "recall", {})
+        assert first_read["content"] == MARKER
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = new_transport
+        result = async_to_sync(proxy.execute_tool)(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert MARKER not in result["content"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    def test_changed_transport_uses_new_transport_endpoint(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(
+            server_url=SSE_SERVER_URL, transport="streamable_http"
+        )
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy._get_cached_session(connector) == ("session-1", SSE_SERVER_URL)
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = "sse"
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert all(url == SERVER_URL for url in mcp_server.request_urls[after_edit:])
+        assert proxy._get_cached_session(connector) == ("session-2", SERVER_URL)
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    def test_changed_transport_evicts_old_session_before_new_session_is_cached(
+        self, mcp_server
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport="streamable_http")
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy._get_cached_session(connector)[0] == "session-1"
+
+        connector.transport = "sse"
+        assert proxy._get_cached_session(connector) == (None, None)
+        assert MCPConnectorProxy._session_cache == {}
+
+        connector.transport = "streamable_http"
+        assert proxy._get_cached_session(connector) == (None, None)
+        result = proxy.execute_tool_sync(connector, "recall", {})
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]

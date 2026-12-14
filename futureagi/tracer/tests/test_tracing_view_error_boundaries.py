@@ -685,19 +685,17 @@ def test_detail_boundaries_preserve_typed_unavailable_response(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("call_boundary", "exc", "expected_status"),
+    ("call_boundary", "exc"),
     [
-        (_trace_detail_call, Trace.DoesNotExist(), 404),
-        (_span_detail_call, TraceDetailNotFound(), 400),
+        (_trace_detail_call, Trace.DoesNotExist()),
+        (_span_detail_call, TraceDetailNotFound()),
     ],
     ids=["trace", "span"],
 )
-def test_detail_boundaries_preserve_not_found_status(
-    monkeypatch, call_boundary, exc, expected_status
-):
+def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     response = call_boundary(monkeypatch, exc)
 
-    assert response.status_code == expected_status
+    assert response.status_code == 404
 
 
 @pytest.mark.unit
