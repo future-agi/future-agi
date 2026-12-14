@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -304,8 +304,10 @@ def test_the_statement_is_bounded_to_the_project_the_job_its_window_and_the_call
         "window_start": job.created_at,
         "window_end": job.terminal_at,
         "call_execution_id": str(call.id),
+        "attempt_since": datetime.fromtimestamp(0, UTC),
         "limit": 200,
     }
+    assert "AND min(start_time) > %(attempt_since)s" in read.query
 
 
 def test_the_root_span_is_the_one_with_no_parent(
@@ -704,3 +706,24 @@ def test_a_run_of_another_organization_is_not_found(
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert clickhouse.calls == []
+
+
+@pytest.mark.parametrize(
+    "instrumentation, measured",
+    [("none", True), ("traceai", False), ("opentelemetry", False)],
+)
+def test_a_run_is_measured_automatically_only_when_its_agent_names_no_tracing(
+    execution, job, version, hidden_project, instrumentation, measured
+):
+    # A self-traced agent's own spans can carry prompt and reply text, so a notice that
+    # promises none must never show for it.
+    store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(instrumentation=instrumentation),
+        sdk_version="0.2.3",
+    )
+
+    source = run_traces_v3.run_traces_source(execution)
+
+    assert source is not None
+    assert source.measured_automatically is measured

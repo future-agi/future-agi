@@ -60,6 +60,48 @@ def transfer_phases(qualified):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
+
+QUALIFICATION_PHASE_LIMIT = 64
+
+
+def qualification_phase_timings(qualified):
+    """Bounded projection of qualify's retained diagnostics: phase, outcome, seconds.
+
+    Reads only <qualified>/rows/diagnostics.json -> product.phase_timings. Every
+    other field (logs, refusals, samples) is dropped. Missing, oversized or
+    invalid input gives an empty list and never raises.
+    """
+    import math
+    import re
+    try:
+        limit = rehearsal.MAX_EVIDENCE_BYTES
+        path = Path(qualified)/'rows'/'diagnostics.json'
+        if path.is_symlink() or not path.is_file():
+            return []
+        with path.open('rb') as stream:
+            raw = stream.read(limit+1)
+        if len(raw) > limit:
+            return []
+        rows = decode_document(raw, limit)['product']['phase_timings']
+        if not isinstance(rows, list):
+            return []
+        result = []
+        for item in rows[:QUALIFICATION_PHASE_LIMIT]:
+            if not isinstance(item, dict):
+                continue
+            phase, outcome, seconds = item.get('phase'), item.get('outcome'), item.get('duration_seconds')
+            if not (isinstance(phase, str) and re.fullmatch(r'[a-z_]{1,64}', phase)):
+                continue
+            if not (isinstance(outcome, str) and outcome in ('passed', 'failed')):
+                continue
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+                continue
+            result.append(dict(phase=phase, outcome=outcome, duration_seconds=round(float(seconds), 1)))
+        return result
+    except Exception:
+        return []
+
+
 class AutomaticPublisher:
     def __init__(self, directory: Path, *, lane: str, versions, retained_layout,
                  candidates=None, synthetic_fixtures=None, cosign='cosign', openssl='openssl',
@@ -322,7 +364,9 @@ class AutomaticPublisher:
                 full_product_qualification=True, test_key_only=True,
                 # Signed admission inputs and private per-role timing: numbers only.
                 transfer_reference={name: row[name] for name in ('backup_measurement', 'restore_measurement')},
-                transfer_phases=transfer_phases(output/'qualification'))))
+                transfer_phases=transfer_phases(output/'qualification'),
+                # Closed fields only: phase token, passed/failed, rounded seconds.
+                qualification_phases=qualification_phase_timings(output/'qualification'))))
 
     def transition(self, source_version, target_version):
         """Return the exact qualified row for this retained-layout transition."""
@@ -373,7 +417,14 @@ class AutomaticPublisher:
     def new_checkout(self, name):
         rehearsal.need(self.lane=='product' and self.product_factory is not None,'real ProductHarness required')
         rehearsal.need(all(v in self._prepared for v in self.versions),'qualify all releases before installing A')
-        return self.product_factory(self, name)
+        checkout = self.product_factory(self, name)
+        if len(self.versions) > 1:
+            # A host the first hop's proof certifies runs the dependency digests
+            # that proof locked. Install them by digest; the updater's own
+            # admission still compares the running images with the proof.
+            checkout.dependency_lock = tuple(
+                self.transition(self.versions[0], self.versions[1])['dependencies'])
+        return checkout
 
     def seed_and_check(self, checkout):
         rehearsal.need(self.lane=='product','synthetic transport is not product data qualification')

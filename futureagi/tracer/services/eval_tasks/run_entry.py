@@ -38,8 +38,12 @@ logger = logging.getLogger(__name__)
 # spent attempt or a clustering seed for a row it does not own.
 RECLAIMED = "reclaimed"
 
+# Prefix of the skip reason recorded when billing refuses an entry's evaluator
+# call; billing's error code and its own message follow it.
+USAGE_LIMIT_SKIP = "usage_limit"
 
-def run_entry(entry: EvalLogger) -> str:
+
+def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     """Run the eval for one entry and record its terminal status; returns it.
 
     No-op (returns ``"deleted"``) if the entry was soft-deleted mid-run — a
@@ -48,9 +52,16 @@ def run_entry(entry: EvalLogger) -> str:
     has left RUNNING, and after it when the terminal write is fenced out by a
     claim taken in the meantime. Eval/data failures converge to a terminal
     state; infrastructure read failures propagate to the activity's bounded
-    retry policy.
+    retry policy. An entry whose evaluator call billing refuses is recorded
+    ``"skipped"`` with the refusal as its reason, and nothing is evaluated.
+
+    ``feedback_id`` is set when a user's feedback asked for the recompute
+    (Recalculate on a task result): the eval is then billed and logged as a
+    feedback run, as the per-span activity does for results without a task.
     """
-    fresh = EvalLogger.objects.filter(id=entry.id).first()
+    # Primary throughout: the entry was claimed moments ago and its claim
+    # stamp fences every write below.
+    fresh = EvalLogger.objects.using("default").filter(id=entry.id).first()
     if fresh is None:
         return "deleted"
 
@@ -85,8 +96,13 @@ def run_entry(entry: EvalLogger) -> str:
         return RECLAIMED
     fresh.updated_at = run_epoch
 
-    config = CustomEvalConfig.objects.select_related("project").get(
-        id=fresh.custom_eval_config_id
+    # Primary: the config may have been created or edited just before this
+    # run. The eval cores re-read it by id from the primary too, so the eval
+    # runs the config whose hash is stamped below.
+    config = (
+        CustomEvalConfig.objects.using("default")
+        .select_related("project")
+        .get(id=fresh.custom_eval_config_id)
     )
     # Infrastructure reads happen before the terminalizing evaluator boundary:
     # a transient PG failure loading task ownership must be retried by Temporal,
@@ -96,6 +112,22 @@ def run_entry(entry: EvalLogger) -> str:
     )
     config_hash = resolved_config_hash(config)
 
+    # Billing's pre-check, before anything is billed. It reads Redis and the
+    # database, so like the reads above a billing outage propagates to the
+    # activity's retry rather than letting the entry run unchecked. A refusal
+    # is a skip, not a failure: nothing was evaluated and nothing was billed.
+    refusal = _usage_refusal(config, task_project)
+    if refusal is not None:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=refusal,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
+
     # Nothing here bounds how long the evaluation itself may take. The only
     # bound on one entry is the run-entry activity's start-to-close ceiling,
     # applied by Temporal outside this process; see
@@ -103,13 +135,15 @@ def run_entry(entry: EvalLogger) -> str:
     # does and does not stop.
     with running_entry_epoch(run_epoch):
         try:
-            _run_for_target(fresh, config, task_project=task_project)
+            _run_for_target(
+                fresh, config, task_project=task_project, feedback_id=feedback_id
+            )
         except EvalTelemetryReadError:
             # CH transport/query pressure is infrastructure, not an eval result.
             # Bubble it to the activity so its bounded retry policy can retry the
             # same still-RUNNING entry instead of freezing a transient miss.
             raise
-        except Exception as e:  # Every failure becomes a terminal state.
+        except Exception as e:  # noqa: BLE001 - every failure becomes a terminal state
             skipped_reason = getattr(e, "skipped_reason", None)
             if skipped_reason:
                 landed = mark_terminal(
@@ -121,20 +155,36 @@ def run_entry(entry: EvalLogger) -> str:
                     epoch=run_epoch,
                 )
                 return EvalEntryStatus.SKIPPED if landed else RECLAIMED
-            logger.warning("run_entry failed for %s: %s", fresh.id, e, exc_info=True)
+            from django.core.exceptions import ObjectDoesNotExist
+
+            from tfc.utils.safe_traceback import sanitized_exception_traceback
+            from tracer.utils.eval import _run_failure_text
+
+            # The class and frame locations only: the text can quote a judge's
+            # reply. A row the run could not find keeps its own text, which
+            # names only ids (the ClickHouse miss included).
+            logger.warning(
+                "run_entry failed for %s: %s",
+                fresh.id,
+                type(e).__name__,
+                extra={"exception_traceback": sanitized_exception_traceback(e)},
+            )
+            reason = (
+                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+            )
             landed = mark_terminal(
                 fresh,
                 EvalEntryStatus.ERRORED,
                 config_hash=config_hash,
                 error=True,
-                error_message=str(e),
+                error_message=reason,
                 epoch=run_epoch,
             )
             return EvalEntryStatus.ERRORED if landed else RECLAIMED
 
     # The evaluator wrote the result onto the entry; read its error flag to pick
     # the terminal status, then stamp status + hash.
-    fresh.refresh_from_db()
+    fresh.refresh_from_db(using="default")
     status = EvalEntryStatus.ERRORED if fresh.error else EvalEntryStatus.COMPLETED
     # Explicit rather than scoped: this call is outside ``running_entry_epoch``,
     # and the refresh above has already replaced ``fresh.updated_at`` with
@@ -146,8 +196,45 @@ def run_entry(entry: EvalLogger) -> str:
         # another claim's result.
         return RECLAIMED
     if status == EvalEntryStatus.COMPLETED:
+        # The clustering gate reads the entry's config: hand it the one loaded
+        # above from the primary, not a lazy load from a replica that may not
+        # have a config created moments ago.
+        fresh.custom_eval_config = config
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
+    """Billing's refusal of this entry's evaluator call, as the skip reason to
+    record, or None when the call may go ahead.
+
+    The same pre-check the dataset, playground and SDK evaluator paths make
+    before they log a billed call: an unpaid subscription, the free tier's
+    hard cap and a paused budget each refuse. It checks the event the eval
+    core hands the cost log. A composite is not checked here: each of its
+    children is checked as it runs, through the shared evaluator, so checking
+    the composite as well would check the same calls twice. Without the
+    billing module nothing is checked. A billing error raises.
+    """
+    if config.eval_template.template_type == "composite":
+        return None
+    try:
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return None
+    from tracer.utils.eval import _get_api_call_type
+
+    api_call_type = _get_api_call_type(
+        config.model or "",
+        template=config.eval_template,
+        runtime_config=config.config,
+    )
+    check = check_usage(str(task_project.organization_id), api_call_type)
+    if check.allowed:
+        return None
+    code = getattr(check, "error_code", None) or "USAGE_LIMIT"
+    reason = getattr(check, "reason", None) or "Usage limit exceeded"
+    return f"{USAGE_LIMIT_SKIP}: {code}: {reason}"
 
 
 def _reseed_eval_clustering(entry: EvalLogger, project_id) -> None:
@@ -192,7 +279,11 @@ def _reseed_eval_clustering(entry: EvalLogger, project_id) -> None:
 
 
 def _run_for_target(
-    entry: EvalLogger, config: CustomEvalConfig, *, task_project
+    entry: EvalLogger,
+    config: CustomEvalConfig,
+    *,
+    task_project,
+    feedback_id: str | None = None,
 ) -> None:
     """Dispatch to the per-target_type evaluation core (reused from eval.py),
     forcing eval input to load from ClickHouse for the duration."""
@@ -243,11 +334,15 @@ def _run_for_target(
                 type=OBSERVE,
                 observation_span=span,
                 project_id=task_project.id,
+                feedback_id=feedback_id,
             )
             # Single evals write inside _execute_evaluation; composites return the
             # logger kwargs for the caller to persist (mirrors the span wrapper).
+            # Strict: a failed write must end the entry ERRORED, not COMPLETED
+            # with no result (which would also retire a Recalculate's previous
+            # result).
             if isinstance(result, dict) and "trace" in result:
-                _write_eval_logger(result, span, config, task_id)
+                _write_eval_logger(result, span, config, task_id, strict=True)
         elif entry.target_type == EvalTargetType.TRACE:
             trace = get_trace(
                 entry.trace_id,
@@ -280,6 +375,7 @@ def _run_for_target(
                 custom_eval_config=config,
                 eval_task_id=task_id,
                 run_params=run_params,
+                feedback_id=feedback_id,
             )
         elif entry.target_type == EvalTargetType.SESSION:
             session = get_trace_session(entry.trace_session_id, project=task_project)
@@ -291,6 +387,7 @@ def _run_for_target(
                 custom_eval_config=config,
                 eval_task_id=task_id,
                 run_params=run_params,
+                feedback_id=feedback_id,
             )
         else:
             raise ValueError(f"Unsupported target_type: {entry.target_type!r}")

@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify/iconify";
 import SvgColor from "src/components/svg-color/svg-color";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { defaultRowHeightMapping } from "src/utils/constants";
+import { isGridApiLive } from "src/utils/gridApi";
 import { Events } from "src/utils/Mixpanel/EventNames";
 import { trackEvent } from "src/utils/Mixpanel/mixpanel";
 import {
@@ -121,15 +122,12 @@ const DevelopBarLeftSection = ({
     color: isData ? "text.primary" : "text.disabled",
   };
 
-  const handleHeightSelect = (mappingObject) => {
-    const height = mappingObject.height;
-    if (gridApi && gridApi.current) {
-      gridApi?.current?.api.forEachNode((node) => {
-        node.setRowHeight(height);
-      });
-    }
+  const handleHeightSelect = ({ height }) => {
+    const api = gridApi?.current;
+    if (!isGridApiLive(api)) return;
 
-    gridApi?.current?.api.onRowHeightChanged();
+    api.forEachNode((node) => node.setRowHeight(height));
+    api.onRowHeightChanged();
   };
 
   const { data: datasetList } = useDevelopDatasetList();

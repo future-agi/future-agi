@@ -23,7 +23,10 @@ from tracer.models.trace_grouping import (
     TraceGroupingWork,
 )
 from tracer.models.trace_investigation import TraceInvestigationFinding
-from tracer.queries.grouping_redirect import resolve_issue_redirect
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 from tracer.services.grouping import context
 from tracer.services.grouping import publish as publisher
 from tracer.services.grouping.accounting import reserve_call, settle_call
@@ -292,6 +295,38 @@ def test_large_issues_are_offered_with_eight_examples_and_merge_all_members(
     )
     assert publish_grouping(**payload) == result
     assert TraceGroupingDecision.no_workspace_objects.filter(scope=scope).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("edges", "resolves"),
+    [(MAX_ISSUE_REDIRECT_EDGES, True), (MAX_ISSUE_REDIRECT_EDGES + 1, False)],
+)
+def test_redirect_follows_up_to_the_merge_limit(observe_project, edges, resolves):
+    chain = [
+        TraceErrorGroup.objects.create(
+            project=observe_project, cluster_id=f"LIMIT-{edges}", error_type="tool"
+        )
+    ]
+    for n in reversed(range(edges)):
+        chain.insert(
+            0,
+            TraceErrorGroup.objects.create(
+                project=observe_project,
+                cluster_id=f"LIMIT-{n}",
+                error_type="tool",
+                deleted=True,
+                redirect_to=chain[0],
+            ),
+        )
+
+    redirect = resolve_issue_redirect("LIMIT-0", [str(observe_project.id)])
+
+    expected = {
+        "requested_cluster_id": "LIMIT-0",
+        "resolved_cluster_id": f"LIMIT-{edges}",
+    }
+    assert redirect == (expected if resolves else None)
 
 
 @pytest.mark.django_db
@@ -1015,11 +1050,15 @@ def test_reviewed_attachment_preserves_identity_and_reopens_resolved_issue(
     assert issue.cluster.title == mechanism["title"]
     assert issue.cluster.rca_synthesis == "Human-reviewed root cause"
     assert issue.cluster.rca_fix == "Human-reviewed fix"
-    assert issue.cluster.status == ("for_review" if status == "resolved" else status)
+    assert issue.cluster.status == ("reopened" if status == "resolved" else status)
     if status == "resolved":
         assert issue.protected
+        assert issue.cluster.status_origin == "system"
+        assert issue.cluster.status_changed_at is not None
+        assert issue.cluster.status_changed_by is None
         assert result["reopened_issues"][0]["reason"] == "new_occurrence"
         assert result["reopened_issues"][0]["from_status"] == "resolved"
+        assert result["reopened_issues"][0]["to_status"] == "reopened"
         assert result["reopened_issues"][0]["occurrence_ids"] == [str(second.pk)]
     else:
         assert result["reopened_issues"] == []

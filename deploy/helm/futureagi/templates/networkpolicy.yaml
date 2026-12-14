@@ -1,6 +1,10 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $v := .Values -}}
 {{- $releasePods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name)) -}}
+{{- /* Internal datastores and services: exclude code-executor so untrusted eval code has no ingress path even if egress is relaxed. */ -}}
+{{- $nonExecutorPods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name) "matchExpressions" (list (dict "key" "app.kubernetes.io/component" "operator" "NotIn" "values" (list "code-executor")))) -}}
+{{- /* Only backend and workers invoke code-executor. */ -}}
+{{- $codeExecutorCallers := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name) "matchExpressions" (list (dict "key" "app.kubernetes.io/component" "operator" "In" "values" (list "backend" "worker")))) -}}
 {{- /* Reached by browsers, SDKs and the ingress controller. */ -}}
 {{- $public := list "backend" "frontend" "fi-collector" -}}
 {{- /* Reached only by this release's pods. */ -}}
@@ -66,15 +70,15 @@ spec:
   policyTypes: ["Ingress"]
   ingress:
     - from:
-        - {{ toJson $releasePods }}
+        - {{ toJson $nonExecutorPods }}
 {{- /* A LoadBalancer or NodePort Service is reached from addresses outside
 the cluster, which no `from` peer names: its ports admit any source (the
 collector's admin port stays internal). */ -}}
 {{- $exposed := dict -}}
 {{- if ne $v.backend.service.type "ClusterIP" }}{{ $_ := set $exposed "backend" (list "http") }}{{ end -}}
-{{- if ne $v.frontend.service.type "ClusterIP" }}{{ $_ := set $exposed "frontend" (list "http") }}{{ end -}}
+{{- if ne $v.frontend.service.type "ClusterIP" }}{{ $_ := set $exposed "frontend" (concat (ternary (list "http") (list) $v.frontend.tls.httpEnabled) (ternary (list "https") (list) $v.frontend.tls.enabled)) }}{{ end -}}
 {{- if ne $v.fiCollector.service.type "ClusterIP" }}{{ $_ := set $exposed "fi-collector" (list "otlp-grpc" "otlp-http") }}{{ end -}}
-{{- if ne $v.agentccGateway.service.type "ClusterIP" }}{{ $_ := set $exposed "agentcc-gateway" (list "http") }}{{ end -}}
+{{- if ne $v.agentccGateway.service.type "ClusterIP" }}{{ $_ := set $exposed "agentcc-gateway" (concat (ternary (list "http") (list) $v.agentccGateway.tls.httpEnabled) (ternary (list "https") (list) $v.agentccGateway.tls.enabled)) }}{{ end -}}
 {{- if and (eq $v.objectStorage.mode "bundled") (ne (dig "bundled" "service" "type" "ClusterIP" $v.objectStorage) "ClusterIP") }}{{ $_ := set $exposed "minio" (list "s3") }}{{ end -}}
 {{- range $component, $ports := $exposed }}
 ---
@@ -117,7 +121,7 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
-        - {{ toJson $releasePods }}
+        - {{ toJson $codeExecutorCallers }}
       ports:
         - port: 8060
           protocol: TCP

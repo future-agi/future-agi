@@ -40,6 +40,7 @@ def create_optimization_run(
     """
     from model_hub.models.develop_dataset import Column
     from model_hub.models.optimize_dataset import OptimizeDataset
+    from model_hub.utils.workspace_scope import workspace_filter
 
     if algorithm not in VALID_ALGORITHMS:
         return ServiceError(
@@ -47,10 +48,20 @@ def create_optimization_run(
             "VALIDATION_ERROR",
         )
 
-    # Validate column
-    try:
-        column = Column.objects.get(id=column_id, deleted=False)
-    except Column.DoesNotExist:
+    # Validate column within the caller's organization and workspace scope.
+    column_qs = Column.no_workspace_objects.select_related("dataset").filter(
+        id=column_id,
+        deleted=False,
+        dataset__deleted=False,
+    )
+    if organization is not None:
+        column_qs = column_qs.filter(dataset__organization=organization)
+    if workspace is not None:
+        column_qs = column_qs.filter(
+            workspace_filter(workspace, field_name="dataset__workspace")
+        )
+    column = column_qs.first()
+    if column is None or column.dataset is None:
         return ServiceError(f"Column {column_id} not found.", "NOT_FOUND")
 
     dataset = column.dataset

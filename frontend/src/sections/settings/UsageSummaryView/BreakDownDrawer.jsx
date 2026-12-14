@@ -13,10 +13,11 @@ import SvgColor from "src/components/svg-color";
 import { fCurrency } from "src/utils/format-number";
 import {
   getBreakdownColumnDefs,
-  getMonthAndYear,
   usageDefaultColDef,
+  workspaceEvalSummaryConfig,
 } from "./common";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { ShowComponent } from "src/components/show";
 import axiosInstance, { endpoints } from "../../../utils/axios";
@@ -55,12 +56,7 @@ export default function BreakDownDrawer({
           if (!selectedMonth || !selectedWorkspace?.id) return;
           const response = await axiosInstance(
             `${endpoints.settings.workspaceUsage}`,
-            {
-              params: {
-                workspace_id: selectedWorkspace?.id,
-                ...getMonthAndYear(selectedMonth),
-              },
-            },
+            workspaceEvalSummaryConfig(selectedWorkspace?.id, selectedMonth),
           );
 
           const result = response?.data?.result;

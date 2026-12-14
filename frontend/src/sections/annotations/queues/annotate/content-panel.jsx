@@ -503,11 +503,13 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
               drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                 ?.conversationId
             }
-            onSaved={() =>
+            onSaved={(viewId) => {
               queryClient.invalidateQueries({
                 queryKey: ["saved-views", projectId],
-              })
-            }
+              });
+              // Open the view just saved, so its analysis can run
+              if (viewId) setActiveDrawerTab(viewId);
+            }}
           />
         ) : viewMode === "timeline" ? (
           <>
@@ -595,7 +597,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
                     mt: 8,
                   }}
                 >
-                  <Typography variant="body2" fontSize={13}>
+                  <Typography variant="body2" fontSize={12}>
                     Select a span to view details
                   </Typography>
                 </Box>
@@ -1144,7 +1146,7 @@ function ContentSection({ title, children, dataType, copyValue }) {
           bgcolor: "background.neutral",
           borderRadius: "4px",
           p: 2,
-          fontSize: 13,
+          fontSize: 12,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 500,

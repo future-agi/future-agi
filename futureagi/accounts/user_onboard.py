@@ -4,8 +4,8 @@ import uuid
 from copy import deepcopy
 
 import structlog
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models.sql import InsertQuery
 from django.utils import timezone
 
 from accounts.base_data import (
@@ -32,8 +32,6 @@ from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 from model_hub.models.run_prompt import (
-    PromptTemplate,
-    PromptVersion,
     RunPrompter,
     StatusType,
 )
@@ -43,8 +41,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.views.utils.utils import replace_column_ids
-
-logger = structlog.get_logger(__name__)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -53,6 +49,8 @@ from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.utils.helper import get_default_project_version_config
 from tracer.utils.otel import AttributeDecoder
+
+logger = structlog.get_logger(__name__)
 
 
 def update_dict_values(d, func):
@@ -1055,192 +1053,71 @@ Include a brief note explaining how your answer connects to the context.
         raise
 
 
-def create_demo_prompt_template(
-    organization_id: str, user_id: str
-) -> PromptTemplate | None:
-    logger.info(
-        f"Starting demo prompt template creation for organization ID: {organization_id}"
-    )
+def _demo_publication_table_ready():
+    """False only while an old install migrates through accounts.0020, before
+    accounts.0029 creates the publication outbox. accounts.0030 then queues
+    every demo trace created without a publication row."""
+    from django.db import connection
 
-    prompt_config = {
-        "name": "Demo Prompt",
-        "description": "A default prompt to help schedule meetings via email.",
-        "config": [
-            {
-                "messages": [
-                    {"role": "system", "content": [{"text": "", "type": "text"}]},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"text": "write email to schedule meeting", "type": "text"}
-                        ],
-                    },
-                ],
-                "configuration": {
-                    "model": "gpt-4o",
-                    "tools": [],
-                    "top_p": 1,
-                    "max_tokens": 1000,
-                    "temperature": 0.7,
-                    "tool_choice": "",
-                    "model_detail": {
-                        "logo_url": "https://fi-image-assets.s3.ap-south-1.amazonaws.com/provider-logos/openai-icon.png",
-                        "providers": "openai",
-                        "model_name": "gpt-4o",
-                        "is_available": False,
-                    },
-                    "response_format": "text",
-                    "presence_penalty": 1,
-                    "frequency_penalty": 1,
-                },
-            }
-        ],
-        "variable_names": {},
-        "evaluation_configs": [],
-    }
+    from accounts.models.demo_seed import DemoTracePublication
 
-    try:
-        organization = Organization.objects.get(id=organization_id)
-        logger.info(f"Found organization: {organization.name}")
-    except ObjectDoesNotExist:
-        logger.error(f"Organization with ID {organization_id} not found.")
-        return None
-    except ValidationError as ve:
-        logger.error(f"Invalid organization ID format '{organization_id}': {ve}")
-        return None
+    return DemoTracePublication._meta.db_table in connection.introspection.table_names()
 
-    try:
-        if not prompt_config or not isinstance(prompt_config, dict):
-            logger.error(
-                f"Hardcoded 'prompt_config' is invalid for org {organization.id}"
+
+def _create_default_workspace(organization, user):
+    """Create the org's default workspace, tolerating pre-0037 schemas while an
+    old install migrates through accounts.0020 before newer columns exist."""
+    with connection.cursor() as cursor:
+        existing_columns = {
+            col.name
+            for col in connection.introspection.get_table_description(
+                cursor, Workspace._meta.db_table
             )
-            return None
-
-        template_name = prompt_config.get("name", "Demo Prompt")
-        template_description = prompt_config.get("description", "")
-        template_prompt_config_data = prompt_config.get("config")
-        template_variable_names = prompt_config.get("variable_names", {})
-        template_evaluation_configs = prompt_config.get("evaluation_configs", [])
-
-        if template_prompt_config_data is None:
-            logger.error(
-                f"Missing 'config' key within hardcoded 'prompt_config' for org {organization.id}"
-            )
-            return None
-
-        if not isinstance(template_prompt_config_data, list):
-            if isinstance(template_prompt_config_data, dict):
-                template_prompt_config_data = [template_prompt_config_data]
-            else:
-                logger.error(
-                    f"'config' key within hardcoded 'prompt_config' is not a list or dict for org {organization.id}"
-                )
-                return None
-
-        logger.info(
-            f"Extracted prompt config: Name='{template_name}', Description='{template_description}'"
-        )
-
-    except Exception as e:
-        logger.exception(f"Error processing hardcoded prompt_config: {e}")
-        return None
-
-    # template = PromptTemplate.objects.filter(
-    # 	name=template_name,
-    # 	organization=organization,
-    # 	is_default=True,
-    # 	deleted=False
-    # ).first()
-
-    # if template:
-    # 	logger.warning(f"Default prompt template named '{template_name}' already exists (ID: {template.id}) for organization {organization.id}. Skipping creation.")
-    # 	return template
-
-    try:
-        logger.info(
-            f"Attempting to create PromptTemplate '{template_name}' for org {organization.id}"
-        )
-        template = PromptTemplate.objects.create(
-            name=template_name,
-            description=template_description,
+        }
+    fields = [
+        f for f in Workspace._meta.local_concrete_fields if f.column in existing_columns
+    ]
+    if len(fields) == len(Workspace._meta.local_concrete_fields):
+        return Workspace.objects.create(
+            name="Default Workspace",
             organization=organization,
-            prompt_config=template_prompt_config_data,
-            variable_names=template_variable_names,
-            evaluation_configs=template_evaluation_configs,
-            version="v1",
             is_default=True,
-            is_draft=False,
-            status=StatusType.COMPLETED.value,
-            updated_at=timezone.now(),
-            created_at=timezone.now(),
+            is_active=True,
+            created_by=user,
         )
-        template.collaborators.add(User.objects.get(id=user_id))
-        logger.info(
-            f"Successfully created prompt template '{template.name}' (ID: {template.id}) for organization {organization.id}"
-        )
-
-        # run_template_task.apply_async(
-        #     args=(template.id, template_evaluation_configs, organization.id, "prompt")
-        # )
-        # logger.info(f"Scheduled run_template_task for prompt template {template.id}")
-
-        # return template
-        execution_output = [
-            'Subject: Request to Schedule a Meeting\n\nHi [Recipient\'s Name],\n\nI hope this message finds you well. I am writing to see if we could schedule a meeting to discuss [briefly state the purpose, e.g., "the upcoming project deadline" or "our recent progress"]. \n\nCould you please let me know your available times over the next few days? I am flexible with timing and can adjust my schedule accordingly.\n\nThank you for your attention, and I look forward to our conversation.\n\nBest regards,\n\n[Your Name]  \n[Your Position]  \n[Your Contact Information]'
-        ]
-        prompt_config_snapshot = (
-            prompt_config.get("config", [{}])[0]
-            if isinstance(prompt_config.get("config"), list)
-            else {}
-        )
-        execution = PromptVersion.objects.create(
-            prompt_config_snapshot=prompt_config_snapshot,
-            template_version=template.version,
-            template_name=template.name,
-            variable_names=template_variable_names,
-            original_template=template.root_template or template,
-            evaluation_configs=template_evaluation_configs,
-            output=execution_output,
-        )
-        return execution
-
-    except ValidationError as ve:
-        logger.error(
-            f"Validation Error creating prompt template for organization {organization.id}: {ve}"
-        )
-        logger.error(
-            f"Data used: name='{template_name}', prompt_config='{template_prompt_config_data}', variable_names='{template_variable_names}', evaluation_configs='{template_evaluation_configs}'"
-        )
-        return None
-    except IntegrityError as ie:
-        logger.error(
-            f"Database Integrity Error creating prompt template for organization {organization.id}: {ie}"
-        )
-        logger.error(
-            f"Likely duplicate name/version/default combination for name: '{template_name}', version: 'v1'"
-        )
-        return None
-    except Exception as e:
-        logger.exception(
-            f"Unexpected Error creating prompt template for organization {organization.id}: {e}"
-        )
-        try:
-            logger.error(
-                f"Data used: name='{template_name}', prompt_config='{template_prompt_config_data}', variable_names='{template_variable_names}', evaluation_configs='{template_evaluation_configs}'"
-            )
-        except NameError:
-            logger.error(
-                "Could not log data used due to error during variable assignment."
-            )
-        return None
+    now = timezone.now()
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Default Workspace",
+        display_name="Default Workspace",
+        description="",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+        created_at=now,
+        updated_at=now,
+        deleted=False,
+        deleted_at=None,
+    )
+    query = InsertQuery(Workspace)
+    query.insert_values(fields, [workspace])
+    query.get_compiler(using=Workspace.objects.db).execute_sql(returning_fields=None)
+    workspace._state.adding = False
+    workspace._state.db = Workspace.objects.db
+    return workspace
 
 
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
+    publish = publish and _demo_publication_table_ready()
     try:
         organization = Organization.objects.get(id=organization_id)
 
+        # Only the user's id is needed (as the workspace creator). Loading just
+        # that column keeps the shipped accounts.0020 reseed working on a schema
+        # from before later User columns were added.
         if user_id:
-            user = User.objects.get(id=user_id)
+            user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(
                 user=user, organization=organization, is_active=True
             ).exists():
@@ -1252,7 +1129,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
             org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
             ).values_list("user_id", flat=True)
-            user = User.objects.filter(id__in=org_user_ids).first()
+            user = User.objects.filter(id__in=org_user_ids).only("id").first()
             if not user:
                 logger.error(f"No users found for organization {organization_id}")
                 return {"error": "No users found for organization"}
@@ -1290,33 +1167,38 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
         # 	},
         # ]
 
-        # Get the default workspace for the organization
-        try:
-            default_workspace = Workspace.objects.get(
+        # Get the default workspace for the organization. Project only pre-0020
+        # columns so historical migration callers (accounts.0020) never SELECT
+        # columns added by later Workspace migrations, while returning a cached
+        # Workspace instance so Project pre_save/post_save signals never trigger
+        # a lazy Workspace SELECT.
+        default_workspace = (
+            Workspace.objects.filter(
                 organization=organization, is_default=True, is_active=True
             )
-        except Workspace.DoesNotExist:
+            .only("id", "organization_id", "is_default", "is_active")
+            .first()
+        )
+        if default_workspace is None:
             # Create default workspace if it doesn't exist
             try:
-                default_workspace = Workspace.objects.create(
-                    name="Default Workspace",
-                    organization=organization,
-                    is_default=True,
-                    is_active=True,
-                    created_by=user,
-                )
+                default_workspace = _create_default_workspace(organization, user)
                 logger.info(
                     f"Created default workspace for organization {organization_id}"
                 )
-            except IntegrityError:
+            except IntegrityError as exc:
                 # Race condition - another process created it
-                default_workspace = Workspace.objects.filter(
-                    organization=organization, is_default=True, is_active=True
-                ).first()
+                default_workspace = (
+                    Workspace.objects.filter(
+                        organization=organization, is_default=True, is_active=True
+                    )
+                    .only("id", "organization_id", "is_default", "is_active")
+                    .first()
+                )
                 if default_workspace is None:
                     raise RuntimeError(
                         f"Failed to get/create default workspace for org {organization_id}"
-                    )
+                    ) from exc
 
         for trace_type in ["experiment", "observe"]:
             project = Project.objects.create(
@@ -4613,12 +4495,26 @@ def _write_demo_trace_to_clickhouse(trace, spans):
             column_names=list(_TRACE_COLUMNS),
             settings={"async_insert": 0},
         )
-        client.insert(
-            "trace_sessions",
-            [trace_session_to_row(trace.session)],
-            column_names=list(_TRACE_SESSION_COLUMNS),
-            settings={"async_insert": 0},
-        )
+        # session_id is a soft reference: a trace can outlive its PG session.
+        # Keep that ID on the trace and spans without fabricating a session row.
+        try:
+            session = trace.session
+        except TraceSession.DoesNotExist:
+            session = None
+            transaction.on_commit(
+                lambda: logger.info(
+                    "demo_trace_session_missing",
+                    trace_id=str(trace.id),
+                    session_id=str(trace.session_id),
+                )
+            )
+        if session is not None:
+            client.insert(
+                "trace_sessions",
+                [trace_session_to_row(session)],
+                column_names=list(_TRACE_SESSION_COLUMNS),
+                settings={"async_insert": 0},
+            )
         # Publication is serialized by its pending-row lock. Re-inserting saved
         # spans after a lost acknowledgement would double additive MV metrics,
         # even though ReplacingMergeTree deduplicates the source rows under FINAL.

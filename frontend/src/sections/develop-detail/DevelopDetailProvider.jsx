@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useCallback } from "react";
 import { DevelopDetailContext } from "./Context/DevelopDetailContext";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { withLiveGridApi } from "src/utils/gridApi";
 
 const DevelopDetailProvider = ({ children }) => {
   const gridApi = useRef(null);
@@ -21,7 +22,7 @@ const DevelopDetailProvider = ({ children }) => {
     if (typeof refetchTable?.current === "function") {
       refetchTable.current();
     }
-    gridApi.current?.refreshServerSide();
+    withLiveGridApi(gridApi.current, (api) => api.refreshServerSide());
   }, [queryClient]);
 
   const contextValue = useMemo(

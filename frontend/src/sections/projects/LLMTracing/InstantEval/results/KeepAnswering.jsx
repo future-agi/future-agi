@@ -4,6 +4,7 @@ import { Alert, Button, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { isUUID } from "src/utils/utils";
 import {
   LiveTaskUnchecked,
   createContinuousTask,
@@ -21,12 +22,16 @@ export default function KeepAnswering({
   unit = "traces",
   billed = false,
   disabled = false,
+  onSaved,
 }) {
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
   const [state, setState] = useState({ step: "idle" });
   const start = async () => {
     setState({ step: "working" });
+    let createAttempted = false;
+    const creationUnconfirmed =
+      "Creation unconfirmed. Check Tasks before creating another.";
     try {
       const existing = await findContinuousTask({
         projectId,
@@ -37,25 +42,35 @@ export default function KeepAnswering({
       });
       if (existing) {
         setState({ step: "done", taskId: existing.id, existed: true });
+        onSaved?.(existing.id);
         return;
       }
+      createAttempted = true;
       const taskId = await createContinuousTask({
         projectId,
         items: run.items,
         scopeFilters: run.scopeFilters || [],
         unit,
       });
+      if (typeof taskId !== "string" || !isUUID(taskId)) {
+        setState({ step: "error", error: creationUnconfirmed });
+        return;
+      }
       setState({ step: "done", taskId });
+      onSaved?.(taskId);
     } catch (error) {
       setState({
         step: "error",
-        // Nothing was started when the check couldn't be made; it says why.
+        // Lookup failures precede create; after a create attempt an unreadable
+        // acknowledgement cannot tell us whether a task was saved.
         error:
           error instanceof LiveTaskUnchecked
             ? error.message
             : getSafeActionErrorMessage(
                 error,
-                "The live task could not be created.",
+                createAttempted
+                  ? creationUnconfirmed
+                  : "Could not check for an existing task. No new task was created.",
               ),
       });
     }
@@ -74,8 +89,8 @@ export default function KeepAnswering({
         }
       >
         {state.existed
-          ? `These questions are already being answered for new ${noun.plural} that match this view.`
-          : `Live. New ${noun.plural} that match this view will be answered as they arrive.`}
+          ? "A matching task is already saved. Check its status on the task page."
+          : "Task saved. Check its status on the task page."}
       </Alert>
     );
   if (state.step === "confirm" || state.step === "working")
@@ -94,6 +109,7 @@ export default function KeepAnswering({
             <Button
               size="small"
               variant="contained"
+              color="primary"
               disabled={state.step === "working"}
               onClick={start}
             >
@@ -125,7 +141,7 @@ export default function KeepAnswering({
       <Button
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="mdi:sync" width={16} />}
+        startIcon={<Iconify icon="solar:refresh-circle-linear" width={16} />}
         disabled={disabled}
         onClick={() => setState({ step: "confirm" })}
       >
@@ -143,4 +159,6 @@ KeepAnswering.propTypes = {
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
+  // Told once a task is saved, or one was already: the task's id.
+  onSaved: PropTypes.func,
 };

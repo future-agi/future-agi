@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 import { enqueueSnackbar } from "notistack";
 import {
   useAddSharedLinkAccess,
@@ -85,7 +86,7 @@ const AccessOption = ({
       />
     </Box>
     <Box sx={{ flex: 1 }}>
-      <Typography sx={{ fontSize: 13, fontWeight: 500, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}>
         {label}
       </Typography>
       <Typography
@@ -266,7 +267,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               />
             </Box>
             <Typography
-              sx={{ fontSize: 13, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
             >
               Share
             </Typography>
@@ -311,15 +312,20 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     : "Share link not available"}
               </Typography>
             ) : (
+              // The link names its share token, so replay records it as a
+              // blocked box. It has no title or label: Replay writes those
+              // into its click breadcrumbs from the live element. The full
+              // link shows, wrapped across lines.
               <Typography
-                noWrap
-                title={shareUrl}
+                variant="s1"
+                {...replayBlockProps()}
                 sx={{
                   flex: 1,
-                  fontSize: 12,
+                  minWidth: 0,
                   fontFamily: "monospace",
                   color: "text.secondary",
                   userSelect: "all",
+                  wordBreak: "break-all",
                 }}
               >
                 {shareUrl}
@@ -437,7 +443,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onKeyDown={handleKeyDown}
               InputProps={{
                 sx: {
-                  fontSize: 13,
+                  fontSize: 12,
                   borderRadius: "8px",
                   bgcolor: "background.paper",
                 },

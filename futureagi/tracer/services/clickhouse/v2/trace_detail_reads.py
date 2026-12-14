@@ -11,18 +11,28 @@ reads are scoped to the same trace/span candidates and resolve versions with
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Protocol
 
+import structlog
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
+    is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+from tracer.services.simulation_recordings import (
+    recording_resource_marks,
+    recording_resource_path_sql,
+)
+
+logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
 _MAX_PHYSICAL_SPANS = 1000
@@ -30,16 +40,55 @@ _CONTENT_BATCH_SIZE = 200
 _MAX_EVAL_ROWS = 5000
 _MAX_ANNOTATION_ROWS = 5000
 MAX_TRACE_DETAIL_EVAL_CONFIGS = 4096
-_DETAIL_DEADLINE_MS = 9_500
+MAX_TRACE_DETAIL_ANNOTATION_LABELS = 4096
+TRACE_DETAIL_DEADLINE_MS = 9_500
 _QUERY_TIMEOUT_MS = 9_500
+# One thread per statement is the production default (set when these reads
+# were hardened): a trace-detail request runs several statements, and more
+# threads per statement multiply ClickHouse CPU per request. An operator who
+# has measured latency and CPU on large traces can raise it through the
+# ``TRACE_DETAIL_READ_MAX_THREADS`` Django setting or environment variable.
+_DEFAULT_READ_MAX_THREADS = 1
+_MAX_READ_MAX_THREADS = 16
 _READ_SETTINGS = {
-    "max_threads": 1,
+    "max_threads": _DEFAULT_READ_MAX_THREADS,
+    "optimize_use_projections": 1,
     "max_block_size": 8192,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
     "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
     "read_overflow_mode": "throw",
     "result_overflow_mode": "throw",
 }
+
+
+def _read_max_threads() -> int:
+    """The configured per-statement thread count, clamped to [1, 16]."""
+    import os
+
+    from django.conf import settings as django_settings
+
+    raw = (
+        getattr(django_settings, "TRACE_DETAIL_READ_MAX_THREADS", None)
+        if django_settings.configured
+        else None
+    )
+    if raw is None:
+        raw = os.environ.get("TRACE_DETAIL_READ_MAX_THREADS") or None
+    try:
+        threads = int(raw) if raw is not None else _DEFAULT_READ_MAX_THREADS
+    except (TypeError, ValueError):
+        threads = _DEFAULT_READ_MAX_THREADS
+    # A value of 0 or less would let the application read policy substitute
+    # its own (higher) default, so never pass one through.
+    return min(max(threads, 1), _MAX_READ_MAX_THREADS)
+
+
+def _read_settings(max_result_rows: int) -> dict[str, Any]:
+    return {
+        **_READ_SETTINGS,
+        "max_threads": _read_max_threads(),
+        "max_result_rows": max_result_rows,
+    }
 
 
 class TraceDetailReadUnavailable(RuntimeError):
@@ -98,11 +147,15 @@ class TraceDetailRead:
     annotations: tuple[dict[str, Any], ...]
     query_count: int
     elapsed_ms: float
-    # The core identity/content tree was proven complete, but the optional eval
-    # enrichment query itself failed. This is intentionally narrower than a
-    # detail-read failure: bounds, deadline, annotations and core content stay
-    # fail-closed.
+    # Optional enrichments failed independently of the complete span tree.
+    # Bounds, deadline and core content failures never return a partial read.
     eval_unavailable: bool = False
+    annotation_unavailable: bool = False
+    # Only the recording gate reads these objects; they are not span payloads.
+    resource_json_by_span: dict[str, str] = field(default_factory=dict)
+    # A span of the trace has a deleted or superseded stored row, so the latest
+    # content does not represent every stored row of the trace.
+    has_unserved_span_rows: bool = False
 
 
 class TraceDetailReadBuilder:
@@ -119,22 +172,36 @@ class TraceDetailReadBuilder:
         self.trace_id = str(trace_id)
 
     def build_identity_query(self) -> tuple[str, dict[str, Any]]:
+        # Keep the raw ``project_id`` column unshadowed inside the inner FROM
+        # block so ClickHouse evaluates ``PREWHERE project_id IN ...`` against
+        # the primary key index instead of ``toString(project_id)``.
         return (
             f"""
             SELECT
-                toString(project_id) AS project_id,
+                toString(grouped_project_id) AS project_id,
                 trace_id,
-                id AS span_id,
+                span_id,
                 start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                max(_version) AS latest_version
-            FROM {self.TABLE}
-            PREWHERE project_id IN %(detail_project_ids)s
-              AND trace_id = %(detail_trace_id)s
-            GROUP BY project_id, trace_id, id, start_time
+                latest_is_deleted,
+                latest_version,
+                has_superseded_rows
+            FROM (
+                SELECT
+                    project_id AS grouped_project_id,
+                    trace_id,
+                    id AS span_id,
+                    start_time,
+                    argMax(is_deleted, _version) AS latest_is_deleted,
+                    max(_version) AS latest_version,
+                    count() > 1 AS has_superseded_rows
+                FROM {self.TABLE}
+                PREWHERE project_id IN %(detail_project_ids)s
+                  AND trace_id = %(detail_trace_id)s
+                GROUP BY project_id, trace_id, id, start_time
+            )
             ORDER BY start_time ASC, span_id ASC
             LIMIT {_MAX_PHYSICAL_SPANS + 1}
-            """,
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             {
                 "detail_project_ids": self.project_ids,
                 "detail_trace_id": self.trace_id,
@@ -152,24 +219,35 @@ class TraceDetailReadBuilder:
         ``LIMIT 1``.
         """
 
+        # Keep ``project_id`` unshadowed in the inner FROM block so ClickHouse
+        # prunes granules on the primary key before evaluating ``id = ...``.
         return (
             f"""
             SELECT
-                toString(project_id) AS project_id,
+                toString(grouped_project_id) AS project_id,
                 trace_id,
-                id AS span_id,
+                span_id,
                 start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                max(_version) AS latest_version
-            FROM {self.TABLE}
-            PREWHERE project_id IN %(detail_project_ids)s
-              AND id = %(detail_span_id)s
-            GROUP BY project_id, trace_id, id, start_time
-            HAVING latest_is_deleted = 0
+                latest_is_deleted,
+                latest_version
+            FROM (
+                SELECT
+                    project_id AS grouped_project_id,
+                    trace_id,
+                    id AS span_id,
+                    start_time,
+                    argMax(is_deleted, _version) AS latest_is_deleted,
+                    max(_version) AS latest_version
+                FROM {self.TABLE}
+                PREWHERE project_id IN %(detail_project_ids)s
+                  AND id = %(detail_span_id)s
+                GROUP BY project_id, trace_id, id, start_time
+                HAVING latest_is_deleted = 0
+            )
             ORDER BY latest_version DESC, project_id DESC, trace_id DESC,
                      start_time DESC
             LIMIT 1
-            """,
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             {
                 "detail_project_ids": self.project_ids,
                 "detail_span_id": str(span_id),
@@ -205,6 +283,38 @@ class TraceDetailReadBuilder:
             ),
             "detail_content_limit": len(identities) + 1,
         }
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            is_trajectory_store_read_enabled,
+        )
+
+        include_traj = is_trajectory_store_read_enabled()
+        traj_outer = (
+            """,
+                latest_input_item_hashes AS input_item_hashes,
+                latest_output_item_hashes AS output_item_hashes,
+                latest_tool_def_hashes AS tool_def_hashes,
+                latest_item_scope_id AS item_scope_id,
+                latest_payload_encoding AS payload_encoding,
+                latest_payload_envelope AS payload_envelope"""
+            if include_traj
+            else ""
+        )
+        traj_inner = (
+            """
+                    argMax(input_item_hashes, _version)
+                        AS latest_input_item_hashes,
+                    argMax(output_item_hashes, _version)
+                        AS latest_output_item_hashes,
+                    argMax(tool_def_hashes, _version)
+                        AS latest_tool_def_hashes,
+                    argMax(item_scope_id, _version) AS latest_item_scope_id,
+                    argMax(payload_encoding, _version)
+                        AS latest_payload_encoding,
+                    argMax(payload_envelope, _version)
+                        AS latest_payload_envelope,"""
+            if include_traj
+            else ""
+        )
         return (
             f"""
             SELECT
@@ -234,9 +344,11 @@ class TraceDetailReadBuilder:
                 latest_custom_eval_config_id AS custom_eval_config_id,
                 toString(latest_trace_session_id) AS trace_session_id,
                 toJSONString(latest_metadata) AS metadata_json,
+                latest_resource_json AS recording_resource_json,
+                has_superseded_rows,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
-                latest_attrs_bool AS attrs_bool
+                latest_attrs_bool AS attrs_bool{traj_outer}
             FROM (
                 SELECT
                     project_id AS grouped_project_id,
@@ -271,9 +383,13 @@ class TraceDetailReadBuilder:
                     argMax(tuple(trace_session_id), _version).1
                         AS latest_trace_session_id,
                     argMax(metadata, _version) AS latest_metadata,
+                    argMax(if({recording_resource_path_sql()},
+                              toJSONString(resource_attrs), '{{}}'), _version)
+                        AS latest_resource_json,
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
-                    argMax(attrs_bool, _version) AS latest_attrs_bool,
+                    argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
+                    count() > 1 AS has_superseded_rows,
                     argMax(is_deleted, _version) AS latest_is_deleted
                 FROM {self.TABLE}
                 PREWHERE project_id IN %(detail_project_ids)s
@@ -289,7 +405,7 @@ class TraceDetailReadBuilder:
             WHERE latest_is_deleted = 0
             ORDER BY grouped_start_time ASC, grouped_id ASC
             LIMIT %(detail_content_limit)s
-            """,
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             params,
         )
 
@@ -387,12 +503,36 @@ class TraceDetailReadBuilder:
         )
 
     def build_annotation_query(
-        self, *, project_id: str, span_ids: list[str]
+        self,
+        *,
+        project_id: str,
+        span_ids: list[str],
+        label_ids: Iterable[str] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         if not span_ids:
             return "", {}
         if str(project_id) not in self.project_ids:
             raise TraceDetailReadUnavailable("annotation_project_out_of_scope")
+        label_predicate = ""
+        params: dict[str, Any] = {
+            "detail_annotation_project_id": project_id,
+            "detail_annotation_trace_id": self.trace_id,
+            "detail_annotation_span_ids": tuple(dict.fromkeys(span_ids)),
+        }
+        if label_ids is not None:
+            normalized_label_ids = tuple(
+                dict.fromkeys(str(value) for value in label_ids if value)
+            )
+            if not normalized_label_ids:
+                return "", {}
+            if len(normalized_label_ids) <= MAX_TRACE_DETAIL_ANNOTATION_LABELS:
+                # ``model_hub_score`` is ordered by ``(label_id, created_at, id)``.
+                # Leading with ``label_id IN`` lets ClickHouse seek via the primary key.
+                label_predicate = (
+                    "label_id IN %(detail_annotation_label_ids)s\n"
+                    "                  AND "
+                )
+                params["detail_annotation_label_ids"] = normalized_label_ids
         return (
             f"""
             SELECT
@@ -411,7 +551,7 @@ class TraceDetailReadBuilder:
                         argMax(deleted, _peerdb_version)
                     ) AS latest_is_deleted
                 FROM {self.SCORE_TABLE}
-                PREWHERE tracer_project_id = %(detail_annotation_project_id)s
+                PREWHERE {label_predicate}tracer_project_id = %(detail_annotation_project_id)s
                   AND trace_id = %(detail_annotation_trace_id)s
                   AND observation_span_id IN %(detail_annotation_span_ids)s
                 GROUP BY id
@@ -419,12 +559,8 @@ class TraceDetailReadBuilder:
             WHERE latest_is_deleted = 0
             ORDER BY span_id ASC, label_id ASC
             LIMIT {_MAX_ANNOTATION_ROWS + 1}
-            """,
-            {
-                "detail_annotation_project_id": project_id,
-                "detail_annotation_trace_id": self.trace_id,
-                "detail_annotation_span_ids": tuple(dict.fromkeys(span_ids)),
-            },
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
+            params,
         )
 
 
@@ -434,8 +570,11 @@ def read_trace_detail(
     project_ids: list[str],
     trace_id: str,
     eval_config_ids_resolver: Callable[[str], Iterable[str]] | None = None,
+    annotation_label_ids_resolver: (
+        Callable[[str], Iterable[str] | None] | None
+    ) = None,
     include_annotations: bool = True,
-    deadline_ms: int = _DETAIL_DEADLINE_MS,
+    deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
     """Execute the finite identity/content/eval/annotation read plan."""
 
@@ -449,6 +588,7 @@ def read_trace_detail(
         params: dict[str, Any],
         *,
         max_result_rows: int,
+        allow_unknown_identifier: bool = False,
     ) -> list[dict[str, Any]]:
         nonlocal query_count
         remaining_ms = int((deadline - monotonic()) * 1000)
@@ -459,12 +599,14 @@ def read_trace_detail(
                 query,
                 params,
                 timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-                settings={**_READ_SETTINGS, "max_result_rows": max_result_rows},
+                settings=_read_settings(max_result_rows),
             )
         except Exception as exc:
             if is_read_budget_error(exc):
                 raise TraceDetailReadUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
+            if is_clickhouse_query_error(exc) or (
+                allow_unknown_identifier and is_clickhouse_unknown_identifier(exc)
+            ):
                 raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
             raise
         query_count += 1
@@ -524,14 +666,44 @@ def read_trace_detail(
         # wrong node, so fail closed instead of guessing.
         raise TraceDetailReadUnavailable("ambiguous_span_identity")
 
+    # A deleted or superseded row is not served, yet the recording verdict of
+    # the lists reads every stored row of the trace.
+    has_unserved_span_rows = any(
+        row.get("latest_is_deleted") or row.get("has_superseded_rows")
+        for row in identity_rows
+        if str(row.get("project_id")) == project_id
+    )
     content_rows: list[dict[str, Any]] = []
+    resource_json_by_span: dict[str, str] = {}
     for offset in range(0, len(identities), _CONTENT_BATCH_SIZE):
         batch = identities[offset : offset + _CONTENT_BATCH_SIZE]
         query, params = builder.build_content_query(batch)
         rows = execute(query, params, max_result_rows=len(batch) + 1)
         if len(rows) != len(batch):
             raise TraceDetailReadUnavailable("incomplete_content_replay")
+        for row in rows:
+            # Another version may have arrived after the identity read.
+            if row.pop("has_superseded_rows", False):
+                has_unserved_span_rows = True
+            # The recording gate reads the resource; the span never serves it.
+            resource = row.pop("recording_resource_json", None)
+            if not resource or resource == "{}":
+                continue
+            marks = recording_resource_marks(resource)
+            if marks is not None:
+                resource_json_by_span[str(row["id"])] = json.dumps(
+                    marks, separators=(",", ":")
+                )
         content_rows.extend(rows)
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
+
+    hydrate_span_dicts(
+        content_rows,
+        lambda sql, params: execute(sql, params, max_result_rows=10_000),
+        project_id_fallback=project_id,
+        attr_key="span_attributes",
+    )
 
     span_ids = [identity.span_id for identity in identities]
 
@@ -580,25 +752,50 @@ def read_trace_detail(
         raise TraceDetailReadUnavailable("eval_limit_exceeded")
 
     annotation_rows: list[dict[str, Any]] = []
+    annotation_unavailable = False
     if include_annotations:
+        resolved_label_ids = (
+            annotation_label_ids_resolver(project_id)
+            if annotation_label_ids_resolver is not None
+            else None
+        )
         annotation_query, annotation_params = builder.build_annotation_query(
-            project_id=project_id, span_ids=span_ids
+            project_id=project_id,
+            span_ids=span_ids,
+            label_ids=resolved_label_ids,
         )
-        annotation_rows = execute(
-            annotation_query,
-            annotation_params,
-            max_result_rows=_MAX_ANNOTATION_ROWS + 1,
-        )
+        if annotation_query:
+            try:
+                annotation_rows = execute(
+                    annotation_query,
+                    annotation_params,
+                    max_result_rows=_MAX_ANNOTATION_ROWS + 1,
+                    # Some score-table replicas lack the project scope column. Do
+                    # not retry unscoped or weaken classification for core reads.
+                    allow_unknown_identifier=True,
+                )
+            except TraceDetailReadUnavailable as exc:
+                if exc.code != "clickhouse_query_failed":
+                    raise
+                annotation_unavailable = True
+                logger.warning(
+                    "trace_detail_annotations_unavailable",
+                    trace_id=trace_id,
+                    error_code=exc.code,
+                )
     if len(annotation_rows) > _MAX_ANNOTATION_ROWS:
         raise TraceDetailReadUnavailable("annotation_limit_exceeded")
 
     return TraceDetailRead(
         project_id=project_id,
         spans=tuple(content_rows),
+        resource_json_by_span=resource_json_by_span,
+        has_unserved_span_rows=has_unserved_span_rows,
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
         eval_unavailable=eval_unavailable,
         annotations=tuple(annotation_rows),
+        annotation_unavailable=annotation_unavailable,
         query_count=query_count,
         elapsed_ms=(monotonic() - started) * 1000,
     )
@@ -610,8 +807,11 @@ def read_span_detail(
     project_ids: list[str],
     span_id: str,
     eval_config_ids_resolver: Callable[[str], Iterable[str]] | None = None,
+    annotation_label_ids_resolver: (
+        Callable[[str], Iterable[str] | None] | None
+    ) = None,
     include_annotations: bool = True,
-    deadline_ms: int = _DETAIL_DEADLINE_MS,
+    deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
     """Resolve a public span id, then reuse the exact trace-detail replay.
 
@@ -632,7 +832,7 @@ def read_span_detail(
             anchor_query,
             anchor_params,
             timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-            settings={**_READ_SETTINGS, "max_result_rows": 1},
+            settings=_read_settings(1),
         )
     except Exception as exc:
         if is_read_budget_error(exc):
@@ -665,6 +865,7 @@ def read_span_detail(
         project_ids=[project_id],
         trace_id=trace_id,
         eval_config_ids_resolver=eval_config_ids_resolver,
+        annotation_label_ids_resolver=annotation_label_ids_resolver,
         include_annotations=include_annotations,
         deadline_ms=remaining_ms,
     )
@@ -678,7 +879,9 @@ def read_span_detail(
 
 __all__ = [
     "PhysicalSpanIdentity",
+    "MAX_TRACE_DETAIL_ANNOTATION_LABELS",
     "MAX_TRACE_DETAIL_EVAL_CONFIGS",
+    "TRACE_DETAIL_DEADLINE_MS",
     "TraceDetailNotFound",
     "TraceDetailRead",
     "TraceDetailReadBuilder",

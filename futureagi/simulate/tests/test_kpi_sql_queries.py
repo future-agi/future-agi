@@ -3,7 +3,7 @@ Integration tests for KPI SQL query optimization.
 
 Tests cover:
 1. get_kpi_metrics_query — single-query aggregation of all counts + metric averages
-2. get_kpi_eval_metrics_query — SQL-based eval_outputs aggregation via jsonb_each
+2. kpi_eval_rows — the KPI evaluation rows, each cell graded as run results grade it
 3. RunTestKPIsView API — end-to-end API response validation
 """
 
@@ -13,6 +13,7 @@ import pytest
 from django.db import connection
 from rest_framework import status
 
+from accounts.models import OrgApiKey
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -21,7 +22,12 @@ from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
-from simulate.utils.sql_query import get_kpi_eval_metrics_query, get_kpi_metrics_query
+from simulate.services.eval_analytics import kpi_eval_rows
+from simulate.services.run_results_v3_scoring import (
+    judge_stored_eval,
+    resolve_eval_scoring_spec,
+)
+from simulate.utils.sql_query import get_kpi_metrics_query
 
 # ============================================================================
 # Fixtures
@@ -136,7 +142,7 @@ def test_execution(db, run_test, simulator_agent, agent_definition):
 def voice_call_executions(db, test_execution, scenario):
     """Create call executions with voice metrics."""
     calls = []
-    statuses = ["completed", "completed", "failed", "pending", "registered"]
+    statuses = ["completed", "completed", "failed", "pending", "queued"]
     for i, call_status in enumerate(statuses):
         ce = CallExecution.objects.create(
             test_execution=test_execution,
@@ -238,6 +244,48 @@ def eval_call_executions(db, test_execution, scenario):
     calls.append(ce2)
 
     return calls, metric_id_1, metric_id_2
+
+
+@pytest.fixture
+def reversed_eval_config(db, organization, run_test):
+    """A percentage eval set to reverse its output."""
+    template = EvalTemplate.objects.create(
+        name="Reversed Accuracy",
+        config={},
+        organization=organization,
+        output_type_normalized="percentage",
+    )
+    return SimulateEvalConfig.objects.create(
+        name="Reversed Accuracy",
+        eval_template=template,
+        run_test=run_test,
+        config={"run_config": {"reverse_output": True, "pass_threshold": 0.5}},
+    )
+
+
+def _seed_reversed_outputs(test_execution, scenario, eval_config, outputs):
+    for i, (output, output_type) in enumerate(outputs):
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            phone_number=f"+840000000{i}",
+            status="completed",
+            eval_outputs={
+                str(eval_config.id): {
+                    "name": "Reversed Accuracy",
+                    "output": output,
+                    "output_type": output_type,
+                    "status": "completed",
+                },
+            },
+        )
+
+
+def _rows(test_execution):
+    """The KPI evaluation rows over the calls the KPI view reads."""
+    return kpi_eval_rows(
+        test_execution, CallExecution.objects.filter(test_execution=test_execution)
+    )
 
 
 # ============================================================================
@@ -348,47 +396,80 @@ class TestGetKpiMetricsQuery:
 
 
 # ============================================================================
-# get_kpi_eval_metrics_query Tests
+# kpi_eval_rows Tests
 # ============================================================================
 
 
 @pytest.mark.integration
-class TestGetKpiEvalMetricsQuery:
-    """Tests for the get_kpi_eval_metrics_query SQL function."""
+class TestKpiEvalRows:
+    """Tests for the KPI evaluation rows (kpi_eval_rows)."""
 
     def test_pass_fail_aggregation(self, eval_call_executions, test_execution):
-        """Test Pass/Fail metric averages (Passed=100, Failed=0)."""
+        """A config-less verdict key averages Passed=100, Failed=0. Its stored
+        type names the Pass/Fail family."""
         calls, metric_id_1, metric_id_2 = eval_call_executions
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
-        # Find the Pass/Fail row
-        pass_fail_rows = [r for r in rows if r[2] == "Pass/Fail"]
+        pass_fail_rows = [r for r in rows if r[0] == metric_id_1]
         assert len(pass_fail_rows) == 1
         pf = pass_fail_rows[0]
-        # metric_name
-        assert pf[1] == "Quality Check"
+        # metric_name and family
+        assert (pf[1], pf[2]) == ("Quality Check", "Pass/Fail")
         # avg_value: (100 + 0) / 2 = 50.0
         assert float(pf[3]) == 50.0
+
+    @pytest.mark.parametrize(
+        ("outputs", "expected"),
+        [
+            (
+                ((" pass_fail ", "Passed"), ("\tPASS/FAIL\n", "Failed")),
+                [("Pass/Fail", 50, None, 0)],
+            ),
+            (((" PERCENTAGE ", 0.25), ("SCORE", 0.75)), [("score", 50, None, 0)]),
+            (
+                ((" deterministic ", "yes"), ("CHOICES", "yes")),
+                # "yes" is graded as a pass, so the choices key lists its
+                # average beside its label.
+                [("choices", 100, None, 0), ("choices", None, "yes", 2)],
+            ),
+        ],
+    )
+    def test_output_type_aliases_aggregate_together(
+        self, test_execution, scenario, outputs, expected
+    ):
+        """A key with no live config reads its stored type trimmed and in any
+        case, through one alias table, so the spellings share one family."""
+        metric_id = str(uuid.uuid4())
+        for output_type, output in outputs:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    metric_id: {
+                        "name": "Quality",
+                        "output_type": output_type,
+                        "output": output,
+                    }
+                },
+            )
+
+        assert _rows(test_execution) == [
+            (metric_id, "Quality", *row) for row in expected
+        ]
 
     def test_score_aggregation(self, eval_call_executions, test_execution):
         """Test score metric averages (value * 100)."""
         calls, metric_id_1, metric_id_2 = eval_call_executions
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
-        # Find the score row
-        score_rows = [r for r in rows if r[2] == "score"]
+        score_rows = [r for r in rows if r[0] == metric_id_2]
         assert len(score_rows) == 1
         sr = score_rows[0]
-        # metric_name
-        assert sr[1] == "Accuracy"
+        # metric_name and family
+        assert (sr[1], sr[2]) == ("Accuracy", "score")
         # avg_value: (0.85*100 + 0.70*100) / 2 = 77.5
         assert float(sr[3]) == 77.5
 
@@ -425,14 +506,12 @@ class TestGetKpiEvalMetricsQuery:
             },
         )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
+        # A live binding is listed under its config's name.
         metric_names = {r[1] for r in rows}
-        assert "Live Metric" in metric_names
-        assert "Deleted Metric" not in metric_names
+        assert metric_names == {"Live"}
+        assert {r[0] for r in rows} == {str(live.id)}
 
     def test_no_eval_outputs(self, test_execution, scenario):
         """Test query returns empty for calls without eval_outputs."""
@@ -444,12 +523,7 @@ class TestGetKpiEvalMetricsQuery:
             status="completed",
         )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
-
-        assert len(rows) == 0
+        assert _rows(test_execution) == []
 
     def test_choice_string_aggregation(self, test_execution, scenario):
         """Test choices with string values are counted correctly."""
@@ -495,10 +569,7 @@ class TestGetKpiEvalMetricsQuery:
             },
         )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         choice_rows = [r for r in rows if r[2] == "choices" and r[4] is not None]
         choice_map = {r[4]: r[5] for r in choice_rows}
@@ -525,17 +596,41 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         numeric_rows = [
             r for r in rows if r[2] == "choices" and r[3] is not None and r[4] is None
         ]
         assert len(numeric_rows) == 1
-        # avg of 3, 5, 7 = 5.0
+        # A number above 1 reads as a percentage: 0.03, 0.05 and 0.07 average
+        # to 0.05, shown as 5.0.
         assert float(numeric_rows[0][3]) == 5.0
+        # A number is not a label.
+        assert [r for r in rows if r[4] is not None] == []
+
+    def test_choice_numbers_read_on_the_percentage_scale(
+        self, test_execution, scenario
+    ):
+        """A number in (1, 100] reads as a percentage, a number above 100 reads
+        as 100 and a number below 0 reads as 0, as run results read them."""
+        for i, (key, value) in enumerate(
+            [("within", 50), ("above", 250), ("below", -2)]
+        ):
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                phone_number=f"+510000000{i}",
+                status="completed",
+                eval_outputs={
+                    key: {"name": key, "output": value, "output_type": "choices"}
+                },
+            )
+
+        rows = _rows(test_execution)
+
+        averages = {r[0]: float(r[3]) for r in rows if r[3] is not None}
+        assert averages == {"within": 50.0, "above": 100.0, "below": 0.0}
+        assert {r[2] for r in rows} == {"choices"}
 
     def test_choice_dict_single_aggregation(self, test_execution, scenario):
         metric_id = str(uuid.uuid4())
@@ -555,10 +650,7 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         choice_rows = [r for r in rows if r[2] == "choices" and r[4] is not None]
         choice_map = {r[4]: r[5] for r in choice_rows}
@@ -583,10 +675,7 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         choice_rows = [r for r in rows if r[2] == "choices" and r[4] is not None]
         choice_map = {r[4]: r[5] for r in choice_rows}
@@ -617,10 +706,7 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         choice_map = {r[4]: r[5] for r in rows if r[2] == "choices" and r[4]}
         assert choice_map == {"negative": 1}
@@ -643,20 +729,108 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         score_rows = [r for r in rows if r[2] == "score"]
         assert len(score_rows) == 1
         # The malformed score is ignored; avg of 0.8*100 and 0.6*100 is 70.0.
         assert float(score_rows[0][3]) == 70.0
 
+    def test_reversed_score_matches_run_results(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        """A score eval set to reverse its output averages 1 - raw, the same
+        score run results show for each call."""
+        eval_id = str(reversed_eval_config.id)
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), ({"score": 0.9}, "score")],
+        )
+
+        rows = _rows(test_execution)
+
+        score_rows = [r for r in rows if r[0] == eval_id and r[2] == "score"]
+        assert len(score_rows) == 1
+        # Raw 0.9 reversed is 0.1, so the average is 10.0, not 90.0.
+        avg_value = float(score_rows[0][3])
+        assert avg_value == 10.0
+
+        # Run results judge each call by the same scoring spec.
+        spec = resolve_eval_scoring_spec(reversed_eval_config)
+        judgements = [
+            judge_stored_eval(call.eval_outputs[eval_id], spec)
+            for call in CallExecution.objects.filter(test_execution=test_execution)
+        ]
+        assert [j.outcome for j in judgements] == ["failed", "failed"]
+        for judgement in judgements:
+            assert avg_value == pytest.approx(judgement.score * 100)
+
+    def test_kpi_clamps_scalar_and_wrapped_scores_before_reversing(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        values = [1e307, {"score": -5}, {"score": 25}, "NaN", {"score": "Infinity"}]
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(value, "score") for value in values],
+        )
+
+        (row,) = _rows(test_execution)
+
+        # The measured scores reverse to 0, 100 and 75 percent.
+        assert float(row[3]) == 58.3
+
+    def test_reversed_score_eval_summary_matches_kpi(
+        self, auth_client, reversed_eval_config, test_execution, scenario
+    ):
+        """The eval summary reverses a stored score by the same rule, so its
+        average and percentiles read 10.0 where the KPI average does."""
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = auth_client.get(
+            f"/simulate/run-tests/{test_execution.run_test_id}/eval-summary/",
+            {"execution_id": str(test_execution.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        (template,) = response.json()["result"]
+        (stats,) = template["result"]
+        assert stats["avg_score"] == 10.0
+        assert stats["output"]["p50"] == 10.0
+        assert stats["output"]["p100"] == 10.0
+
+    def test_reversed_eval_keeps_stored_pass_fail_verdict(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        """A stored Pass/Fail verdict is already final, so it is not flipped.
+        The binding's template is a percentage, so its row is a score row."""
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [("Passed", "Pass/Fail"), ("Passed", "Pass/Fail")],
+        )
+
+        rows = _rows(test_execution)
+
+        score_rows = [r for r in rows if r[0] == str(reversed_eval_config.id)]
+        assert len(score_rows) == 1
+        assert score_rows[0][2] == "score"
+        assert float(score_rows[0][3]) == 100.0
+
     def test_fully_errored_pass_fail_emits_zero_row(self, test_execution, scenario):
-        """Pass/Fail metric where every entry errored still shows up as a
-        scalar row with NULL avg, so the handler renders a 0% bar instead
-        of dropping the metric."""
+        """A config-less verdict key where every entry errored still shows up
+        as a scalar row with NULL avg, so the handler renders a 0% bar instead
+        of dropping the metric. No measured cell names a type, so it is a score
+        row."""
         metric_id = str(uuid.uuid4())
 
         for i in range(2):
@@ -676,15 +850,12 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
-        pass_fail_rows = [r for r in rows if r[2] == "Pass/Fail"]
+        pass_fail_rows = [r for r in rows if r[2] == "score"]
         assert len(pass_fail_rows) == 1
         assert pass_fail_rows[0][1] == "Quality Check"
-        # AVG over all-NULL CASE results yields NULL
+        # Nothing is graded, so the average is NULL
         assert pass_fail_rows[0][3] is None
 
     def test_fully_errored_score_emits_zero_row(self, test_execution, scenario):
@@ -709,10 +880,7 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         score_rows = [r for r in rows if r[2] == "score"]
         assert len(score_rows) == 1
@@ -720,8 +888,9 @@ class TestGetKpiEvalMetricsQuery:
         assert score_rows[0][3] is None
 
     def test_fully_errored_choices_emits_metric_row(self, test_execution, scenario):
-        """Choices metric where every entry errored emerges from
-        choice_errored_agg so the chart card still renders."""
+        """A config-less key where every entry errored still emits one row, so
+        the metric stays listed. Its family comes from its measured cells, and
+        it has none, so the row is a score row with no average."""
         metric_id = str(uuid.uuid4())
 
         for i in range(2):
@@ -741,15 +910,11 @@ class TestGetKpiEvalMetricsQuery:
                 },
             )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
-        choices_rows = [r for r in rows if r[2] == "choices"]
-        assert len(choices_rows) == 1
-        row = choices_rows[0]
-        assert row[1] == "Sentiment"
+        assert len(rows) == 1
+        row = rows[0]
+        assert (row[0], row[1], row[2]) == (metric_id, "Sentiment", "score")
         # avg_value, choice_value both NULL; choice_count = 0
         assert row[3] is None
         assert row[4] is None
@@ -758,9 +923,9 @@ class TestGetKpiEvalMetricsQuery:
     def test_partial_errored_choices_aggregates_successes_only(
         self, test_execution, scenario
     ):
-        """When some entries succeed and others error, choice_errored_agg
-        must NOT emit (bool_and is false); the successful entries are
-        aggregated by the existing choice_agg path."""
+        """When some entries succeed and others error, the errored entries
+        add nothing and no extra empty row is emitted; the successful
+        entries are counted as labels."""
         metric_id = str(uuid.uuid4())
 
         CallExecution.objects.create(
@@ -792,14 +957,11 @@ class TestGetKpiEvalMetricsQuery:
             },
         )
 
-        query, params = get_kpi_eval_metrics_query(test_execution.id)
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
+        rows = _rows(test_execution)
 
         choices_rows = [r for r in rows if r[2] == "choices"]
-        # Only the choice_agg row for "positive" should appear — no extra
-        # zero-row from choice_errored_agg.
+        # Only the label row for "positive" should appear, with no extra
+        # empty row.
         assert len(choices_rows) == 1
         assert choices_rows[0][4] == "positive"
         assert choices_rows[0][5] == 1
@@ -963,9 +1125,9 @@ class TestRunTestKPIsViewAPI:
         data = response.json()
         assert data["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
         assert data["completed_calls"] == 2
-        assert (
-            data["connected_calls"] == 3
-        ), "connected_voice_calls counts the failed-but-connected call too"
+        assert data["connected_calls"] == 3, (
+            "connected_voice_calls counts the failed-but-connected call too"
+        )
         assert data["completed_calls"] != data["connected_calls"], (
             "the two numbers must differ here, or this test could not catch "
             '"completed_calls": connected_calls replacing the real column'
@@ -1017,12 +1179,92 @@ class TestRunTestKPIsViewAPI:
         assert "avg_quality_check" in data  # Pass/Fail → avg_quality_check
         assert "avg_accuracy" in data  # score → avg_accuracy
 
+    def test_kpi_reversed_score_eval(
+        self, auth_client, reversed_eval_config, test_execution, scenario
+    ):
+        """The Runs tab average for a reversed score eval uses 1 - raw and
+        matches the per-eval score on the run results page."""
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = auth_client.get(
+            f"/simulate/test-executions/{test_execution.id}/kpis/"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        kpi_avg = response.json()["avg_reversed_accuracy"]
+        assert kpi_avg == 10.0
+
+        analytics = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+        )
+        assert analytics.status_code == status.HTTP_200_OK
+        evaluation = next(
+            item
+            for item in analytics.json()["evaluations"]
+            if item["id"] == str(reversed_eval_config.id)
+        )
+        # Both views agree every call failed and on the eval's average score.
+        assert (evaluation["passed"], evaluation["failed"]) == (0, 2)
+        assert kpi_avg == pytest.approx(evaluation["average_score"] * 100)
+
+    def test_sdk_analytics_reversed_score_eval(
+        self,
+        api_client,
+        organization,
+        user,
+        reversed_eval_config,
+        test_execution,
+        scenario,
+    ):
+        """SDK analytics reports one average for a reversed score eval: the
+        eval summary and the SQL eval averages both use 1 - raw."""
+        api_key = OrgApiKey.objects.create(
+            organization=organization,
+            user=user,
+            api_key="kpi_reversed_score_api_key",
+            secret_key="kpi_reversed_score_secret_key",
+            name="KPI reversed score key",
+            enabled=True,
+            type="user",
+        )
+        api_client.credentials(
+            HTTP_X_API_KEY=api_key.api_key, HTTP_X_SECRET_KEY=api_key.secret_key
+        )
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = api_client.get(
+            "/sdk/api/v1/simulation/analytics/",
+            {"execution_id": str(test_execution.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (config_stats,) = [
+            config
+            for template in result["eval_results"]
+            for config in template["result"]
+            if config["id"] == str(reversed_eval_config.id)
+        ]
+        assert config_stats["avg_score"] == 10.0
+        assert result["eval_averages"]["avg_reversed_accuracy"] == 10.0
+
     def test_kpi_choice_metric_uses_template_labels_when_config_omits_choices(
         self, auth_client, organization, run_test, scenario, test_execution
     ):
+        # The template declares its type; its normalized type stays unset.
         template = EvalTemplate.objects.create(
             name="Politeness",
-            config={},
+            config={"output": "choices"},
             organization=organization,
             choices=["Excellent", "Good", "Neutral", "Impolite", "Hostile"],
         )
@@ -1052,14 +1294,21 @@ class TestRunTestKPIsViewAPI:
         metric = response.json()["politeness"]
         assert metric["Excellent"] == 1
         assert metric["Impolite"] == 1
-        assert metric["choices"] == ["Excellent", "Good", "Neutral", "Impolite", "Hostile"]
+        assert metric["choices"] == [
+            "Excellent",
+            "Good",
+            "Neutral",
+            "Impolite",
+            "Hostile",
+        ]
 
     def test_kpi_choice_metric_uses_legacy_binding_labels(
         self, auth_client, organization, run_test, scenario, test_execution
     ):
+        # The template declares its type; its normalized type stays unset.
         template = EvalTemplate.objects.create(
             name="Politeness",
-            config={},
+            config={"output": "choices"},
             organization=organization,
         )
         eval_config = SimulateEvalConfig.objects.create(
