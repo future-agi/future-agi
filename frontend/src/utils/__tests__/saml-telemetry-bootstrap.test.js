@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as linkEvents from "../replay-link-events";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -22,6 +23,7 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...linkEvents,
     ...hooks,
     Sentry: {
       init(value) {
@@ -113,11 +115,12 @@ describe("Sentry callback URL configuration", () => {
         },
       }),
     ).toEqual({
-      message: "Cannot navigate to /shared/:token",
+      // A token path in error text replaces the whole text.
+      message: "[Filtered protocol URL]",
       request: {
         url: "https://app.invalid/skills?search=",
         headers: {
-          Referer: "https://app.invalid/auth/jwt/verify/:uid/:token",
+          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]",
         },
       },
     });
@@ -136,7 +139,7 @@ describe("Sentry callback URL configuration", () => {
         data: { "http.query": "?search=Jane" },
       }),
     ).toEqual({
-      description: "GET https://api.invalid/tracer/shared/:token/",
+      description: "GET https://api.invalid/tracer/shared/[redacted]/",
       data: { "http.query": "?search=" },
     });
   });
@@ -150,7 +153,7 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.interaction.click",
-      data: { transaction: "/shared/:token" },
+      data: { transaction: "/shared/[redacted]" },
     });
     expect(
       options.beforeSendSpan({
@@ -159,7 +162,7 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.webvital.lcp",
-      attributes: { transaction: "/auth/jwt/verify/:uid/:token" },
+      attributes: { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
     });
     expect(
       options.beforeSendSpan({
@@ -193,14 +196,14 @@ describe("Sentry callback URL configuration", () => {
         },
       ],
     });
-    expect(transaction.spans[0].data.transaction).toBe("/shared/:token");
+    expect(transaction.spans[0].data.transaction).toBe("/shared/[redacted]");
   });
 
   it.each([
-    ["/shared/example", "/shared/:token"],
+    ["/shared/example", "/shared/[redacted]"],
     [
       "/auth/jwt/invitation/accept/id/example",
-      "/auth/jwt/invitation/accept/:uid/:token",
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
     ],
   ])(
     "leaves the page code out of a slow import's extra.path %s",

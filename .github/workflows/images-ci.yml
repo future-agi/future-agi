@@ -110,3 +110,5 @@ jobs:
         run: |
           python -m pip install --quiet PyYAML==6.0.3
           python -m unittest discover -s deploy/tests -p 'test_image_standards.py' -v
+      - name: Release dispatch payload
+        run: python -m unittest discover -s deploy/tests -p 'test_image_release_dispatch.py' -v

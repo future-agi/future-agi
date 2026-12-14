@@ -223,6 +223,8 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/dashboard?sso_token=a&refresh_token=b",
     "https://app.example.test/dashboard?access_token=a",
     "https://app.example.test/auth/jwt/login#access_token=a",
+    "https://app.example.test/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=a",
+    "https://app.example.test/auth/jwt/login#aws_link_code=a",
     "https://app.example.test/mcp/consent?code=a",
     "https://app.example.test/%73hared/token-1",
     "https://app.example.test//shared/token-1",
@@ -265,6 +267,11 @@ describe("index.html third-party requests", () => {
     ],
     ["forwarded sign-in", "/auth/jwt/login?onboarding_token="],
     ["fragment parameter", "/auth/jwt/register#onboarding_gcp_token=example"],
+    [
+      "marketplace link code",
+      "/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=example",
+    ],
+    ["marketplace link code fragment", "/auth/jwt/login#aws_link_code=example"],
     [
       "registration return",
       "/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fregister%3Fonboarding_token%3Dexample",
@@ -771,5 +778,21 @@ describe("index.html one-time sign-in names", () => {
     window.history.pushState(null, "", target);
     expect(window.location.replace).toHaveBeenCalledWith(origin + target);
     expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
+  });
+});
+
+describe("index.html hash routes, anchor queries, and forwarding variants", () => {
+  const origin = "https://app.example.test";
+  it.each([
+    "/dashboard#tab?id_token=example-token",
+    "/dashboard#tab?onboarding_partner_token=example-token",
+    "/#/mcp/authorize?request_id=req-1",
+    "/#!/mcp/authorize?request_id=req-1",
+    "/auth/jwt/login?ReturnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login?next=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login#returnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+    "/auth/jwt/login?returnTo=/dashboard&returnTo=%2Fmcp%2Fauthorize%3Frequest_id%3Dreq-1",
+  ])("keeps tags off for %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(false);
   });
 });

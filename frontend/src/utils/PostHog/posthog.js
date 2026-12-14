@@ -9,6 +9,7 @@ import {
   AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
   maskReplayInput,
+  REPLAY_BLOCK_CLASS,
   REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
@@ -16,7 +17,9 @@ import {
   hasVisitedTokenReplayPath,
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
+import { withoutDocumentAddresses } from "src/utils/replay-link-events";
 import {
+  analyticsUrl,
   MAX_DEPTH,
   nestedUrl,
   ONE_TIME_PARAM_PREFIXES,
@@ -163,9 +166,17 @@ const PAGE_PARAM_VALUES = new Map(
 
 // The PAGE_PARAMS entries of the page `href` opens; none when it does not
 // parse.
+const BARE_HOST_URL = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\//i;
+
 const pageEntriesOf = (href) => {
   try {
-    return pageParamEntries(new URL(href, URL_BASE).pathname);
+    const candidate =
+      !href.startsWith("/") &&
+      !/^[a-z][a-z0-9+.-]*:\/\//i.test(href) &&
+      BARE_HOST_URL.test(href)
+        ? `https://${href}`
+        : href;
+    return pageParamEntries(new URL(candidate, URL_BASE).pathname);
   } catch {
     return [];
   }
@@ -271,6 +282,26 @@ const collectMasks = (original, view, depth, masks) => {
     if (nested.encodedAgain) inner = decodeOnce(inner);
     collectMasks(original, inner, depth + 1, masks);
   });
+  const hashAt = view.text.indexOf("#");
+  if (hashAt >= 0) {
+    const route = view.text.slice(hashAt).match(/^#(!?)(\/.*)$/s);
+    if (route) {
+      const routeStart = hashAt + 1 + route[1].length;
+      if (depth >= MAX_DEPTH) {
+        masks.push([
+          positionIn(view, routeStart),
+          positionIn(view, view.text.length),
+        ]);
+      } else {
+        collectMasks(
+          original,
+          viewPart(view, routeStart, view.text.length),
+          depth + 1,
+          masks,
+        );
+      }
+    }
+  }
 };
 
 // `text` with each range of `masks` replaced. Ranges that overlap (a value
@@ -307,7 +338,7 @@ const maskUrl = (url) => {
 // bracket, a comma or a semicolon, up to the next whitespace, quote,
 // backslash or angle bracket. One pass over the text finds them all.
 const URL_IN_TEXT =
-  /(href=")([^"\\]*)|(^|[\s"'`=(<>[,;])((?:\/|[a-z][a-z0-9+.-]*:\/\/)[^\s"'`\\<>]*)/gi;
+  /(href=")([^"\\]*)|(^|[\s"'`=(<>[,;])((?:\/|[a-z][a-z0-9+.-]*:\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\/)[^\s"'`\\<>]*)/gi;
 
 // Some parameters hold a one-time value only on the page that receives them
 // (every entry of PAGE_PARAMS in analytics-url.js), e.g. request_id, code and
@@ -411,7 +442,22 @@ export const keepSharedTokensOutOfStoredValues = () => {
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
-  return withoutSharedTokens(event);
+  return withoutDocumentAddresses(withoutSharedTokens(event));
+};
+
+const isReplayBlockedLocation = (href, pathname) => {
+  if (isSessionReplayBlockedPath(pathname)) return true;
+  if (typeof href === "string" && href.length > 0) {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.__analyticsUrlAllowed === "function" &&
+      !window.__analyticsUrlAllowed(href)
+    ) {
+      return true;
+    }
+    if (analyticsUrl(href) !== href) return true;
+  }
+  return false;
 };
 
 export const syncPostHogReplay = (pathname) => {
@@ -421,7 +467,8 @@ export const syncPostHogReplay = (pathname) => {
   noteSentryReplayPath(pathname);
   if (!initialized || !recordingEnabledByConfig()) return;
   const blocked =
-    isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
+    isReplayBlockedLocation(window.location.href, pathname) ||
+    hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
   // Start and stop need not line up with the recorder script loading or with
@@ -448,7 +495,10 @@ export const initPostHog = () => {
   }
 
   try {
-    replayBlocked = isSessionReplayBlockedPath(window.location.pathname);
+    replayBlocked = isReplayBlockedLocation(
+      window.location.href,
+      window.location.pathname,
+    );
     posthog.init(POSTHOG_KEY, {
       api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
@@ -470,6 +520,7 @@ export const initPostHog = () => {
         // pages replay must not show, is masked. This is the SDK default
         // class, so a project-level text mask selector still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,

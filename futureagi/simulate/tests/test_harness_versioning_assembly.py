@@ -39,9 +39,11 @@ from simulate.services.hosted_harness import (
     resume_run,
 )
 from simulate.services.hosted_harness_gateway import (
+    BUNDLE_SOURCE_STALE,
     HostedHarnessGateway,
     _empty_source_archive,
 )
+from simulate.tests.sandbox_reads import answer_read
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
@@ -223,6 +225,42 @@ def _exit_78(gateway, monkeypatch):
         gateway,
         "_delete_and_record",
         lambda attempt, *, retry_pending=False: attempt.job,
+    )
+
+
+def _run_source_check(tmp_path, found, old=None):
+    package = tmp_path / "fi" / "alk" / "harness"
+    package.mkdir(parents=True, exist_ok=True)
+    for folder in (tmp_path / "fi", tmp_path / "fi" / "alk", package):
+        (folder / "__init__.py").write_text("")
+    provision = (
+        "import os\n\n\n"
+        "def source_fingerprint(path):\n"
+        "    assert path == '/work/source'\n"
+        "    return os.environ['FOUND']\n"
+    )
+    if old is not None:
+        provision += (
+            "\n\n"
+            "def local_build_fingerprint(path, *, exclude=None):\n"
+            "    assert path == '/work/source'\n"
+            "    return os.environ['OLD']\n"
+        )
+    (package / "provision.py").write_text(provision)
+    command = assembly.source_check_command(SOURCE_DIGEST)
+    assert command.startswith("python -c ") and command.endswith(" && ")
+    runnable = shlex.quote(sys.executable) + command.removeprefix("python") + "true"
+    env = {**os.environ, "PYTHONPATH": str(tmp_path), "FOUND": found}
+    if old is not None:
+        env["OLD"] = old
+    return subprocess.run(
+        runnable,
+        shell=True,
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -750,38 +788,142 @@ class TestLaunchHit:
 
         row = _row(environment)
         assert (row.state, row.object_key, row.certificate) == ("pending", None, None)
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "authoring_runtime_validation_failed"
+        run.refresh_from_db()
+        assert "outcome" not in run.payload["metadata"]["assembly"]
+
+    def test_a_source_mismatch_is_retried_once_and_forgets_the_memoised_hit(
+        self, user, workspace, storage, gateway, monkeypatch
+    ):
+        environment = _environment(user, workspace, "asm-hit-mismatch", storage)
+        run = _run(environment)
+        attempt = _launch(gateway, run)
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+
+        captured = {}
+        monkeypatch.setattr(
+            gateway,
+            "inspect",
+            lambda _: {
+                "exit_code": 78,
+                "logs": (
+                    "bundle_source_mismatch: the cached environment bundle was built "
+                    f"from other agent source (expected {SOURCE_DIGEST}, found {'f' * 64})\n"
+                ),
+                "process_logs": "",
+            },
+        )
+        monkeypatch.setattr(
+            gateway,
+            "_delete_and_record",
+            lambda attempt, *, retry_pending=False: (
+                captured.update(retry=retry_pending) or attempt.job
+            ),
+        )
+
+        gateway.reconcile_completed(attempt)
+
+        assert captured["retry"] is True
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "bundle_source_mismatch"
+        assert attempt.terminal_failure["retryable"] is True
+        assert attempt.terminal_failure["message"] == BUNDLE_SOURCE_STALE
+        assert "cause" not in attempt.terminal_failure
+        run.refresh_from_db()
+        for key in (
+            "outcome",
+            "archive_key",
+            "source_digest",
+            "bundle_object_key",
+            "cached",
+        ):
+            assert key not in run.payload["metadata"]["assembly"]
+        assert run.payload["metadata"]["assembly"]["defaults"] is True
+        assert "bundle_id" in run.payload["metadata"]["assembly"]
+        assert _row(environment).state == "pending"
+        assert assembly.prepare_launch(run) is None
+
+    def test_a_source_mismatch_reconcile_retry_keeps_classification_and_retry(
+        self, user, workspace, storage, gateway, monkeypatch
+    ):
+        environment = _environment(user, workspace, "asm-hit-mismatch-retry", storage)
+        run = _run(environment)
+        attempt = _launch(gateway, run)
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+
+        monkeypatch.setattr(
+            gateway,
+            "inspect",
+            lambda _: {
+                "exit_code": 78,
+                "logs": (
+                    "bundle_source_mismatch: the cached environment bundle was built "
+                    f"from other agent source (expected {SOURCE_DIGEST}, found {'f' * 64})\n"
+                ),
+                "process_logs": "",
+            },
+        )
+        calls: list[bool] = []
+
+        def flaky_delete(att, *, retry_pending=False):
+            calls.append(retry_pending)
+            if len(calls) == 1:
+                raise HostedHarnessError(
+                    "sandbox_cleanup_unverified",
+                    "cleanup unverified",
+                    status_code=409,
+                    retryable=True,
+                )
+            return att.job
+
+        monkeypatch.setattr(gateway, "_delete_and_record", flaky_delete)
+
+        with pytest.raises(HostedHarnessError) as exc:
+            gateway.reconcile_completed(attempt)
+        assert exc.value.code == "sandbox_cleanup_unverified"
+
+        attempt.refresh_from_db()
+        attempt.job.refresh_from_db()
+        assert "outcome" not in attempt.job.payload["metadata"]["assembly"]
+
+        gateway.reconcile_completed(attempt)
+
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "bundle_source_mismatch"
+        assert attempt.terminal_failure["retryable"] is True
+        assert calls == [True, True]
+        assert _row(environment).state == "pending"
 
     def test_the_source_check_is_runnable_shell(self, tmp_path):
-        package = tmp_path / "fi" / "alk" / "harness"
-        package.mkdir(parents=True)
-        for folder in (tmp_path / "fi", tmp_path / "fi" / "alk", package):
-            (folder / "__init__.py").write_text("")
-        (package / "provision.py").write_text(
-            "import os\n\n\ndef source_fingerprint(path):\n"
-            "    assert path == '/work/source'\n"
-            "    return os.environ['FOUND']\n"
-        )
-        command = assembly.source_check_command(SOURCE_DIGEST)
-        assert command.startswith("python -c ") and command.endswith(" && ")
-        runnable = shlex.quote(sys.executable) + command.removeprefix("python") + "true"
-
-        def run(found):
-            return subprocess.run(
-                runnable,
-                shell=True,
-                cwd=tmp_path,
-                env={**os.environ, "PYTHONPATH": str(tmp_path), "FOUND": found},
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        matched, mismatched = run(SOURCE_DIGEST), run("f" * 64)
+        matched = _run_source_check(tmp_path, SOURCE_DIGEST)
+        mismatched = _run_source_check(tmp_path, "f" * 64)
 
         assert (matched.returncode, matched.stderr) == (0, "")
         assert mismatched.returncode == 78
         assert "bundle_source_mismatch" in mismatched.stderr
         assert f"expected {SOURCE_DIGEST}, found {'f' * 64}" in mismatched.stderr
+
+    def test_the_source_check_accepts_a_digest_made_by_the_older_fingerprint(
+        self, tmp_path
+    ):
+        result = _run_source_check(tmp_path, "f" * 64, old=SOURCE_DIGEST)
+
+        assert (result.returncode, result.stderr) == (0, "")
+
+    def test_the_source_check_refuses_when_neither_fingerprint_matches(self, tmp_path):
+        result = _run_source_check(tmp_path, "f" * 64, old="a" * 64)
+
+        assert result.returncode == 78
+        assert f"expected {SOURCE_DIGEST}, found {'f' * 64}" in result.stderr
+
+    def test_the_source_check_refuses_as_before_on_a_template_without_the_older_fingerprint(
+        self, tmp_path
+    ):
+        result = _run_source_check(tmp_path, "f" * 64, old=None)
+
+        assert result.returncode == 78
+        assert "bundle_source_mismatch" in result.stderr
 
     def test_the_assembled_archive_is_built_once(
         self, user, workspace, storage, monkeypatch
@@ -1839,19 +1981,24 @@ class _FillFilesystem:
     def upload_file(self, content, path):
         self.uploads[path] = content
 
-    def download_file(self, path, timeout=None):
+    def download_file_stream(self, path, timeout=None):
         self.downloads.append(path)
         if path not in self.files:
             raise FileNotFoundError(path)
-        return self.files[path]
+        yield self.files[path]
 
 
 class _FillProcess:
-    def __init__(self, exit_code=0):
+    def __init__(self, fs, exit_code=0):
+        self.fs = fs
         self.exit_code = exit_code
         self.exec_calls = []
+        self.reads = []
 
     def exec(self, command, **kwargs):
+        answered = answer_read(self.fs.files, command, self.reads)
+        if answered is not None:
+            return answered
         self.exec_calls.append(command)
         return SimpleNamespace(exit_code=self.exit_code, result="")
 
@@ -1899,7 +2046,8 @@ def _fill_sandbox(
     }
     if report is not None:
         files[assembly.CERTIFY_REPORT_PATH] = json.dumps(report).encode()
-    return SimpleNamespace(fs=_FillFilesystem(files), process=_FillProcess(exit_code))
+    fs = _FillFilesystem(files)
+    return SimpleNamespace(fs=fs, process=_FillProcess(fs, exit_code))
 
 
 def _outcomes(logs):
@@ -2015,11 +2163,18 @@ class TestFill:
         )
         sandbox = _fill_sandbox()
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        certificate = "/work/runtime-validation.json"
+        assert [r.kind for r in sandbox.process.reads if r.path == certificate] == [
+            "head"
+        ]
+        assert sandbox.fs.downloads == ["/tmp/harness-bundle-fill.tar.gz"]
+        sandbox.process.reads.clear()
         sandbox.fs.downloads.clear()
 
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
-        assert "/work/runtime-validation.json" not in sandbox.fs.downloads
+        assert certificate not in {r.path for r in sandbox.process.reads}
+        assert sandbox.fs.downloads == []
         assert len(sandbox.process.exec_calls) == 1
 
     def test_an_incomplete_bundle_is_filled_on_a_later_poll(
@@ -2153,16 +2308,14 @@ class TestFill:
             user, workspace, storage, "asm-fill-index", settings
         )
         suite = [_scenario(name) for name in NAMES[:2]]
-        sandbox = SimpleNamespace(
-            fs=_FillFilesystem(
-                {
-                    # Certifying pruned the authoring index to one scenario.
-                    "/work/authoring/scenarios.json": json.dumps(suite[:1]).encode(),
-                    assembly.SUITE_INDEX_PATH: json.dumps(suite).encode(),
-                }
-            ),
-            process=_FillProcess(),
+        fs = _FillFilesystem(
+            {
+                # Certifying pruned the authoring index to one scenario.
+                "/work/authoring/scenarios.json": json.dumps(suite[:1]).encode(),
+                assembly.SUITE_INDEX_PATH: json.dumps(suite).encode(),
+            }
         )
+        sandbox = SimpleNamespace(fs=fs, process=_FillProcess(fs))
 
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 

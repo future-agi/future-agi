@@ -82,6 +82,13 @@ describe("known Sentry protocol URL fields", () => {
       `/x?saml_code=${initial}&next=%2Fy%3Fcode%3Dordinary`,
       "/x?next=%2Fy%3Fcode%3Dordinary",
     ],
+    [
+      `https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=${late}`,
+      "https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop",
+    ],
+    [`/auth/jwt/login#aws_link_code=${late}`, "/auth/jwt/login"],
+    [`/auth/jwt/register?onboarding_token=${late}`, "/auth/jwt/register"],
+    [`/auth/jwt/register?onboarding_gcp_token=${late}`, "/auth/jwt/register"],
   ])("redacts structured protocol URL %s", (input, expected) => {
     expect(scrubProtocolUrl(input)).toBe(expected);
     expect(scrubProtocolUrl(expected)).toBe(expected);
@@ -272,6 +279,48 @@ describe("known Sentry protocol URL fields", () => {
     expect(safe.exception.values[0].type).toBe("SecurityError");
     expect(safe.message).toBe("Ordinary safe diagnostic");
     expect(JSON.stringify(event)).toBe(original);
+  });
+
+  it("projects a marketplace link code kept by navigation timing, LoAF and Replay", () => {
+    // The app removes ?aws_link_code with replaceState, but the navigation
+    // performance entry, script invoker and Replay URL list keep the arrival URL.
+    const arrival = `https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=${late}`;
+    const clean =
+      "https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop";
+    const span = {
+      op: "browser.navigation",
+      description: arrival,
+      data: { "performance.entry.name": arrival, duration: 12 },
+      attributes: { "browser.script.invoker": arrival },
+    };
+    expect(scrubSamlSpan(span)).toEqual({
+      ...span,
+      description: clean,
+      data: { "performance.entry.name": clean, duration: 12 },
+      attributes: { "browser.script.invoker": clean },
+    });
+    // Auth-route replay events are dropped outright; non-auth replay URLs strip aws_link_code.
+    expect(
+      samlUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [arrival],
+      }),
+    ).toBeNull();
+    const dashboardReplay = samlUrlPrivacyIntegration().processEvent({
+      type: "replay_event",
+      urls: [`https://app.owned.invalid/dashboard/develop?aws_link_code=${late}`],
+    });
+    expect(dashboardReplay.urls).toEqual([
+      "https://app.owned.invalid/dashboard/develop",
+    ]);
+    expect(
+      JSON.stringify(
+        scrubSamlRecordingEvent({
+          type: 5,
+          data: { tag: "performanceSpan", payload: span },
+        }),
+      ),
+    ).not.toContain(late);
   });
 
   it("redacts navigation before breadcrumb buffering", () => {
@@ -881,12 +930,12 @@ describe("one-time values and personal text in error-report URLs", () => {
   // data or in attributes.
   const transactionRows = ["data", "attributes"].flatMap((field) =>
     ["ui.interaction.click", "ui.webvital.lcp"].flatMap((op) => [
-      [field, op, `/shared/${code}`, "/shared/:token"],
+      [field, op, `/shared/${code}`, "/shared/[redacted]"],
       [
         field,
         op,
         `/auth/jwt/verify/${uid}/${code}`,
-        "/auth/jwt/verify/:uid/:token",
+        "/auth/jwt/verify/[redacted]/[redacted]",
       ],
     ]),
   );
@@ -937,96 +986,87 @@ describe("one-time values and personal text in error-report URLs", () => {
   it.each([
     [
       `/auth/jwt/invitation/accept/${uid}/${code}`,
-      "/auth/jwt/invitation/accept/:uid/:token",
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
     ],
     [
       `/auth/jwt/invitation/set-password/${uid}/${code}/`,
-      "/auth/jwt/invitation/set-password/:uid/:token/",
+      "/auth/jwt/invitation/set-password/[redacted]/[redacted]/",
     ],
     [
       `https://app.invalid/auth/jwt/verify/${uid}/${code}?next=1`,
-      "https://app.invalid/auth/jwt/verify/:uid/:token?next=1",
+      "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]?next=1",
     ],
-    [`/shared/${code}`, "/shared/:token"],
+    [`/shared/${code}`, "/shared/[redacted]"],
     [
       `https://app.invalid/shared/${code}#trace`,
-      "https://app.invalid/shared/:token#trace",
+      "https://app.invalid/shared/[redacted]#trace",
     ],
     [
       `https://api.invalid/accounts/accept-invitation/${uid}/${code}/`,
-      "https://api.invalid/accounts/accept-invitation/:uid/:token/",
+      "https://api.invalid/accounts/accept-invitation/[redacted]/[redacted]/",
     ],
     [
       `POST https://api.invalid/accounts/password-reset-confirm/${uid}/${code}/`,
-      "POST https://api.invalid/accounts/password-reset-confirm/:uid/:token/",
+      "POST https://api.invalid/accounts/password-reset-confirm/[redacted]/[redacted]/",
     ],
     [
       `https://api.invalid/accounts/activate/${uid}/${code}/`,
-      "https://api.invalid/accounts/activate/:uid/:token/",
+      "https://api.invalid/accounts/activate/[redacted]/[redacted]/",
     ],
     [
       `https://api.invalid/tracer/shared/${code}/traces/t1/`,
-      "https://api.invalid/tracer/shared/:token/traces/t1/",
+      "https://api.invalid/tracer/shared/[redacted]/traces/t1/",
     ],
     // Under a path prefix.
     [
       `https://app.invalid/app/auth/jwt/verify/${uid}/${code}`,
-      "https://app.invalid/app/auth/jwt/verify/:uid/:token",
+      "https://app.invalid/app/auth/jwt/verify/[redacted]/[redacted]",
     ],
     [
       `https://api.invalid/api/accounts/accept-invitation/${uid}/${code}/`,
-      "https://api.invalid/api/accounts/accept-invitation/:uid/:token/",
+      "https://api.invalid/api/accounts/accept-invitation/[redacted]/[redacted]/",
     ],
     // Encoded letters and letter case, as the router reads them.
-    [`/%73hared/${code}`, "/%73hared/:token"],
-    [`/x?next=%2F%2573hared%2F${code}`, "/x?next=%2F%2573hared%2F:token"],
-    [`/SHARED/${code}`, "/SHARED/:token"],
-    [`/%61uth/jwt/%76erify/${uid}/${code}`, "/%61uth/jwt/%76erify/:uid/:token"],
+    [`/%73hared/${code}`, "/shared/[redacted]"],
+    [`/x?next=%2F%2573hared%2F${code}`, FILTERED],
+    [`/SHARED/${code}`, "/SHARED/[redacted]"],
+    [
+      `/%61uth/jwt/%76erify/${uid}/${code}`,
+      "/auth/jwt/verify/[redacted]/[redacted]",
+    ],
     [
       `/auth/jwt/invitation/set%2Dpassword/${uid}/${code}`,
-      "/auth/jwt/invitation/set%2Dpassword/:uid/:token",
+      "/auth/jwt/invitation/set-password/[redacted]/[redacted]",
     ],
     // An encoded slash or ? inside one parameter, as written and one
     // encoding deeper.
     [
       `/auth/jwt/verify/${uid}%2F${uid}/${code}`,
-      "/auth/jwt/verify/:uid/:token",
+      "/auth/jwt/verify/[redacted]/[redacted]",
     ],
     [
       `/auth/jwt/verify/${uid}%3F${uid}/${code}`,
-      "/auth/jwt/verify/:uid/:token",
+      "/auth/jwt/verify/[redacted]/[redacted]",
     ],
-    [`/shared/${code}%2F${code}`, "/shared/:token"],
-    [
-      `/x?next=%2Fauth%2Fjwt%2Fverify%2F${uid}%253F${uid}%2F${code}`,
-      "/x?next=%2Fauth%2Fjwt%2Fverify%2F:uid%2F:token",
-    ],
+    [`/shared/${code}%2F${code}`, "/shared/[redacted]"],
+    [`/x?next=%2Fauth%2Fjwt%2Fverify%2F${uid}%253F${uid}%2F${code}`, FILTERED],
     // Encoded slashes: a link inside another URL's parameter, encoded once
     // or twice.
-    [
-      `/auth/jwt/login?returnTo=%2Fshared%2F${code}`,
-      "/auth/jwt/login?returnTo=%2Fshared%2F:token",
-    ],
+    [`/auth/jwt/login?returnTo=%2Fshared%2F${code}`, FILTERED],
     [
       `/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fverify%2F${uid}%2F${code}%3Fx%3D1`,
-      "/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fverify%2F:uid%2F:token%3Fx%3D1",
+      FILTERED,
     ],
-    [`/x?next=%252Fshared%252F${code}`, "/x?next=%252Fshared%252F:token"],
-    [
-      `/x?next=https%3A%2F%2Fapp.invalid%2Fshared%2F${code}`,
-      "/x?next=https%3A%2F%2Fapp.invalid%2Fshared%2F:token",
-    ],
-    // In error text.
-    [
-      `Cannot navigate to /shared/${code} (attempt 2)`,
-      "Cannot navigate to /shared/:token (attempt 2)",
-    ],
+    [`/x?next=%252Fshared%252F${code}`, FILTERED],
+    [`/x?next=https%3A%2F%2Fapp.invalid%2Fshared%2F${code}`, FILTERED],
+    // In error text: the whole text is replaced, as for sign-in codes.
+    [`Cannot navigate to /shared/${code} (attempt 2)`, FILTERED],
     [
       `Failed to fetch https://api.invalid/accounts/accept-invitation/${uid}/${code}/`,
-      "Failed to fetch https://api.invalid/accounts/accept-invitation/:uid/:token/",
+      FILTERED,
     ],
     // A link cut off after its first parameter.
-    [`/auth/jwt/verify/${code}`, "/auth/jwt/verify/:uid"],
+    [`/auth/jwt/verify/${code}`, "/auth/jwt/verify/[redacted]"],
   ])("replaces the codes in the token path %s", (input, expected) => {
     expectScrubbed(input, expected);
     expect(scrubProtocolUrl(input)).not.toContain(code);
@@ -1039,9 +1079,6 @@ describe("one-time values and personal text in error-report URLs", () => {
     "https://app.invalid/src/pages/shared/SharedView.jsx",
     "webpack:///src/pages/shared/SharedView.jsx",
     "Error at /src/pages/shared/SharedView.jsx:12:3",
-    "../shared/index.js",
-    "./shared/BuildFilesField.jsx",
-    "Cannot find module './shared/CodeSnippet'",
     "/dashboard/shared/abc",
     "/sharedx/abc",
     "https://api.invalid/tracer/shared-links/abc/",
@@ -1051,6 +1088,16 @@ describe("one-time values and personal text in error-report URLs", () => {
     expect(scrubProtocolUrl(path)).toBe(path);
     const span = { data: { "code.filepath": path } };
     expect(scrubSamlSpan(span)).toEqual(span);
+  });
+
+  // A relative path to a shared/ folder reads as a /shared/ link to the
+  // sign-in step's token-path check, which replaces the whole text.
+  it.each([
+    "../shared/index.js",
+    "./shared/BuildFilesField.jsx",
+    "Cannot find module './shared/CodeSnippet'",
+  ])("replaces a relative shared/ path whole: %s", (path) => {
+    expect(scrubProtocolUrl(path)).toBe(FILTERED);
   });
 
   it.each([
@@ -1192,7 +1239,8 @@ describe("one-time values and personal text in error-report URLs", () => {
       request: {
         url: "https://app.invalid/dashboard?search=",
         headers: {
-          Referer: "https://app.invalid/auth/jwt/invitation/accept/:uid/:token",
+          Referer:
+            "https://app.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
           "User-Agent": "Mozilla/5.0",
         },
       },
@@ -1250,14 +1298,14 @@ describe("one-time values and personal text in error-report URLs", () => {
     for (const value of [code, uid, "Jane", "name:pw"]) {
       expect(text).not.toContain(value);
     }
-    expect(text).toContain("/shared/:token");
-    expect(text).toContain("/auth/jwt/verify/:uid/:token");
+    expect(text).toContain("/shared/[redacted]");
+    expect(text).toContain("/auth/jwt/verify/[redacted]/[redacted]");
     expect(safe.request.url).toBe(
       "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
     );
     expect(safe.spans.map((span) => span.data ?? span.attributes)).toEqual([
-      { transaction: "/shared/:token" },
-      { transaction: "/auth/jwt/verify/:uid/:token" },
+      { transaction: "/shared/[redacted]" },
+      { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
       { url: "https://api.invalid/v1/export/?next=%252Fdownload" },
     ]);
   });
@@ -1276,8 +1324,8 @@ describe("one-time values and personal text in error-report URLs", () => {
     expect(scrubSamlTelemetryEvent(event)).toEqual({
       message: "Lazy import still pending after 10000ms",
       extra: {
-        path: "/shared/:token",
-        nested: { list: ["/auth/jwt/verify/:uid/:token", 3] },
+        path: "/shared/[redacted]",
+        nested: { list: ["/auth/jwt/verify/[redacted]/[redacted]", 3] },
         count: 2,
       },
     });
@@ -1295,11 +1343,12 @@ describe("one-time values and personal text in error-report URLs", () => {
     // Error text, which has no length limit (a whole URL field over 32768
     // characters is replaced before these steps).
     const links = `Visited ${`/shared/${code} `.repeat(5000)}`;
-    expect(scrubProtocolUrl(links)).toBe(
-      `Visited ${"/shared/:token ".repeat(5000)}`,
-    );
+    // A token path in error text replaces the whole text.
+    expect(scrubProtocolUrl(links)).toBe(FILTERED);
     const unfinished = `Visited /auth/jwt/verify/${"x".repeat(50000)}`;
-    expect(scrubProtocolUrl(unfinished)).toBe("Visited /auth/jwt/verify/:uid");
+    expect(scrubProtocolUrl(unfinished)).toBe(
+      "Visited /auth/jwt/verify/[redacted]",
+    );
     const searches = `Visited /skills?${"search=a&".repeat(10000)}`;
     expect(scrubProtocolUrl(searches)).toBe(
       `Visited /skills?${"search=&".repeat(10000)}`,
@@ -1316,5 +1365,113 @@ describe("one-time values and personal text in error-report URLs", () => {
     ]) {
       expect(scrubProtocolUrl(unchanged)).toBe(unchanged);
     }
+  });
+});
+
+describe("path-segment token URL normalization", () => {
+  const uid = "uid-9f8e7d6c";
+  const secretToken = "tok-a1b2c3d4e5f6g7h8";
+
+  it.each([
+    [
+      `/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+    [
+      `https://app.owned.invalid/auth/jwt/invitation/set-password/${uid}/${secretToken}?keep=1`,
+      "https://app.owned.invalid/auth/jwt/invitation/set-password/[redacted]/[redacted]?keep=1",
+    ],
+    [
+      `GET https://app.owned.invalid/auth/jwt/verify/${uid}/${secretToken}`,
+      "GET https://app.owned.invalid/auth/jwt/verify/[redacted]/[redacted]",
+    ],
+    [
+      `https://api.owned.invalid/accounts/accept-invitation/${uid}/${secretToken}/`,
+      "https://api.owned.invalid/accounts/accept-invitation/[redacted]/[redacted]/",
+    ],
+    [
+      `/accounts/password-reset-confirm/${uid}/${secretToken}`,
+      "/accounts/password-reset-confirm/[redacted]/[redacted]",
+    ],
+    [
+      `https://app.owned.invalid/shared/${secretToken}?tab=overview`,
+      "https://app.owned.invalid/shared/[redacted]?tab=overview",
+    ],
+    [
+      `https://app.owned.invalid/shared/${secretToken}%2Fextra`,
+      "https://app.owned.invalid/shared/[redacted]",
+    ],
+    [
+      `/app/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "/app/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+    [
+      `Failed to load https://app.owned.invalid/auth/jwt/invitation/accept/${uid}/${secretToken}`,
+      "[Filtered protocol URL]",
+    ],
+    [
+      `/dashboard?next=%2Fauth%2Fjwt%2Finvitation%2Faccept%2F${uid}%2F${secretToken}`,
+      "[Filtered protocol URL]",
+    ],
+  ])("replaces path segments for %s", (input, expected) => {
+    const result = scrubProtocolUrl(input);
+    expect(result).toBe(expected);
+    expect(result).not.toContain(secretToken);
+  });
+
+  it.each([
+    "/dashboard/projects/123",
+    "https://app.owned.invalid/dashboard/shared/123",
+    "/auth/jwt/login",
+    "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    "/shared/[redacted]",
+  ])("leaves unrelated or already-normalized URL %s unchanged", (input) => {
+    expect(scrubProtocolUrl(input)).toBe(input);
+  });
+
+  it("normalizes breadcrumbs, transactions, spans, and request URLs on invitation routes", () => {
+    const inviteUrl = `https://app.owned.invalid/auth/jwt/invitation/accept/${uid}/${secretToken}`;
+    const sharedUrl = `https://app.owned.invalid/shared/${secretToken}`;
+
+    const breadcrumb = scrubSamlBreadcrumb({
+      category: "navigation",
+      data: { from: "/dashboard", to: inviteUrl },
+    });
+    expect(breadcrumb.data.to).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+    expect(breadcrumb.data.from).toBe("/dashboard");
+
+    const span = scrubSamlSpan({
+      description: `GET ${sharedUrl}`,
+      data: { "http.url": sharedUrl },
+      attributes: { "url.full": inviteUrl },
+    });
+    expect(span.description).toBe(
+      "GET https://app.owned.invalid/shared/[redacted]",
+    );
+    expect(span.data["http.url"]).toBe(
+      "https://app.owned.invalid/shared/[redacted]",
+    );
+    expect(span.attributes["url.full"]).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+
+    const event = scrubSamlTelemetryEvent({
+      transaction: inviteUrl,
+      request: { url: inviteUrl },
+      breadcrumbs: [{ category: "navigation", data: { to: sharedUrl } }],
+      spans: [{ description: `GET ${inviteUrl}` }],
+      urls: [inviteUrl, "/dashboard/projects"],
+    });
+    expect(JSON.stringify(event)).not.toContain(secretToken);
+    expect(JSON.stringify(event)).not.toContain(uid);
+    expect(event.transaction).toBe(
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    );
+    expect(event.urls).toEqual([
+      "https://app.owned.invalid/auth/jwt/invitation/accept/[redacted]/[redacted]",
+      "/dashboard/projects",
+    ]);
   });
 });

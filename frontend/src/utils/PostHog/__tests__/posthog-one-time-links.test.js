@@ -849,3 +849,50 @@ describe("PostHog stored values with one-time link codes", () => {
     });
   });
 });
+
+describe("PostHog hash routes and bare host links", () => {
+  it("masks page-scoped params inside hash routes and bare host text", async () => {
+    const send = await beforeSend();
+    const hashUrl = `${APP}/#/mcp/authorize?request_id=${CODE}&view=1`;
+    const bareText = `Open app.example.test/mcp/authorize?request_id=${CODE} now`;
+    const event = send({
+      event: "$pageview",
+      properties: {
+        $current_url: hashUrl,
+        note: bareText,
+      },
+    });
+    expect(event.properties.$current_url).toBe(
+      `${APP}/#/mcp/authorize?request_id=[one-time-code]&view=1`,
+    );
+    expect(event.properties.note).toBe(
+      "Open app.example.test/mcp/authorize?request_id=[one-time-code] now",
+    );
+  });
+});
+
+describe("PostHog previewed document address filtering", () => {
+  it("replaces previewed document URLs inside PostHog events", async () => {
+    const { notePreviewedDocument, FILTERED_URL_MARKER } = await import(
+      "src/utils/replay-link-events"
+    );
+    const send = await beforeSend();
+    const docUrl = "https://files.example.test/doc/report.pdf?version=42";
+    const close = notePreviewedDocument(docUrl);
+    try {
+      const event = send({
+        event: "$pageview",
+        properties: {
+          $current_url: docUrl,
+          viewer: `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(docUrl)}`,
+        },
+      });
+      expect(event.properties.$current_url).toBe(FILTERED_URL_MARKER);
+      expect(event.properties.viewer).toBe(
+        `https://view.officeapps.live.com/op/embed.aspx?src=${FILTERED_URL_MARKER}`,
+      );
+    } finally {
+      close();
+    }
+  });
+});

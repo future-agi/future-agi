@@ -16,6 +16,10 @@ import { isMandatoryReplayBlockedPath } from "./sessionReplayPolicy";
 // error text, also leave out each page's own one-time names, one-time path
 // codes, a user name and password, and search text (scrubProtocolUrl below).
 const FILTERED = "[Filtered protocol URL]";
+const REDACTED_SEGMENT = "[redacted]";
+const TOKEN_PATH_TWO_SEG =
+  /(\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm)))\/([^/]+)\/([^/]+)(?=\/|$)/i;
+const TOKEN_PATH_SHARED = /^(\/shared)\/([^/]+)(?=\/|$)/i;
 const CAPABILITY_KEYS = new Set([
   "saml_code",
   "oauth_code",
@@ -25,6 +29,11 @@ const CAPABILITY_KEYS = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  // Marketplace hand-off codes: main.jsx strips aws_link_code early, but
+  // navigation timing, Long Animation Frame and Replay keep the arrival URL.
+  "aws_link_code",
+  "onboarding_token",
+  "onboarding_gcp_token",
 ]);
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 // Query names that sign a storage link: every X-Amz-* and X-Goog-* name (S3
@@ -77,7 +86,7 @@ const URL_FIELDS = [
   "lcp.url",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
 const escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (names) => names.map(escapeText).join("|");
 const ONE_TIME_NAMES = alternatives([
@@ -150,11 +159,81 @@ const hasCallbackMarker = (value) => {
   return false;
 };
 
+const isUnredactedTokenPathname = (pathname) => {
+  if (typeof pathname !== "string") return false;
+  const check = (candidate) => {
+    const twoSeg = candidate.match(TOKEN_PATH_TWO_SEG);
+    if (
+      twoSeg &&
+      (twoSeg[2] !== REDACTED_SEGMENT || twoSeg[3] !== REDACTED_SEGMENT)
+    ) {
+      return true;
+    }
+    const shared = candidate.match(TOKEN_PATH_SHARED);
+    if (shared && shared[2] !== REDACTED_SEGMENT) {
+      return true;
+    }
+    return false;
+  };
+  if (check(decodeOnce(pathname))) return true;
+  return (
+    /%2f/i.test(pathname) &&
+    check(decodeOnce(pathname.replace(/%2f/gi, "_")))
+  );
+};
+
+const redactTokenPathname = (pathname) => {
+  if (!isUnredactedTokenPathname(pathname)) return null;
+  const normalized = /%2f/i.test(pathname)
+    ? decodeOnce(pathname.replace(/%2f/gi, "_"))
+    : decodeOnce(pathname);
+  const redacted = normalized
+    .replace(
+      TOKEN_PATH_TWO_SEG,
+      `$1/${REDACTED_SEGMENT}/${REDACTED_SEGMENT}`,
+    )
+    .replace(TOKEN_PATH_SHARED, `$1/${REDACTED_SEGMENT}`);
+  return redacted === pathname ? null : redacted;
+};
+
+const hasTokenPathMarker = (value) => {
+  const candidates = value.includes("%") ? [value, decodeOnce(value)] : [value];
+  for (const text of candidates) {
+    for (const [raw] of text.matchAll(/(?:https?:\/\/|\/)[^\s<>"']+/gi)) {
+      let parsed;
+      try {
+        parsed = new URL(raw, BASE);
+      } catch {
+        if (isUnredactedTokenPathname(raw)) return true;
+        continue;
+      }
+      if (isUnredactedTokenPathname(parsed.pathname)) return true;
+      for (const paramValue of parsed.searchParams.values()) {
+        if (isUnredactedTokenPathname(paramValue)) return true;
+        try {
+          if (isUnredactedTokenPathname(new URL(paramValue, BASE).pathname)) {
+            return true;
+          }
+        } catch {
+          // Ignore non-URL parameter values.
+        }
+      }
+      if (parsed.hash && isUnredactedTokenPathname(parsed.hash.slice(1))) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 // Removes capability and callback parameters (the first step of
 // scrubProtocolUrl below).
 function scrubSignInUrl(value) {
   if (typeof value !== "string") return value;
-  const marker = hasCapabilityMarker(value) || hasCallbackMarker(value);
+  const marker =
+    hasCapabilityMarker(value) ||
+    hasCallbackMarker(value) ||
+    hasTokenPathMarker(value);
   const match = value.match(URL_VALUE);
   if (!match) return marker ? FILTERED : value;
   if (value.length > 32768) return FILTERED;
@@ -185,6 +264,12 @@ function scrubSignInUrl(value) {
     isOneTimeKey(key) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
+  let outputPathname = parsed.pathname;
+  const redactedPathname = redactTokenPathname(parsed.pathname);
+  if (redactedPathname !== null) {
+    outputPathname = redactedPathname;
+    changed = true;
+  }
   for (const key of Array.from(parsed.searchParams.keys())) {
     if (secretKey(key)) {
       parsed.searchParams.delete(key);
@@ -199,11 +284,13 @@ function scrubSignInUrl(value) {
   if (!changed) return marker ? FILTERED : value;
   const result =
     /^https?:\/\//i.test(raw) || raw.startsWith("//")
-      ? parsed.href
-      : parsed.pathname + parsed.search + parsed.hash;
-  // A removed key can still appear inside another parameter's value or a
-  // fragment route; replace the whole field in that case.
-  if (hasCapabilityMarker(result)) return FILTERED;
+      ? `${parsed.origin}${outputPathname}${parsed.search}${parsed.hash}`
+      : outputPathname + parsed.search + parsed.hash;
+  // A removed key or token path can still appear inside another parameter's
+  // value or a fragment route; replace the whole field in that case.
+  if (hasCapabilityMarker(result) || hasTokenPathMarker(result)) {
+    return FILTERED;
+  }
   return prefix + result;
 }
 
@@ -300,8 +387,7 @@ function scrubPageParams(value) {
 // Some addresses carry a one-time code or name a person outside those
 // parameters. In a URL field, and in any text that holds an address (an
 // error message), scrubProtocolUrl also replaces:
-// - the code segments of a token route (TOKEN_ROUTES) with ":uid" and
-//   ":token";
+// - the code segments of a token route (TOKEN_ROUTES) with "[redacted]";
 // - a user name and password before a host ("https://name:pw@host");
 // - the text of a search parameter (?search=...), in the query or fragment.
 // An address percent-encoded once or twice inside another URL's parameter
@@ -349,8 +435,10 @@ const routeCharacter = (character) => {
 };
 const routeText = (text) => Array.from(text, routeCharacter).join("");
 
-const UID = ":uid";
-const TOKEN = ":token";
+// The same placeholder as the sign-in step above (REDACTED_SEGMENT), so a
+// path it already replaced reads as replaced.
+const UID = REDACTED_SEGMENT;
+const TOKEN = REDACTED_SEGMENT;
 // The API routes whose path holds a one-time code: those the token pages
 // call (src/utils/axios.js) and the account activation link. TOKEN_PATH
 // below lists the first two for Replay.
